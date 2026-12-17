@@ -38,24 +38,26 @@ export default function HglProfileCard({ target, network, onClose }) {
     const hgl = vals(['hglM', 'hgl', 'pressureHeadM', 'headM', 'measuredHeadM', 'hglEl'])
     const free = vals(['freePressureMpa', 'pressureMpa', 'pressMPa', 'freePressMPa'])
     const cl = vals(['chlorineMgL', 'clMgL', 'residualChlorine'])
-    return { hgl, free, cl, inferred: !rows.length, estimated: source === 'estimated', option: { animation: false, grid: { left: 48, right: 48, top: 42, bottom: 46 },
+    const lowPressurePoints = free.map((value, i) => value != null && value < 0.28 && hgl[i] != null ? { coord: [x[i], value], value: fmt(value, 3) + ' MPa', itemStyle: { color: '#f87171' } } : null).filter(Boolean).slice(0, 5)
+    return { hgl, free, cl, inferred: !rows.length, estimated: source === 'estimated', option: { animation: false, grid: { left: 58, right: 74, top: 42, bottom: 46 },
       legend: { top: 4, textStyle: { color: '#b9c9da', fontSize: 10 } }, tooltip: { trigger: 'axis', formatter: items => {
         const i = items[0]?.dataIndex ?? 0
         return '沿程 ' + fmt(x[i], 0) + ' m<br/>地面高程 ' + fmt(ground[i], 2) + ' m<br/>测压水头 ' + fmt(hgl[i], 2) + ' m<br/>自由水压 ' + fmt(free[i], 3) + ' MPa<br/>余氯 ' + fmt(cl[i], 2) + ' mg/L'
       } },
       xAxis: { type: 'category', name: '沿程距离(m)', data: x, axisLabel: { color: '#8ba4be' } },
-      yAxis: [{ type: 'value', name: '水头(m)', axisLabel: { color: '#8ba4be' }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, { type: 'value', name: '余氯(mg/L)', axisLabel: { color: '#8ba4be' } }],
+      yAxis: [{ type: 'value', name: '水头(m)', nameTextStyle: { color: '#8ba4be' }, axisLabel: { color: '#8ba4be' }, splitLine: { lineStyle: { color: 'rgba(148,195,240,.12)' } } }, { type: 'value', name: '自由水压(MPa)', position: 'right', nameTextStyle: { color: '#f87171' }, axisLabel: { color: '#f87171', formatter: value => fmt(value, 2) }, splitLine: { show: false } }, { type: 'value', name: '余氯(mg/L)', position: 'right', offset: 52, nameTextStyle: { color: '#fbbf24' }, axisLabel: { color: '#fbbf24' }, splitLine: { show: false } }],
       series: [
         { name: '地面高程', type: 'line', data: ground, symbol: 'none', lineStyle: { color: '#c5ad77', type: 'dashed' } },
         { name: '水力坡降线 HGL', type: 'line', data: hgl, symbol: 'circle', symbolSize: 5, lineStyle: { color: '#38bdf8', width: 2.5 }, areaStyle: { color: 'rgba(56,189,248,.13)' } },
-        { name: '末端余氯(mg/L)', type: 'line', yAxisIndex: 1, data: cl, symbol: 'circle', symbolSize: 4, lineStyle: { color: '#fbbf24', width: 2 } },
+        { name: '自由水压(MPa)', type: 'line', yAxisIndex: 1, data: free, symbol: 'circle', symbolSize: 4, lineStyle: { color: '#f87171', width: 1.8 }, markLine: { silent: true, symbol: 'none', lineStyle: { color: '#f87171', type: 'dashed', opacity: .7 }, label: { color: '#fca5a5', formatter: '低压阈值 0.28 MPa' }, data: [{ yAxis: 0.28 }] }, markPoint: { symbol: 'pin', symbolSize: 34, label: { color: '#fff', fontSize: 9, formatter: p => p.value }, data: lowPressurePoints } },
+        { name: '末端余氯(mg/L)', type: 'line', yAxisIndex: 2, data: cl, symbol: 'circle', symbolSize: 4, lineStyle: { color: '#fbbf24', width: 2 } },
       ] } }
   }, [data, pipe])
   const end = option.hgl.at(-1)
-  return <div className="sup-hgl-backdrop" role="presentation" onClick={onClose}>
-    <section className="sup-hgl-card" role="dialog" aria-modal="true" aria-label="供水水力剖面" onClick={e => e.stopPropagation()}>
-      <header><div><b>{target?.name || (target?.pipeId ? '管段 ' + target.pipeId : 'DMA 分区')} · 水力剖面</b><small>沿程 HGL 与余氯衰减双轴分析</small></div><button aria-label="关闭" onClick={onClose}>×</button></header>
-      {loading ? <div className="sup-mute">正在读取水力剖面…</div> : <><div className="sup-hgl-meta"><span>{option.inferred ? '缺测（未接入可溯源剖面）' : option.estimated ? '推算' : '实测'}</span><span>测压水头 <b>{fmt(end, 1)} m</b></span><span>自由水压 <b>{fmt(option.free.at(-1), 3)} MPa</b></span><span>末端余氯 <b>{fmt(option.cl.at(-1), 2)} mg/L</b></span><span><b>DN{fmt(pipe?.diameter, 0)}</b></span></div><Chart option={option.option} hasData={!option.inferred} style={{ flex: 1, minHeight: 0 }} /><div className="sup-mute">{option.inferred ? '缺少可校验来源的剖面；不以默认压力、地形或余氯补值。' : option.estimated ? '由接口水力模型推算；不代表现场实测。' : '剖面仅显示带来源的测点；未接入字段保留缺测。'}<T29supfMeta meta={{ ...data, source: option.estimated ? 'estimated' : data?.source, note: option.estimated ? '水力模型推算，不代表现场实测' : data?.dataMeta?.note }} /></div></>}
+  return <div className="sup-hgl-backdrop" role="presentation" onClick={onClose} style={{ paddingBottom: 'calc(var(--hud-copilot-safe-h, 60px) + 14px)' }}>
+    <section className="sup-hgl-card" role="dialog" aria-modal="true" aria-label="供水水力剖面" onClick={e => e.stopPropagation()} style={{ maxHeight: 'calc(100vh - var(--hud-copilot-safe-h, 60px) - 32px)', minHeight: 280, overflow: 'hidden' }}>
+      <header><div style={{ minWidth: 0, maxWidth: 'calc(100% - 42px)' }}><b style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={target?.name}>{target?.name || (target?.pipeId ? '管段 ' + target.pipeId : 'DMA 分区')} · 水力剖面</b><small style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>沿程 HGL、自由水压与余氯衰减分析</small></div><button aria-label="关闭" onClick={onClose}>×</button></header>
+      {loading ? <div className="sup-mute">正在读取水力剖面…</div> : <><div className="sup-hgl-meta" style={{ minHeight: 22, gap: 10, overflow: 'hidden' }}><span>{option.inferred ? '缺测（未接入可溯源剖面）' : option.estimated ? '推算' : '实测'}</span><span>测压水头 <b>{fmt(end, 1)} m</b></span><span>自由水压 <b>{fmt(option.free.at(-1), 3)} MPa</b></span><span>末端余氯 <b>{fmt(option.cl.at(-1), 2)} mg/L</b></span><span><b>DN{fmt(pipe?.diameter, 0)}</b></span></div><Chart option={option.option} hasData={!option.inferred} style={{ flex: 1, minHeight: 0 }} /><div className="sup-mute" style={{ flex: 'none', maxHeight: 34, overflow: 'hidden', textOverflow: 'ellipsis' }}>{option.inferred ? '缺少可校验来源的剖面；不以默认压力、地形或余氯补值。' : option.estimated ? '由接口水力模型推算；不代表现场实测。' : '剖面仅显示带来源的测点；未接入字段保留缺测。'}<T29supfMeta meta={{ ...data, source: option.estimated ? 'estimated' : data?.source, note: option.estimated ? '水力模型推算，不代表现场实测' : data?.dataMeta?.note }} /></div></>}
     </section>
   </div>
 }
