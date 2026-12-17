@@ -103,6 +103,7 @@ const legendOn = { top: 0, right: 10, itemWidth: 12, itemHeight: 8, textStyle: {
 
 function pie(data, unit = '') {
   return light({
+    animation: false,
     tooltip: { trigger: 'item', formatter: `{b}<br/>{c}${unit}（{d}%）` },
     legend: { orient: 'vertical', right: 16, top: 'middle', itemWidth: 10, itemHeight: 8, textStyle: { color: '#4b5b70' } },
     series: [{ type: 'pie', radius: ['48%', '72%'], center: ['36%', '52%'], label: { show: false }, itemStyle: { borderColor: '#fff', borderWidth: 2 }, data }],
@@ -112,6 +113,7 @@ function bar(cats, series, { horizontal = false, rotate = 0, yName, grid } = {})
   const c = { type: 'category', data: cats, axisLabel: { ...AL, rotate, interval: 0 } }
   const v = { type: 'value', name: yName, axisLabel: { ...AL, formatter: wan } }
   return light({
+    animation: false,
     grid: grid || { left: horizontal ? 110 : 50, right: horizontal ? 48 : 20, top: 34, bottom: horizontal ? 20 : rotate ? 52 : 28 },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: series.length > 1 ? legendOn : { show: false },
@@ -122,6 +124,7 @@ function bar(cats, series, { horizontal = false, rotate = 0, yName, grid } = {})
 // 柱（量）+ 线（率或第二指标）双轴
 function dual(cats, bars, lines, { barName, lineName, barUnit, lineUnit, pct = true, lineColor = '#52c41a' } = {}) {
   return light({
+    animation: false,
     grid: { left: 52, right: 52, top: 34, bottom: 28 },
     legend: legendOn,
     xAxis: { type: 'category', data: cats, axisLabel: AL },
@@ -136,6 +139,7 @@ function dual(cats, bars, lines, { barName, lineName, barUnit, lineUnit, pct = t
 }
 function line(cats, series, { unit } = {}) {
   return light({
+    animation: false,
     grid: { left: 50, right: 24, top: 34, bottom: 28 },
     legend: series.length > 1 ? legendOn : { show: false },
     xAxis: { type: 'category', data: cats, boundaryGap: false, axisLabel: AL },
@@ -338,6 +342,7 @@ function Asset() {
 // ================================================================ 数据质量（含整改）
 function radarOpt(dims) {
   return light({
+    animation: false,
     tooltip: { trigger: 'item' },
     radar: {
       center: ['50%', '54%'], radius: '66%', indicator: dims.map(x => ({ name: x.k, max: 100, min: 50 })), splitNumber: 5,
@@ -361,6 +366,7 @@ function Quality() {
   const [id, row, open] = useDeep(list.data?.list, x => get('/quality/issues', { id: x, size: 1 }).then(r => r?.list?.[0] || null))
   const [run, busy] = useAct()
   const d = ov.data
+  const dimValue = name => d?.dims?.find(x => x.k === name)?.v
 
   const act = async (r, st) => {
     const body = { status: st }
@@ -379,11 +385,11 @@ function Quality() {
   return <>
     {!d ? <Loading st={ov} /> : <>
       <div className="biz-stats">
-        <S k="质量综合得分" v={fmtN(d.kpi.score, 1)} unit="分" color={scoreColor(d.kpi.score)} sub={`较前日 ${d.kpi.delta >= 0 ? '+' : ''}${fmtN(d.kpi.delta, 1)} · 评估日 ${d.kpi.day || '--'}`} />
-        <S k="质量规则" v={d.kpi.rules} unit="条" sub={`${d.rules.filter(r => r.enabled).length} 条启用`} />
-        <S k="问题总数" v={d.kpi.issues} unit="个" onClick={() => pick({ status: 'all' })} />
+        <S k="数据鲜度" v={fmtN(d.kpi.freshness ?? d.kpi.timeliness ?? dimValue('及时性') ?? d.kpi.score, 1)} unit="%" color={scoreColor(d.kpi.freshness ?? d.kpi.timeliness ?? dimValue('及时性') ?? d.kpi.score)} />
+        <S k="数据完整率" v={fmtN(d.kpi.completeness ?? dimValue('完整性'), 1)} unit="%" color={scoreColor(d.kpi.completeness ?? dimValue('完整性'))} />
+        <S k="数据一致性" v={fmtN(d.kpi.consistency ?? dimValue('一致性'), 1)} unit="%" color={scoreColor(d.kpi.consistency ?? dimValue('一致性'))} />
+        <S k="异常规则" v={d.kpi.rules} unit="条" sub={`${d.rules.filter(r => r.enabled).length} 条启用`} />
         <S k="待整改" v={d.kpi.open} unit="个" color={d.kpi.open ? RED : undefined} onClick={() => pick({ status: 'open' })} />
-        <S k="整改中" v={d.kpi.fixing} unit="个" color={d.kpi.fixing ? ORANGE : undefined} onClick={() => pick({ status: 'fixing' })} />
         <S k="闭环率" v={fmtN(d.kpi.fixRate, 1)} unit="%" color={GREEN} onClick={() => pick({ status: 'closed' })} />
       </div>
       <div className="biz-grid2" style={{ marginBottom: 16 }}>

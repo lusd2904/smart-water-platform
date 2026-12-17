@@ -93,8 +93,8 @@ export default function Device() {
       <input ref={fileInput} type="file" accept=".csv,text/csv" hidden onChange={importCSV} />
       {!rows ? <Loading st={list} /> : <>
         <Table rows={rows.list} rowKey="iotCode" onRow={r => setQs({ code: r.iotCode })} selected={code} empty="没有符合条件的设备" columns={[
-          { k: 'iotCode', t: '设备码' }, { k: 'name', t: '名称' }, { k: 'productName', t: '产品', r: r => r.productName || r.productKey },
-          { k: 'plantName', t: '厂站', r: r => r.plantName || '--' }, { k: 'online', t: '状态', r: r => <Tag c={r.online ? 'green' : 'red'}>{r.online ? '在线' : '离线'}</Tag> },
+          { k: 'iotCode', t: '设备码', r: r => <span className="iot-cell-clip" title={r.iotCode}>{r.iotCode}</span> }, { k: 'name', t: '名称', r: r => <span className="iot-cell-clip" title={r.name}>{r.name}</span> }, { k: 'productName', t: '产品', r: r => <span className="iot-cell-clip" title={r.productName || r.productKey}>{r.productName || r.productKey}</span> },
+          { k: 'plantName', t: '厂站', r: r => <span className="iot-cell-clip" title={r.plantName || '--'}>{r.plantName || '--'}</span> }, { k: 'online', t: '状态', r: r => <Tag c={r.online ? 'green' : 'red'}>{r.online ? '在线' : '离线'}</Tag> },
           { k: 'lastSeen', t: '最后上报', r: r => fmtT(r.lastSeen, true) }, { k: 'arrivalRate', t: '到报率', num: true, r: r => <span style={{ color: rateColor(r.arrivalRate) }}>{pct(r.arrivalRate)}%</span> },
           { k: 'validRate', t: '有效率', num: true, r: r => pct(r.validRate) + '%' },
           ...(canEdit ? [{ k: 'op', t: '维护', r: r => <span onClick={e => e.stopPropagation()}><Btn sm kind="link" onClick={() => startEdit(r)}>编辑</Btn><Btn sm kind="link" onClick={() => removeDevice(r)}>注销</Btn></span> }] : []),
@@ -113,7 +113,7 @@ export default function Device() {
       <Field label="电池供电"><Select value={edit.battery} onChange={v => setEdit(s => ({ ...s, battery: v }))} options={[{ v: 'false', n: '否' }, { v: 'true', n: '是' }]} /></Field>
     </Drawer>}
     {credentials && <Drawer title="本次导入凭据" sub="凭据仅本次返回，请先保存" width={760} onClose={() => setCredentials(null)} footer={<><Btn onClick={() => setCredentials(null)}>关闭</Btn><Btn kind="pri" onClick={downloadCredentials}>下载凭据 CSV</Btn></>}>
-      <p className="biz-muted">设备台账导出文件不含凭据。请下载凭据 CSV 并安全交付设备。</p><Table rows={credentials} rowKey="iotCode" empty="没有凭据记录" columns={[{ k: 'iotCode', t: '设备码' }, { k: 'secret', t: '本次凭据' }]} />
+      <p className="biz-muted">设备台账导出文件不含凭据。请下载凭据 CSV 并安全交付设备。</p><Table rows={credentials} rowKey="iotCode" empty="没有凭据记录" columns={[{ k: 'iotCode', t: '设备码', r: r => <span className="iot-cell-clip" title={r.iotCode}>{r.iotCode}</span> }, { k: 'secret', t: '本次凭据', r: r => <code className="iot-secret" title="凭据仅本次返回，请安全保存">{r.secret}</code> }]} />
     </Drawer>}
   </>
 }
@@ -133,9 +133,9 @@ function DeviceDrawer({ code, d, detail, canEdit, onClose }) {
     </> : !d ? <Loading st={detail} /> : <>
       {d.iotEnabled === false && <p role="status" className="biz-muted">未接入，不可下发；期望配置只保存到影子，不模拟完成。</p>}
       <div className="biz-muted" style={{ marginBottom: 8 }}>{d.device.plantName || '未挂厂站'} · {d.device.productName || d.device.productKey} · {d.device.online ? '在线' : '离线 ' + offlineText(d.device.offlineSec)} · 最后上报 {fmtT(d.device.lastSeen, true)}</div>
-      <Card title="近 24 小时">{hours.length ? <BizChart height={240} option={{ legend: { top: 0, right: 8 }, grid: { left: 46, right: 16, top: 36, bottom: 28 }, xAxis: { type: 'category', data: hours.map(h => String(h.hour).slice(11, 16)) }, yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } }, series: [{ name: '在线率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.onlineRate) }, { name: '到报率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.arrivalRate) }, { name: '有效率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.validRate) }] }} /> : <Empty text="暂无小时曲线" />}</Card>
+      <Card title="近 24 小时">{hours.length ? <BizChart height={240} option={{ animation: false, legend: { top: 0, right: 8 }, grid: { left: 54, right: 24, top: 36, bottom: 32, containLabel: true }, xAxis: { type: 'category', data: hours.map(h => String(h.hour).slice(11, 16)) }, yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } }, series: [{ name: '在线率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.onlineRate) }, { name: '到报率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.arrivalRate) }, { name: '有效率', type: 'line', smooth: true, showSymbol: false, data: hours.map(h => h.validRate) }] }} /> : <Empty text="暂无小时曲线" />}</Card>
       <div className="biz-grid2" style={{ marginTop: 12 }}><Card title="影子 · 上报"><pre className="biz-muted" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(d.shadow?.reported || {}, null, 2)}</pre></Card><Card title="影子 · 期望"><pre className="biz-muted" style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(d.shadow?.desired || {}, null, 2)}</pre></Card></div>
-      <Card flush title="最近报文" style={{ marginTop: 12 }}><Table rows={d.readings || []} rowKey="ts" empty="暂无读数" columns={[{ k: 'ts', t: '时间', r: r => fmtT(r.ts, true) }, { k: 'prop', t: '属性' }, { k: 'target', t: '目标' }, { k: 'code', t: '编码' }, { k: 'value', t: '值', num: true, r: r => fmtN(r.value, 3) }, { k: 'q', t: '质量', num: true, r: r => r.q === 0 ? <Tag c="green">有效</Tag> : <Tag c="orange">{r.q}</Tag> }]} /></Card>
+      <Card flush title="最近报文" style={{ marginTop: 12 }}><Table rows={d.readings || []} rowKey="ts" empty="暂无读数" columns={[{ k: 'ts', t: '时间', r: r => fmtT(r.ts, true) }, { k: 'prop', t: '属性', r: r => <span className="iot-cell-clip" title={r.prop}>{r.prop}</span> }, { k: 'target', t: '目标', r: r => <span className="iot-cell-clip" title={r.target}>{r.target}</span> }, { k: 'code', t: '编码', r: r => <span className="iot-cell-clip" title={r.code}>{r.code}</span> }, { k: 'value', t: '值', num: true, r: r => fmtN(r.value, 3) }, { k: 'q', t: '质量', num: true, r: r => r.q === 0 ? <Tag c="green">有效</Tag> : <Tag c="orange">{r.q}</Tag> }]} /></Card>
     </>}
   </Drawer>
 }

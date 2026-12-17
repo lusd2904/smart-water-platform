@@ -26,8 +26,8 @@ export default function P5Video() {
       {!d ? <Loading st={r} /> : <Table rows={rows} maxH={320} rowKey="code" onRow={x => setSelectedCode(x.code)} empty="当前视角无 GB/T 28181 通道"
         columns={[
           { k: 'group', t: '分组' },
-          { k: 'name', t: '通道名称' },
-          { k: 'code', t: 'GB/T 28181 通道编码', r: x => <code>{x.code}</code> },
+          { k: 'name', t: '通道名称', r: x => <span className="iot-cell-clip" title={x.name}>{x.name}</span> },
+          { k: 'code', t: 'GB/T 28181 通道编码', r: x => <code className="iot-cell-clip" title={x.code}>{x.code}</code> },
           { k: 'plantName', t: '厂站', r: x => x.plantName || x.plantId || '--' },
           { k: 'online', t: '状态', r: x => <Tag c={x.online ? 'green' : 'red'}>{x.online ? '在线' : '离线'}</Tag> },
           { k: 'simulation', t: '画面', r: x => x.simulation || '只读模拟画面' },

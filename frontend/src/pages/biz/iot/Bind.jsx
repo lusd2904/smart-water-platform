@@ -81,15 +81,15 @@ export default function Bind() {
     </>}>
       {!rows ? <Loading st={list} /> : <>
         <Table rows={rows.list} empty="暂无映射" columns={[
-          { k: 'iotCode', t: '设备' },
-          { k: 'propCode', t: '属性' },
+          { k: 'iotCode', t: '设备', r: r => <span className="iot-cell-clip" title={r.iotCode}>{r.iotCode}</span> },
+          { k: 'propCode', t: '属性', r: r => <span className="iot-cell-clip" title={r.propCode}>{r.propCode}</span> },
           { k: 'plantName', t: '厂站', r: r => r.plantName || '--' },
           { k: 'plantCheck', t: '同厂站归属核验', r: r => {
             const check = diagnosticData ? checkPlant(r, diagnosticData.points, diagnosticData.devices) : { label: '待核验', color: 'orange' }
             return <Tag c={check.color}>{check.label}</Tag>
           } },
           { k: 'target', t: '目标', r: r => TARGETS.find(x => x.v === r.target)?.n || r.target },
-          { k: 'targetCode', t: '目标编码' },
+          { k: 'targetCode', t: '目标编码', r: r => <span className="iot-cell-clip" title={r.targetCode}>{r.targetCode}</span> },
           { k: 'targetId', t: '目标 ID', num: true },
           { k: 'agg', t: '聚合', r: r => AGGS.find(x => x.v === r.agg)?.n || r.agg },
           ...(can ? [{ k: 'op', t: '操作', r: r => <span onClick={e => e.stopPropagation()}>

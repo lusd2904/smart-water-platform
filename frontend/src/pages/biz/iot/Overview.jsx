@@ -17,7 +17,7 @@ const CATEGORY_DIAG = [
   { name: '排水', aliases: ['排水', 'drainage'], to: '/drainage/twin' },
   { name: '污水', aliases: ['污水', '污水厂', 'wwtp'], to: '/wwtp/twin' },
   { name: '水利', aliases: ['水利', 'hydro'], to: '/hydro/levee' },
-  { name: '农水', aliases: ['农水', '农村供水', 'rural'], to: '/supply/rural-supply' },
+  { name: '农污', aliases: ['农污', '农水', '农村污水', '农村供水', 'rural'], to: '/supply/rural-supply' },
 ]
 
 const rateNum = v => {
@@ -44,14 +44,15 @@ function CategoryChart({ rows }) {
     </div>
   }
   return <BizChart height={CHART_H} option={{
+    animation: false,
     legend: { top: 0, right: 8 },
-    grid: { left: 48, right: 16, top: 36, bottom: 28 },
-    xAxis: { type: 'category', data: rows.map(x => x.name) },
-    yAxis: { type: 'value', max: 100, axisLabel: { formatter: '{value}%' } },
+    grid: { left: 58, right: 24, top: 42, bottom: 42, containLabel: true },
+    xAxis: { type: 'category', data: rows.map(x => x.name), axisLabel: { interval: 0, rotate: rows.length > 5 ? 18 : 0 } },
+    yAxis: { type: 'value', max: 100, name: '比例', nameTextStyle: { padding: [0, 0, 8, 0] }, axisLabel: { formatter: '{value}%' } },
     series: [
-      { name: '在线率', type: 'bar', barMaxWidth: 16, data: rows.map(x => rateNum(x.onlineRate)) },
-      { name: '到报率', type: 'bar', barMaxWidth: 16, data: rows.map(x => rateNum(x.arrivalRate)) },
-      { name: '有效率', type: 'bar', barMaxWidth: 16, data: rows.map(x => rateNum(x.validRate)) },
+      { name: '在线率', type: 'bar', barMaxWidth: 16, emphasis: { disabled: true }, data: rows.map(x => rateNum(x.onlineRate)) },
+      { name: '到报率', type: 'bar', barMaxWidth: 16, emphasis: { disabled: true }, data: rows.map(x => rateNum(x.arrivalRate)) },
+      { name: '有效率', type: 'bar', barMaxWidth: 16, emphasis: { disabled: true }, data: rows.map(x => rateNum(x.validRate)) },
     ],
   }} />
 }
@@ -138,9 +139,19 @@ export default function Overview() {
           ]} /> : <Empty text="当前无离线设备" />}
         </Card>
         <Card flush title="适配器状态">
+          <div className="iot-protocol-grid" aria-label="协议接入网关状态">{Object.entries((d.adapters || []).reduce((acc, item) => {
+            const key = item.protocol || '未标注'
+            const group = acc[key] || { total: 0, online: 0, latest: null }
+            group.total += 1; group.online += item.linkStatus === 'online' ? 1 : 0
+            if (!group.latest || String(item.lastHeartbeatAt || '') > String(group.latest)) group.latest = item.lastHeartbeatAt
+            acc[key] = group; return acc
+          }, {})).map(([protocol, item]) => <div className="iot-protocol-card" key={protocol} title={protocol + ' · ' + item.online + '/' + item.total + ' 在线'}>
+            <div><b>{protocol}</b><span className={item.online === item.total ? 'ok' : item.online ? 'warn' : 'bad'}>{iotIdle ? '待机' : item.online + '/' + item.total}</span></div>
+            <small>{iotIdle ? '实时链路未启用' : item.online === item.total ? '链路正常' : '需检查网关'} · {item.latest ? fmtT(item.latest, true) : '无心跳'}</small>
+          </div>)}</div>
           <Table rows={d.adapters} maxH={TABLE_MAX} empty="暂无适配器" columns={[
-            { k: 'name', t: '适配器' },
-            { k: 'plantName', t: '厂站', r: r => r.plantName || '--' },
+            { k: 'name', t: '适配器', r: r => <span className="iot-cell-clip" title={r.name}>{r.name || '--'}</span> },
+            { k: 'plantName', t: '厂站', r: r => <span className="iot-cell-clip" title={r.plantName || '--'}>{r.plantName || '--'}</span> },
             { k: 'protocol', t: '协议' },
             { k: 'linkStatus', t: '链路', r: r => linkTag(r.linkStatus, iotIdle) },
             { k: 'lastHeartbeatAt', t: '最后心跳', r: r => fmtT(r.lastHeartbeatAt, true) },
