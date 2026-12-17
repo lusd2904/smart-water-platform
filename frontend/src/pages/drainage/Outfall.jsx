@@ -49,6 +49,10 @@ export default function Outfall() {
   const [showLayers, setShowLayers] = useState({ net: true, outs: true, secs: true, bo: true })
   const [sec, setSec] = useState(null)
   const secSer = useApi(() => sec ? dapi.riverSeries(sec.id) : Promise.resolve(null), [sec?.id])
+  useEffect(() => {
+    const sections = ext.data?.sections?.list || []
+    if (!sec && sections.length) setSec(sections.find(x => x.source === 'measured' && x.reach === false) || sections[0])
+  }, [ext.data, sec])
   const [tr, setTr] = useState(null) // 排口溯源
   const [secTr, setSecTr] = useState(null) // 断面逐级溯源 (O06)
   const [sus, setSus] = useState(null)
@@ -210,18 +214,28 @@ export default function Outfall() {
 
   const secO = useMemo(() => {
     const d = secSer.data; if (!d) return null
-    const codLim = sec?.targetLimits?.cod ?? 30
+    const limits = sec?.targetLimits || {}
+    const limitLine = (name, value, direction) => value != null && value !== '' && Number.isFinite(Number(value)) ? {
+      silent: true, symbol: 'none',
+      lineStyle: { color: '#ffc53d', type: 'dashed' },
+      label: { color: '#ffc53d', formatter: name + ' ' + direction + ' ' + value },
+      data: [{ yAxis: Number(value) }],
+    } : undefined
     return {
+      animation: false,
       grid: { left: 40, right: 40, top: 28, bottom: 22 }, tooltip: { trigger: 'axis' },
       legend: { top: 0, left: 'center', itemWidth: 12, itemHeight: 8 },
       xAxis: { type: 'time', axisLabel: { fontSize: 10, formatter: '{MM}-{dd}' } },
       yAxis: [{ type: 'value', name: 'COD/DO' }, { type: 'value', name: '氨氮/总磷', splitLine: { show: false } }],
       series: [
         { name: 'COD', type: 'line', showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.cod]), lineStyle: { color: '#3ff2ff' },
-          markLine: { silent: true, symbol: 'none', lineStyle: { color: '#ffc53d', type: 'dashed' }, label: { color: '#ffc53d', formatter: `${sec?.targetName || '目标'} ${codLim}` }, data: [{ yAxis: codLim }] } },
-        { name: 'DO', type: 'line', showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.do]), lineStyle: { color: '#34d399' } },
-        { name: '氨氮', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.nh3]), lineStyle: { color: '#fbbf24' } },
-        { name: '总磷', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.tp]), lineStyle: { color: '#b37feb' } },
+          markLine: limitLine('COD 上限', limits.cod, '≤') },
+        { name: 'DO', type: 'line', showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.do]), lineStyle: { color: '#34d399' },
+          markLine: limitLine('DO 下限', limits.do, '≥') },
+        { name: '氨氮', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.nh3]), lineStyle: { color: '#fbbf24' },
+          markLine: limitLine('氨氮上限', limits.nh3, '≤') },
+        { name: '总磷', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: true, data: d.series.map(x => [x.ts, x.tp]), lineStyle: { color: '#b37feb' },
+          markLine: limitLine('总磷上限', limits.tp, '≤') },
       ],
     }
   }, [secSer.data, sec])
@@ -233,11 +247,16 @@ export default function Outfall() {
     title: `${r.code} · ${OUT_KIND[r.kind] || r.kind} · ${r.river} · DN${r.diameter}`,
   })) : null
 
-  const secItems = ed?.sections?.list ? ed.sections.list.map(x => ({
-    id: x.id, x, lv: x.reach ? 4 : x.cls >= 5 ? 1 : 2,
-    tag: <HudTag c={x.reach ? 'green' : 'red'}>{x.className}</HudTag>,
-    title: `${x.name}（目标${x.targetName}）· DO ${x.do} · COD ${x.cod} · NH3 ${x.nh3} · TP ${x.tp}${x.overFactors?.length ? ' · 超:' + x.overFactors.join('/') : ''}`,
-  })) : null
+  const secItems = ed?.sections?.list ? ed.sections.list.map(x => {
+    const missing = x.source !== 'measured' || x.valid === false || x.isDemo === true
+    const reach = !missing && x.reach === true
+    const status = missing ? '缺测' : reach ? '达标' : '超标'
+    return {
+      id: x.id, x, lv: missing ? 3 : reach ? 4 : 1,
+      tag: <HudTag c={missing ? 'gray' : reach ? 'green' : 'red'}>{status} · {x.targetName || '目标类别待定'}</HudTag>,
+      title: x.name + '（现状' + (missing ? '缺测' : x.className || '--') + '）· DO ' + (missing ? '--' : fmt(x.do, 2)) + ' · 氨氮 ' + (missing ? '--' : fmt(x.nh3, 2)) + (x.overFactors?.length && !missing ? ' · 超:' + x.overFactors.join('/') : ''),
+    }
+  }) : null
 
   const left = <>
     <HudPanel title="整治漏斗 · 分布 · 黑臭（O01·O05）" icon="chart"
@@ -270,13 +289,13 @@ export default function Outfall() {
         }))} onItem={a => map && m.flyTo([a.b.lng, a.b.lat], 14)} />
       </div>)}
     </HudPanel>
-    <HudPanel title="河道断面考核（O04 GB3838含DO）" icon="wave" ext={ed?.sections && <span className="num">达标 {ed.sections.reach}/{ed.sections.total}</span>} flex={1}>
+    <HudPanel title="河道断面考核（O04 GB3838含DO）" icon="wave" ext={ed?.sections && <span className="num">达标 {ed.sections.reach}/{ed.sections.measured ?? ed.sections.total} · 缺测 {ed.sections.unmeasured ?? 0}</span>} flex={1}>
       <div className="drh-scroll">
         <HudAlertList items={secItems} onItem={a => { setSec(a.x); map && m.flyTo([a.x.lng, a.x.lat], Math.max(map.getZoom(), 13)) }}
           act={a => <button className="hud-btn ghost sm" onClick={e => { e.stopPropagation(); runSectionTrace(a.x) }}>溯源</button>} empty="暂无河道断面" />
       </div>
     </HudPanel>
-    <HudPanel title={sec ? `${sec.name} · 7日趋势（目标${sec.targetName}）` : '断面水质趋势'} icon="flask" style={{ flex: 'none', height: sec ? 210 : 96 }}>
+    <HudPanel title={sec ? `${sec.name} · 7日趋势（目标${sec.targetName}）` : '断面水质趋势'} icon="flask" style={{ flex: 'none', height: sec ? 210 : 96, minHeight: sec ? 210 : 96 }}>
       {!sec ? <div className="hud-empty">选择断面查看近 7 天水质</div> : secO ? <HudChart option={secO} /> : <div className="hud-skel" style={{ height: 150 }} />}
     </HudPanel>
   </>
@@ -359,7 +378,7 @@ export default function Outfall() {
         <button className="hud-btn sm" onClick={() => runTrace(sel)}><Icon n="route" s={13} />溯源</button>
       </>} flex={1.3}>
       <div className="dr-pro-tabs">{[{ k: 'trace', t: '晴天出流指纹' }, { k: 'monitor', t: '排口监测与整治' }].map(tab => <button key={tab.k} type="button" className={'hud-btn ghost sm' + (detailTab === tab.k ? ' dr-pro-tab-active' : '')} aria-pressed={detailTab === tab.k} onClick={() => setDetailTab(tab.k)}>{tab.t}</button>)}</div>
-      {detailTab === 'trace' ? <div className="drh-scroll">{fingerprint}</div> : !sel ? <div className="hud-empty">点击地图或清单中的排口查看详情</div> : <>
+      {detailTab === 'trace' ? <div className="drh-scroll" style={{ minHeight: 180, flex: '1 1 180px', overflow: 'auto' }}>{fingerprint}</div> : !sel ? <div className="hud-empty">点击地图或清单中的排口查看详情</div> : <>
         {det && <div style={{ marginBottom: 6 }}>
           <div className="drh-bar" style={{ marginBottom: 4 }}>
             <HudTag c={(STAGE_TAG[det.meta?.stage] || ['gray'])[0]}>{det.stageLabel || '建档'}</HudTag>
