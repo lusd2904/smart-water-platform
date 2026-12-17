@@ -58,9 +58,7 @@
 .ck-overview-columns .hud-col.l .hud-kv-item{gap:1px}
 .ck-overview-columns .hud-col.l .hud-kv-item .k{font-size:11px}
 .ck-overview-columns .hud-col.l .hud-kv-item .v{font-size:16px;line-height:1.1}
-.ck-overview-columns .hud-col.l .ck-acts{margin-top:2px}
 .ck-overview-shell .ck-efficiency-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px;font-size:11px}
-.ck-overview-shell .ck-efficiency-actions .hud-deeplink{margin-left:auto}
 .ck-overview-shell .hud-seg{flex-wrap:wrap;gap:3px;margin-bottom:6px}
 .ck-overview-shell .hud-seg span{padding:4px 7px;font-size:11px}
 .ck-overview-shell .hud-panel:has(.sw-caliber-btn.is-open){overflow:visible;z-index:26}
@@ -79,14 +77,11 @@
 .ck-overview-shell .hud-alert-row{padding:6px 10px 6px 12px}
 .ck-ov-dock{position:absolute;z-index:22;left:432px;right:432px;bottom:calc(var(--hud-copilot-safe-h, 60px) + 4px);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
 .ck-ov-dock>*{pointer-events:auto}
-.ck-ov-dock-row{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;max-width:100%}
-.ck-ov-storm-callout{max-width:min(760px,100%);overflow:hidden;padding:4px 12px;border-radius:999px;color:#e7fbff;background:rgba(6,22,40,.82);border:1px solid rgba(56,189,248,.38);font-size:11.5px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap;backdrop-filter:blur(14px)}
+.ck-ov-dock-row{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%}
 .ck-ov-legend{position:relative;display:inline-flex;align-items:center}
 .ck-ov-pill{height:34px;padding:0 12px;border-radius:999px;border:1px solid rgba(148,195,240,.28);background:rgba(6,20,40,.84);color:#dbeafe;font:500 12px/1 var(--font-sans,"PingFang SC",sans-serif);cursor:pointer;backdrop-filter:blur(14px);transition:border-color .15s,background .15s,color .15s;white-space:nowrap}
 .ck-ov-pill:hover,.ck-ov-pill.on{border-color:rgba(56,189,248,.62);background:rgba(14,48,82,.9);color:#fff}
-.ck-ov-legend-pop{position:absolute;left:0;bottom:calc(100% + 8px);flex-direction:row;align-items:center;gap:12px;padding:8px 12px;white-space:nowrap;z-index:30}
-.ck-ov-dock .storm-sim-bar,.ck-ov-dock .storm-sim-bar.is-compact{position:relative;left:auto;right:auto;bottom:auto;max-width:100%;transform:none}
-.ck-ov-dock .sw-caliber-btn{height:34px;padding:0 11px 0 9px;font-size:12px;background:rgba(6,20,40,.84);border-color:rgba(148,195,240,.28)}
+.ck-ov-legend-pop{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);flex-direction:row;align-items:center;gap:12px;padding:8px 12px;white-space:nowrap;z-index:30}
 /* 总览参考图3：中轴地图、蓝色经纬网和细边 HUD 面板 */
 .ck-stage-map .ck-map-grid{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:.2;
   background-image:linear-gradient(rgba(65,161,226,.22) 1px,transparent 1px),linear-gradient(90deg,rgba(65,161,226,.22) 1px,transparent 1px);

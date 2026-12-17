@@ -1,52 +1,27 @@
 import { CarbonBrief } from './P5Insights'
 import React, { useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { api, http, useApi } from '../../api'
+import { api, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt } from '../../components/ui'
-import { Icon, HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, HudDeepLink, deepLink, CaliberPopover, CompactEmpty } from '../../components/hud'
+import { HudStage, HudCols, HudKpis, HudKpi, HudPanel, HudChart, HudKv, HudSeg, HudRankBar, HudAlertList, HudTag, CaliberPopover, CompactEmpty } from '../../components/hud'
 import PlantMap from './PlantMap'
 import { ck } from './api'
 import { fetchIotOnline, iotPick } from '../../lib/iotOnline'
 import { LIMITS_KEYS, byPlantMap } from './common'
 import { mdhm } from './widgets'
-import { WaterChainBar } from '../../components/waterchain'
-import StormSimBar from '../../components/twin3d/StormSimBar'
-import { STORM_PRESETS, useStormSim } from '../../components/twin3d/stormSim.js'
-import BriefingModal from './BriefingModal'
 import './cockpit.css'
 
-// 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层）
+// 综合驾驶舱（A 范式：全屏 GIS + 两侧浮层，纯态势展示与屏内空间联动）
 // 数据：/dashboard/group、/network/stats、/devices/stats、/alarms、/metrics/defs（口径与 T12 一致）
 const KPI_H = 96, GAP = 14, COL_W = 410
 const C = { ok: '#3ff2ff', warn: '#ffc53d', bad: '#ff4d4f' }
 const PLANT_LEGEND = [['#3ff2ff', '常态'], ['#ffc53d', '关注'], ['#ff4d4f', '告警']]
-const GROUP_LANES = [
-  { k: 'group', t: '全集团总览', to: '/cockpit/overview' },
-  { k: 'wwtp', t: '污水提质', to: '/cockpit/region' },
-  { k: 'drainage', t: '管网排涝', to: '/drainage/network' },
-  { k: 'supply', t: '供水防汛', to: '/supply/dispatch' },
-]
 const firstNumber = (...values) => values.find(v => v != null && Number.isFinite(Number(v)))
 
-function stormReadout(state) {
-  const preset = STORM_PRESETS.find(item => item.key === state.preset)
-  const label = preset?.label || (state.rainMmH >= 70 ? '特大暴雨' : state.rainMmH >= 35 ? '大暴雨' : state.rainMmH >= 8 ? '中雨' : '晴天基准')
-  const tip = state.rainMmH >= 70 ? '厂站联排情景，地图已切暴雨光照' : state.rainMmH >= 35 ? '暴雨光照为本地情景' : state.rainMmH >= 8 ? '地图转阴，负荷提示为本地情景' : '地图保持晴空，厂站指标仍来自接口'
-  return label + ' · ' + Math.round(state.rainMmH) + ' mm/h · ' + tip
-}
-
 function OverviewBottomDock() {
-  const { state } = useStormSim()
   const [legendOpen, setLegendOpen] = useState(false)
-  const isRaining = Number(state?.rainMmH) > 0
   return (
-    <div className={`ck-ov-dock${isRaining ? ' is-raining' : ''}`}>
-      {isRaining && (
-        <div className="ck-ov-storm-callout" role="status">
-          本地暴雨推演 · {stormReadout(state)} · 不改写接口口径
-        </div>
-      )}
+    <div className="ck-ov-dock">
       <div className="ck-ov-dock-row">
         <div className="ck-ov-legend" data-testid="map-legend">
           <button
@@ -66,19 +41,13 @@ function OverviewBottomDock() {
             </div>
           )}
         </div>
-        <StormSimBar scope="dispatch" compact defaultCollapsed />
-        <CaliberPopover label="推演说明" title="本地暴雨推演说明" align="center" direction="up" width={340}>
-          <p>本地暴雨一体化推演（非现场远控）：切换情景仅联动三维地图光照与本地预警提示，不改写大屏接口实况数据。</p>
-          <p>当前情景：{stormReadout(state)}。</p>
-        </CaliberPopover>
       </div>
     </div>
   )
 }
 
 export default function Overview() {
-  const { ver, setOrgId, org } = useApp()
-  const go = useNavigate(), { pathname } = useLocation()
+  const { ver, org } = useApp()
   const dash = useApi(() => api.groupDashboard(), [ver]).data
   const net = useApi(() => api.netStats(), [ver]).data
   const dev = useApi(() => api.deviceStats(), [ver]).data
@@ -88,10 +57,13 @@ export default function Overview() {
   // 监测点在线率统一读 /iot/overview（全量）；无物联网设备时回退 /network/stats 原口径
   const iotRaw = useApi(() => fetchIotOnline(), [ver]).data
   const iotM = iotPick(iotRaw)
-  const supply = useApi(() => http.get('/supply/overview').catch(() => null), [ver]).data
   const [rankBy, setRankBy] = useState('kwh_t')
   const [focusPlant, setFocusPlant] = useState(null)
-  const [briefOpen, setBriefOpen] = useState(false)
+
+  const toggleFocusPlant = plantId => {
+    if (plantId == null) return
+    setFocusPlant(prev => (prev != null && String(prev) === String(plantId) ? null : plantId))
+  }
 
   const limits = useMemo(() => Object.fromEntries((defs || []).map(d => [d.code, d.limit])), [defs])
   const plants = dash?.plants || []
@@ -151,6 +123,15 @@ export default function Overview() {
     return { n, lv1 }
   }, [alarms])
 
+  const focusAlarmPlantId = useMemo(() => {
+    const list = alarms?.list || []
+    const firstLv1 = list.find(a => a.level === 1 && a.plantId != null)
+    if (firstLv1) return firstLv1.plantId
+    const firstAny = list.find(a => a.plantId != null)
+    if (firstAny) return firstAny.plantId
+    return plants.find(p => openBy.n[p.id] > 0)?.id ?? null
+  }, [alarms, plants, openBy])
+
   // 地图点位 + 气泡
   const mapItems = useMemo(() => {
     if (!dash) return null
@@ -170,9 +151,7 @@ export default function Overview() {
           <div class="r"><span>吨水电耗</span><b>${fmt(r.kwh_t, 3)} kWh/m³</b></div>
           <div class="r"><span>出水 COD / 氨氮</span><b>${fmt(r.cod_out, 1)} / ${fmt(r.nh3_out, 2)} mg/L</b></div>
           <div class="r"><span>出水 TN / TP</span><b>${fmt(r.tn_out, 1)} / ${fmt(r.tp_out, 2)} mg/L</b></div>
-          <div class="r"><span>未关闭预警</span><b>${openBy.n[p.id] || 0} 条</b></div>
-          <div class="acts"><button class="hud-btn sm" data-enter>进入厂级孪生 ›</button></div>`,
-        onEnter: () => { setOrgId(p.orgId); go('/wwtp/twin') },
+          <div class="r"><span>未关闭预警</span><b>${openBy.n[p.id] || 0} 条</b></div>`,
       }
     })
   }, [dash, openBy, defs])
@@ -196,15 +175,13 @@ export default function Overview() {
 
   const alarmItems = alarms ? (alarms.list || []).slice(0, 14).map(a => ({
     id: a.id, lv: a.level, src: a.source, title: `${a.plantName || ''} · ${a.title}`, time: mdhm(a.createdAt),
-    onClick: () => go(deepLink('/biz/work/alarms', { status: 'all', id: a.id, plantId: a.plantId }, pathname)),
+    onClick: a.plantId != null ? () => toggleFocusPlant(a.plantId) : undefined,
   })) : null
   const glowComp = comp == null ? null : comp >= 99 ? 'ok' : comp >= 95 ? 'warn' : 'danger'
-  const toAlarms = extra => go(deepLink('/biz/work/alarms', { status: 'active', ...extra }, pathname))
 
   const operationSupplement = <HudPanel title="昨日运行补充" icon="flask" flex={1.12} bodyStyle={{ overflow: 'auto', gap: 4 }}
-    ext={<span className="ck-panel-sub">药耗与碳排 · 四域联动</span>}>
+    ext={<span className="ck-panel-sub">药耗与碳排</span>}>
         {!dash ? <div className="hud-skel" style={{ height: 80 }} /> : <>
-          <HudSeg items={GROUP_LANES} value={pathname === '/cockpit/overview' ? 'group' : GROUP_LANES.find(x => pathname.startsWith(x.to) && x.k !== 'group')?.k || 'group'} onChange={k => go(GROUP_LANES.find(x => x.k === k).to)} />
           <HudKv cols={4} items={[
             { k: '昨日药耗', v: drug / 1e3, unit: 't', n: 1 },
             { k: '吨水药耗', v: yd.inflow ? drug / yd.inflow * 1e3 : null, unit: 'g/m³', n: 1 },
@@ -212,10 +189,6 @@ export default function Overview() {
             { k: '昨日碳源', v: yd.carbon != null ? yd.carbon / 1e3 : null, unit: 't', n: 1 },
           ]} />
           <CarbonBrief />
-          <div className="ck-acts" style={{ justifyContent: 'space-between' }}>
-            <span className="ck-note">待办工单 <b className="ck-num" style={{ color: '#e2e8f0' }}>{fmt(dash.pendingWorkOrders, 0)}</b> 件</span>
-            <HudDeepLink inline to="/biz/work/board">去办理</HudDeepLink>
-          </div>
         </>}
       </HudPanel>
   const efficiencySummary = ext?.efficiency?.summary || {}
@@ -227,24 +200,12 @@ export default function Overview() {
   const permitDailyRate = firstNumber(complianceSummary.permitDailyRate, complianceSummary.dailyCompRate, complianceSummary.validRateToday)
   const closeRate = firstNumber(workOrderSummary.closeRate)
   const efficiencyPanel = <HudPanel className="ck-efficiency-panel" title="提质增效与今日达标" icon="target" flex="none" bodyStyle={{ overflow: 'hidden' }}
-    ext={<div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      {ext ? <CaliberPopover label="口径" title="提质增效指标口径" width={360}>
-        <p><b>口径：</b>{ext.efficiency?.summary?.basis}。</p>
-        <p><b>预警：</b>{ext.alarmSla?.caliberNote}。</p>
-        <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
-        <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
-      </CaliberPopover> : null}
-      <button
-        type="button"
-        className="sw-caliber-btn"
-        style={{ borderColor: 'rgba(56, 189, 248, 0.48)', color: '#7dd3fc', background: 'rgba(14, 52, 92, 0.78)' }}
-        onClick={() => setBriefOpen(true)}
-        title="查看并导出《水务集团运营简报》"
-      >
-        <Icon n="file" s={11} />
-        <span>运营简报</span>
-      </button>
-    </div>}>
+    ext={ext ? <CaliberPopover label="口径" title="提质增效指标口径" width={360}>
+      <p><b>口径：</b>{ext.efficiency?.summary?.basis}。</p>
+      <p><b>预警：</b>{ext.alarmSla?.caliberNote}。</p>
+      <p><b>工单闭环率：</b>{fmt(ext.workOrders?.closeRate, 1)}%（数据来源：/cockpit/overview/ext，工单统计 X32）。</p>
+      <p><b>混错接线索：</b>{fmt(ext.efficiency?.summary?.dryOutfallCount, 0)} 处旱天出流，闭环 {fmt(ext.efficiency?.summary?.misconnCloseRate, 1)}%。</p>
+    </CaliberPopover> : null}>
         {!ext ? <div className="hud-skel" style={{ height: 72 }} /> : (<>
           <HudKv cols={2} items={[
             { k: '进水 BOD₅浓度', v: bod5, unit: 'mg/L', n: 1, color: bod5 != null && bod5 < 100 ? 'var(--hud-warn)' : undefined },
@@ -261,7 +222,6 @@ export default function Overview() {
           <div className="ck-efficiency-actions">
             <HudTag c={foreignWater >= 25 ? 'orange' : 'green'}>{foreignWater >= 25 ? '外水比例 ≥25% · 关注' : '外水比例正常'}</HudTag>
             <HudTag c={permitDailyRate === 100 ? 'green' : 'orange'}>{permitDailyRate === 100 ? '许可日均达标 · 100%' : '许可日均达标待核'}</HudTag>
-            <HudDeepLink inline to="/biz/work/board" params={{ status: 'overdue' }}>超期工单台账</HudDeepLink>
           </div>
         </>)}
       </HudPanel>
@@ -306,37 +266,14 @@ export default function Overview() {
     <HudPanel className="ck-rank-panel" title="各厂对标排行（昨日）" icon="target" flex={1.25}
       ext={<HudSeg items={Object.entries(RANK).map(([k, r]) => ({ k, t: r.n }))} value={rankBy} onChange={setRankBy} />}>
       {rank.R && <div className="ck-rank-meta"><span>{rank.R.asc ? '越低越优' : '越高越优'} · {rank.R.u}</span>{rank.avg != null && <span>均值 <b className="ck-num">{fmt(rank.avg, rank.R.d)}</b></span>}</div>}
-      <HudRankBar items={rank.items} unit={rank.R?.u === '%' ? '%' : ''} n={rank.R?.d ?? 1} avg={rank.avg ?? undefined} limit={plants.length || 8} onItem={x => setFocusPlant(x.id)} />
+      <HudRankBar items={rank.items} unit={rank.R?.u === '%' ? '%' : ''} n={rank.R?.d ?? 1} avg={rank.avg ?? undefined} limit={plants.length || 8} onItem={x => toggleFocusPlant(x.id)} />
     </HudPanel>
     <HudPanel className="ck-alert-panel" title="实时分级预警" icon="alert" flex={1} bodyStyle={{ display: 'flex', flexDirection: 'column' }}
       ext={<span>未关闭 <b className="ck-num" style={{ color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined }}>{fmt(alarms?.total ?? dash?.openAlarms, 0)}</b> 条</span>}>
       <HudAlertList items={alarmItems} empty="暂无未关闭预警"
-        act={a => a.src === 'ai' ? <HudTag c="ai">AI</HudTag> : a.src === 'video' ? <HudTag c="orange">视频</HudTag> : null}
-        deep={{ to: '/biz/work/alarms', params: { status: 'active' }, text: '去业务系统「我的工作」处置' }} />
+        act={a => a.src === 'ai' ? <HudTag c="ai">AI</HudTag> : a.src === 'video' ? <HudTag c="orange">视频</HudTag> : null} />
     </HudPanel>
   </>
-
-  const fallbackSummary = useMemo(() => ({
-    generatedAt: new Date().toISOString(),
-    orgName: org?.name || '集团总览',
-    dash,
-    net,
-    dev,
-    alarms,
-    defs,
-    ext,
-    iot: iotRaw,
-    iotPick: iotM,
-    supply,
-    comp,
-    loadPct,
-    drug,
-    devTotal,
-    devRun,
-    devFault,
-    devHealth,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [briefOpen, org?.name, dash, net, dev, alarms, defs, ext, iotRaw, iotM, supply, comp, loadPct, drug, devTotal, devRun, devFault, devHealth])
 
   return <HudStage bg={<div className="ck-stage-map" style={{ position: 'absolute', inset: 0 }}>
     <PlantMap items={mapItems} focusId={focusPlant} showStorm={false} fitPad={{ paddingTopLeft: [500, 260], paddingBottomRight: [500, 120] }} />
@@ -352,7 +289,9 @@ export default function Overview() {
           pct={loadPct} sub={loadPct != null ? `昨日水量 / 设计规模 · ${fmt(loadPct, 1)}%` : '昨日水量 / 设计规模'} />
         <HudKpi k="吨水电耗" icon="zap" v={yd.kwh_t} n={3} unit="kWh/m³" sub={yd.power != null ? `用电 ${fmt(yd.power / 1e4, 2)} 万kWh` : ''} />
         <HudKpi k="出水达标率" icon="shield" v={comp} n={1} unit="%" glow={glowComp} sub="昨日四项均值，许可达标以提质增效条为准" />
-        <HudKpi kind="dual" k="运行预警 / AI 研判" icon="alert" glow={dash?.openAlarms > 0 ? 'warn' : null} onClick={() => toAlarms()} title="去业务系统查看未关闭预警"
+        <HudKpi kind="dual" k="运行预警 / AI 研判" icon="alert" glow={dash?.openAlarms > 0 ? 'warn' : null}
+          onClick={focusAlarmPlantId != null ? () => toggleFocusPlant(focusAlarmPlantId) : undefined}
+          title={focusAlarmPlantId != null ? (String(focusPlant) === String(focusAlarmPlantId) ? '点击取消聚焦，返回全景' : '点击聚焦预警厂站') : '当前暂无未关闭预警厂站'}
           sv={[{ k: '未关闭预警', v: dash?.openAlarms, unit: '条', n: 0, color: dash?.openAlarms > 0 ? 'var(--hud-warn)' : undefined },
             { k: 'AI 预警', v: dash?.aiAlarms, unit: '条', n: 0, color: 'var(--hud-ai)' }]} />
       </HudKpis>
@@ -360,9 +299,7 @@ export default function Overview() {
 
     <div className="ck-overview-columns" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}><HudCols top={KPI_H + GAP} bottom="calc(var(--hud-copilot-safe-h, 60px) + 22px)" width={COL_W} left={left} right={right} /></div>
 
-    <WaterChainBar variant="cockpit" />
     <OverviewBottomDock />
-    <BriefingModal open={briefOpen} onClose={() => setBriefOpen(false)} fallbackSummary={fallbackSummary} />
     </div>
   </HudStage>
 }
