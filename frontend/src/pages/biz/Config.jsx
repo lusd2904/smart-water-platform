@@ -180,26 +180,76 @@ function FormEdit({ f, ro, bindList = [], onClose, onDone }) {
             <Btn sm kind="danger" disabled={rows.length <= 1} onClick={() => setRows(l => l.filter((_, j) => j !== r.i))}>×</Btn></span> }]),
         ]} />
       </Card>
-      <Card title="实时预览" ext={<span className="biz-muted">{base.name || '未命名表单'}</span>}><FormPreview rows={rows} /></Card>
+      <Card title="交互式填写沙盒试填" ext={<span className="biz-muted">{base.name || '未命名表单'}</span>}><FormSandbox rows={rows} /></Card>
     </div>
   </Modal>
 }
 
-// 预览：按字段配置渲染一张可填写的表单（不提交）
-function FormPreview({ rows }) {
+// 沙盒试填：按当前正在编辑的字段列表实时渲染真实控件（所见即所得），支持必填 / 数字上下限 / 选项校验与「提交测试」，数据不落库
+const sbCheck = (r, val) => {
+  const s = val == null ? '' : String(val).trim()
+  if (!s) return r.required ? '必填项不能为空' : ''
+  if (r.type === 'number') {
+    const n = Number(s), mn = numOrNull(r.min), mx = numOrNull(r.max)
+    if (isNaN(n)) return '请输入有效数字'
+    if (mn != null && n < mn) return `低于下限 ${mn}${r.unit ? ' ' + r.unit : ''}`
+    if (mx != null && n > mx) return `超过上限 ${mx}${r.unit ? ' ' + r.unit : ''}`
+  }
+  if (r.type === 'select' && !splitOpts(r.opts).includes(s)) return '请选择有效选项'
+  return ''
+}
+
+function FormSandbox({ rows }) {
   const [v, setV] = useState({})
-  const on = k => x => setV(s => ({ ...s, [k]: x }))
-  return <div className="biz-form biz-one">
-    {rows.map((r, i) => {
-      const k = r.key || '_' + i, label = (r.label || '（未命名）') + (r.type === 'number' && r.unit ? `（${r.unit}）` : '')
-      const n = Number(v[k]), out = r.type === 'number' && v[k] && ((numOrNull(r.min) != null && n < numOrNull(r.min)) || (numOrNull(r.max) != null && n > numOrNull(r.max)))
-      const hint = r.type === 'number' && (r.min !== '' || r.max !== '') ? `范围 ${r.min || '-∞'} ~ ${r.max || '+∞'}` : undefined
-      return <Field key={i} label={label} req={r.required} hint={out ? '超出范围' : hint}>
-        {r.type === 'select' ? <Select value={v[k]} onChange={on(k)} all="请选择" options={splitOpts(r.opts)} />
-          : r.type === 'textarea' ? <Area value={v[k]} onChange={on(k)} placeholder={r.placeholder} />
-            : <Input type={r.type === 'number' ? 'number' : r.type === 'date' ? 'date' : 'text'} bad={out} value={v[k]} onChange={on(k)} placeholder={r.placeholder} />}
-      </Field>
-    })}
+  const [tried, setTried] = useState(false)
+  const [result, setResult] = useState(null)
+  const on = k => x => { setV(s => ({ ...s, [k]: x })); setResult(null) }
+  const items = rows.map((r, i) => { const k = r.key.trim() || '_' + i; return { r, k, i, err: sbCheck(r, v[k]) } })
+  const reqTotal = items.filter(x => x.r.required).length
+  const reqDone = items.filter(x => x.r.required && String(v[x.k] ?? '').trim()).length
+  const errs = items.filter(x => x.err)
+  const reset = () => { setV({}); setTried(false); setResult(null) }
+  const submit = () => {
+    setTried(true)
+    if (errs.length) return setResult({ ok: false, errs })
+    const data = {}
+    items.forEach(({ r, k }) => {
+      const s = v[k] == null ? '' : String(v[k]).trim()
+      data[k] = s === '' ? null : r.type === 'number' ? Number(s) : s
+    })
+    setResult({ ok: true, data })
+  }
+  return <div>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+      <Tag c={reqTotal && reqDone === reqTotal ? 'green' : 'blue'}>必填 {reqDone}/{reqTotal}</Tag>
+      <Tag c={errs.length && (tried || Object.keys(v).length) ? 'red' : 'gray'}>校验问题 {errs.length}</Tag>
+      <span className="biz-muted" style={{ fontSize: 12 }}>字段随左侧配置实时变化，试填数据不会保存</span>
+    </div>
+    <div className="biz-form biz-one">
+      {items.map(({ r, k, i, err }) => {
+        const label = (r.label || '（未命名）') + (r.type === 'number' && r.unit ? `（${r.unit}）` : '')
+        const shown = err && (tried || v[k] !== undefined)
+        const range = r.type === 'number' && (r.min !== '' || r.max !== '') ? `范围 ${r.min || '-∞'} ~ ${r.max || '+∞'}` : undefined
+        return <Field key={i} label={label} req={r.required} hint={shown ? <span style={{ color: '#dc2626' }}>{err}</span> : range}>
+          {r.type === 'select' ? <Select value={v[k]} onChange={on(k)} all="请选择" options={splitOpts(r.opts)} />
+            : r.type === 'textarea' ? <Area value={v[k]} onChange={on(k)} placeholder={r.placeholder} />
+              : <Input type={r.type === 'number' ? 'number' : r.type === 'date' ? 'date' : 'text'} step={r.type === 'number' ? 'any' : undefined} bad={!!shown}
+                value={v[k]} onChange={on(k)} placeholder={r.placeholder} />}
+        </Field>
+      })}
+    </div>
+    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+      <Btn sm kind="pri" onClick={submit}>提交测试</Btn>
+      <Btn sm onClick={reset}>清空重填</Btn>
+    </div>
+    {result && (result.ok
+      ? <div style={{ marginTop: 10 }}>
+        <div className="biz-alert">试填校验通过，字段类型与边界均符合配置；以下为将提交的数据（仅测试，未落库）。</div>
+        <pre className="biz-pre" style={{ maxHeight: 180, overflow: 'auto', margin: 0 }}>{JSON.stringify(result.data, null, 2)}</pre>
+      </div>
+      : <div className="biz-alert biz-warn" style={{ marginTop: 10 }}>
+        提交测试未通过，共 {result.errs.length} 项问题：{result.errs.map(x => `${x.r.label || '（未命名）'}（${x.err}）`).join('；')}
+      </div>)}
   </div>
 }
 
@@ -223,6 +273,32 @@ const flowKindOpts = [
   { v: 'review', n: '审核验收' },
   { v: 'supervise', n: '督办跟进' },
 ]
+// 总标准 SLA 时限：自动累计各节点时限（含条件节点；cond 为条件节点数，min 为条件节点全部跳过时的最短时限）
+const flowSla = nodes => {
+  let total = 0, cond = 0, condH = 0
+  ;(nodes || []).forEach(n => { const h = Number(n.hours) || 0; total += h; if (n.condition) { cond++; condH += h } })
+  return { total, cond, min: total - condH }
+}
+const slaDays = h => (h >= 24 ? `约 ${fmtN(h / 24, 1)} 天` : '不足 1 天')
+const stepColor = { handle: '#64748b', approve: '#1677ff', review: '#16a34a', supervise: '#d97706' }
+
+// 流程图式紧凑步骤条：实线=必经节点，虚线=条件节点，颜色区分节点类型
+function FlowSteps({ nodes }) {
+  return <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+    {(nodes || []).map((n, i) => {
+      const c = stepColor[n.kind] || stepColor.approve
+      const kind = flowKindOpts.find(x => x.v === n.kind)?.n || '审批签核'
+      return <React.Fragment key={i}>
+        {i > 0 && <span style={{ color: '#94a3b8', fontSize: 12 }}>›</span>}
+        <span title={`${kind} · ${n.role || '不限角色'} · ${Number(n.hours) || 0}h${n.condition ? ' · 条件节点' : ''}`}
+          style={{ padding: '1px 8px', fontSize: 12, lineHeight: '18px', borderRadius: 10, border: `1px ${n.condition ? 'dashed' : 'solid'} ${c}`, color: c, background: '#fff', whiteSpace: 'nowrap' }}>
+          {i + 1}. {n.name || n.key || '未命名'}<span style={{ opacity: .7, marginLeft: 4 }}>{Number(n.hours) || 0}h</span>
+        </span>
+      </React.Fragment>
+    })}
+  </span>
+}
+
 const quickNodeTpls = [
   { key: 'safety_check', name: '安全复核', role: '厂长 / 安全员', roleCode: 'plant_mgr', hours: 4, kind: 'approve', condition: '' },
   { key: 'region_audit', name: '区域会签', role: '区域负责人', roleCode: 'region', hours: 12, kind: 'approve', condition: '' },
@@ -243,7 +319,22 @@ function Flows() {
       </div>
       {editable && <Btn kind="pri" onClick={() => setAdding(true)}>+ 新增审批流</Btn>}
     </div>
-    {st.data.map(f => <FlowCard key={f.code || f.id} f={f} editable={editable} onSaved={st.reload} />)}
+    <Card flush title="流程总览" ext={<span className="biz-muted">总标准 SLA 为各节点时限自动累计 · 点击行定位到流程</span>}>
+      <Table rowKey="code" rows={st.data} empty="暂无审批流" onRow={f => document.getElementById(`flow-${f.code}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })} columns={[
+        { k: 'name', t: '流程', r: f => <span><b>{f.name}</b> <span className="biz-muted">{f.code}</span></span> },
+        { k: 'biz', t: '适用业务' },
+        { k: 'nodes', t: '节点数', num: true, r: f => (f.nodes || []).length },
+        { k: 'sla', t: '总标准 SLA 时限', num: true, r: f => {
+          const x = flowSla(f.nodes)
+          return <span title={x.cond ? `含 ${x.cond} 个条件节点，条件均不触发时最短 ${fmtN(x.min, 1)} h` : '全部为必经节点'}>
+            <b>{fmtN(x.total, 1)}</b> h <span className="biz-muted" style={{ fontSize: 12 }}>{slaDays(x.total)}</span></span>
+        } },
+        { k: 'steps', t: '流程步骤条', r: f => <FlowSteps nodes={f.nodes} /> },
+        { k: 'enabled', t: '引擎', r: f => f.enabled === false ? <Tag c="gray">停用</Tag> : <Tag c="green">启用</Tag> },
+      ]} />
+    </Card>
+    <div style={{ height: 12 }} />
+    {st.data.map(f => <div key={f.code || f.id} id={`flow-${f.code}`}><FlowCard f={f} editable={editable} onSaved={st.reload} /></div>)}
     {adding && <NewFlowModal onClose={() => setAdding(false)} onDone={() => { setAdding(false); st.reload() }} />}
   </>
 }
@@ -314,7 +405,8 @@ function FlowCard({ f, editable, onSaved }) {
   })
   const dup = useMemo(() => { const c = {}; s.nodes.forEach(n => { const k = (n.key || '').trim(); if (k) c[k] = (c[k] || 0) + 1 }); return c }, [s.nodes])
   const badH = n => { const h = Number(n.hours); return n.hours === '' || isNaN(h) || h < 0 || h > 720 }
-  const total = s.nodes.reduce((a, n) => a + (Number(n.hours) || 0), 0)
+  const sla = flowSla(s.nodes)
+  const total = sla.total
   const save = () => {
     if (!s.nodes.length) return window.alert('流程至少保留 1 个节点')
     for (const [i, n] of s.nodes.entries()) {
@@ -351,9 +443,12 @@ function FlowCard({ f, editable, onSaved }) {
   return <Card flush title={<>{f.name} <span className="biz-muted" style={{ fontWeight: 400, fontSize: 13 }}>{f.code} · {f.biz}</span></>} ext={<>
     <Tag c={s.enabled ? 'green' : 'gray'}>{s.enabled ? '引擎启用' : '引擎停用'}</Tag>
     {f.version > 0 && <span className="biz-muted">v{f.version} · {f.updater || '--'} {fmtT(f.updatedAt)}</span>}
-    <span>合计时限 <b>{fmtN(total, 1)}</b> h</span>
+    <span title={sla.cond ? `含 ${sla.cond} 个条件节点，条件均不触发时最短 ${fmtN(sla.min, 1)} h` : '全部为必经节点'}>总标准 SLA 时限 <b>{fmtN(total, 1)}</b> h</span>
     {editable && <><Btn sm onClick={() => setS(init())}>重置</Btn><Btn sm kind="pri" disabled={busy} onClick={save}>保存生效</Btn></>}
   </>}>
+    <div style={{ padding: '10px 16px', borderBottom: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <span className="biz-muted" style={{ fontSize: 12 }}>流程预览</span><FlowSteps nodes={s.nodes} />
+    </div>
     <Table rowKey="i" rows={s.nodes.map((n, i) => ({ ...n, i }))} columns={[
       { k: 'i', t: '步骤', w: 54, r: n => n.i + 1 },
       { k: 'key', t: '节点标识', w: 130, r: n => editable ? <Input bad={!n.key.trim() || dup[n.key.trim()] > 1} value={n.key} onChange={v => setNode(n.i, { key: v })} style={{ width: 120 }} /> : <code>{n.key}</code> },

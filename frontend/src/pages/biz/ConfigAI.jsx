@@ -19,6 +19,51 @@ function GovernanceNotice() {
   return <div className="biz-alert biz-warn">驾驶舱指标与页面默认只读；AI 报表与页面写操作仅向白名单权限（config.edit）开放（{can('config.edit') ? '当前账号可维护 AI 配置' : '当前账号只读'}），由服务端校验 PlantIDs 与归属并记录安全审计。</div>
 }
 
+// ---------------------------------------------------------------- 标准编号识别 & 文件导出
+// 识别 GB / GB/T / CJJ / CJ / SL / ISO / DB32 等行业国标、行标、地标编号（前缀后须跟编号，DB32 等地标可单独识别）
+const STD_RE = /(^|[^A-Za-z0-9])(DB\d{2}(?:\/T)?(?:\s?\d[\d.\-–—:]*)?|(?:GB(?:\/T)?|GBJ|CJJ(?:\/T)?|CJ(?:\/T)?|SL(?:\/T)?|ISO|IEC|HJ(?:\/T)?|DL(?:\/T)?|JGJ(?:\/T)?|CECS|AQ(?:\/T)?|WS(?:\/T)?|HG(?:\/T)?)\s?\d[\d.\-–—:]*)/g
+const trimStd = t => t.replace(/[.\-–—:]+$/, '')
+// 返回 [{ text, std }] 片段序列，std=true 表示标准编号
+function splitStd(text) {
+  const str = String(text ?? ''), out = []
+  let last = 0
+  for (const m of str.matchAll(STD_RE)) {
+    const code = trimStd(m[2]), start = m.index + m[1].length
+    if (start > last) out.push({ text: str.slice(last, start) })
+    out.push({ text: code, std: true })
+    last = start + code.length
+    STD_RE.lastIndex = last
+  }
+  if (last < str.length) out.push({ text: str.slice(last) })
+  return out
+}
+const findStds = (...texts) => [...new Set(texts.flatMap(t => splitStd(t).filter(x => x.std).map(x => x.text.replace(/\s+/g, ' '))))]
+const stdPill = { display: 'inline-block', padding: '0 7px', margin: '0 1px', fontSize: 12, lineHeight: '18px', borderRadius: 9, background: '#e8f1ff', border: '1px solid #b7d4ff', color: BLUE, fontWeight: 600, whiteSpace: 'nowrap' }
+// 文本中的标准编号自动标蓝胶囊
+function StdText({ text }) {
+  return <>{splitStd(text).map((x, i) => x.std ? <span key={i} style={stdPill} title="行业国标 / 行标 / 地标编号">{x.text}</span> : <React.Fragment key={i}>{x.text}</React.Fragment>)}</>
+}
+const fileSafe = n => String(n || '未命名').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)
+function downloadBlob(blob, name) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name; a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+// CSV 单元格：转义 + 防公式注入
+const csvCell = v => {
+  let t = v == null ? '' : String(v)
+  if (/^[=+\-@]/.test(t)) t = "'" + t
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+}
+function exportModelsCSV(list) {
+  const head = ['编号', '模型名称', '板块(一级导航)', '二级导航', '类型', '核心算法', '输入数据', '输出结果', '应用场景', '建设阶段', '上线状态', '准确率']
+  const lines = [head.join(',')]
+  list.forEach(m => lines.push([m.code, m.name, m.nav1, m.nav2, m.type, m.algorithm, m.inputs, m.outputs, m.scene, m.phase, MST[m.status]?.[0] || m.status,
+    m.accuracy > 0 ? (m.accuracy * 100).toFixed(1) + '%' : '待评估'].map(csvCell).join(',')))
+  downloadBlob(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), `AI模型清单_${new Date().toISOString().slice(0, 10)}.csv`)
+  toast.ok(`已导出 ${list.length} 个模型`)
+}
+
 // ---------------------------------------------------------------- 公共小组件
 function S({ k, v, unit, color, sub, onClick }) {
   return <div className={'biz-stat' + (onClick ? ' biz-click' : '')} onClick={onClick}>
@@ -173,9 +218,14 @@ export function AIModels() {
   const list = all.filter(m => (!nav1 || m.nav1 === nav1) && (!nav2 || m.nav2 === nav2) && (!status || m.status === status) && (!phase || m.phase === phase)
     && (!kw || [m.name, m.code, m.algorithm, m.scene, m.type].join(' ').includes(kw)))
   const cnt = s => all.filter(m => m.status === s).length
+  const [stdOnly, setStdOnly] = useState(false)
+  const filtered = !!(nav1 || nav2 || status || phase || kw)
+  const resetFilter = () => { setNav1(''); setNav2(''); setStatus(''); setPhase(''); setKw('') }
   const evaluated = all.filter(m => m.accuracy > 0)
   const avgAcc = evaluated.length ? evaluated.reduce((a, m) => a + m.accuracy, 0) / evaluated.length : 0
   const pickNav1 = v => { setNav1(v); setNav2('') }
+
+  const kbShown = useMemo(() => (kb && stdOnly ? kb.filter(k => findStds(k.title, k.content, k.tags, k.source).length) : kb), [kb, stdOnly])
 
   const id = qs('id')
   const cur = id ? all.find(m => String(m.id) === id || m.code === id) : null
@@ -213,16 +263,17 @@ export function AIModels() {
         {!st.data ? <Loading st={st} /> : <Ch h={Math.max(220, nav1s.length * 34 + 60)} option={pieOpt} onClick={p => p.name && setPhase(phase === p.name ? '' : p.name)} />}</Card>
     </div>
     <Card flush title={view === 'kb' ? '水务行业知识库' : 'AI 模型目录'} ext={<>
-      <span className="biz-muted">{view === 'kb' ? `检索结果 ${kb?.length ?? 0} 篇` : `筛选结果 ${list.length} 个`}</span>
+      <span className="biz-muted">{view === 'kb' ? `检索结果 ${kbShown?.length ?? 0} 篇` : `筛选结果 ${list.length} 个`}</span>
+      {view !== 'kb' && <Btn sm disabled={!list.length} onClick={() => exportModelsCSV(list)}>导出模型清单 CSV</Btn>}
       <Chips value={view} onChange={v => setQs({ view: v === 'card' ? '' : v })} options={[['card', '模型卡片'], ['table', '模型表格'], ['kb', '知识库']]} />
     </>}>
-      {view === 'kb' ? <KB list={kb} cat={kbCat} setCat={setKbCat} kw={kw} setKw={setKw} onOpen={setKbOpen} /> : <>
+      {view === 'kb' ? <KB list={kbShown} stdOnly={stdOnly} setStdOnly={setStdOnly} cat={kbCat} setCat={setKbCat} kw={kw} setKw={setKw} onOpen={setKbOpen} /> : <>
         <div style={{ padding: '12px 16px', borderBottom: '1px solid #eef2f6', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <FRow label="一级导航"><Chips value={nav1} onChange={pickNav1} options={[['', '全部'], ...nav1s.map(n => [n, `${n} ${all.filter(m => m.nav1 === n).length}`])]} /></FRow>
           <FRow label="二级导航"><Chips value={nav2} onChange={setNav2} options={[['', '全部'], ...nav2s.map(n => [n, n])]} /></FRow>
-          <FRow label="状态"><Chips value={status} onChange={setStatus} options={[['', '全部'], ...Object.entries(MST).map(([k, v]) => [k, v[0]])]} />
+          <FRow label="状态"><Chips value={status} onChange={setStatus} options={[['', `全部 ${all.length}`], ...Object.entries(MST).map(([k, v]) => [k, `${v[0]} ${cnt(k)}`])]} />
             <span className="biz-muted" style={{ marginLeft: 16 }}>阶段</span><Chips value={phase} onChange={setPhase} options={[['', '全部'], ...phases.map(p => [p, p])]} />
-            <span style={{ flex: 1 }} /><Input value={kw} onChange={setKw} placeholder="搜索模型名称 / 算法 / 场景" style={{ width: 240 }} /></FRow>
+            <span style={{ flex: 1 }} />{filtered && <Btn sm kind="link" onClick={resetFilter}>重置筛选</Btn>}<Input value={kw} onChange={setKw} placeholder="搜索模型名称 / 算法 / 场景" style={{ width: 240 }} /></FRow>
         </div>
         {!st.data ? <Loading st={st} /> : !list.length ? <Empty text="没有符合条件的模型" />
           : view === 'card' ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12, padding: 16 }}>
@@ -241,17 +292,19 @@ export function AIModels() {
         ['准确率', cur.accuracy > 0 ? `${(cur.accuracy * 100).toFixed(1)}%` : '待评估'], ['核心算法', cur.algorithm, true], ['输入数据', cur.inputs, true], ['输出结果', cur.outputs, true], ['应用场景', cur.scene, true]]} />}
     </Drawer>}
     {kbOpen && <Drawer width={600} title={kbOpen.title} onClose={() => setKbOpen(null)}>
-      <Desc items={[['编号', kbOpen.code], ['分类', <Tag c={KB_CAT[kbOpen.category] || 'gray'}>{kbOpen.category}</Tag>], ['版本', kbOpen.version], ['出处', kbOpen.source], ['标签', kbOpen.tags, true]]} />
-      <div style={{ lineHeight: 1.9, fontSize: 14, color: '#1f2d3d', whiteSpace: 'pre-wrap' }}>{kbOpen.content}</div>
+      <Desc items={[['编号', kbOpen.code], ['分类', <Tag c={KB_CAT[kbOpen.category] || 'gray'}>{kbOpen.category}</Tag>], ['版本', kbOpen.version], ['出处', <StdText text={kbOpen.source} />], ['标签', kbOpen.tags, true],
+        ['涉及标准规范', (() => { const l = findStds(kbOpen.title, kbOpen.content, kbOpen.tags, kbOpen.source); return l.length ? l.map(x => <span key={x} style={stdPill}>{x}</span>) : null })(), true]]} />
+      <div style={{ lineHeight: 1.9, fontSize: 14, color: '#1f2d3d', whiteSpace: 'pre-wrap' }}><StdText text={kbOpen.content} /></div>
     </Drawer>}
   </>
 }
 
-function KB({ list, cat, setCat, kw, setKw, onOpen }) {
+function KB({ list, cat, setCat, kw, setKw, onOpen, stdOnly, setStdOnly }) {
   return <>
     <div style={{ padding: '12px 16px', borderBottom: '1px solid #eef2f6', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <FRow label="分类"><Chips value={cat} onChange={setCat} options={[['', '全部'], ...Object.keys(KB_CAT).map(c => [c, c])]} />
-        <span style={{ flex: 1 }} /><Input value={kw} onChange={setKw} placeholder="检索：如 总氮超标 / 鼓风机振动 / 有限空间" style={{ width: 300 }} /></FRow>
+        <Btn sm kind={stdOnly ? 'pri' : undefined} onClick={() => setStdOnly(!stdOnly)}>仅看含标准编号</Btn>
+        <span style={{ flex: 1 }} /><Input value={kw} onChange={setKw} placeholder="检索：如 总氮超标 / 鼓风机振动 / 有限空间 / GB 18918" style={{ width: 300 }} /></FRow>
       <div className="biz-muted" style={{ fontSize: 12 }}>演示版为关键词检索（二元组打分，命中标题加权）；二期接向量库做 RAG，问答答案标注出处。</div>
     </div>
     {!list ? <div className="biz-loading">加载中…</div> : !list.length ? <Empty text="没有匹配的文档" />
@@ -260,7 +313,10 @@ function KB({ list, cat, setCat, kw, setKw, onOpen }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Tag c={KB_CAT[k.category] || 'gray'}>{k.category}</Tag>
             <b style={{ ...ellip, flex: 1, color: '#102a4c' }} title={k.title}>{k.title}</b>
             {k.score != null && <span style={{ fontSize: 12, color: BLUE }}>相关度 {k.score.toFixed(1)}</span>}</div>
-          <div style={{ fontSize: 13, color: '#4b5b70', lineHeight: 1.7, margin: '8px 0', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{k.content}</div>
+          <div style={{ fontSize: 13, color: '#4b5b70', lineHeight: 1.7, margin: '8px 0', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}><StdText text={k.content} /></div>
+          {(() => { const l = findStds(k.title, k.content, k.tags, k.source); return l.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+            {l.slice(0, 4).map(x => <span key={x} style={stdPill} title="行业国标 / 行标 / 地标编号">{x}</span>)}
+            {l.length > 4 && <span className="biz-muted" style={{ fontSize: 12 }}>+{l.length - 4}</span>}</div> : null })()}
           <div className="biz-muted" style={{ fontSize: 12, display: 'flex', gap: 12, flexWrap: 'wrap' }}><span>{k.code}</span><span>{k.version}</span><span>出处：{k.source}</span></div>
         </div>)}</div>}
   </>
@@ -386,6 +442,15 @@ function ComplianceTable({ result, limits, compliance }) {
 
 // ================================================================ AI 页面生成
 const EXAMPLES = ['做一个金湖厂出水水质监控页', '各厂能耗对比看板', '东湖厂进水水质大屏', '太湖湾厂药耗监控', '平江厂出水总氮监控', '生物池曝气运行看板']
+// 水务典型页面生成快捷模板：点击仅填入描述，由用户确认后再生成
+const PAGE_TPLS = [
+  { t: '各水厂今日吨水电耗对标看板', p: '做一个各水厂今日吨水电耗对标看板：按吨水电耗对各厂排名，并展示近 7 天电耗趋势与限值对比' },
+  { t: '汛期排口水质与内涝风险监测页', p: '做一个汛期排口水质与内涝风险监测页：展示重点排口 COD、氨氮、总磷近 24 小时趋势及超标告警' },
+  { t: '五级 DMA 夜间漏损 TOP10 追踪页', p: '做一个五级 DMA 夜间漏损 TOP10 追踪页：按夜间最小流量排名，展示漏损率趋势与明细' },
+  { t: '污水厂四工艺药耗与污泥产量统计页', p: '做一个污水厂四工艺药耗与污泥产量统计页：按各厂统计 PAC、碳源、除磷药剂消耗与污泥产量对比' },
+  { t: '农村污水三率达标率排名页', p: '做一个农村污水三率达标率排名页：按运行率、出水达标率、设施完好率对各站点排名' },
+  { t: '重点排水户超排预警监管页', p: '做一个重点排水户超排预警监管页：展示重点排水户 COD、氨氮超标次数排名、近 30 天趋势与预警明细' },
+]
 const TYPE = { kpi: '指标卡', line: '趋势图', bar: '柱状图', rank: '排名图', table: '数据表' }
 
 export function AIPage() {
@@ -441,6 +506,24 @@ export function AIPage() {
   }
 
   const sp = gen?.spec
+  const specText = () => JSON.stringify(sp, null, 2)
+  const copySpec = async () => {
+    const text = specText()
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+      else {
+        const ta = document.createElement('textarea')
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'
+        document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); document.body.removeChild(ta)
+        if (!ok) throw new Error('浏览器不允许复制')
+      }
+      toast.ok('页面 Spec JSON 已复制到剪贴板')
+    } catch (e) { toast.err('复制失败：' + (e.message || '请在 HTTPS 环境或手动复制')) }
+  }
+  const downloadSpec = () => {
+    downloadBlob(new Blob([specText()], { type: 'application/json;charset=utf-8' }), `${fileSafe(name || sp.title)}_页面Spec_${new Date().toISOString().slice(0, 10)}.json`)
+    toast.ok('页面 Spec JSON 已导出')
+  }
   const okAll = gen?.checks ? gen.checks.every(c => c.ok) : true
   return <><GovernanceNotice /><div style={{ display: 'grid', gridTemplateColumns: '380px minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
@@ -451,6 +534,13 @@ export function AIPage() {
           <span className="biz-muted" style={{ fontSize: 12 }}>大模型输出页面 JSON，组件绑定指标 DSL · Ctrl/⌘+Enter 生成</span>
           <Btn kind="pri" icon={busy ? undefined : 'zap'} disabled={busy || !prompt.trim()} onClick={() => generate()}>{busy ? '生成中…' : '生成页面'}</Btn></div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{EXAMPLES.map(x => <Btn key={x} sm disabled={busy} onClick={() => generate(x)}>{x}</Btn>)}</div>
+        <div className="biz-muted" style={{ fontSize: 12, margin: '12px 0 6px' }}>水务典型页面模板（点击填入描述，可修改后再生成）</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{PAGE_TPLS.map(x => {
+          const on = prompt === x.p
+          return <button key={x.t} type="button" disabled={busy} title={x.p} onClick={() => setPrompt(x.p)}
+            style={{ padding: '3px 12px', fontSize: 12, lineHeight: '20px', borderRadius: 999, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? .5 : 1,
+              border: `1px solid ${on ? BLUE : '#b7d4ff'}`, background: on ? BLUE : '#f0f6ff', color: on ? '#fff' : BLUE }}>{x.t}</button>
+        })}</div>
       </Card>
       <Card title="生成结果校验" ext={gen?.checks && <Tag c={okAll ? 'green' : 'red'}>{okAll ? '全部通过' : '存在未通过组件'}</Tag>}>
         {!gen ? (err ? <div className="biz-alert biz-err">{err}</div> : <Empty text="生成后在这里查看口径校验与权限检查" />) : gen.checks ? <>
@@ -478,6 +568,8 @@ export function AIPage() {
     <Card title="页面预览" ext={sp ? <>
       <Input value={name} onChange={setName} style={{ width: 240 }} placeholder="页面名称" />
       <Btn sm onClick={() => setShowJson(!showJson)}>{showJson ? '隐藏' : '查看'}页面 JSON</Btn>
+      <Btn sm onClick={copySpec}>复制 JSON</Btn>
+      <Btn sm onClick={downloadSpec}>下载 .json</Btn>
       {gen.checks && canEdit && <Btn sm kind="pri" disabled={!okAll || !name.trim()} onClick={save}>保存页面</Btn>}
       {!gen.checks && gen.saved && canDel(gen.saved) && <Btn sm kind="pri" disabled={!name.trim() || acting} onClick={update}>更新页面</Btn>}
       {msg && <span style={{ color: msg.startsWith('✓') ? GREEN : RED, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 4 }}>{msg.startsWith('✓') && <BizIcon n="checkCircle" s={14} />}{msg.replace(/^✓ ?/, '')}</span>}
