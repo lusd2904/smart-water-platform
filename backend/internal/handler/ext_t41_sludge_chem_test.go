@@ -17,12 +17,12 @@ import (
 	"gorm.io/gorm"
 )
 
-type t41TestEnv struct {
+type t41SludgeTestEnv struct {
 	db *gorm.DB
 	h  *H
 }
 
-func setupT41TestEnv(t *testing.T, name string) *t41TestEnv {
+func setupT41TestEnv(t *testing.T, name string) *t41SludgeTestEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", name)), &gorm.Config{})
@@ -68,10 +68,10 @@ func setupT41TestEnv(t *testing.T, name string) *t41TestEnv {
 	if err := db.Create(&users).Error; err != nil {
 		t.Fatal(err)
 	}
-	return &t41TestEnv{db: db, h: &H{DB: db}}
+	return &t41SludgeTestEnv{db: db, h: &H{DB: db}}
 }
 
-func (e *t41TestEnv) routerFor(userID uint, role, rootPath string, plants []uint) *gin.Engine {
+func (e *t41SludgeTestEnv) routerFor(userID uint, role, rootPath string, plants []uint) *gin.Engine {
 	r := gin.New()
 	api := r.Group("/api", func(c *gin.Context) {
 		c.Set("sw.scope", &mw.Scope{
@@ -86,7 +86,7 @@ func (e *t41TestEnv) routerFor(userID uint, role, rootPath string, plants []uint
 	return r
 }
 
-func t41DoJSON(t *testing.T, r *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+func t41SludgeDoJSON(t *testing.T, r *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -106,7 +106,7 @@ func TestT41SludgeChemSludgeBalanceAndGate(t *testing.T) {
 	r := env.routerFor(2, "plant_mgr", "/1/2/", []uint{1})
 
 	// 1. 新建五联单：毛重 32000，皮重 12000，含水率 78.5% => 净重 20000，绝干泥 4300
-	w := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/sludge-manifests", map[string]any{
+	w := t41SludgeDoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/sludge-manifests", map[string]any{
 		"plantId":       1,
 		"sludgeType":    "dewatered",
 		"grossWeightKg": 32000,
@@ -131,13 +131,13 @@ func TestT41SludgeChemSludgeBalanceAndGate(t *testing.T) {
 	}
 
 	// 2. 发运放行
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/dispatch", m.ID), map[string]any{})
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/dispatch", m.ID), map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("dispatch failed: status=%d body=%s", w.Code, w.Body.String())
 	}
 
 	// 3. 录入超 3% 偏差回执：出厂 20000 kg，回执 19000 kg => 偏差 5.00%
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/receive", m.ID), map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/receive", m.ID), map[string]any{
 		"receiptWeightKg": 19000,
 	})
 	if w.Code != http.StatusOK {
@@ -154,23 +154,23 @@ func TestT41SludgeChemSludgeBalanceAndGate(t *testing.T) {
 	}
 
 	// 4. 未经异常复核直接核销与直接归档 -> 均必须返回 HTTP 400 硬门禁拦截
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/verify", m.ID), map[string]any{})
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/verify", m.ID), map[string]any{})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when verifying >3%% diff without approval, got %d: %s", w.Code, w.Body.String())
 	}
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/archive", m.ID), map[string]any{})
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/archive", m.ID), map[string]any{})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when archiving >3%% diff without approval, got %d: %s", w.Code, w.Body.String())
 	}
 
 	// 5. 先提交异常偏差复核审批（空说明应被 400 拒绝）
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/diff-approve", m.ID), map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/diff-approve", m.ID), map[string]any{
 		"diffReason": "   ",
 	})
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for blank diffReason, got %d", w.Code)
 	}
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/diff-approve", m.ID), map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/diff-approve", m.ID), map[string]any{
 		"diffReason": "长途运输途中沥水及处置场地磅零点复校核实，差异 1000kg 经双方确认无抛洒。",
 	})
 	if w.Code != http.StatusOK {
@@ -178,11 +178,11 @@ func TestT41SludgeChemSludgeBalanceAndGate(t *testing.T) {
 	}
 
 	// 6. 复核审批通过后，核销确认与归档闭环均应成功
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/verify", m.ID), map[string]any{})
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/verify", m.ID), map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("verify after diff-approve failed: status=%d body=%s", w.Code, w.Body.String())
 	}
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/archive", m.ID), map[string]any{})
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/sludge-manifests/%d/archive", m.ID), map[string]any{})
 	if w.Code != http.StatusOK {
 		t.Fatalf("archive after verify failed: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -202,7 +202,7 @@ func TestT41SludgeChemReconcileAndPurity(t *testing.T) {
 	r := env.routerFor(2, "plant_mgr", "/1/2/", []uint{1})
 
 	// 期初 10000 + 入库 15000 - 期末 7000 = 账面消耗 18000 kg；有效含量 28% => 折纯 5040 kg；SCADA 17500 => 偏差 +2.86%
-	w := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/chem-reconciles", map[string]any{
+	w := t41SludgeDoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/chem-reconciles", map[string]any{
 		"plantId":      1,
 		"periodMonth":  "2026-11",
 		"chemCode":     "PAC",
@@ -230,7 +230,7 @@ func TestT41SludgeChemReconcileAndPurity(t *testing.T) {
 	}
 
 	// 确认核销
-	w = t41DoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/chem-reconciles/%d/confirm", rec.ID), map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/chem-reconciles/%d/confirm", rec.ID), map[string]any{
 		"conclusion": "四维核销一致",
 	})
 	if w.Code != http.StatusOK {
@@ -244,7 +244,7 @@ func TestT41SludgeChemDualLockGate(t *testing.T) {
 	rCoLocker := env.routerFor(3, "plant_mgr", "/1/2/", []uint{1})
 
 	// 1. 申领员张伟发起危化品领用申请
-	w := t41DoJSON(t, rApplicant, http.MethodPost, "/api/biz/t41-sludge-chem/dual-locks", map[string]any{
+	w := t41SludgeDoJSON(t, rApplicant, http.MethodPost, "/api/biz/t41-sludge-chem/dual-locks", map[string]any{
 		"plantId":    1,
 		"chemName":   "次氯酸钠（10%有效氯）",
 		"quantityKg": 300,
@@ -262,7 +262,7 @@ func TestT41SludgeChemDualLockGate(t *testing.T) {
 	dl := createResp.Data
 
 	// 2. 同人复核放行 -> 必须被 HTTP 400 硬门禁拦截
-	w = t41DoJSON(t, rApplicant, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/dual-locks/%d/co-lock", dl.ID), map[string]any{
+	w = t41SludgeDoJSON(t, rApplicant, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/dual-locks/%d/co-lock", dl.ID), map[string]any{
 		"action": "issue",
 	})
 	if w.Code != http.StatusBadRequest {
@@ -270,7 +270,7 @@ func TestT41SludgeChemDualLockGate(t *testing.T) {
 	}
 
 	// 3. 异人（复核员王明）复核放行 -> 成功出库
-	w = t41DoJSON(t, rCoLocker, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/dual-locks/%d/co-lock", dl.ID), map[string]any{
+	w = t41SludgeDoJSON(t, rCoLocker, http.MethodPost, fmt.Sprintf("/api/biz/t41-sludge-chem/dual-locks/%d/co-lock", dl.ID), map[string]any{
 		"action": "issue",
 	})
 	if w.Code != http.StatusOK {
@@ -320,7 +320,7 @@ func TestT41SludgeChemWoPickAndAutoPurchase(t *testing.T) {
 	}
 
 	// 1. 库存不足拦截（领 15 套 > 当前库存 12 套）=> HTTP 400 且回滚
-	w := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
+	w := t41SludgeDoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
 		"workOrderId": wo.ID,
 		"materialId":  mat.ID,
 		"qty":         15,
@@ -335,7 +335,7 @@ func TestT41SludgeChemWoPickAndAutoPurchase(t *testing.T) {
 	}
 
 	// 2. 正常领料 4 套 => 库存扣至 8 (< 安全库存 10)，真实写 BizMaterialTxn 并自动生成 1 条待审 BizPurchaseReq
-	w = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
 		"workOrderId": wo.ID,
 		"materialId":  mat.ID,
 		"qty":         4,
@@ -373,7 +373,7 @@ func TestT41SludgeChemWoPickAndAutoPurchase(t *testing.T) {
 	}
 
 	// 3. 再次领料 2 套 => 库存扣至 6 (< 安全库存 10)，采购单幂等不重复生成，复用同一待审采购单
-	w = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
+	w = t41SludgeDoJSON(t, r, http.MethodPost, "/api/biz/t41-sludge-chem/wo-picks", map[string]any{
 		"workOrderId": wo.ID,
 		"materialId":  mat.ID,
 		"qty":         2,

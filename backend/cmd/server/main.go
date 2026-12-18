@@ -21,6 +21,7 @@ import (
 	"swplatform/internal/ts"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -97,6 +98,22 @@ func main() {
 		}
 		if err := handler.PolishDemoRoleAccounts(g); err != nil {
 			log.Printf("演示角色账号口令校准失败: %v", err)
+		}
+		for _, p := range []struct {
+			name string
+			fn   func(*gorm.DB) error
+		}{
+			{"LIMS实验室", handler.PolishT41LimsDemoData},
+			{"HSE与交接班", handler.PolishT41HseOpsDemoData},
+			{"污泥与药剂核销", handler.PolishT41SludgeChemDemoData},
+			{"排水质检与执法", handler.PolishT41DrainageOpsDemoData},
+			{"水利四预与矩阵", handler.PolishT41HydroOpsDemoData},
+			{"供水水平衡与表务", handler.PolishT41SupplyOpsDemoData},
+			{"集团工程业财与物联在线率", handler.PolishT41GroupCoreDemoData},
+		} {
+			if err := p.fn(g); err != nil {
+				log.Printf("T41[%s]演示校准失败: %v", p.name, err)
+			}
 		}
 	}
 	// 生产部署时可由后端托管前端静态文件

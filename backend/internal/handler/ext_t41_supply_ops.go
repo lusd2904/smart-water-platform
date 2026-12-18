@@ -204,7 +204,7 @@ func (h *H) registerT41SupplyOps(a *gin.RouterGroup) {
 
 // ---------------------------------------------------------------- 通用工具
 
-func t41Round(v float64, digits int) float64 {
+func t41SupplyRound(v float64, digits int) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
@@ -221,7 +221,7 @@ func t41FloatPtr(v float64) *float64 {
 	return &x
 }
 
-func t41Code(prefix string) string {
+func t41SupplyCode(prefix string) string {
 	n := atomic.AddUint32(&t41Seq, 1) % 1000
 	return fmt.Sprintf("%s%s%03d", prefix, bizNow().Format("060102150405"), n)
 }
@@ -234,7 +234,7 @@ func t41Trunc(s string, maxRunes int) string {
 	return string(r[:maxRunes])
 }
 
-func t41ActorName(b *bizCtx) string {
+func t41SupplyActorName(b *bizCtx) string {
 	if b != nil {
 		if s := strings.TrimSpace(b.User.Name); s != "" {
 			return s
@@ -331,22 +331,22 @@ func t41ApplyCjj92(rec *T41DmaBalance) error {
 		}
 	}
 
-	rec.InputM3 = t41Round(rec.InputM3, 2)
-	rec.AuthBilledM3 = t41Round(rec.AuthBilledM3, 2)
-	rec.AuthUnbilledM3 = t41Round(rec.AuthUnbilledM3, 2)
-	rec.ApparentLossM3 = t41Round(rec.ApparentLossM3, 2)
-	rec.RealLossM3 = t41Round(math.Max(0, gap-rec.ApparentLossM3), 2)
+	rec.InputM3 = t41SupplyRound(rec.InputM3, 2)
+	rec.AuthBilledM3 = t41SupplyRound(rec.AuthBilledM3, 2)
+	rec.AuthUnbilledM3 = t41SupplyRound(rec.AuthUnbilledM3, 2)
+	rec.ApparentLossM3 = t41SupplyRound(rec.ApparentLossM3, 2)
+	rec.RealLossM3 = t41SupplyRound(math.Max(0, gap-rec.ApparentLossM3), 2)
 
 	// 独立保留两笔账：NRW（产销差）仅扣计费售水；Rwl（基本漏损率）扣计费+免费合法用水
-	rec.RawLossPct = t41Round((rec.InputM3-rec.AuthBilledM3)/rec.InputM3*100, 2)
-	rec.BasicLeakPct = t41Round((rec.InputM3-rec.AuthBilledM3-rec.AuthUnbilledM3)/rec.InputM3*100, 2)
+	rec.RawLossPct = t41SupplyRound((rec.InputM3-rec.AuthBilledM3)/rec.InputM3*100, 2)
+	rec.BasicLeakPct = t41SupplyRound((rec.InputM3-rec.AuthBilledM3-rec.AuthUnbilledM3)/rec.InputM3*100, 2)
 
-	rec.CorrMeterPct = t41Round(rec.CorrMeterPct, 2)
-	rec.CorrPipePct = t41Round(rec.CorrPipePct, 2)
-	rec.CorrPressurePct = t41Round(rec.CorrPressurePct, 2)
-	rec.CorrFrostPct = t41Round(rec.CorrFrostPct, 2)
-	rec.TotalCorrPct = t41Round(rec.CorrMeterPct+rec.CorrPipePct+rec.CorrPressurePct+rec.CorrFrostPct, 2)
-	rec.CorrectedRblPct = t41Round(math.Max(0, rec.BasicLeakPct-rec.TotalCorrPct), 2)
+	rec.CorrMeterPct = t41SupplyRound(rec.CorrMeterPct, 2)
+	rec.CorrPipePct = t41SupplyRound(rec.CorrPipePct, 2)
+	rec.CorrPressurePct = t41SupplyRound(rec.CorrPressurePct, 2)
+	rec.CorrFrostPct = t41SupplyRound(rec.CorrFrostPct, 2)
+	rec.TotalCorrPct = t41SupplyRound(rec.CorrMeterPct+rec.CorrPipePct+rec.CorrPressurePct+rec.CorrFrostPct, 2)
+	rec.CorrectedRblPct = t41SupplyRound(math.Max(0, rec.BasicLeakPct-rec.TotalCorrPct), 2)
 
 	switch {
 	case rec.CorrectedRblPct <= 10.0:
@@ -358,9 +358,9 @@ func t41ApplyCjj92(rec *T41DmaBalance) error {
 	}
 	rec.PolicyTargetMet = rec.CorrectedRblPct <= t41PolicyRblMax
 
-	rec.MnfGrossM3h = t41Round(rec.MnfGrossM3h, 2)
-	rec.MnfLegalNightM3h = t41Round(rec.MnfLegalNightM3h, 2)
-	rec.MnfSuspectLeakM3h = t41Round(math.Max(0, rec.MnfGrossM3h-rec.MnfLegalNightM3h), 2)
+	rec.MnfGrossM3h = t41SupplyRound(rec.MnfGrossM3h, 2)
+	rec.MnfLegalNightM3h = t41SupplyRound(rec.MnfLegalNightM3h, 2)
+	rec.MnfSuspectLeakM3h = t41SupplyRound(math.Max(0, rec.MnfGrossM3h-rec.MnfLegalNightM3h), 2)
 	return nil
 }
 
@@ -449,16 +449,16 @@ func (h *H) t41DmaBalanceList(c *gin.Context) {
 		"weightedPolicyTarget": nil,
 	}
 	if len(all) > 0 && sumIn > 0 {
-		nrw := t41Round((sumIn-sumBill)/sumIn*100, 2)
-		rwl := t41Round((sumIn-sumBill-sumUnbill)/sumIn*100, 2)
-		rn := t41Round((sumRnM+sumRnP+sumRnPr+sumRnF)/sumIn, 2)
-		rbl := t41Round(math.Max(0, rwl-rn), 2)
-		summary["totalInputM3"] = t41Round(sumIn, 2)
-		summary["totalAuthBilledM3"] = t41Round(sumBill, 2)
-		summary["totalAuthUnbilledM3"] = t41Round(sumUnbill, 2)
-		summary["totalApparentLossM3"] = t41Round(sumApp, 2)
-		summary["totalRealLossM3"] = t41Round(sumReal, 2)
-		summary["totalMnfSuspectM3h"] = t41Round(sumMnfSuspect, 2)
+		nrw := t41SupplyRound((sumIn-sumBill)/sumIn*100, 2)
+		rwl := t41SupplyRound((sumIn-sumBill-sumUnbill)/sumIn*100, 2)
+		rn := t41SupplyRound((sumRnM+sumRnP+sumRnPr+sumRnF)/sumIn, 2)
+		rbl := t41SupplyRound(math.Max(0, rwl-rn), 2)
+		summary["totalInputM3"] = t41SupplyRound(sumIn, 2)
+		summary["totalAuthBilledM3"] = t41SupplyRound(sumBill, 2)
+		summary["totalAuthUnbilledM3"] = t41SupplyRound(sumUnbill, 2)
+		summary["totalApparentLossM3"] = t41SupplyRound(sumApp, 2)
+		summary["totalRealLossM3"] = t41SupplyRound(sumReal, 2)
+		summary["totalMnfSuspectM3h"] = t41SupplyRound(sumMnfSuspect, 2)
 		summary["avgRawLossPct"] = nrw
 		summary["avgBasicLeakPct"] = rwl
 		summary["avgTotalCorrPct"] = rn
@@ -530,7 +530,7 @@ func (h *H) t41DmaBalanceCreate(c *gin.Context) {
 		CorrFrostPct:     in.CorrFrostPct,
 		MnfGrossM3h:      in.MnfGrossM3h,
 		MnfLegalNightM3h: in.MnfLegalNightM3h,
-		Creator:          t41ActorName(b),
+		Creator:          t41SupplyActorName(b),
 		Note:             t41Trunc(in.Note, 255),
 	}
 	if err := t41ApplyCjj92(&rec); err != nil {
@@ -645,7 +645,7 @@ func (h *H) t41DmaBalanceTriggerLeak(c *gin.Context) {
 		}
 		due := time.Now().Add(24 * time.Hour)
 		wo = model.WorkOrder{
-			Code:     t41Code("WO"),
+			Code:     t41SupplyCode("WO"),
 			PlantID:  rec.PlantID,
 			OrgPath:  t41PlantOrgPath(tx, rec.PlantID),
 			Type:     "巡检",
@@ -653,7 +653,7 @@ func (h *H) t41DmaBalanceTriggerLeak(c *gin.Context) {
 			Content:  fmt.Sprintf("核算月份 %s：RBL=%.2f%%（%s），MNF 扣除合法夜间大户后疑似漏失 %.2f m³/h，请开展夜间听漏与阀门分段排查。", rec.PeriodMonth, rec.CorrectedRblPct, rec.CjjGrade, rec.MnfSuspectLeakM3h),
 			Priority: 2,
 			Status:   "pending",
-			Creator:  t41ActorName(b),
+			Creator:  t41SupplyActorName(b),
 			DueAt:    &due,
 		}
 		if err := tx.Create(&wo).Error; err != nil {
@@ -668,7 +668,7 @@ func (h *H) t41DmaBalanceTriggerLeak(c *gin.Context) {
 				Action:      "create",
 				ToStatus:    "pending",
 				ActorID:     b.User.ID,
-				Actor:       t41ActorName(b),
+				Actor:       t41SupplyActorName(b),
 				Opinion:     "MNF 疑似漏失自动触发检漏任务",
 			}).Error
 		}
@@ -768,7 +768,7 @@ func (h *H) t41BurstCreate(c *gin.Context) {
 	}
 	code := t41Trunc(in.EventCode, 32)
 	if code == "" {
-		code = t41Code("BG")
+		code = t41SupplyCode("BG")
 	}
 	rec := T41SupplyBurstValve{
 		EventCode:          code,
@@ -777,9 +777,9 @@ func (h *H) t41BurstCreate(c *gin.Context) {
 		PipeDnMm:           in.PipeDnMm,
 		ValveList:          in.ValveList,
 		AffectedHouseholds: in.AffectedHouseholds,
-		OutageHours:        t41Round(in.OutageHours, 1),
+		OutageHours:        t41SupplyRound(in.OutageHours, 1),
 		Status:             "reported",
-		Creator:            t41ActorName(b),
+		Creator:            t41SupplyActorName(b),
 	}
 	if err := h.DB.Create(&rec).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "创建爆管事件失败")
@@ -832,7 +832,7 @@ func (h *H) t41BurstUpdate(c *gin.Context) {
 		rec.AffectedHouseholds = *in.AffectedHouseholds
 	}
 	if in.OutageHours != nil && t41Finite(*in.OutageHours) && *in.OutageHours >= 0 {
-		rec.OutageHours = t41Round(*in.OutageHours, 1)
+		rec.OutageHours = t41SupplyRound(*in.OutageHours, 1)
 	}
 	if err := h.DB.Save(&rec).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "更新爆管信息失败")
@@ -885,7 +885,7 @@ func (h *H) t41BurstCloseValves(c *gin.Context) {
 			rec.AffectedHouseholds = *in.AffectedHouseholds
 		}
 		if in.OutageHours != nil && t41Finite(*in.OutageHours) && *in.OutageHours >= 0 {
-			rec.OutageHours = t41Round(*in.OutageHours, 1)
+			rec.OutageHours = t41SupplyRound(*in.OutageHours, 1)
 		}
 		now := bizNow()
 		hours := rec.OutageHours
@@ -900,10 +900,10 @@ func (h *H) t41BurstCloseValves(c *gin.Context) {
 		if orgPath == "" {
 			orgPath = "/"
 		}
-		actor := t41ActorName(b)
+		actor := t41SupplyActorName(b)
 
 		wo = model.WorkOrder{
-			Code:     t41Code("WO"),
+			Code:     t41SupplyCode("WO"),
 			PlantID:  rec.PlantID,
 			OrgPath:  orgPath,
 			Type:     "维修",
@@ -940,7 +940,7 @@ func (h *H) t41BurstCloseValves(c *gin.Context) {
 			}
 			est := due
 			notice = PubServiceNotice{
-				Code:           t41Code("TZ"),
+				Code:           t41SupplyCode("TZ"),
 				Title:          t41Trunc(fmt.Sprintf("%s DN%d 供水管道突发爆管关阀停水抢修通知", rec.Location, rec.PipeDnMm), 120),
 				Kind:           "emergency_repair",
 				Status:         "ongoing",
@@ -1004,7 +1004,7 @@ func (h *H) t41BurstRepair(c *gin.Context) {
 		}
 		if rec.WorkOrderID > 0 {
 			_ = tx.Model(&model.WorkOrder{}).Where("id = ? AND status = ?", rec.WorkOrderID, "pending").
-				Updates(map[string]any{"status": "processing", "assignee": t41ActorName(b)}).Error
+				Updates(map[string]any{"status": "processing", "assignee": t41SupplyActorName(b)}).Error
 		}
 		return nil
 	})
@@ -1077,7 +1077,7 @@ func (h *H) t41BurstFlushTest(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "末梢浊度须为非负有效数值")
 			return
 		}
-		v := t41Round(*in.ReopenTurbidityNtu, 3)
+		v := t41SupplyRound(*in.ReopenTurbidityNtu, 3)
 		rec.ReopenTurbidityNtu = &v
 	}
 	if in.ReopenChlorineMgL != nil {
@@ -1085,13 +1085,13 @@ func (h *H) t41BurstFlushTest(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "末梢余氯须为非负有效数值")
 			return
 		}
-		v := t41Round(*in.ReopenChlorineMgL, 3)
+		v := t41SupplyRound(*in.ReopenChlorineMgL, 3)
 		rec.ReopenChlorineMgL = &v
 	}
 	if strings.TrimSpace(in.Tester) != "" {
 		rec.Tester = t41Trunc(in.Tester, 64)
 	} else if rec.Tester == "" {
-		rec.Tester = t41ActorName(b)
+		rec.Tester = t41SupplyActorName(b)
 	}
 	now := bizNow()
 	if rec.ReopenTurbidityNtu != nil || rec.ReopenChlorineMgL != nil {
@@ -1146,7 +1146,7 @@ func (h *H) t41BurstReopen(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "末梢浊度须为非负有效数值")
 			return
 		}
-		v := t41Round(*in.ReopenTurbidityNtu, 3)
+		v := t41SupplyRound(*in.ReopenTurbidityNtu, 3)
 		rec.ReopenTurbidityNtu = &v
 		rec.TestedAt = &now
 	}
@@ -1155,14 +1155,14 @@ func (h *H) t41BurstReopen(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "末梢余氯须为非负有效数值")
 			return
 		}
-		v := t41Round(*in.ReopenChlorineMgL, 3)
+		v := t41SupplyRound(*in.ReopenChlorineMgL, 3)
 		rec.ReopenChlorineMgL = &v
 		rec.TestedAt = &now
 	}
 	if strings.TrimSpace(in.Tester) != "" {
 		rec.Tester = t41Trunc(in.Tester, 64)
 	} else if rec.Tester == "" && rec.TestedAt != nil {
-		rec.Tester = t41ActorName(b)
+		rec.Tester = t41SupplyActorName(b)
 	}
 
 	// GB 5749 硬门禁校验
@@ -1194,7 +1194,7 @@ func (h *H) t41BurstReopen(c *gin.Context) {
 					FromStatus:  "processing",
 					ToStatus:    "done",
 					ActorID:     b.User.ID,
-					Actor:       t41ActorName(b),
+					Actor:       t41SupplyActorName(b),
 					Opinion:     fmt.Sprintf("已完成冲洗与GB5749复检（浊度 %.2f NTU，余氯 %.2f mg/L），复水通水闭环", *rec.ReopenTurbidityNtu, *rec.ReopenChlorineMgL),
 				}).Error
 			}
@@ -1400,7 +1400,7 @@ func (h *H) t41BigMeterCreate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "示值偏差超出有效范围（-50%~+50%）")
 			return
 		}
-		v := t41Round(*in.DeviationPct, 2)
+		v := t41SupplyRound(*in.DeviationPct, 2)
 		devPtr = &v
 	}
 	st := strings.TrimSpace(in.Status)
@@ -1421,7 +1421,7 @@ func (h *H) t41BigMeterCreate(c *gin.Context) {
 		VerifyCycleYears: in.VerifyCycleYears,
 		DeviationPct:     devPtr,
 		Status:           st,
-		VerifiedBy:       t41ActorName(b),
+		VerifiedBy:       t41SupplyActorName(b),
 		Remark:           t41Trunc(in.Remark, 255),
 	}
 	t41RefreshBigMeterState(&rec, now)
@@ -1490,7 +1490,7 @@ func (h *H) t41BigMeterUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "示值偏差超出有效范围")
 			return
 		}
-		v := t41Round(*in.DeviationPct, 2)
+		v := t41SupplyRound(*in.DeviationPct, 2)
 		rec.DeviationPct = &v
 	}
 	if strings.TrimSpace(in.Status) != "" {
@@ -1561,14 +1561,14 @@ func (h *H) t41BigMeterVerify(c *gin.Context) {
 	} else if rec.VerifyCycleYears <= 0 {
 		rec.VerifyCycleYears = 2
 	}
-	dev := t41Round(*in.DeviationPct, 2)
+	dev := t41SupplyRound(*in.DeviationPct, 2)
 	rec.DeviationPct = &dev
 	rec.LastVerifyAt = &verifyAt
 	nxt := verifyAt.AddDate(rec.VerifyCycleYears, 0, 0)
 	rec.NextVerifyAt = &nxt
 	rec.VerifiedBy = t41Trunc(in.VerifiedBy, 64)
 	if rec.VerifiedBy == "" {
-		rec.VerifiedBy = t41ActorName(b)
+		rec.VerifiedBy = t41SupplyActorName(b)
 	}
 	if strings.TrimSpace(in.Remark) != "" {
 		rec.Remark = t41Trunc(in.Remark, 255)
@@ -1641,7 +1641,7 @@ func (h *H) t41BigMeterReplace(c *gin.Context) {
 				DeviationPct:     &zero,
 				IsDueSoon:        false,
 				Status:           "active",
-				VerifiedBy:       t41ActorName(b),
+				VerifiedBy:       t41SupplyActorName(b),
 				Remark:           t41Trunc(fmt.Sprintf("替换旧表 %s", rec.MeterCode), 255),
 			}
 			if err := tx.Create(&nm).Error; err != nil {
@@ -1807,7 +1807,7 @@ func (h *H) t41TankCleanCreate(c *gin.Context) {
 		PlantID:         in.PlantID,
 		PumpRoomName:    in.PumpRoomName,
 		TankCode:        in.TankCode,
-		VolumeM3:        t41Round(in.VolumeM3, 1),
+		VolumeM3:        t41SupplyRound(in.VolumeM3, 1),
 		LastCleanAt:     lastPtr,
 		NextCleanAt:     nextPtr,
 		CleanCompany:    t41Trunc(in.CleanCompany, 128),
@@ -1855,7 +1855,7 @@ func (h *H) t41TankCleanUpdate(c *gin.Context) {
 		rec.TankCode = t41Trunc(in.TankCode, 64)
 	}
 	if t41Finite(in.VolumeM3) && in.VolumeM3 > 0 {
-		rec.VolumeM3 = t41Round(in.VolumeM3, 1)
+		rec.VolumeM3 = t41SupplyRound(in.VolumeM3, 1)
 	}
 	if strings.TrimSpace(in.CleanCompany) != "" {
 		rec.CleanCompany = t41Trunc(in.CleanCompany, 128)
@@ -1919,7 +1919,7 @@ func (h *H) t41TankCleanStart(c *gin.Context) {
 	if strings.TrimSpace(in.Cleaner) != "" {
 		rec.Cleaner = t41Trunc(in.Cleaner, 64)
 	} else if rec.Cleaner == "" {
-		rec.Cleaner = t41ActorName(b)
+		rec.Cleaner = t41SupplyActorName(b)
 	}
 	rec.Status = "cleaning"
 	if err := h.DB.Save(&rec).Error; err != nil {
@@ -1973,7 +1973,7 @@ func t41ApplyTankLab(rec *T41SecTankClean, in t41TankLabIn, now time.Time) error
 		if !t41Finite(*in.TurbidityNtu) || *in.TurbidityNtu < 0 {
 			return errors.New("水箱复检浊度须为非负有效数值")
 		}
-		v := t41Round(*in.TurbidityNtu, 3)
+		v := t41SupplyRound(*in.TurbidityNtu, 3)
 		rec.TurbidityNtu = &v
 		rec.LabTestedAt = &now
 	}
@@ -1981,7 +1981,7 @@ func t41ApplyTankLab(rec *T41SecTankClean, in t41TankLabIn, now time.Time) error
 		if !t41Finite(*in.FreeChlorineMgL) || *in.FreeChlorineMgL < 0 {
 			return errors.New("水箱复检游离余氯须为非负有效数值")
 		}
-		v := t41Round(*in.FreeChlorineMgL, 3)
+		v := t41SupplyRound(*in.FreeChlorineMgL, 3)
 		rec.FreeChlorineMgL = &v
 		rec.LabTestedAt = &now
 	}

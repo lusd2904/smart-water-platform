@@ -19,7 +19,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-func t41DB(t *testing.T, name string) *gorm.DB {
+func t41GroupDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=shared"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -46,7 +46,7 @@ func t41Engine(t *testing.T, db *gorm.DB) *gin.Engine {
 	return r
 }
 
-func t41Call(t *testing.T, h http.Handler, method, path, raw string) (int, resp.Body) {
+func t41GroupCall(t *testing.T, h http.Handler, method, path, raw string) (int, resp.Body) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
@@ -83,10 +83,10 @@ func t41ProjectID(t *testing.T, data any) uint {
 }
 
 func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
-	db := t41DB(t, "t41_gate")
+	db := t41GroupDB(t, "t41_gate")
 	r := t41Engine(t, db)
 
-	code, body := t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
+	code, body := t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
 		"projCode":"YL-95","projName":"金湖提标","plantId":1,"projType":"提标改造",
 		"budgetWan":100,"contractWan":80,"status":"building"
 	}`)
@@ -95,7 +95,7 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 	}
 	yellowID := t41ProjectID(t, body.Data)
 
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
 		"projectId":`+strconv.FormatUint(uint64(yellowID), 10)+`,"reason":"工艺段调整","amountWan":15,"applicant":"项目经理"
 	}`)
 	if code != 200 {
@@ -105,7 +105,7 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 		Change T41ProjectChange `json:"change"`
 	}
 	t41Recode(t, body.Data, &created)
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{}`)
 	if code != 200 {
 		t.Fatalf("95%% 变更应批准，实际 %d %s", code, body.Msg)
 	}
@@ -117,7 +117,7 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 		t.Fatalf("95%% 应置黄灯并累计变更，实际 light=%s accum=%v", yellow.BudgetLight, yellow.ChangeAccumWan)
 	}
 
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
 		"projCode":"RD-105","projName":"城南扩建","plantId":1,"projType":"水厂扩建",
 		"budgetWan":100,"contractWan":90,"status":"building"
 	}`)
@@ -125,14 +125,14 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 		t.Fatalf("超概工程创建失败 %d %s", code, body.Msg)
 	}
 	redID := t41ProjectID(t, body.Data)
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
 		"projectId":`+strconv.FormatUint(uint64(redID), 10)+`,"reason":"地基处理","amountWan":15,"applicant":"项目经理"
 	}`)
 	if code != 200 {
 		t.Fatalf("登记超概变更失败 %d %s", code, body.Msg)
 	}
 	t41Recode(t, body.Data, &created)
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{}`)
 	if code != http.StatusForbidden && code != http.StatusBadRequest {
 		t.Fatalf("无集团批复的超概变更应拒绝，实际 %d %s", code, body.Msg)
 	}
@@ -148,7 +148,7 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 		t.Fatalf("超概拒绝后应标红且不累计，light=%s accum=%v status=%s", blocked.BudgetLight, blocked.ChangeAccumWan, blockedChange.Status)
 	}
 
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes", `{
 		"projectId":`+strconv.FormatUint(uint64(redID), 10)+`,"reason":"地基处理集团已批复","amountWan":15,
 		"groupApproved":true,"groupApproveRef":"集团〔2026〕12号","applicant":"项目经理"
 	}`)
@@ -156,7 +156,7 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 		t.Fatalf("登记带批复变更失败 %d %s", code, body.Msg)
 	}
 	t41Recode(t, body.Data, &created)
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/changes/"+strconv.FormatUint(uint64(created.Change.ID), 10)+"/approve", `{
 		"groupApproved":true,"groupApproveRef":"集团〔2026〕12号","approver":"集团计划部"
 	}`)
 	if code != 200 {
@@ -175,12 +175,12 @@ func TestT41GroupCoreChangeBudgetGate(t *testing.T) {
 }
 
 func TestT41GroupCoreTransferAssets(t *testing.T) {
-	db := t41DB(t, "t41_transfer")
+	db := t41GroupDB(t, "t41_transfer")
 	if err := db.AutoMigrate(&model.Device{}); err != nil {
 		t.Fatal(err)
 	}
 	r := t41Engine(t, db)
-	code, body := t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
+	code, body := t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects", `{
 		"projCode":"ZG-01","projName":"泵站新建工程","plantId":1,"projType":"泵站新建",
 		"budgetWan":200,"contractWan":160,"status":"building",
 		"assetEquipSpec":[{"code":"BLOWER-01","name":"离心鼓风机","category":"鼓风机","model":"C80","maker":"沈鼓","powerKw":90,"critical":true},{"code":"PUMP-01","name":"提升泵","category":"水泵","model":"WQ300","maker":"凯泉","powerKw":45,"critical":true}]
@@ -189,7 +189,7 @@ func TestT41GroupCoreTransferAssets(t *testing.T) {
 		t.Fatalf("创建待转固工程失败 %d %s", code, body.Msg)
 	}
 	id := t41ProjectID(t, body.Data)
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("未验收转固应返回 400，实际 %d %s", code, body.Msg)
 	}
@@ -199,11 +199,11 @@ func TestT41GroupCoreTransferAssets(t *testing.T) {
 		t.Fatalf("未验收不应写入设备，实际 %d", n)
 	}
 
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/accept", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/accept", `{}`)
 	if code != 200 {
 		t.Fatalf("竣工验收失败 %d %s", code, body.Msg)
 	}
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
 	if code != 200 {
 		t.Fatalf("竣工转固失败 %d %s", code, body.Msg)
 	}
@@ -238,7 +238,7 @@ func TestT41GroupCoreTransferAssets(t *testing.T) {
 		t.Fatalf("转固标志不正确：%+v", project)
 	}
 
-	code, body = t41Call(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
+	code, body = t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/projects/"+strconv.FormatUint(uint64(id), 10)+"/transfer-assets", `{}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("二次转固应返回 400，实际 %d %s", code, body.Msg)
 	}
@@ -249,7 +249,7 @@ func TestT41GroupCoreTransferAssets(t *testing.T) {
 }
 
 func TestT41GroupCoreAssessAutofill(t *testing.T) {
-	db := t41DB(t, "t41_assess")
+	db := t41GroupDB(t, "t41_assess")
 	if err := db.AutoMigrate(&model.WorkOrder{}, &model.Alarm{}, &BizLabRecord{}, &model.Plant{}); err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestT41GroupCoreAssessAutofill(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := t41Engine(t, db)
-	code, body := t41Call(t, r, http.MethodPost, "/api/biz/t41-group/power-bills", `{
+	code, body := t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/power-bills", `{
 		"plantId":1,"periodMonth":"2026-11","peakKwh":3000,"flatKwh":4000,"valleyKwh":1000,
 		"peakFeeYuan":3000,"flatFeeYuan":2000,"valleyFeeYuan":500,"waterVolumeWanT":2
 	}`)
@@ -301,7 +301,7 @@ func TestT41GroupCoreAssessAutofill(t *testing.T) {
 
 	assertAssess := func(method string) {
 		t.Helper()
-		code, body := t41Call(t, r, method, "/api/biz/t41-group/assess-autofill", `{}`)
+		code, body := t41GroupCall(t, r, method, "/api/biz/t41-group/assess-autofill", `{}`)
 		if code != 200 {
 			t.Fatalf("%s 取数失败 %d %s", method, code, body.Msg)
 		}
@@ -374,7 +374,7 @@ func TestT41GroupCoreAssessAutofill(t *testing.T) {
 }
 
 func TestT41GroupCorePMScanIdempotent(t *testing.T) {
-	db := t41DB(t, "t41_pm")
+	db := t41GroupDB(t, "t41_pm")
 	if err := db.AutoMigrate(&model.Device{}, &model.WorkOrder{}, &T29b4MaintPlan{}); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestT41GroupCorePMScanIdempotent(t *testing.T) {
 
 	scan := func() (int, int) {
 		t.Helper()
-		code, body := t41Call(t, r, http.MethodPost, "/api/biz/t41-group/pm-scan", `{}`)
+		code, body := t41GroupCall(t, r, http.MethodPost, "/api/biz/t41-group/pm-scan", `{}`)
 		if code != 200 {
 			t.Fatalf("PM 扫描失败 %d %s", code, body.Msg)
 		}
@@ -448,7 +448,7 @@ func TestT41GroupCorePMScanIdempotent(t *testing.T) {
 }
 
 func TestT41GroupCorePolishEmptyAndIdempotent(t *testing.T) {
-	empty := t41DB(t, "t41_polish_empty")
+	empty := t41GroupDB(t, "t41_polish_empty")
 	before := t41TableNames(t, empty)
 	if err := PolishT41GroupCoreDemoData(empty); err != nil {
 		t.Fatal(err)
@@ -458,7 +458,7 @@ func TestT41GroupCorePolishEmptyAndIdempotent(t *testing.T) {
 		t.Fatalf("空库不应建表 before=%v after=%v", before, after)
 	}
 
-	zero := t41DB(t, "t41_polish_zero")
+	zero := t41GroupDB(t, "t41_polish_zero")
 	if err := zero.AutoMigrate(&IotDevice{}); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestT41GroupCorePolishEmptyAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db := t41DB(t, "t41_polish_rows")
+	db := t41GroupDB(t, "t41_polish_rows")
 	if err := db.AutoMigrate(&IotDevice{}); err != nil {
 		t.Fatal(err)
 	}

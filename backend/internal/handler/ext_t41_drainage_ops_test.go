@@ -37,7 +37,7 @@ func t41Mem(t *testing.T) *gorm.DB {
 	return db
 }
 
-func t41Ready(t *testing.T) *gorm.DB {
+func t41DrainReady(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := t41Mem(t)
 	err := db.AutoMigrate(
@@ -56,7 +56,7 @@ func t41Ready(t *testing.T) *gorm.DB {
 	return db
 }
 
-func t41HTTP(db *gorm.DB) *gin.Engine {
+func t41DrainHTTP(db *gorm.DB) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	h := &H{DB: db}
 	r := gin.New()
@@ -68,7 +68,7 @@ func t41HTTP(db *gorm.DB) *gin.Engine {
 	return r
 }
 
-func t41Call(r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+func t41DrainCall(r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	var reader *bytes.Reader
 	if body != nil {
 		raw, _ := json.Marshal(body)
@@ -117,7 +117,7 @@ func t41Pipe(t *testing.T, db *gorm.DB, id uint, dia int, length float64) {
 	if err != nil {
 		// 同一测试里多条管段编号不能重复，改用 id 区分。
 		err = db.Create(&model.PipeSegment{
-			ID: id, PlantID: 1, Code: "GD-" + itoa(id), Kind: "WS",
+			ID: id, PlantID: 1, Code: "GD-" + t41DrainItoa(id), Kind: "WS",
 			Diameter: dia, Length: length, Material: "HDPE", Slope: 1.2, UpID: 11, DownID: 12,
 		}).Error
 	}
@@ -126,7 +126,7 @@ func t41Pipe(t *testing.T, db *gorm.DB, id uint, dia int, length float64) {
 	}
 }
 
-func itoa(n uint) string {
+func t41DrainItoa(n uint) string {
 	return strings.TrimPrefix(strings.ReplaceAll(strings.Trim(strings.TrimSpace(
 		jsonNumber(n)), "\""), " ", ""), "")
 }
@@ -169,26 +169,26 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 		t.Fatal("腐蚀没有 4 级，应被拒绝")
 	}
 
-	db := t41Ready(t)
+	db := t41DrainReady(t)
 	t41Pipe(t, db, 1, 300, 18)
 	t41Pipe(t, db, 2, 500, 28)
 	t41Pipe(t, db, 3, 800, 36)
 	t41Pipe(t, db, 4, 600, 30)
-	r := t41HTTP(db)
+	r := t41DrainHTTP(db)
 
-	bad := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv", map[string]any{"pipeId": 1, "inspector": "张检"})
+	bad := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv", map[string]any{"pipeId": 1, "inspector": "张检"})
 	if bad.Code != 200 {
 		t.Fatalf("建单失败 %d %s", bad.Code, bad.Body.String())
 	}
 	var light T41CctvInspection
 	t41Decode(t, bad, &light)
-	denied := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/defects", map[string]any{
+	denied := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/defects", map[string]any{
 		"defectCode": "PL", "defectLevel": 5, "distanceM": 1,
 	})
 	if denied.Code != http.StatusBadRequest || !strings.Contains(denied.Body.String(), "1 到 4") {
 		t.Fatalf("非法等级应返回 400，实际 %d %s", denied.Code, denied.Body.String())
 	}
-	zero := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/defects", map[string]any{
+	zero := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/defects", map[string]any{
 		"defectCode": "PL", "defectLevel": 0, "distanceM": 1,
 	})
 	if zero.Code != http.StatusBadRequest {
@@ -197,7 +197,7 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 
 	add := func(id uint, code string, level int, dist float64) T41CctvInspection {
 		t.Helper()
-		w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/defects", map[string]any{
+		w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/defects", map[string]any{
 			"defectCode": code, "defectLevel": level, "distanceM": dist,
 		})
 		if w.Code != 200 {
@@ -211,7 +211,7 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 	}
 	create := func(pipeID uint) T41CctvInspection {
 		t.Helper()
-		w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv", map[string]any{"pipeId": pipeID, "inspector": "张检"})
+		w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv", map[string]any{"pipeId": pipeID, "inspector": "张检"})
 		if w.Code != 200 {
 			t.Fatalf("建单失败 %d %s", w.Code, w.Body.String())
 		}
@@ -227,7 +227,7 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 	if grade1.PipeGrade != "Ⅰ" || grade1.EstCostYuan != 0 {
 		t.Fatalf("Ⅰ级结果异常：%+v", grade1)
 	}
-	reject := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/to-wo", map[string]any{})
+	reject := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(light.ID)+"/to-wo", map[string]any{})
 	if reject.Code != http.StatusBadRequest || !strings.Contains(reject.Body.String(), "Ⅰ级") {
 		t.Fatalf("Ⅰ级误派应 400，实际 %d %s", reject.Code, reject.Body.String())
 	}
@@ -239,7 +239,7 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 	if midGot.PipeGrade != "Ⅱ" {
 		t.Fatalf("Ⅱ级管段等级异常：%s", midGot.PipeGrade)
 	}
-	midReject := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(mid.ID)+"/to-wo", map[string]any{})
+	midReject := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(mid.ID)+"/to-wo", map[string]any{})
 	if midReject.Code != http.StatusBadRequest {
 		t.Fatalf("Ⅱ级误派应 400，实际 %d %s", midReject.Code, midReject.Body.String())
 	}
@@ -256,11 +256,11 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 	}
 	dispatch := func(id uint) {
 		t.Helper()
-		w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/to-wo", map[string]any{})
+		w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/to-wo", map[string]any{})
 		if w.Code != 200 {
 			t.Fatalf("派单失败 %d %s", w.Code, w.Body.String())
 		}
-		again := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/to-wo", map[string]any{})
+		again := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/cctv/"+jsonNumber(id)+"/to-wo", map[string]any{})
 		if again.Code != http.StatusBadRequest || !strings.Contains(again.Body.String(), "重复") {
 			t.Fatalf("重复派单应 400，实际 %d %s", again.Code, again.Body.String())
 		}
@@ -288,14 +288,14 @@ func TestT41DrainageOpsCJJ181GradesAndDispatch(t *testing.T) {
 }
 
 func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
-	db := t41Ready(t)
+	db := t41DrainReady(t)
 	exp := "2027-06-30"
 	hh := model.Household{ID: 7, PlantID: 1, Code: "HH-7", Name: "湖滨餐馆", Industry: "餐饮", Permit: "未办", DailyFlow: 12}
 	if err := db.Create(&hh).Error; err != nil {
 		t.Fatal(err)
 	}
-	r := t41HTTP(db)
-	created := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
+	r := t41DrainHTTP(db)
+	created := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
 		"householdId": 7, "bizType": "new", "drainCategory": "餐饮废水", "maxFlowTpd": 12.5, "expireAt": exp,
 	})
 	if created.Code != 200 {
@@ -303,11 +303,11 @@ func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
 	}
 	var permit T41DrainPermit
 	t41Decode(t, created, &permit)
-	review := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(permit.ID)+"/decide", map[string]any{"status": "reviewing", "approver": "值班长"})
+	review := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(permit.ID)+"/decide", map[string]any{"status": "reviewing", "approver": "值班长"})
 	if review.Code != 200 {
 		t.Fatalf("受理失败 %d %s", review.Code, review.Body.String())
 	}
-	approved := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(permit.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"})
+	approved := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(permit.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"})
 	if approved.Code != 200 {
 		t.Fatalf("签发失败 %d %s", approved.Code, approved.Body.String())
 	}
@@ -319,7 +319,7 @@ func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
 		t.Fatalf("户档未同步许可证状态和有效期：%+v", saved)
 	}
 
-	cancel := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
+	cancel := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
 		"householdId": 7, "bizType": "cancel", "drainCategory": "餐饮废水", "maxFlowTpd": 12.5,
 	})
 	if cancel.Code != 200 {
@@ -327,10 +327,10 @@ func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
 	}
 	var cancelPermit T41DrainPermit
 	t41Decode(t, cancel, &cancelPermit)
-	if w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(cancelPermit.ID)+"/decide", map[string]any{"status": "reviewing"}); w.Code != 200 {
+	if w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(cancelPermit.ID)+"/decide", map[string]any{"status": "reviewing"}); w.Code != 200 {
 		t.Fatalf("注销受理失败 %s", w.Body.String())
 	}
-	if w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(cancelPermit.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"}); w.Code != 200 {
+	if w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(cancelPermit.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"}); w.Code != 200 {
 		t.Fatalf("注销签发失败 %s", w.Body.String())
 	}
 	// 重新声明，避免 GORM 把 NULL 扫进已有指针时保留旧有效期。
@@ -346,18 +346,18 @@ func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
 	if err := db.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
-	rollback := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
+	rollback := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits", map[string]any{
 		"householdId": 8, "bizType": "renew", "drainCategory": "生活污水", "maxFlowTpd": 3, "expireAt": exp,
 	})
 	var pending T41DrainPermit
 	t41Decode(t, rollback, &pending)
-	if w := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(pending.ID)+"/decide", map[string]any{"status": "reviewing"}); w.Code != 200 {
+	if w := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(pending.ID)+"/decide", map[string]any{"status": "reviewing"}); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
 	if err := db.Delete(&model.Household{}, 8).Error; err != nil {
 		t.Fatal(err)
 	}
-	failed := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(pending.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"})
+	failed := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/permits/"+jsonNumber(pending.ID)+"/decide", map[string]any{"status": "approved", "approver": "审批员"})
 	if failed.Code != http.StatusBadRequest {
 		t.Fatalf("排水户缺失时应拒绝签发，实际 %d %s", failed.Code, failed.Body.String())
 	}
@@ -371,9 +371,9 @@ func TestT41DrainageOpsPermitHouseholdTx(t *testing.T) {
 }
 
 func TestT41DrainageOpsOutfallCloseGate(t *testing.T) {
-	db := t41Ready(t)
-	r := t41HTTP(db)
-	created := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/outfalls", map[string]any{
+	db := t41DrainReady(t)
+	r := t41DrainHTTP(db)
+	created := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/outfalls", map[string]any{
 		"outfallCode": "PK-01", "outfallName": "城南排口", "plantId": 1, "riverName": "金湖河",
 	})
 	if created.Code != 200 {
@@ -382,31 +382,31 @@ func TestT41DrainageOpsOutfallCloseGate(t *testing.T) {
 	var row T41OutfallRemediation
 	t41Decode(t, created, &row)
 	path := "/api/biz/t41-drainage/outfalls/" + jsonNumber(row.ID)
-	early := t41Call(r, http.MethodPost, path+"/close", map[string]any{})
+	early := t41DrainCall(r, http.MethodPost, path+"/close", map[string]any{})
 	if early.Code != http.StatusBadRequest || !strings.Contains(early.Body.String(), "禁止销号") {
 		t.Fatalf("未开展查测溯治时销号应 400，实际 %d %s", early.Code, early.Body.String())
 	}
 	steps := []string{"check", "measure", "trace"}
 	notes := []string{"已核查位置", "已取样检测", "已溯源到混接点"}
 	for i, step := range steps {
-		w := t41Call(r, http.MethodPut, path, map[string]any{"step": step, "note": notes[i], "doneAt": "2026-12-18T09:00:00+08:00"})
+		w := t41DrainCall(r, http.MethodPut, path, map[string]any{"step": step, "note": notes[i], "doneAt": "2026-12-18T09:00:00+08:00"})
 		if w.Code != 200 {
 			t.Fatalf("推进%s失败 %d %s", step, w.Code, w.Body.String())
 		}
 	}
-	partial := t41Call(r, http.MethodPost, path+"/close", map[string]any{})
+	partial := t41DrainCall(r, http.MethodPost, path+"/close", map[string]any{})
 	if partial.Code != http.StatusBadRequest || !strings.Contains(partial.Body.String(), "禁止销号") {
 		t.Fatalf("只完成查测溯、未完成治时销号应 400，实际 %d %s", partial.Code, partial.Body.String())
 	}
-	empty := t41Call(r, http.MethodPut, path, map[string]any{"step": "govern", "note": "  ", "doneAt": "2026-12-18T11:00:00+08:00"})
+	empty := t41DrainCall(r, http.MethodPut, path, map[string]any{"step": "govern", "note": "  ", "doneAt": "2026-12-18T11:00:00+08:00"})
 	if empty.Code != http.StatusBadRequest {
 		t.Fatalf("空结论应 400，实际 %d %s", empty.Code, empty.Body.String())
 	}
-	done := t41Call(r, http.MethodPut, path, map[string]any{"step": "govern", "note": "混接已封堵并复测", "doneAt": "2026-12-18T11:00:00+08:00"})
+	done := t41DrainCall(r, http.MethodPut, path, map[string]any{"step": "govern", "note": "混接已封堵并复测", "doneAt": "2026-12-18T11:00:00+08:00"})
 	if done.Code != 200 {
 		t.Fatalf("完成治失败 %s", done.Body.String())
 	}
-	closed := t41Call(r, http.MethodPost, path+"/close", map[string]any{})
+	closed := t41DrainCall(r, http.MethodPost, path+"/close", map[string]any{})
 	if closed.Code != 200 {
 		t.Fatalf("四步完成后应允许销号，实际 %d %s", closed.Code, closed.Body.String())
 	}
@@ -414,14 +414,14 @@ func TestT41DrainageOpsOutfallCloseGate(t *testing.T) {
 	if row.Status != "closed" || row.ClosedAt == nil {
 		t.Fatalf("销号结果异常：%+v", row)
 	}
-	again := t41Call(r, http.MethodPost, path+"/close", map[string]any{})
+	again := t41DrainCall(r, http.MethodPost, path+"/close", map[string]any{})
 	if again.Code != http.StatusBadRequest {
 		t.Fatalf("重复销号应 400，实际 %d %s", again.Code, again.Body.String())
 	}
 }
 
 func TestT41DrainageOpsQaScanIdempotent(t *testing.T) {
-	db := t41Ready(t)
+	db := t41DrainReady(t)
 	mhs := []model.Manhole{
 		{ID: 1, PlantID: 1, Code: "WS-1", Kind: "WS"},
 		{ID: 2, PlantID: 1, Code: "WS-2", Kind: "WS"},
@@ -442,8 +442,8 @@ func TestT41DrainageOpsQaScanIdempotent(t *testing.T) {
 	if err := db.Create(&segs).Error; err != nil {
 		t.Fatal(err)
 	}
-	r := t41HTTP(db)
-	first := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
+	r := t41DrainHTTP(db)
+	first := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
 	if first.Code != 200 {
 		t.Fatalf("扫描失败 %d %s", first.Code, first.Body.String())
 	}
@@ -468,7 +468,7 @@ func TestT41DrainageOpsQaScanIdempotent(t *testing.T) {
 	if outsider != 0 {
 		t.Fatal("不应扫描权限外厂站")
 	}
-	second := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
+	second := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
 	t41Decode(t, second, &scan)
 	if scan.Created != 0 {
 		t.Fatalf("重复扫描不应新建，实际 %d", scan.Created)
@@ -476,12 +476,12 @@ func TestT41DrainageOpsQaScanIdempotent(t *testing.T) {
 	if err := db.Model(&T41PipeQaIssue{}).Where("issue_type = ?", "orphan_manhole").Update("rec_state", "resolved").Error; err != nil {
 		t.Fatal(err)
 	}
-	third := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
+	third := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{})
 	t41Decode(t, third, &scan)
 	if scan.Created != 1 {
 		t.Fatalf("已闭环问题应允许重新建账，实际新建 %d", scan.Created)
 	}
-	forbidden := t41Call(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{"plantId": 2})
+	forbidden := t41DrainCall(r, http.MethodPost, "/api/biz/t41-drainage/qa/scan", map[string]any{"plantId": 2})
 	if forbidden.Code != http.StatusForbidden {
 		t.Fatalf("越权扫描应 403，实际 %d %s", forbidden.Code, forbidden.Body.String())
 	}
@@ -510,7 +510,7 @@ func TestT41DrainageOpsPolishGuard(t *testing.T) {
 		t.Fatal("没有管段时不应写入演示检测单")
 	}
 
-	db := t41Ready(t)
+	db := t41DrainReady(t)
 	if err := db.Create(&model.Manhole{ID: 1, PlantID: 1, Code: "MH-1", Kind: "WS"}).Error; err != nil {
 		t.Fatal(err)
 	}

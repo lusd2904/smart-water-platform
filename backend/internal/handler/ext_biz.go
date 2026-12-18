@@ -69,12 +69,15 @@ type bizMenuDef struct {
 // 顺序即 /api/biz/me 返回 menus 的顺序，与前端 menu.js 一致（日常办理 / 资产与安全 / 管理 / 平台）
 var bizMenus = []bizMenuDef{
 	{"work", "我的工作"}, {"report", "运行填报"}, {"order", "工单任务"},
-	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"},
-	{"material", "物资采购"}, {"assess", "人员考核"}, {"public", "公众服务"},
+	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"}, {"hydro", "水利四预与水库"},
+	{"material", "物资采购"}, {"assess", "人员考核"}, {"public", "公众服务"}, {"project", "工程建设与转固"}, {"finance", "集团业财与绩效"},
 	{"data", "数据治理"}, {"iot", "物联网"}, {"config", "基础配置"}, {"system", "系统管理"}}
 
 // T22 新增的菜单组：已有库的 biz_role_perms 行由 bizMigrateT22 按默认矩阵一次性追加
 var bizMenusT22 = []string{"equip", "safety", "archive", "public", "data"}
+
+// T41 新增的菜单组：已有库的 biz_role_perms 行由 bizMigrateT41 按默认矩阵一次性追加
+var bizMenusT41 = []string{"hydro", "project", "finance"}
 
 type bizBtnDef struct {
 	Code  string `json:"code"`
@@ -152,15 +155,15 @@ type bizPermDef struct {
 
 var bizDefaultPerms = map[string]bizPermDef{
 	// T22：按原驾驶舱导航权限授权新组——集团/厂长原有 nav.*，新增 5 组全给；班组原只有 nav.wwtp，只给设备资产、安全应急
-	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config", "system"}, []string{"*"}, "subtree"},
-	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config", "system"}, []string{
+	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{"*"}, "subtree"},
+	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
 		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
 		"data.quality.fix", "data.share.approve", "iot.bind.edit",
 		"safety.levee.report"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
-	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "material", "assess", "public", "data", "iot", "config"}, []string{
+	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
 		"material.item.edit", "material.txn", "material.purchase.apply",
@@ -169,7 +172,7 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.leak.verify", "order.dispatch.edit", "order.dispatch.exec",
 		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
 		"data.quality.fix", "iot.bind.edit"}, "subtree"},
-	"operator": {[]string{"work", "report", "order", "equip", "safety", "material"}, []string{
+	"operator": {[]string{"work", "report", "order", "equip", "safety", "hydro", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
 		"equip.spare.txn", "equip.inspect.towo", "safety.hazard.handle", "safety.levee.report",
@@ -578,6 +581,11 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	} else if ok {
 		fmt.Println("biz migrate: t22_5 levee report applied")
 	}
+	if ok, err := h.bizMigrateT41(); err != nil {
+		fmt.Println("biz migrate t41:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t41 hydro/project/finance menus applied")
+	}
 }
 
 // bizMigrateT22_2 已有库一次性追加 T22-2 新按钮码：每个角色行只追加默认矩阵里有、该行还没有的 bizButtonsT22_2，
@@ -635,7 +643,16 @@ func bizAppendDefaultButtons(tx *gorm.DB, codes []string) error {
 // bizMigrateT22 已有库一次性追加 T22 新菜单组：每个角色行只追加默认矩阵里有、该行还没有的新组，
 // 不删、不改其他菜单与按钮；sw_migrations 标记 t22_biz_menus，之后人工去掉的菜单不会被加回。
 func (h *H) bizMigrateT22() (bool, error) {
-	return h.migrateOnce("t22_biz_menus", func(tx *gorm.DB) error {
+	return h.bizMigrateAppendMenus("t22_biz_menus", bizMenusT22)
+}
+
+// bizMigrateT41 已有库一次性追加 T41 新增的 hydro/project/finance 菜单组。
+func (h *H) bizMigrateT41() (bool, error) {
+	return h.bizMigrateAppendMenus("t41_biz_menus", bizMenusT41)
+}
+
+func (h *H) bizMigrateAppendMenus(key string, targets []string) (bool, error) {
+	return h.migrateOnce(key, func(tx *gorm.DB) error {
 		var rows []BizRolePerm
 		if err := tx.Find(&rows).Error; err != nil {
 			return err
@@ -653,7 +670,7 @@ func (h *H) bizMigrateT22() (bool, error) {
 				want[m] = true
 			}
 			added := false
-			for _, m := range bizMenusT22 {
+			for _, m := range targets {
 				if want[m] && !have[m] {
 					have[m], added = true, true
 				}

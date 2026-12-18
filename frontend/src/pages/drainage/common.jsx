@@ -12,7 +12,10 @@ export const PUMP_STATUS = { running: '运行', standby: '待机', fault: '故�
 export const OUT_KIND = { rain: '雨水排口', cso: '合流溢流口', plant: '厂区排口' }
 export const OUT_STATUS = { normal: '正常', silted: '淤堵', damaged: '破损' }
 export const RURAL_STATUS = { running: '运行', offline: '离线', fault: '故障' }
-export const PT_KIND = { level: '液位', flow: '流量', quality: '水质', rain: '雨量', gas: '有毒气体' }
+export const PT_KIND = {
+  level: '液位', flow: '流量', quality: '水质', rain: '雨量', gas: '有毒气体',
+  energy_total: '总能耗', head: '扬程', iot: '物联网实测', volume_total: '总水量', power: '电耗', pressure: '压力', temp: '温度',
+}
 export const STATUS_COLOR = { running: '#2ee6a6', standby: '#8aa', stopped: '#8aa', fault: '#ff4d4f', offline: '#ffc53d', maintain: '#ffc53d' }
 
 export const riskColor = r => r >= 85 ? '#ff4d4f' : r >= 70 ? '#ff8a3d' : r >= 40 ? '#ffc53d' : '#2ee6a6'

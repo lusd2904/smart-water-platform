@@ -206,14 +206,14 @@ var t41SpecCategory = map[string]bool{
 
 var t41PMOpenStatus = []string{"pending", "processing", "review"}
 
-var t41Seq uint32
+var t41GroupSeq uint32
 
-func t41Code(prefix string) string {
-	n := atomic.AddUint32(&t41Seq, 1) % 1000
+func t41GroupCode(prefix string) string {
+	n := atomic.AddUint32(&t41GroupSeq, 1) % 1000
 	return fmt.Sprintf("%s%s%03d", prefix, time.Now().Format("060102150405"), n)
 }
 
-func t41Round(v float64, n int) float64 {
+func t41GroupRound(v float64, n int) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
@@ -229,7 +229,7 @@ func t41Clip(s string, n int) string {
 	return string(r[:n])
 }
 
-func t41ID(c *gin.Context) (uint, bool) {
+func t41GroupID(c *gin.Context) (uint, bool) {
 	n, err := strconv.Atoi(c.Param("id"))
 	if err != nil || n <= 0 {
 		return 0, false
@@ -244,7 +244,7 @@ func t41AllowPlant(c *gin.Context, pid uint) bool {
 	return bizHasPlant(bizGet(c).sc, pid)
 }
 
-func t41Actor(c *gin.Context) string {
+func t41GroupActor(c *gin.Context) string {
 	name := strings.TrimSpace(bizGet(c).User.Name)
 	if name == "" {
 		return "系统"
@@ -252,7 +252,7 @@ func t41Actor(c *gin.Context) string {
 	return name
 }
 
-func t41Bind(c *gin.Context, out any) bool {
+func t41GroupBind(c *gin.Context, out any) bool {
 	if c.Request.ContentLength == 0 {
 		return true
 	}
@@ -263,7 +263,7 @@ func t41Bind(c *gin.Context, out any) bool {
 	return true
 }
 
-func t41Ready(c *gin.Context, h *H) bool {
+func t41GroupReady(c *gin.Context, h *H) bool {
 	if h == nil || h.DB == nil {
 		resp.Fail(c, http.StatusInternalServerError, "数据库未就绪")
 		return false
@@ -276,7 +276,7 @@ func t41Ratio(num, den float64) (float64, bool) {
 	if den <= 0 || math.IsNaN(num) || math.IsInf(num, 0) {
 		return 0, false
 	}
-	return t41Round(num/den, 4), true
+	return t41GroupRound(num/den, 4), true
 }
 
 // t41Light 超过 90% 黄灯，超过 100% 红灯，其余绿灯。
@@ -294,7 +294,7 @@ func t41Pct(num, den int) *float64 {
 	if den <= 0 {
 		return nil
 	}
-	v := t41Round(float64(num)/float64(den)*100, 2)
+	v := t41GroupRound(float64(num)/float64(den)*100, 2)
 	return &v
 }
 
@@ -306,7 +306,7 @@ func t41Avg(vals []float64) *float64 {
 	for _, v := range vals {
 		sum += v
 	}
-	v := t41Round(sum/float64(len(vals)), 4)
+	v := t41GroupRound(sum/float64(len(vals)), 4)
 	return &v
 }
 
@@ -318,7 +318,7 @@ func t41PowerScore(unit float64) float64 {
 	if unit >= 0.80 {
 		return 40
 	}
-	return t41Round(100-(unit-0.30)/0.50*60, 2)
+	return t41GroupRound(100-(unit-0.30)/0.50*60, 2)
 }
 
 func t41Month(s string) (string, bool) {
@@ -333,7 +333,7 @@ func t41Month(s string) (string, bool) {
 	return t.Format("2006-01"), true
 }
 
-func t41ParseTime(s string) (time.Time, bool) {
+func t41GroupParseTime(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}, true
@@ -424,7 +424,7 @@ func t41DeviceCode(prefix, code string, idx int) string {
 
 func (h *H) t41LoadProject(c *gin.Context) (T41WaterProject, bool) {
 	var p T41WaterProject
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "工程编号不正确")
 		return p, false
@@ -453,7 +453,7 @@ func (h *H) t41ProjectAssets(p T41WaterProject) []model.Device {
 // ---------------------------------------------------------------- 工程台账
 
 func (h *H) t41Projects(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41WaterProject
@@ -485,14 +485,14 @@ func (h *H) t41Projects(c *gin.Context) {
 		"list": rows,
 		"stats": gin.H{
 			"total": len(rows), "green": green, "yellow": yellow, "red": red,
-			"budgetWan": t41Round(budget, 4), "contractWan": t41Round(contract, 4),
-			"changeAccumWan": t41Round(accum, 4), "paidWan": t41Round(paid, 4),
+			"budgetWan": t41GroupRound(budget, 4), "contractWan": t41GroupRound(contract, 4),
+			"changeAccumWan": t41GroupRound(accum, 4), "paidWan": t41GroupRound(paid, 4),
 		},
 	})
 }
 
 func (h *H) t41ProjectGet(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	p, ok := h.t41LoadProject(c)
@@ -515,7 +515,7 @@ func (h *H) t41ProjectGet(c *gin.Context) {
 }
 
 func (h *H) t41ProjectCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -529,7 +529,7 @@ func (h *H) t41ProjectCreate(c *gin.Context) {
 		Status         string          `json:"status"`
 		AssetEquipSpec json.RawMessage `json:"assetEquipSpec"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	specText, specErr := t41SpecText(in.AssetEquipSpec)
@@ -574,7 +574,7 @@ func (h *H) t41ProjectCreate(c *gin.Context) {
 }
 
 func (h *H) t41ProjectUpdate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	p, ok := h.t41LoadProject(c)
@@ -591,7 +591,7 @@ func (h *H) t41ProjectUpdate(c *gin.Context) {
 		Status         string          `json:"status"`
 		AssetEquipSpec json.RawMessage `json:"assetEquipSpec"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	in.Status = t41Clip(in.Status, 32)
@@ -626,7 +626,7 @@ func (h *H) t41ProjectUpdate(c *gin.Context) {
 }
 
 func (h *H) t41ProjectAccept(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	p, ok := h.t41LoadProject(c)
@@ -654,10 +654,10 @@ func (h *H) t41ProjectAccept(c *gin.Context) {
 }
 
 func (h *H) t41ProjectTransfer(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "工程编号不正确")
 		return
@@ -743,7 +743,7 @@ func t41WriteErr(c *gin.Context, err error) {
 }
 
 func (h *H) t41ProjectAssetList(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	p, ok := h.t41LoadProject(c)
@@ -756,7 +756,7 @@ func (h *H) t41ProjectAssetList(c *gin.Context) {
 // ---------------------------------------------------------------- 变更超概算门禁
 
 func (h *H) t41Changes(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41ProjectChange
@@ -772,7 +772,7 @@ func (h *H) t41Changes(c *gin.Context) {
 }
 
 func (h *H) t41ChangeCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -783,7 +783,7 @@ func (h *H) t41ChangeCreate(c *gin.Context) {
 		GroupApproveRef string  `json:"groupApproveRef"`
 		Applicant       string  `json:"applicant"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	var p T41WaterProject
@@ -805,12 +805,12 @@ func (h *H) t41ChangeCreate(c *gin.Context) {
 	}
 	ref := t41Clip(in.GroupApproveRef, 128)
 	ch := T41ProjectChange{
-		ProjectID: p.ID, ChangeCode: t41Code("BG"), Reason: t41Clip(in.Reason, 512),
-		AmountWan: t41Round(in.AmountWan, 4), GroupApproved: in.GroupApproved && ref != "",
+		ProjectID: p.ID, ChangeCode: t41GroupCode("BG"), Reason: t41Clip(in.Reason, 512),
+		AmountWan: t41GroupRound(in.AmountWan, 4), GroupApproved: in.GroupApproved && ref != "",
 		GroupApproveRef: ref, Status: "pending", Applicant: t41Clip(in.Applicant, 64),
 	}
 	if ch.Applicant == "" {
-		ch.Applicant = t41Actor(c)
+		ch.Applicant = t41GroupActor(c)
 	}
 	if err := h.DB.Create(&ch).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "登记变更失败")
@@ -828,10 +828,10 @@ func (h *H) t41ChangeCreate(c *gin.Context) {
 }
 
 func (h *H) t41ChangeApprove(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "变更编号不正确")
 		return
@@ -841,7 +841,7 @@ func (h *H) t41ChangeApprove(c *gin.Context) {
 		GroupApproveRef string `json:"groupApproveRef"`
 		Approver        string `json:"approver"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	var ch T41ProjectChange
@@ -884,9 +884,9 @@ func (h *H) t41ChangeApprove(c *gin.Context) {
 	light := t41Light(ratio, true)
 	approver := t41Clip(in.Approver, 64)
 	if approver == "" {
-		approver = t41Actor(c)
+		approver = t41GroupActor(c)
 	}
-	accum := t41Round(p.ChangeAccumWan+ch.AmountWan, 4)
+	accum := t41GroupRound(p.ChangeAccumWan+ch.AmountWan, 4)
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var cur T41ProjectChange
 		if err := tx.First(&cur, ch.ID).Error; err != nil {
@@ -914,10 +914,10 @@ func (h *H) t41ChangeApprove(c *gin.Context) {
 }
 
 func (h *H) t41ChangeReject(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "变更编号不正确")
 		return
@@ -925,7 +925,7 @@ func (h *H) t41ChangeReject(c *gin.Context) {
 	var in struct {
 		Approver string `json:"approver"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	var ch T41ProjectChange
@@ -948,7 +948,7 @@ func (h *H) t41ChangeReject(c *gin.Context) {
 	}
 	approver := t41Clip(in.Approver, 64)
 	if approver == "" {
-		approver = t41Actor(c)
+		approver = t41GroupActor(c)
 	}
 	if err := h.DB.Model(&ch).Updates(map[string]any{"status": "rejected", "approver": approver}).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "驳回变更失败")
@@ -961,7 +961,7 @@ func (h *H) t41ChangeReject(c *gin.Context) {
 // ---------------------------------------------------------------- 进度款
 
 func (h *H) t41Payments(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41ProjectPayment
@@ -977,7 +977,7 @@ func (h *H) t41Payments(c *gin.Context) {
 }
 
 func (h *H) t41PaymentCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -988,7 +988,7 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 		PayDate      string   `json:"payDate"`
 		Handler      string   `json:"handler"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	var p T41WaterProject
@@ -1007,9 +1007,9 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 	var ratio float64
 	switch {
 	case in.PayRatioPct != nil:
-		ratio = t41Round(*in.PayRatioPct, 2)
+		ratio = t41GroupRound(*in.PayRatioPct, 2)
 	case p.ContractWan > 0:
-		ratio = t41Round(in.PayAmountWan/p.ContractWan*100, 2)
+		ratio = t41GroupRound(in.PayAmountWan/p.ContractWan*100, 2)
 	default:
 		resp.Fail(c, http.StatusBadRequest, "合同金额为 0 时必须填写支付比例")
 		return
@@ -1023,12 +1023,12 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 		payDate = bizToday()
 	}
 	row := T41ProjectPayment{
-		ProjectID: p.ID, PayCode: t41Code("ZF"), Milestone: t41Clip(in.Milestone, 128),
-		PayAmountWan: t41Round(in.PayAmountWan, 4), PayRatioPct: ratio, PayDate: payDate,
+		ProjectID: p.ID, PayCode: t41GroupCode("ZF"), Milestone: t41Clip(in.Milestone, 128),
+		PayAmountWan: t41GroupRound(in.PayAmountWan, 4), PayRatioPct: ratio, PayDate: payDate,
 		Status: "pending", Handler: t41Clip(in.Handler, 64),
 	}
 	if row.Handler == "" {
-		row.Handler = t41Actor(c)
+		row.Handler = t41GroupActor(c)
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "登记进度款失败")
@@ -1038,10 +1038,10 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 }
 
 func (h *H) t41PaymentUpdate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "进度款编号不正确")
 		return
@@ -1051,7 +1051,7 @@ func (h *H) t41PaymentUpdate(c *gin.Context) {
 		Handler string `json:"handler"`
 		PayDate string `json:"payDate"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
@@ -1083,7 +1083,7 @@ func (h *H) t41PaymentUpdate(c *gin.Context) {
 		if err := tx.Model(&row).Updates(map[string]any{"status": "paid", "handler": handler, "pay_date": payDate}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&T41WaterProject{}).Where("id = ?", p.ID).Update("paid_wan", t41Round(p.PaidWan+row.PayAmountWan, 4)).Error
+		return tx.Model(&T41WaterProject{}).Where("id = ?", p.ID).Update("paid_wan", t41GroupRound(p.PaidWan+row.PayAmountWan, 4)).Error
 	})
 	if err != nil {
 		if errors.Is(err, errT41Already) {
@@ -1106,11 +1106,11 @@ func (h *H) t41PaymentUpdate(c *gin.Context) {
 
 func t41SettleFee(volumeWanT, price, factor, penaltyYuan float64) float64 {
 	grossYuan := volumeWanT * 10000 * price * factor
-	return t41Round((grossYuan-penaltyYuan)/10000, 4)
+	return t41GroupRound((grossYuan-penaltyYuan)/10000, 4)
 }
 
 func (h *H) t41Settlements(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41FinanceSettlement
@@ -1126,7 +1126,7 @@ func (h *H) t41Settlements(c *gin.Context) {
 }
 
 func (h *H) t41SettlementCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -1137,7 +1137,7 @@ func (h *H) t41SettlementCreate(c *gin.Context) {
 		QualityFactor float64 `json:"qualityFactor"`
 		PenaltyYuan   float64 `json:"penaltyYuan"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	month, ok := t41Month(in.PeriodMonth)
@@ -1154,11 +1154,11 @@ func (h *H) t41SettlementCreate(c *gin.Context) {
 		return
 	}
 	row := T41FinanceSettlement{
-		SettleCode: t41Code("SF"), PlantID: in.PlantID, PeriodMonth: month,
-		VolumeWanT: t41Round(in.VolumeWanT, 4), BasePriceYuan: t41Round(in.BasePriceYuan, 4),
-		QualityFactor: t41Round(in.QualityFactor, 4), PenaltyYuan: t41Round(in.PenaltyYuan, 2),
+		SettleCode: t41GroupCode("SF"), PlantID: in.PlantID, PeriodMonth: month,
+		VolumeWanT: t41GroupRound(in.VolumeWanT, 4), BasePriceYuan: t41GroupRound(in.BasePriceYuan, 4),
+		QualityFactor: t41GroupRound(in.QualityFactor, 4), PenaltyYuan: t41GroupRound(in.PenaltyYuan, 2),
 		TotalFeeWan: t41SettleFee(in.VolumeWanT, in.BasePriceYuan, in.QualityFactor, in.PenaltyYuan),
-		Status:      "draft", Creator: t41Actor(c),
+		Status:      "draft", Creator: t41GroupActor(c),
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "生成结算单失败")
@@ -1168,10 +1168,10 @@ func (h *H) t41SettlementCreate(c *gin.Context) {
 }
 
 func (h *H) t41SettlementUpdate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "结算单编号不正确")
 		return
@@ -1180,7 +1180,7 @@ func (h *H) t41SettlementUpdate(c *gin.Context) {
 		Status    string `json:"status"`
 		Confirmer string `json:"confirmer"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	var row T41FinanceSettlement
@@ -1200,7 +1200,7 @@ func (h *H) t41SettlementUpdate(c *gin.Context) {
 	}
 	confirmer := t41Clip(in.Confirmer, 64)
 	if confirmer == "" {
-		confirmer = t41Actor(c)
+		confirmer = t41GroupActor(c)
 	}
 	if err := h.DB.Model(&row).Updates(map[string]any{"status": next, "confirmer": confirmer}).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "更新结算单失败")
@@ -1211,7 +1211,7 @@ func (h *H) t41SettlementUpdate(c *gin.Context) {
 }
 
 func (h *H) t41PowerBills(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41FinancePowerBill
@@ -1227,7 +1227,7 @@ func (h *H) t41PowerBills(c *gin.Context) {
 }
 
 func (h *H) t41PowerBillCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -1241,7 +1241,7 @@ func (h *H) t41PowerBillCreate(c *gin.Context) {
 		ValleyFeeYuan   float64 `json:"valleyFeeYuan"`
 		WaterVolumeWanT float64 `json:"waterVolumeWanT"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	month, ok := t41Month(in.PeriodMonth)
@@ -1264,16 +1264,16 @@ func (h *H) t41PowerBillCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "处理水量必须大于 0，否则吨水电耗缺测，拒绝按 0 入库")
 		return
 	}
-	totalKwh := t41Round(in.PeakKwh+in.FlatKwh+in.ValleyKwh, 4)
-	totalFee := t41Round(in.PeakFeeYuan+in.FlatFeeYuan+in.ValleyFeeYuan, 2)
+	totalKwh := t41GroupRound(in.PeakKwh+in.FlatKwh+in.ValleyKwh, 4)
+	totalFee := t41GroupRound(in.PeakFeeYuan+in.FlatFeeYuan+in.ValleyFeeYuan, 2)
 	tons := in.WaterVolumeWanT * 10000
 	row := T41FinancePowerBill{
 		PlantID: in.PlantID, PeriodMonth: month,
-		PeakKwh: t41Round(in.PeakKwh, 4), FlatKwh: t41Round(in.FlatKwh, 4), ValleyKwh: t41Round(in.ValleyKwh, 4),
+		PeakKwh: t41GroupRound(in.PeakKwh, 4), FlatKwh: t41GroupRound(in.FlatKwh, 4), ValleyKwh: t41GroupRound(in.ValleyKwh, 4),
 		TotalKwh:    totalKwh,
-		PeakFeeYuan: t41Round(in.PeakFeeYuan, 2), FlatFeeYuan: t41Round(in.FlatFeeYuan, 2), ValleyFeeYuan: t41Round(in.ValleyFeeYuan, 2),
-		TotalFeeYuan: totalFee, WaterVolumeWanT: t41Round(in.WaterVolumeWanT, 4),
-		UnitKwhPerT: t41Round(totalKwh/tons, 4), UnitCostYuanPerT: t41Round(totalFee/tons, 4),
+		PeakFeeYuan: t41GroupRound(in.PeakFeeYuan, 2), FlatFeeYuan: t41GroupRound(in.FlatFeeYuan, 2), ValleyFeeYuan: t41GroupRound(in.ValleyFeeYuan, 2),
+		TotalFeeYuan: totalFee, WaterVolumeWanT: t41GroupRound(in.WaterVolumeWanT, 4),
+		UnitKwhPerT: t41GroupRound(totalKwh/tons, 4), UnitCostYuanPerT: t41GroupRound(totalFee/tons, 4),
 		Status: "draft",
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
@@ -1284,10 +1284,10 @@ func (h *H) t41PowerBillCreate(c *gin.Context) {
 }
 
 func (h *H) t41PowerBillUpdate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "电费单编号不正确")
 		return
@@ -1345,7 +1345,7 @@ type t41AssessPart struct {
 }
 
 func (h *H) t41AssessAutofill(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	ids := append([]uint{}, bizGet(c).sc.PlantIDs...)
@@ -1437,7 +1437,7 @@ func (h *H) t41AssessPlant(pid uint, name string, limits map[string]float64, has
 	}
 	var score *float64
 	if weight > 0 {
-		v := t41Round(sum/weight, 2)
+		v := t41GroupRound(sum/weight, 2)
 		score = &v
 	}
 	return gin.H{
@@ -1453,7 +1453,7 @@ func (h *H) t41AssessPlant(pid uint, name string, limits map[string]float64, has
 // ---------------------------------------------------------------- 特种设备与三模 PM
 
 func (h *H) t41SpecialEquips(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var rows []T41EamSpecialEquip
@@ -1469,7 +1469,7 @@ func (h *H) t41SpecialEquips(c *gin.Context) {
 }
 
 func (h *H) t41SpecialEquipCreate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	var in struct {
@@ -1482,15 +1482,15 @@ func (h *H) t41SpecialEquipCreate(c *gin.Context) {
 		NextInspectAt string `json:"nextInspectAt"`
 		InspectOrg    string `json:"inspectOrg"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
 	if !t41AllowPlant(c, in.PlantID) || !t41SpecCategory[in.SpecCategory] || strings.TrimSpace(in.EquipCode) == "" || strings.TrimSpace(in.EquipName) == "" {
 		resp.Fail(c, http.StatusBadRequest, "请填写厂站、设备编号、名称，并选择特种设备类别")
 		return
 	}
-	lastAt, ok1 := t41ParseTime(in.LastInspectAt)
-	nextAt, ok2 := t41ParseTime(in.NextInspectAt)
+	lastAt, ok1 := t41GroupParseTime(in.LastInspectAt)
+	nextAt, ok2 := t41GroupParseTime(in.NextInspectAt)
 	if !ok1 || !ok2 {
 		resp.Fail(c, http.StatusBadRequest, "定检日期格式应为 YYYY-MM-DD")
 		return
@@ -1509,10 +1509,10 @@ func (h *H) t41SpecialEquipCreate(c *gin.Context) {
 }
 
 func (h *H) t41SpecialEquipUpdate(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
-	id, ok := t41ID(c)
+	id, ok := t41GroupID(c)
 	if !ok {
 		resp.Fail(c, http.StatusBadRequest, "设备编号不正确")
 		return
@@ -1532,11 +1532,11 @@ func (h *H) t41SpecialEquipUpdate(c *gin.Context) {
 		NextInspectAt string `json:"nextInspectAt"`
 		InspectOrg    string `json:"inspectOrg"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41GroupBind(c, &in) {
 		return
 	}
-	lastAt, ok1 := t41ParseTime(in.LastInspectAt)
-	nextAt, ok2 := t41ParseTime(in.NextInspectAt)
+	lastAt, ok1 := t41GroupParseTime(in.LastInspectAt)
+	nextAt, ok2 := t41GroupParseTime(in.NextInspectAt)
 	if !ok1 || !ok2 || strings.TrimSpace(in.NextInspectAt) == "" {
 		resp.Fail(c, http.StatusBadRequest, "请填写下次定检日期，格式 YYYY-MM-DD")
 		return
@@ -1584,7 +1584,7 @@ type t41PMTarget struct {
 }
 
 func (h *H) t41PMScan(c *gin.Context) {
-	if !t41Ready(c, h) {
+	if !t41GroupReady(c, h) {
 		return
 	}
 	if !h.DB.Migrator().HasTable(&model.WorkOrder{}) {
@@ -1668,7 +1668,7 @@ func (h *H) t41PMScan(c *gin.Context) {
 				continue
 			}
 			w := model.WorkOrder{
-				Code: t41Code("PM"), PlantID: tg.PlantID, Type: "保养", Title: t41Clip(tg.Title, 255),
+				Code: t41GroupCode("PM"), PlantID: tg.PlantID, Type: "保养", Title: t41Clip(tg.Title, 255),
 				Content: marker + tg.Content, Priority: tg.Priority, Status: "pending",
 				Assignee: t41Clip(tg.Assignee, 64), Creator: "T41预防维护", DueAt: &due,
 			}
@@ -1719,6 +1719,146 @@ func t41SpecialDue(e T41EamSpecialEquip, now time.Time) bool {
 // 表不存在或 0 行时直接返回；不建表、不改字段。已在线或 1 小时内仍有心跳的设备不动。
 // 重复执行在在线率已经不低于 95% 时不再写库。
 func PolishT41GroupCoreDemoData(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	if err := t41PolishIotOnlineRate(db); err != nil {
+		return err
+	}
+	return t41PolishGroupBizDemo(db)
+}
+
+func t41PolishGroupBizDemo(db *gorm.DB) error {
+	if db == nil || !db.Migrator().HasTable(&model.Plant{}) || !db.Migrator().HasTable(&T41WaterProject{}) {
+		return nil
+	}
+	var pc int64
+	if db.Model(&model.Plant{}).Count(&pc).Error != nil || pc == 0 {
+		return nil
+	}
+	var ps []model.Plant
+	if err := db.Order("id asc").Limit(3).Find(&ps).Error; err != nil || len(ps) == 0 {
+		return nil
+	}
+	p0 := ps[0]
+	p1 := ps[len(ps)-1]
+	now := time.Now()
+	month := now.Format("2006-01")
+
+	var projBuild T41WaterProject
+	if db.Where("proj_code = ?", "PRJ-T41-2026-01").First(&projBuild).Error != nil {
+		projBuild = T41WaterProject{
+			ProjCode:       "PRJ-T41-2026-01",
+			ProjName:       p0.Name + "二期智慧化提标改造工程",
+			PlantID:        p0.ID,
+			ProjType:       "提标改造",
+			BudgetWan:      1200,
+			ContractWan:    1050,
+			ChangeAccumWan: 80,
+			PaidWan:        680,
+			BudgetLight:    "yellow",
+			ProgressPct:    78,
+			Status:         "building",
+			AssetPrefix:    "T41-PRJ01",
+			AssetEquipSpec: `[{"name":"精细格栅除污机","category":"预处理","model":"GSHZ-1200","maker":"苏州水务装备","powerKw":7.5,"critical":true},{"name":"高速离心脱水机","category":"污泥脱水","model":"LW-450","maker":"华东环保","powerKw":45,"critical":true}]`,
+		}
+		if err := db.Create(&projBuild).Error; err != nil {
+			return err
+		}
+	}
+	var projReady T41WaterProject
+	if db.Where("proj_code = ?", "PRJ-T41-2026-02").First(&projReady).Error != nil {
+		projReady = T41WaterProject{
+			ProjCode:       "PRJ-T41-2026-02",
+			ProjName:       p1.Name + "加压泵站及智慧监测成套建设",
+			PlantID:        p1.ID,
+			ProjType:       "泵站新建",
+			BudgetWan:      850,
+			ContractWan:    760,
+			ChangeAccumWan: 20,
+			PaidWan:        720,
+			BudgetLight:    "yellow",
+			ProgressPct:    100,
+			Status:         "accepted",
+			AssetPrefix:    "T41-PRJ02",
+			AssetEquipSpec: `[{"name":"智能变频加压泵组 #1","category":"提升泵组","model":"KQL250-315","maker":"凯泉泵业","powerKw":55,"critical":true},{"name":"在线多参数水质一体柜","category":"在线仪表","model":"SW-WQ600","maker":"聚光科技","powerKw":1.2,"critical":false}]`,
+		}
+		if err := db.Create(&projReady).Error; err != nil {
+			return err
+		}
+	}
+
+	var chg T41ProjectChange
+	if db.Where("change_code = ?", "CHG-T41-001").First(&chg).Error != nil {
+		db.Create(&T41ProjectChange{
+			ProjectID: projBuild.ID, ChangeCode: "CHG-T41-001",
+			Reason: "深度脱氮滤池反冲洗管路材质升级为不锈钢", AmountWan: 45,
+			Status: "pending", Applicant: "工程部",
+		})
+	}
+	var pay T41ProjectPayment
+	if db.Where("pay_code = ?", "PAY-T41-001").First(&pay).Error != nil {
+		db.Create(&T41ProjectPayment{
+			ProjectID: projBuild.ID, PayCode: "PAY-T41-001",
+			Milestone: "主体设备安装与联动试车款", PayAmountWan: 280, PayRatioPct: 26.7,
+			PayDate: now.Format("2006-01-02"), Status: "paid", Handler: "财务部",
+		})
+	}
+	for i, p := range ps {
+		scode := fmt.Sprintf("STL-T41-%s-%d", now.Format("200601"), p.ID)
+		var st T41FinanceSettlement
+		if db.Where("settle_code = ?", scode).First(&st).Error != nil {
+			vol := 165.0 + float64(i)*35
+			factor := 1.02 - float64(i)*0.02
+			penalty := float64(i) * 0.8
+			total := math.Round((vol*1.85*factor-penalty)*100) / 100
+			db.Create(&T41FinanceSettlement{
+				SettleCode: scode, PlantID: p.ID, PeriodMonth: month,
+				VolumeWanT: vol, BasePriceYuan: 1.85, QualityFactor: factor,
+				PenaltyYuan: penalty, TotalFeeWan: total, Status: "confirmed",
+				Creator: "业财核算", Confirmer: "财务复核",
+			})
+		}
+		var pb T41FinancePowerBill
+		if db.Where("plant_id = ? AND period_month = ?", p.ID, month).First(&pb).Error != nil {
+			peak, flat, valley := 185000.0, 210000.0, 145000.0
+			totKwh := peak + flat + valley
+			pFee, fFee, vFee := peak*1.08, flat*0.72, valley*0.38
+			totFee := pFee + fFee + vFee
+			vol := 165.0 + float64(i)*35
+			db.Create(&T41FinancePowerBill{
+				PlantID: p.ID, PeriodMonth: month,
+				PeakKwh: peak, FlatKwh: flat, ValleyKwh: valley, TotalKwh: totKwh,
+				PeakFeeYuan: pFee, FlatFeeYuan: fFee, ValleyFeeYuan: vFee, TotalFeeYuan: totFee,
+				WaterVolumeWanT: vol,
+				UnitKwhPerT:     math.Round((totKwh/(vol*10000))*1000) / 1000,
+				UnitCostYuanPerT: math.Round((totFee/(vol*10000))*1000) / 1000,
+				Status:          "checked",
+			})
+		}
+	}
+	var eq1 T41EamSpecialEquip
+	if db.Where("equip_code = ?", "SPEC-T41-PV01").First(&eq1).Error != nil {
+		db.Create(&T41EamSpecialEquip{
+			PlantID: p0.ID, EquipCode: "SPEC-T41-PV01", EquipName: "臭氧接触氧化压力储罐 #1",
+			SpecCategory: "压力容器", CertNo: "TS213205-2026-018",
+			LastInspectAt: now.AddDate(-1, 0, 10), NextInspectAt: now.AddDate(0, 0, 10),
+			InspectOrg: "市特检院", Status: "expiring",
+		})
+	}
+	var eq2 T41EamSpecialEquip
+	if db.Where("equip_code = ?", "SPEC-T41-CR01").First(&eq2).Error != nil {
+		db.Create(&T41EamSpecialEquip{
+			PlantID: p1.ID, EquipCode: "SPEC-T41-CR01", EquipName: "污泥车间双梁桥式行车",
+			SpecCategory: "起重机械", CertNo: "TS413205-2025-092",
+			LastInspectAt: now.AddDate(0, -6, 0), NextInspectAt: now.AddDate(0, 6, 0),
+			InspectOrg: "省特检院分院", Status: "valid",
+		})
+	}
+	return nil
+}
+
+func t41PolishIotOnlineRate(db *gorm.DB) error {
 	if db == nil || !db.Migrator().HasTable("iot_device") {
 		return nil
 	}

@@ -49,7 +49,7 @@ func t41NewRouter(h *H, userID uint, role, rootPath string, org model.Org) *gin.
 	return r
 }
 
-func t41Req(r *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+func t41HydroReq(r *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
 	var raw []byte
 	if body != nil {
 		raw, _ = json.Marshal(body)
@@ -69,7 +69,7 @@ func TestT41HydroOpsClass3DamGateAndRelease(t *testing.T) {
 	r := t41NewRouter(h, 1, "group_mgr", "/1/", grp)
 
 	// 1. 创建三类坝水库时，服务端自动强制置 RestrictedOperation=true
-	w := t41Req(r, http.MethodPost, "/api/biz/t41-hydro/reservoirs", map[string]any{
+	w := t41HydroReq(r, http.MethodPost, "/api/biz/t41-hydro/reservoirs", map[string]any{
 		"resCode":     "RES-T41-01",
 		"resName":     "测试病险水库",
 		"damType":     "均质土坝",
@@ -95,7 +95,7 @@ func TestT41HydroOpsClass3DamGateAndRelease(t *testing.T) {
 	resID := createResp.Data.ID
 
 	// 2. 仍为三类坝且未完成降等验收时，试图解除限制运用必须拦截返回 400
-	wReject := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/reservoirs/%d", resID), map[string]any{
+	wReject := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/reservoirs/%d", resID), map[string]any{
 		"safetyClass":         "三类坝",
 		"restrictedOperation": false,
 		"downgradeVerified":   false,
@@ -105,7 +105,7 @@ func TestT41HydroOpsClass3DamGateAndRelease(t *testing.T) {
 	}
 
 	// 3. 完成除险加固降等验收并降等为二类坝后，允许解除限制运用
-	wOK := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/reservoirs/%d", resID), map[string]any{
+	wOK := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/reservoirs/%d", resID), map[string]any{
 		"safetyClass":         "二类坝",
 		"restrictedOperation": false,
 		"downgradeVerified":   true,
@@ -131,7 +131,7 @@ func TestT41HydroOpsDispatchStateMachineAndDeviations(t *testing.T) {
 	r := t41NewRouter(h, 1, "group_mgr", "/1/", grp)
 
 	// 创建调度令（初始 draft）
-	w := t41Req(r, http.MethodPost, "/api/biz/t41-hydro/dispatches", map[string]any{
+	w := t41HydroReq(r, http.MethodPost, "/api/biz/t41-hydro/dispatches", map[string]any{
 		"orderCode":          "ORD-TEST-01",
 		"reservoirName":      "横山防洪水库",
 		"dispatchType":       "pre_release",
@@ -151,7 +151,7 @@ func TestT41HydroOpsDispatchStateMachineAndDeviations(t *testing.T) {
 
 	// 跳步拦截：draft 直接转 executing 或 completed 必须返回 400
 	for _, badTarget := range []string{"acked", "executing", "completed"} {
-		wBad := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
+		wBad := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
 			"toStatus": badTarget,
 		})
 		if wBad.Code != http.StatusBadRequest {
@@ -161,7 +161,7 @@ func TestT41HydroOpsDispatchStateMachineAndDeviations(t *testing.T) {
 
 	// 正序流转：draft -> issued -> acked -> executing
 	for _, step := range []string{"issued", "acked", "executing"} {
-		wStep := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
+		wStep := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
 			"toStatus": step,
 		})
 		if wStep.Code != http.StatusOK {
@@ -170,7 +170,7 @@ func TestT41HydroOpsDispatchStateMachineAndDeviations(t *testing.T) {
 	}
 
 	// 逆行拦截：executing 不得退回 acked 或 issued
-	wRev := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
+	wRev := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
 		"toStatus": "acked",
 	})
 	if wRev.Code != http.StatusBadRequest {
@@ -181,7 +181,7 @@ func TestT41HydroOpsDispatchStateMachineAndDeviations(t *testing.T) {
 	// Target: 40.0 m3/s, 1200.0 万m3, 32.50 m
 	// Actual: 41.25 m3/s, 1200.35 万m3, 32.54 m
 	// Expected Deviations: DevFlow = +1.25, DevStorage = +3500 m3, DevLevel = +4.0 cm
-	wDone := t41Req(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
+	wDone := t41HydroReq(r, http.MethodPut, fmt.Sprintf("/api/biz/t41-hydro/dispatches/%d/transition", ordID), map[string]any{
 		"toStatus":           "completed",
 		"actualFlowM3s":      41.25,
 		"actualStorageWanM3": 1200.35,
@@ -232,14 +232,14 @@ func TestT41HydroOpsMountainAlertFiveElementsAndTimeout(t *testing.T) {
 				payload[k] = v
 			}
 		}
-		wBad := t41Req(r, http.MethodPost, "/api/biz/t41-hydro/mountain-alerts", payload)
+		wBad := t41HydroReq(r, http.MethodPost, "/api/biz/t41-hydro/mountain-alerts", payload)
 		if wBad.Code != http.StatusBadRequest {
 			t.Fatalf("山洪叫应缺少 %s 应返回 400，实际=%d body=%s", missingKey, wBad.Code, wBad.Body.String())
 		}
 	}
 
 	// 完整五要素创建成功
-	wOK := t41Req(r, http.MethodPost, "/api/biz/t41-hydro/mountain-alerts", base)
+	wOK := t41HydroReq(r, http.MethodPost, "/api/biz/t41-hydro/mountain-alerts", base)
 	if wOK.Code != http.StatusOK {
 		t.Fatalf("完整五要素创建叫应单失败 status=%d body=%s", wOK.Code, wOK.Body.String())
 	}
@@ -253,7 +253,7 @@ func TestT41HydroOpsMountainAlertFiveElementsAndTimeout(t *testing.T) {
 	past := time.Now().Add(-40 * time.Minute)
 	db.Model(&T41HydroMountainAlert{}).Where("id = ?", alertID).Update("issued_at", &past)
 
-	wList := t41Req(r, http.MethodGet, "/api/biz/t41-hydro/mountain-alerts", nil)
+	wList := t41HydroReq(r, http.MethodGet, "/api/biz/t41-hydro/mountain-alerts", nil)
 	if wList.Code != http.StatusOK {
 		t.Fatalf("查询叫应单列表失败 status=%d", wList.Code)
 	}
@@ -286,7 +286,7 @@ func TestT41HydroOpsSiluanIrrigationAndRoleGuard(t *testing.T) {
 	rOp := t41NewRouter(h, 2, "operator", "/1/", grp)
 
 	// 登记四乱并销号
-	wSL := t41Req(rMgr, http.MethodPost, "/api/biz/t41-hydro/siluans", map[string]any{
+	wSL := t41HydroReq(rMgr, http.MethodPost, "/api/biz/t41-hydro/siluans", map[string]any{
 		"riverLakeName": "胥江",
 		"category":      "乱占",
 		"locationDesc":  "K5+200 左岸",
@@ -298,15 +298,15 @@ func TestT41HydroOpsSiluanIrrigationAndRoleGuard(t *testing.T) {
 		t.Fatalf("登记四乱失败 status=%d body=%s", wSL.Code, wSL.Body.String())
 	}
 	// 运行班组写操作应被 403 拒绝，但 GET 允许读取
-	if w := t41Req(rOp, http.MethodPost, "/api/biz/t41-hydro/siluans", map[string]any{"riverLakeName": "test", "category": "乱占", "locationDesc": "x"}); w.Code != http.StatusForbidden {
+	if w := t41HydroReq(rOp, http.MethodPost, "/api/biz/t41-hydro/siluans", map[string]any{"riverLakeName": "test", "category": "乱占", "locationDesc": "x"}); w.Code != http.StatusForbidden {
 		t.Fatalf("operator 写四乱应返回 403，实际=%d", w.Code)
 	}
-	if w := t41Req(rOp, http.MethodGet, "/api/biz/t41-hydro/siluans", nil); w.Code != http.StatusOK {
+	if w := t41HydroReq(rOp, http.MethodGet, "/api/biz/t41-hydro/siluans", nil); w.Code != http.StatusOK {
 		t.Fatalf("operator 读四乱应返回 200，实际=%d", w.Code)
 	}
 
 	// 新增灌区配水计划并查询
-	wIrr := t41Req(rMgr, http.MethodPost, "/api/biz/t41-hydro/irrigations", map[string]any{
+	wIrr := t41HydroReq(rMgr, http.MethodPost, "/api/biz/t41-hydro/irrigations", map[string]any{
 		"canalName":      "东干渠",
 		"reservoirName":  "穹窿山水库",
 		"quotaWanM3":     200,
@@ -317,7 +317,7 @@ func TestT41HydroOpsSiluanIrrigationAndRoleGuard(t *testing.T) {
 	if wIrr.Code != http.StatusOK {
 		t.Fatalf("新增灌区配水计划失败 status=%d body=%s", wIrr.Code, wIrr.Body.String())
 	}
-	wIrrList := t41Req(rMgr, http.MethodGet, "/api/biz/t41-hydro/irrigations", nil)
+	wIrrList := t41HydroReq(rMgr, http.MethodGet, "/api/biz/t41-hydro/irrigations", nil)
 	if wIrrList.Code != http.StatusOK {
 		t.Fatalf("查询灌区配水计划失败 status=%d", wIrrList.Code)
 	}

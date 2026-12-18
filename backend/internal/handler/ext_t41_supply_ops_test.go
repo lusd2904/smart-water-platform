@@ -19,7 +19,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func t41TestEnv(t *testing.T, withPubNotice bool) (*H, *gin.Engine, uint, uint) {
+func t41SupplyTestEnv(t *testing.T, withPubNotice bool) (*H, *gin.Engine, uint, uint) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	dsn := "file:t41_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
@@ -82,7 +82,7 @@ func t41TestEnv(t *testing.T, withPubNotice bool) (*H, *gin.Engine, uint, uint) 
 	return h, r, 1, 2
 }
 
-func t41DoJSON(t *testing.T, r *gin.Engine, method, url string, body any) (int, map[string]any) {
+func t41SupplyDoJSON(t *testing.T, r *gin.Engine, method, url string, body any) (int, map[string]any) {
 	t.Helper()
 	var buf bytes.Buffer
 	if body != nil {
@@ -104,7 +104,7 @@ func t41DoJSON(t *testing.T, r *gin.Engine, method, url string, body any) (int, 
 }
 
 func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
-	h, r, p1, p2 := t41TestEnv(t, true)
+	h, r, p1, p2 := t41SupplyTestEnv(t, true)
 
 	// 1. 新增 DMA 水平衡：Input=10000, AuthBilled=8500, AuthUnbilled=300, Apparent=200
 	//    NRW = (10000-8500)/10000 = 15.0%
@@ -112,7 +112,7 @@ func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
 	//    Rn  = 1.2 + 0.8 + 0.7 + 0.4 = 3.1%
 	//    RBL = 12.0 - 3.1 = 8.9% <= 9.0% -> 一级(<=10%) 且 PolicyTargetMet=true
 	//    MNF: 120 - 84.5 = 35.5 m3/h
-	code, res := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances", map[string]any{
+	code, res := t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances", map[string]any{
 		"plantId": p1, "dmaCode": "DMA-T41-A", "dmaName": "姑苏古城DMA", "periodMonth": "2026-12",
 		"inputM3": 10000, "authBilledM3": 8500, "authUnbilledM3": 300, "apparentLossM3": 200,
 		"corrMeterPct": 1.2, "corrPipePct": 0.8, "corrPressurePct": 0.7, "corrFrostPct": 0.4,
@@ -146,7 +146,7 @@ func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
 	}
 
 	// 2. PUT 调整修正参数至 Rn=1.0% -> RBL=11.0% (二级(<=12%), PolicyTargetMet=false), MNF<合法基线时截断为 0
-	code, res = t41DoJSON(t, r, http.MethodPut, "/api/biz/t41-supply/dma-balances/"+strconv.Itoa(int(id)), map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPut, "/api/biz/t41-supply/dma-balances/"+strconv.Itoa(int(id)), map[string]any{
 		"inputM3": 10000, "authBilledM3": 8500, "authUnbilledM3": 300, "apparentLossM3": 200,
 		"corrMeterPct": 0.4, "corrPipePct": 0.3, "corrPressurePct": 0.3, "corrFrostPct": 0.0,
 		"mnfGrossM3h": 60.0, "mnfLegalNightM3h": 75.0,
@@ -163,7 +163,7 @@ func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
 	}
 
 	// 3. 触发 MNF 检漏任务生成工单
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances/"+strconv.Itoa(int(id))+"/trigger-leak", map[string]any{})
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances/"+strconv.Itoa(int(id))+"/trigger-leak", map[string]any{})
 	if code != 200 {
 		t.Fatalf("trigger leak failed: %d %v", code, res)
 	}
@@ -174,7 +174,7 @@ func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
 	}
 
 	// 4. 越权厂站访问拦截 403
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/dma-balances", map[string]any{
 		"plantId": p2, "dmaCode": "DMA-OUT", "dmaName": "越权分区", "inputM3": 1000, "authBilledM3": 900,
 	})
 	if code != 403 {
@@ -183,10 +183,10 @@ func TestT41SupplyOpsCjj92AndMnfMath(t *testing.T) {
 }
 
 func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
-	h, r, p1, _ := t41TestEnv(t, true)
+	h, r, p1, _ := t41SupplyTestEnv(t, true)
 
 	// 1. 登记爆管事件
-	code, res := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts", map[string]any{
+	code, res := t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts", map[string]any{
 		"plantId": p1, "location": "人民路DN400主管", "pipeDnMm": 400,
 		"valveList": "V-01,V-02,V-03", "affectedHouseholds": 1200, "outageHours": 6.0,
 	})
@@ -196,7 +196,7 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 	id := strconv.Itoa(int(res["data"].(map[string]any)["id"].(float64)))
 
 	// 2. 确认关阀：事务内推进状态、创建 WorkOrder 与 PubServiceNotice
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/close-valves", map[string]any{})
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/close-valves", map[string]any{})
 	if code != 200 {
 		t.Fatalf("close-valves failed: %d %v", code, res)
 	}
@@ -224,7 +224,7 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 	}
 
 	// 3. 复水前硬门禁测试：未冲洗确认 -> 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
 		"flushedConfirmed": false, "reopenTurbidityNtu": 0.3, "reopenChlorineMgL": 0.25,
 	})
 	if code != 400 {
@@ -232,7 +232,7 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 	}
 
 	// 4. 浊度 > 1.0 NTU -> 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
 		"flushedConfirmed": true, "reopenTurbidityNtu": 1.25, "reopenChlorineMgL": 0.25,
 	})
 	if code != 400 {
@@ -240,7 +240,7 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 	}
 
 	// 5. 余氯 < 0.05 mg/L -> 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{
 		"flushedConfirmed": true, "reopenTurbidityNtu": 0.45, "reopenChlorineMgL": 0.03,
 	})
 	if code != 400 {
@@ -248,13 +248,13 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 	}
 
 	// 6. 先走冲洗与合格复检，再复水成功
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/flush-test", map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/flush-test", map[string]any{
 		"flushedConfirmed": true, "reopenTurbidityNtu": 0.35, "reopenChlorineMgL": 0.22, "tester": "张化验",
 	})
 	if code != 200 || res["data"].(map[string]any)["gb5749Pass"] != true {
 		t.Fatalf("flush-test failed: %d %v", code, res)
 	}
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{})
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/reopen", map[string]any{})
 	if code != 200 {
 		t.Fatalf("reopen failed after passing test: %d %v", code, res)
 	}
@@ -268,15 +268,15 @@ func TestT41SupplyOpsBurstCloseAndReopenGate(t *testing.T) {
 }
 
 func TestT41SupplyOpsBurstCloseWithoutNoticeTable(t *testing.T) {
-	_, r, p1, _ := t41TestEnv(t, false)
-	code, res := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts", map[string]any{
+	_, r, p1, _ := t41SupplyTestEnv(t, false)
+	code, res := t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts", map[string]any{
 		"plantId": p1, "location": "无公告表分支测试段", "pipeDnMm": 200, "valveList": "V-99",
 	})
 	if code != 200 {
 		t.Fatalf("create burst failed: %d %v", code, res)
 	}
 	id := strconv.Itoa(int(res["data"].(map[string]any)["id"].(float64)))
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/close-valves", map[string]any{})
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/bursts/"+id+"/close-valves", map[string]any{})
 	if code != 200 {
 		t.Fatalf("close-valves without pub_service_notices table should succeed safely: %d %v", code, res)
 	}
@@ -286,11 +286,11 @@ func TestT41SupplyOpsBurstCloseWithoutNoticeTable(t *testing.T) {
 }
 
 func TestT41SupplyOpsBigMeterAndTankCleanGate(t *testing.T) {
-	_, r, p1, _ := t41TestEnv(t, true)
+	_, r, p1, _ := t41SupplyTestEnv(t, true)
 
 	// 1. 大口径水表强检与更换
 	overdueDate := time.Now().AddDate(-2, -1, 0).Format("2006-01-02")
-	code, res := t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters", map[string]any{
+	code, res := t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters", map[string]any{
 		"plantId": p1, "meterCode": "BM-TEST-01", "userName": "市第一中学",
 		"dnMm": 150, "meterType": "电磁", "lastVerifyAt": overdueDate, "verifyCycleYears": 2, "deviationPct": 2.4,
 	})
@@ -302,13 +302,13 @@ func TestT41SupplyOpsBigMeterAndTankCleanGate(t *testing.T) {
 		t.Fatalf("expected overdue meter due_verify & isDueSoon=true, got %v / %v", m["status"], m["isDueSoon"])
 	}
 	mid := strconv.Itoa(int(m["id"].(float64)))
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters/"+mid+"/verify", map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters/"+mid+"/verify", map[string]any{
 		"deviationPct": 0.35, "verifyCycleYears": 2,
 	})
 	if code != 200 || res["data"].(map[string]any)["withinTolerance"] != true {
 		t.Fatalf("verify big meter failed: %d %v", code, res)
 	}
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters/"+mid+"/replace", map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/big-meters/"+mid+"/replace", map[string]any{
 		"reason": "升级超声远传水表", "newMeterCode": "BM-TEST-02", "newMeterType": "超声",
 	})
 	if code != 200 || res["data"].(map[string]any)["newMeter"] == nil {
@@ -316,7 +316,7 @@ func TestT41SupplyOpsBigMeterAndTankCleanGate(t *testing.T) {
 	}
 
 	// 2. 二供水箱半年清洗与 GB 5749 结案硬门禁
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans", map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans", map[string]any{
 		"plantId": p1, "pumpRoomName": "锦绣苑二供泵房", "tankCode": "TK-TEST-01",
 		"volumeM3": 100, "cleanCompany": "专业清洗队",
 	})
@@ -325,43 +325,43 @@ func TestT41SupplyOpsBigMeterAndTankCleanGate(t *testing.T) {
 	}
 	tid := strconv.Itoa(int(res["data"].(map[string]any)["id"].(float64)))
 
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/start", map[string]any{})
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/start", map[string]any{})
 	if code != 200 {
 		t.Fatalf("start tank clean failed: %d", code)
 	}
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/finish-clean", map[string]any{})
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/finish-clean", map[string]any{})
 	if code != 200 {
 		t.Fatalf("finish tank clean failed: %d", code)
 	}
 
 	// 无复检结案拦截 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{})
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{})
 	if code != 400 {
 		t.Fatalf("expected 400 closing without lab test, got %d", code)
 	}
 	// 浊度超标拦截 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
 		"turbidityNtu": 1.3, "freeChlorineMgL": 0.25, "microbialPass": true,
 	})
 	if code != 400 {
 		t.Fatalf("expected 400 closing with turbidity > 1.0, got %d", code)
 	}
 	// 余氯不足拦截 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
 		"turbidityNtu": 0.3, "freeChlorineMgL": 0.02, "microbialPass": true,
 	})
 	if code != 400 {
 		t.Fatalf("expected 400 closing with chlorine < 0.05, got %d", code)
 	}
 	// 微生物未合格拦截 400
-	code, _ = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
+	code, _ = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
 		"turbidityNtu": 0.3, "freeChlorineMgL": 0.25, "microbialPass": false,
 	})
 	if code != 400 {
 		t.Fatalf("expected 400 closing with microbialPass=false, got %d", code)
 	}
 	// 合格复检成功结案
-	code, res = t41DoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
+	code, res = t41SupplyDoJSON(t, r, http.MethodPost, "/api/biz/t41-supply/tank-cleans/"+tid+"/close", map[string]any{
 		"turbidityNtu": 0.28, "freeChlorineMgL": 0.26, "microbialPass": true, "labReportNo": "LAB-998",
 	})
 	if code != 200 {
@@ -394,7 +394,7 @@ func TestT41SupplyOpsPolishDemoDataIdempotentAndEmptyGuard(t *testing.T) {
 	}
 
 	// 有厂站库：首次写入 + 二次幂等
-	h, _, _, _ := t41TestEnv(t, true)
+	h, _, _, _ := t41SupplyTestEnv(t, true)
 	if err := PolishT41SupplyOpsDemoData(h.DB); err != nil {
 		t.Fatalf("first polish failed: %v", err)
 	}

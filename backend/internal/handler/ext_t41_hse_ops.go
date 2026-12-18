@@ -28,10 +28,10 @@ func (h *H) registerT41HseOps(a *gin.RouterGroup) {
 
 	g := a.Group("/biz/t41-hse", h.bizAudit(), h.bizLoad())
 	bizR(g, "GET", "/summary", "八大作业票门禁摘要", h.t41PermitSummary)
-	bizR(g, "GET", "/permits", "八大作业票列表", h.t41PermitList)
-	bizR(g, "POST", "/permits", "新建八大作业票", h.t41PermitCreate)
+	bizR(g, "GET", "/permits", "八大作业票列表", h.t41HsePermitList)
+	bizR(g, "POST", "/permits", "新建八大作业票", h.t41HsePermitCreate)
 	bizR(g, "GET", "/permits/:id", "八大作业票详情", h.t41PermitGet)
-	bizR(g, "PUT", "/permits/:id", "修改八大作业票", h.t41PermitUpdate)
+	bizR(g, "PUT", "/permits/:id", "修改八大作业票", h.t41HsePermitUpdate)
 	bizR(g, "POST", "/permits/:id/gas", "录入气体检测", h.t41PermitGas)
 	bizR(g, "POST", "/permits/:id/approve", "签发作业票", h.t41PermitApprove)
 	bizR(g, "POST", "/permits/:id/start", "作业票开工", h.t41PermitStart)
@@ -311,7 +311,7 @@ func t41ParseLooseTime(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func t41ActorName(b *bizCtx) string {
+func t41HseActorName(b *bizCtx) string {
 	if b == nil {
 		return ""
 	}
@@ -835,7 +835,7 @@ func t41PathID(c *gin.Context) (uint, bool) {
 	return uint(n), true
 }
 
-func (h *H) t41LoadPermit(c *gin.Context) (T41HsePermit, bool) {
+func (h *H) t41HseLoadPermit(c *gin.Context) (T41HsePermit, bool) {
 	id, ok := t41PathID(c)
 	if !ok {
 		return T41HsePermit{}, false
@@ -923,7 +923,7 @@ func (h *H) t41ScopeQuery(c *gin.Context, q *gorm.DB, column string) (*gorm.DB, 
 	return q.Where(column+" IN ?", ids), true
 }
 
-func (h *H) t41PermitList(c *gin.Context) {
+func (h *H) t41HsePermitList(c *gin.Context) {
 	q, ok := h.t41ScopeQuery(c, h.DB.Model(&T41HsePermit{}), "plant_id")
 	if !ok {
 		return
@@ -991,7 +991,7 @@ func t41ReadCertIDs(raw json.RawMessage) ([]uint, bool) {
 	return nil, false
 }
 
-func (h *H) t41PermitCreate(c *gin.Context) {
+func (h *H) t41HsePermitCreate(c *gin.Context) {
 	var in t41PermitIn
 	if err := c.ShouldBindJSON(&in); err != nil {
 		resp.Fail(c, http.StatusBadRequest, "参数错误")
@@ -1021,8 +1021,8 @@ func (h *H) t41PermitCreate(c *gin.Context) {
 	h.t41PermitOut(c, row)
 }
 
-func (h *H) t41PermitUpdate(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+func (h *H) t41HsePermitUpdate(c *gin.Context) {
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1116,7 +1116,7 @@ func (h *H) t41NextPermitCode() string {
 }
 
 func (h *H) t41PermitGet(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1136,7 +1136,7 @@ type t41GasIn struct {
 }
 
 func (h *H) t41PermitGas(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1188,7 +1188,7 @@ func (h *H) t41PermitGas(c *gin.Context) {
 		Passed: passed, Tester: strings.TrimSpace(in.Tester), MeasuredAt: measured, Remark: strings.TrimSpace(in.Remark),
 	}
 	if log.Tester == "" {
-		log.Tester = t41ActorName(bizGet(c))
+		log.Tester = t41HseActorName(bizGet(c))
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&log).Error; err != nil {
@@ -1214,7 +1214,7 @@ func (h *H) t41PermitGas(c *gin.Context) {
 }
 
 func (h *H) t41PermitApprove(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1223,11 +1223,11 @@ func (h *H) t41PermitApprove(c *gin.Context) {
 		return
 	}
 	now := time.Now()
-	if msg := h.t41ApproveBlock(row, t41ActorName(bizGet(c)), now); msg != "" {
+	if msg := h.t41ApproveBlock(row, t41HseActorName(bizGet(c)), now); msg != "" {
 		resp.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
-	approver := t41ActorName(bizGet(c))
+	approver := t41HseActorName(bizGet(c))
 	updates := map[string]any{"status": "approved", "approved_by": approver, "approved_at": now}
 	res := h.DB.Model(&T41HsePermit{}).Where("id = ? AND status = ?", row.ID, row.Status).Updates(updates)
 	if res.Error != nil {
@@ -1290,7 +1290,7 @@ func (h *H) t41ExpiredCertMessage(ids []uint, now time.Time) string {
 }
 
 func (h *H) t41PermitStart(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1313,7 +1313,7 @@ func (h *H) t41PermitStart(c *gin.Context) {
 }
 
 func (h *H) t41PermitSuspend(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1337,7 +1337,7 @@ func (h *H) t41PermitSuspend(c *gin.Context) {
 }
 
 func (h *H) t41PermitResume(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1377,7 +1377,7 @@ type t41CloseIn struct {
 }
 
 func (h *H) t41PermitClose(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1426,7 +1426,7 @@ func t41CloseBlock(row T41HsePermit, now time.Time) string {
 }
 
 func (h *H) t41PermitReject(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41HseLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1793,7 +1793,7 @@ func (h *H) t41HandoverConfirm(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "接班被拒绝：接班人与交班人不能为同一人")
 		return
 	}
-	actor := t41ActorName(bizGet(c))
+	actor := t41HseActorName(bizGet(c))
 	if actor != "" && actor == from {
 		resp.Fail(c, http.StatusBadRequest, "接班被拒绝：接班确认人与交班人不能为同一人")
 		return
@@ -1872,7 +1872,7 @@ func (h *H) t41AdjustCreate(c *gin.Context) {
 	now := time.Now()
 	operator := strings.TrimSpace(in.Operator)
 	if operator == "" {
-		operator = t41ActorName(bizGet(c))
+		operator = t41HseActorName(bizGet(c))
 	}
 	row := T41OpsProcessAdjust{
 		PlantID: in.PlantID, UnitName: unit, ParamName: param, BeforeVal: *in.BeforeVal, TargetVal: *in.TargetVal,
@@ -2155,7 +2155,7 @@ func (h *H) t41EnvFromBody(c *gin.Context, base T41OpsEnvReport) (T41OpsEnvRepor
 	}
 	reporter := strings.TrimSpace(in.Reporter)
 	if reporter == "" {
-		reporter = t41ActorName(bizGet(c))
+		reporter = t41HseActorName(bizGet(c))
 	}
 	base.PlantID = in.PlantID
 	if code := strings.TrimSpace(in.ReportCode); code != "" && base.ID == 0 {

@@ -30,11 +30,11 @@ func TestT41HseOpsGasGateBlocksApprove(t *testing.T) {
 	db, r := t41Boot(t)
 	certID := t41MakeCert(t, r, "2099-12-31", "T41-CERT-OK", "作业人陈立")
 	permitID := t41MakePermit(t, r, "confined_space", "无测气清淤", "作业申请人陈立", "监护人王敏", []uint{certID})
-	got := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}))
+	got := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}))
 	if got.HTTP != http.StatusBadRequest || !strings.Contains(got.Msg, "30") {
 		t.Fatalf("无 30 分钟内合格气体检测应拒绝签发，实际 %d %s", got.HTTP, got.Msg)
 	}
-	forged := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/gas"), map[string]any{
+	forged := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/gas"), map[string]any{
 		"phase": "pre_approve", "o2Pct": 15.0, "lelPct": 0.1, "h2sPpm": 0.1, "coPpm": 1.0, "passed": true, "tester": "检测员",
 	}))
 	if forged.HTTP != http.StatusBadRequest || !strings.Contains(forged.Msg, "GB 30871") {
@@ -55,7 +55,7 @@ func TestT41HseOpsExpiredCertBlocksApprove(t *testing.T) {
 	certID := t41MakeCert(t, r, "2000-01-01", "T41-CERT-OLD", "过期焊工")
 	permitID := t41MakePermit(t, r, "hot_work", "管道焊接", "作业申请人陈立", "过期焊工", []uint{certID})
 	t41PostGas(t, r, permitID, 20.9, true)
-	got := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}))
+	got := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}))
 	if got.HTTP != http.StatusBadRequest || !strings.Contains(got.Msg, "过期") {
 		t.Fatalf("过期证书应拒绝签发，实际 %d %s", got.HTTP, got.Msg)
 	}
@@ -66,9 +66,9 @@ func TestT41HseOpsResumeOver60RequiresRetest(t *testing.T) {
 	certID := t41MakeCert(t, r, "2099-12-31", "T41-CERT-RESUME", "监护人王敏")
 	permitID := t41MakePermit(t, r, "confined_space", "生物池检修", "作业申请人陈立", "监护人王敏", []uint{certID})
 	t41PostGas(t, r, permitID, 20.8, false)
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/suspend"), map[string]any{}), "suspended")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/suspend"), map[string]any{}), "suspended")
 	suspendedAt := time.Now().Add(-70 * time.Minute)
 	gasAt := time.Now().Add(-80 * time.Minute)
 	if err := db.Model(&T41HsePermit{}).Where("id = ?", permitID).Updates(map[string]any{"suspended_at": suspendedAt, "last_gas_at": gasAt, "last_gas_pass": true}).Error; err != nil {
@@ -77,12 +77,12 @@ func TestT41HseOpsResumeOver60RequiresRetest(t *testing.T) {
 	if err := db.Model(&T41HseGasLog{}).Where("permit_id = ?", permitID).Update("measured_at", gasAt).Error; err != nil {
 		t.Fatal(err)
 	}
-	blocked := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/resume"), map[string]any{}))
+	blocked := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/resume"), map[string]any{}))
 	if blocked.HTTP != http.StatusBadRequest || !strings.Contains(blocked.Msg, "60") {
 		t.Fatalf("中断超过 60 分钟未重测应拒绝复工，实际 %d %s", blocked.HTTP, blocked.Msg)
 	}
 	t41PostGas(t, r, permitID, 20.9, false)
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/resume"), map[string]any{}), "working")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/resume"), map[string]any{}), "working")
 }
 
 func TestT41HseOpsCloseOver120RequiresRetest(t *testing.T) {
@@ -90,32 +90,32 @@ func TestT41HseOpsCloseOver120RequiresRetest(t *testing.T) {
 	certID := t41MakeCert(t, r, "2099-12-31", "T41-CERT-CLOSE", "监护人王敏")
 	permitID := t41MakePermit(t, r, "hot_work", "支架动火", "作业申请人陈立", "监护人王敏", []uint{certID})
 	t41PostGas(t, r, permitID, 20.9, false)
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
 	stale := time.Now().Add(-130 * time.Minute)
 	if err := db.Model(&T41HsePermit{}).Where("id = ?", permitID).Updates(map[string]any{"last_gas_at": stale, "last_gas_pass": true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	blocked := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "准备撤场"}))
+	blocked := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "准备撤场"}))
 	if blocked.HTTP != http.StatusBadRequest || !strings.Contains(blocked.Msg, "120") {
 		t.Fatalf("超过 120 分钟未复测应拒绝关票，实际 %d %s", blocked.HTTP, blocked.Msg)
 	}
 	t41PostGas(t, r, permitID, 20.8, false)
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "补测合格后撤场"}), "closed")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "补测合格后撤场"}), "closed")
 }
 
 func TestT41HseOpsHappyPathDraftToClosed(t *testing.T) {
 	_, r := t41Boot(t)
 	certID := t41MakeCert(t, r, "2099-12-31", "T41-CERT-FLOW", "监护人王敏")
 	permitID := t41MakePermit(t, r, "confined_space", "集水井清淤", "作业申请人陈立", "监护人王敏", []uint{certID})
-	got := t41Read(t, t41Call(r, http.MethodGet, t41PermitPath(permitID, ""), nil))
+	got := t41Read(t, t41HseCall(r, http.MethodGet, t41PermitPath(permitID, ""), nil))
 	if t41StatusOf(t, got.Data) != "draft" {
 		t.Fatalf("新建应为草稿，实际 %s", got.Data)
 	}
 	t41PostGas(t, r, permitID, 20.9, false)
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
-	t41MustStatus(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "清淤完成，现场已恢复"}), "closed")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}), "approved")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/start"), map[string]any{}), "working")
+	t41MustStatus(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/close"), map[string]any{"closeSummary": "清淤完成，现场已恢复"}), "closed")
 }
 
 func TestT41HseOpsHandoverSamePersonBlockedAndSnapshot(t *testing.T) {
@@ -142,7 +142,7 @@ func TestT41HseOpsHandoverSamePersonBlockedAndSnapshot(t *testing.T) {
 	if err := db.Create(&prev).Error; err != nil {
 		t.Fatal(err)
 	}
-	same := t41Read(t, t41Call(r, http.MethodPost, "/api/biz/t41-ops/handovers", map[string]any{
+	same := t41Read(t, t41HseCall(r, http.MethodPost, "/api/biz/t41-ops/handovers", map[string]any{
 		"plantId": 1, "shiftDate": time.Now().Format("2006-01-02"), "shiftName": "早班",
 		"handoverFrom": "当班李雷", "handoverTo": "当班李雷", "keyEvents": "同人交班待拦截",
 	}))
@@ -156,11 +156,11 @@ func TestT41HseOpsHandoverSamePersonBlockedAndSnapshot(t *testing.T) {
 	if !t41HasMetric(sameView.Snapshot, "cod_out") || !t41HasCarry(sameView.Carryover, "进水泵房硫化氢告警") || !t41HasCarry(sameView.Carryover, "曝气机异响未消缺") {
 		t.Fatalf("快照或缺测滚存不完整：%s", same.Data)
 	}
-	blocked := t41Read(t, t41Call(r, http.MethodPost, t41HandoverPath(sameView.ID, "/confirm"), map[string]any{}))
+	blocked := t41Read(t, t41HseCall(r, http.MethodPost, t41HandoverPath(sameView.ID, "/confirm"), map[string]any{}))
 	if blocked.HTTP != http.StatusBadRequest || !strings.Contains(blocked.Msg, "同一人") {
 		t.Fatalf("同人接班应返回 400，实际 %d %s", blocked.HTTP, blocked.Msg)
 	}
-	other := t41Read(t, t41Call(r, http.MethodPost, "/api/biz/t41-ops/handovers", map[string]any{
+	other := t41Read(t, t41HseCall(r, http.MethodPost, "/api/biz/t41-ops/handovers", map[string]any{
 		"plantId": 1, "shiftDate": time.Now().Format("2006-01-02"), "shiftName": "中班",
 		"handoverFrom": "交班赵敏", "handoverTo": "接班孙倩", "keyEvents": "异人交接",
 	}))
@@ -168,7 +168,7 @@ func TestT41HseOpsHandoverSamePersonBlockedAndSnapshot(t *testing.T) {
 		t.Fatalf("异人交接班创建失败 %d %s", other.HTTP, other.Msg)
 	}
 	otherView := t41HandoverOf(t, other.Data)
-	confirmed := t41Read(t, t41Call(r, http.MethodPost, t41HandoverPath(otherView.ID, "/confirm"), map[string]any{}))
+	confirmed := t41Read(t, t41HseCall(r, http.MethodPost, t41HandoverPath(otherView.ID, "/confirm"), map[string]any{}))
 	if confirmed.HTTP != http.StatusOK || t41HandoverOf(t, confirmed.Data).Status != "confirmed" {
 		t.Fatalf("异人接班应成功，实际 %d %s", confirmed.HTTP, confirmed.BodyText())
 	}
@@ -284,7 +284,7 @@ func t41Memory(t *testing.T) *gorm.DB {
 	return db
 }
 
-func t41Call(r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+func t41HseCall(r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	var reader *bytes.Reader
 	if body != nil {
 		buf, _ := json.Marshal(body)
@@ -301,7 +301,7 @@ func t41Call(r http.Handler, method, path string, body any) *httptest.ResponseRe
 	return w
 }
 
-type t41HTTP struct {
+type t41HseHTTP struct {
 	HTTP int
 	Code int
 	Msg  string
@@ -309,9 +309,9 @@ type t41HTTP struct {
 	Raw  string
 }
 
-func (x t41HTTP) BodyText() string { return x.Raw }
+func (x t41HseHTTP) BodyText() string { return x.Raw }
 
-func t41Read(t *testing.T, w *httptest.ResponseRecorder) t41HTTP {
+func t41Read(t *testing.T, w *httptest.ResponseRecorder) t41HseHTTP {
 	t.Helper()
 	var body struct {
 		Code int             `json:"code"`
@@ -321,12 +321,12 @@ func t41Read(t *testing.T, w *httptest.ResponseRecorder) t41HTTP {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("响应不是 JSON：%s", w.Body.String())
 	}
-	return t41HTTP{HTTP: w.Code, Code: body.Code, Msg: body.Msg, Data: body.Data, Raw: w.Body.String()}
+	return t41HseHTTP{HTTP: w.Code, Code: body.Code, Msg: body.Msg, Data: body.Data, Raw: w.Body.String()}
 }
 
 func t41MakeCert(t *testing.T, r http.Handler, expire, certNo, person string) uint {
 	t.Helper()
-	got := t41Read(t, t41Call(r, http.MethodPost, "/api/biz/t41-hse/certs", map[string]any{
+	got := t41Read(t, t41HseCall(r, http.MethodPost, "/api/biz/t41-hse/certs", map[string]any{
 		"plantId": 1, "personName": person, "certType": "受限空间", "certNo": certNo, "expireAt": expire,
 	}))
 	if got.HTTP != http.StatusOK {
@@ -337,7 +337,7 @@ func t41MakeCert(t *testing.T, r http.Handler, expire, certNo, person string) ui
 
 func t41MakePermit(t *testing.T, r http.Handler, permitType, title, applicant, guardian string, certs []uint) uint {
 	t.Helper()
-	got := t41Read(t, t41Call(r, http.MethodPost, "/api/biz/t41-hse/permits", map[string]any{
+	got := t41Read(t, t41HseCall(r, http.MethodPost, "/api/biz/t41-hse/permits", map[string]any{
 		"plantId": 1, "permitType": permitType, "title": title, "workArea": "生化池",
 		"applicant": applicant, "guardian": guardian, "workerCertIds": certs,
 	}))
@@ -353,7 +353,7 @@ func t41PostGas(t *testing.T, r http.Handler, permitID uint, o2 float64, forged 
 	if forged {
 		body["passed"] = true
 	}
-	got := t41Read(t, t41Call(r, http.MethodPost, t41PermitPath(permitID, "/gas"), body))
+	got := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/gas"), body))
 	if forged {
 		return
 	}
@@ -395,14 +395,14 @@ func t41UintField(t *testing.T, raw json.RawMessage, key string) uint {
 }
 
 func t41PermitPath(id uint, suffix string) string {
-	return "/api/biz/t41-hse/permits/" + itoa(id) + suffix
+	return "/api/biz/t41-hse/permits/" + t41HseItoa(id) + suffix
 }
 
 func t41HandoverPath(id uint, suffix string) string {
-	return "/api/biz/t41-ops/handovers/" + itoa(id) + suffix
+	return "/api/biz/t41-ops/handovers/" + t41HseItoa(id) + suffix
 }
 
-func itoa(n uint) string {
+func t41HseItoa(n uint) string {
 	if n == 0 {
 		return "0"
 	}

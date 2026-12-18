@@ -123,9 +123,9 @@ func (h *H) registerT41Lims(a *gin.RouterGroup) {
 	g.POST("/hazwaste", h.t41HazwasteSave)
 	g.PUT("/hazwaste/:id", h.t41HazwasteSave)
 }
-func t41ID(c *gin.Context) uint                 { n, _ := strconv.ParseUint(c.Param("id"), 10, 64); return uint(n) }
+func t41LimsID(c *gin.Context) uint                 { n, _ := strconv.ParseUint(c.Param("id"), 10, 64); return uint(n) }
 func t41PlantOK(c *gin.Context, pid uint) bool  { return bizHasPlant(mw.Get(c), pid) }
-func t41Bind(c *gin.Context, v any) bool        { return c.ShouldBindJSON(v) == nil }
+func t41LimsBind(c *gin.Context, v any) bool        { return c.ShouldBindJSON(v) == nil }
 func t41Err(c *gin.Context, code int, s string) { resp.Fail(c, code, s) }
 
 func (h *H) t41Samples(c *gin.Context) {
@@ -146,9 +146,12 @@ func (h *H) t41Samples(c *gin.Context) {
 }
 func (h *H) t41SampleSave(c *gin.Context) {
 	var in T41LimsSample
-	if !t41Bind(c, &in) || in.PlantID == 0 || !t41PlantOK(c, in.PlantID) {
+	if !t41LimsBind(c, &in) || in.PlantID == 0 || !t41PlantOK(c, in.PlantID) {
 		t41Err(c, 400, "采样单参数错误或厂站无权")
 		return
+	}
+	if id := t41LimsID(c); id > 0 && in.ID == 0 {
+		in.ID = id
 	}
 	if in.Status == "" {
 		in.Status = "planned"
@@ -170,7 +173,7 @@ func (h *H) t41SampleSave(c *gin.Context) {
 }
 func (h *H) t41SampleCollect(c *gin.Context) {
 	var s T41LimsSample
-	if h.DB.First(&s, t41ID(c)).Error != nil {
+	if h.DB.First(&s, t41LimsID(c)).Error != nil {
 		t41Err(c, 404, "采样单不存在")
 		return
 	}
@@ -244,9 +247,12 @@ func (h *H) t41Worksheets(c *gin.Context) {
 }
 func (h *H) t41WorksheetSave(c *gin.Context) {
 	var in T41LimsWorksheet
-	if !t41Bind(c, &in) || in.PlantID == 0 || !t41PlantOK(c, in.PlantID) {
+	if !t41LimsBind(c, &in) || in.PlantID == 0 || !t41PlantOK(c, in.PlantID) {
 		t41Err(c, 400, "化验记录参数错误或厂站无权")
 		return
+	}
+	if id := t41LimsID(c); id > 0 && in.ID == 0 {
+		in.ID = id
 	}
 	t41Calc(&in)
 	if in.Analyst == "" {
@@ -274,7 +280,7 @@ func (h *H) t41WorksheetSave(c *gin.Context) {
 }
 func (h *H) t41Worksheet(c *gin.Context) (*T41LimsWorksheet, bool) {
 	var w T41LimsWorksheet
-	if h.DB.First(&w, t41ID(c)).Error != nil {
+	if h.DB.First(&w, t41LimsID(c)).Error != nil {
 		t41Err(c, 404, "化验记录不存在")
 		return nil, false
 	}
@@ -300,6 +306,7 @@ func (h *H) t41WorksheetSubmit(c *gin.Context) {
 	}
 	w.Status = "reviewed"
 	w.Reviewer = ""
+	w.RejectReason = ""
 	h.DB.Save(w)
 	resp.OK(c, w)
 }
@@ -381,14 +388,14 @@ func (h *H) t41Compares(c *gin.Context) {
 }
 func (h *H) t41CompareSave(c *gin.Context) {
 	var in T41LimsCompare
-	if !t41Bind(c, &in) || !t41PlantOK(c, in.PlantID) {
+	if !t41LimsBind(c, &in) || !t41PlantOK(c, in.PlantID) {
 		t41Err(c, 400, "比对参数错误或厂站无权")
 		return
 	}
 	if in.ThresholdPct == 0 {
 		in.ThresholdPct = 10
 	}
-	if in.OnlineVal != 0 {
+	if in.LabVal != 0 {
 		in.RelErrorPct = math.Abs(in.OnlineVal-in.LabVal) / math.Abs(in.LabVal) * 100
 	}
 	in.IsOverDiff = in.RelErrorPct > in.ThresholdPct
@@ -413,7 +420,7 @@ func (h *H) t41CompareSave(c *gin.Context) {
 }
 func (h *H) t41CompareToWO(c *gin.Context) {
 	var x T41LimsCompare
-	if h.DB.First(&x, t41ID(c)).Error != nil {
+	if h.DB.First(&x, t41LimsID(c)).Error != nil {
 		t41Err(c, 404, "比对记录不存在")
 		return
 	}
@@ -449,15 +456,28 @@ func (h *H) t41CompareToWO(c *gin.Context) {
 
 func (h *H) t41Hazwastes(c *gin.Context) {
 	var rows []T41LimsHazwaste
-	q := h.DB.Order("id desc").Where("plant_id IN ?", mw.Get(c).PlantIDs)
+	q := h.DB.Order("id desc")
+	if p := c.Query("plantId"); p != "" {
+		id, _ := strconv.Atoi(p)
+		if !t41PlantOK(c, uint(id)) {
+			t41Err(c, 403, "无权访问该厂站")
+			return
+		}
+		q = q.Where("plant_id = ?", id)
+	} else {
+		q = q.Where("plant_id IN ?", mw.Get(c).PlantIDs)
+	}
 	q.Find(&rows)
 	resp.OK(c, rows)
 }
 func (h *H) t41HazwasteSave(c *gin.Context) {
 	var in T41LimsHazwaste
-	if !t41Bind(c, &in) || !t41PlantOK(c, in.PlantID) {
+	if !t41LimsBind(c, &in) || in.PlantID == 0 || !t41PlantOK(c, in.PlantID) {
 		t41Err(c, 400, "危废台账参数错误或厂站无权")
 		return
+	}
+	if id := t41LimsID(c); id > 0 && in.ID == 0 {
+		in.ID = id
 	}
 	if in.WasteCode == "" {
 		in.WasteCode = "HW49"
@@ -476,6 +496,11 @@ func (h *H) t41HazwasteSave(c *gin.Context) {
 	if in.ID == 0 {
 		err = h.DB.Create(&in).Error
 	} else {
+		var old T41LimsHazwaste
+		if h.DB.First(&old, in.ID).Error != nil || !t41PlantOK(c, old.PlantID) {
+			t41Err(c, 403, "无权修改该危废台账")
+			return
+		}
 		err = h.DB.Save(&in).Error
 	}
 	if err != nil {
@@ -496,30 +521,75 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 	if db.Model(&model.Plant{}).Count(&n).Error != nil || n == 0 {
 		return nil
 	}
+	if err := db.AutoMigrate(&T41LimsSample{}, &T41LimsWorksheet{}, &T41LimsCompare{}, &T41LimsHazwaste{}); err != nil {
+		return err
+	}
 	var ps []model.Plant
-	db.Limit(4).Find(&ps)
+	db.Order("id asc").Limit(4).Find(&ps)
+	now := time.Now()
+	retainUntil := now.Add(72 * time.Hour)
+	samplePoints := []string{"取水口原水样点", "清水池出厂水样点", "城区末梢监测点", "总排口出水监测点"}
 	for i, p := range ps {
 		bar := fmt.Sprintf("T41-DEMO-%d", p.ID)
 		var s T41LimsSample
 		if db.Where("barcode = ?", bar).First(&s).Error != nil {
-			s = T41LimsSample{Barcode: bar, PlantID: p.ID, SampleType: []string{"raw", "finished", "terminal", "wwtp_out"}[i%4], StdCode: "GB5749-2022", PointName: "演示采样点", Collector: "系统演示", Status: "sampled"}
+			st := []string{"raw", "finished", "terminal", "wwtp_out"}[i%4]
+			std := "GB5749-2022"
+			if st == "wwtp_out" {
+				std = "GB18918-2002+2026"
+			}
+			s = T41LimsSample{
+				Barcode: bar, PlantID: p.ID, SampleType: st, StdCode: std,
+				PointName: samplePoints[i%len(samplePoints)], Collector: "张化验",
+				SampledAt: &now, RetainLocation: fmt.Sprintf("留样柜A-%02d", i+1),
+				RetainUntil: &retainUntil, Status: "retained",
+			}
 			db.Create(&s)
 		}
 		code := fmt.Sprintf("T41-DEMO-ITEM-%d", p.ID)
 		var w T41LimsWorksheet
 		if db.Where("item_code = ? AND plant_id = ?", code, p.ID).First(&w).Error != nil {
-			w = T41LimsWorksheet{SampleID: s.ID, PlantID: p.ID, MethodCode: "GB/T 5750.3-2023", ItemName: "浊度", ItemCode: code, Unit: "NTU", Absorbance: 1.2, Dilution: 1, CalcResult: 1.2, Status: "approved", Analyst: "演示分析员", Reviewer: "演示复核员"}
+			w = T41LimsWorksheet{
+				SampleID: s.ID, PlantID: p.ID, MethodCode: "GB/T 5750.3-2023",
+				ItemName: "浑浊度", ItemCode: code, Unit: "NTU",
+				Absorbance: 0.36, Dilution: 1, ParallelA: 0.35, ParallelB: 0.37,
+				SpikeAdded: 0.40, GbDailyLimit: 1.0, GbInstLimit: 1.0, CorpInnerLimit: 0.5,
+				Status: "approved", Analyst: "李化验", Reviewer: "王复核",
+			}
+			t41Calc(&w)
 			db.Create(&w)
+		}
+		draftCode := fmt.Sprintf("T41-DEMO-DRAFT-%d", p.ID)
+		var wd T41LimsWorksheet
+		if db.Where("item_code = ? AND plant_id = ?", draftCode, p.ID).First(&wd).Error != nil {
+			wd = T41LimsWorksheet{
+				SampleID: s.ID, PlantID: p.ID, MethodCode: "HJ 828-2017",
+				ItemName: "化学需氧量(COD)", ItemCode: draftCode, Unit: "mg/L",
+				TitrationVol: 24.5, BlankVol: 19.5, Factor: 4.0, Dilution: 1,
+				ParallelA: 19.6, ParallelB: 20.4, SpikeAdded: 21.0,
+				GbDailyLimit: 50.0, GbInstLimit: 60.0, CorpInnerLimit: 30.0,
+				Status: "draft", Analyst: "陈检验",
+			}
+			t41Calc(&wd)
+			db.Create(&wd)
 		}
 		cb := fmt.Sprintf("T41-DEMO-CMP-%d", p.ID)
 		var x T41LimsCompare
 		if db.Where("instrument_name = ? AND plant_id = ?", cb, p.ID).First(&x).Error != nil {
-			db.Create(&T41LimsCompare{PlantID: p.ID, InstrumentName: cb, ItemName: "COD", OnlineVal: 45, LabVal: 40, RelErrorPct: 12.5, ThresholdPct: 10, IsOverDiff: true, Creator: "系统演示"})
+			db.Create(&T41LimsCompare{
+				PlantID: p.ID, InstrumentName: cb, ItemName: "在线 COD 分析仪",
+				OnlineVal: 45, LabVal: 40, RelErrorPct: 12.5, ThresholdPct: 10,
+				IsOverDiff: true, CompareAt: &now, Creator: "李化验",
+			})
 		}
 		hb := fmt.Sprintf("T41-DEMO-HW49-%d", p.ID)
 		var z T41LimsHazwaste
 		if db.Where("batch_no = ?", hb).First(&z).Error != nil {
-			db.Create(&T41LimsHazwaste{PlantID: p.ID, BatchNo: hb, WasteCode: "HW49", ChemicalName: "实验室废液", WeightKg: 12.5, StorageZone: "危废暂存间", Status: "stored", Operator: "系统演示"})
+			db.Create(&T41LimsHazwaste{
+				PlantID: p.ID, BatchNo: hb, WasteCode: "HW49", ChemicalName: "重铬酸钾消解废液",
+				WeightKg: 12.5, StorageZone: "化验室危废暂存间 A 区", DisposalUnit: "市危废处置中心",
+				Status: "stored", Operator: "李化验", RecordedAt: &now,
+			})
 		}
 	}
 	return nil

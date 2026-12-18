@@ -181,7 +181,7 @@
 /* ---------- T29-L06 · 驾驶舱锁在 1920×1080 画布内，底部让出副驾驶胶囊 ---------- */
 .ai-stage{height:100%;min-height:0;min-width:0;overflow:hidden;align-content:stretch;padding-bottom:var(--hud-copilot-safe-h, 60px)}
 .ai-stage.ai-pro-page{overflow:hidden}
-.ai-stage>.ai-pro-context{min-height:0;max-height:148px;overflow:auto}
+.ai-stage>.ai-pro-context{min-height:0;max-height:205px;overflow:auto;padding:10px 14px}
 .ai-fill{height:100%;min-height:0;min-width:0;overflow:hidden}
 .ai-chat-grid{height:100%;min-height:0;min-width:0;overflow:hidden}
 .subp-workspace[hidden],.ai-chat-grid[hidden]{display:none !important}

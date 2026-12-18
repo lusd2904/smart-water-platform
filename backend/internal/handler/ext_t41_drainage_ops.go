@@ -186,9 +186,9 @@ func (h *H) registerT41DrainageOps(a *gin.RouterGroup) {
 	bizR(g, "POST", "/cctv/:id/evaluate", "CJJ181评估结算", h.t41CctvEvaluate)
 	bizR(g, "POST", "/cctv/:id/to-wo", "三四级管段派发修复工单", h.t41CctvToWO)
 
-	bizR(g, "GET", "/permits", "排水许可台账", h.t41PermitList)
-	bizR(g, "POST", "/permits", "提交排水许可", h.t41PermitCreate)
-	bizR(g, "PUT", "/permits/:id", "更新排水许可", h.t41PermitUpdate)
+	bizR(g, "GET", "/permits", "排水许可台账", h.t41DrainPermitList)
+	bizR(g, "POST", "/permits", "提交排水许可", h.t41DrainPermitCreate)
+	bizR(g, "PUT", "/permits/:id", "更新排水许可", h.t41DrainPermitUpdate)
 	bizR(g, "POST", "/permits/:id/decide", "排水许可审批", h.t41PermitDecide)
 
 	bizR(g, "GET", "/grease", "隔油池清掏台账", h.t41GreaseList)
@@ -294,7 +294,7 @@ func (h *H) t41FilterPlant(c *gin.Context) (pid uint, filtered bool, ok bool) {
 	return uint(n), true, true
 }
 
-func t41ID(c *gin.Context, name string) (uint, bool) {
+func t41DrainID(c *gin.Context, name string) (uint, bool) {
 	n, err := strconv.Atoi(c.Param(name))
 	if err != nil || n <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "编号无效")
@@ -303,7 +303,7 @@ func t41ID(c *gin.Context, name string) (uint, bool) {
 	return uint(n), true
 }
 
-func t41Bind(c *gin.Context, dst any) bool {
+func t41DrainBind(c *gin.Context, dst any) bool {
 	if err := c.ShouldBindJSON(dst); err != nil {
 		resp.Fail(c, http.StatusBadRequest, "请求体不是有效的 JSON")
 		return false
@@ -311,9 +311,9 @@ func t41Bind(c *gin.Context, dst any) bool {
 	return true
 }
 
-func t41Round2(v float64) float64 { return math.Round(v*100) / 100 }
+func t41DrainRound2(v float64) float64 { return math.Round(v*100) / 100 }
 
-func t41ParseTime(s string, dateOnly bool) (time.Time, error) {
+func t41DrainParseTime(s string, dateOnly bool) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}, fmt.Errorf("empty")
@@ -330,7 +330,7 @@ func t41ParseTime(s string, dateOnly bool) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("bad time")
 }
 
-func t41Actor(c *gin.Context) string {
+func t41DrainActor(c *gin.Context) string {
 	b := bizGet(c)
 	if strings.TrimSpace(b.User.Name) != "" {
 		return b.User.Name
@@ -595,9 +595,9 @@ func t41Estimate(diameterMm int, lengthM float64, structGrade, funcGrade string)
 	lining := t41LiningUnit(diameterMm) * lengthM * t41StructFactor(structGrade)
 	maint := (180 + 0.15*float64(diameterMm)) * lengthM * t41FuncFactor(funcGrade)
 	if maint > lining {
-		return t41Round2(maint)
+		return t41DrainRound2(maint)
 	}
-	return t41Round2(lining)
+	return t41DrainRound2(lining)
 }
 
 func t41Advice(ri, mi float64, structGrade, funcGrade, pipeGrade string) string {
@@ -624,8 +624,8 @@ func t41EvalCJJ(diameterMm int, lengthM float64, defs []T41CctvDefect) t41CjjRes
 	g := t41ClusterParam(hits, "functional")
 	kS, eS := t41Importance(f, diameterMm)
 	kF, eF := t41Importance(g, diameterMm)
-	ri := t41Round2(0.7*f + 0.1*kS + 0.05*eS)
-	mi := t41Round2(0.8*g + 0.15*kF + 0.05*eF)
+	ri := t41DrainRound2(0.7*f + 0.1*kS + 0.05*eS)
+	mi := t41DrainRound2(0.8*g + 0.15*kF + 0.05*eF)
 	sg, fg := t41IndexGrade(ri), t41IndexGrade(mi)
 	pg := t41WorseGrade(sg, fg)
 	return t41CjjResult{
@@ -868,7 +868,7 @@ func (h *H) t41QaScan(c *gin.Context) {
 	var in struct {
 		PlantID uint `json:"plantId"`
 	}
-	if c.Request.ContentLength > 0 && !t41Bind(c, &in) {
+	if c.Request.ContentLength > 0 && !t41DrainBind(c, &in) {
 		return
 	}
 	var pids []uint
@@ -908,7 +908,7 @@ func (h *H) t41QaScan(c *gin.Context) {
 }
 
 func (h *H) t41LoadQa(c *gin.Context) (*T41PipeQaIssue, bool) {
-	id, ok := t41ID(c, "id")
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return nil, false
 	}
@@ -932,7 +932,7 @@ func (h *H) t41QaUpdate(c *gin.Context) {
 		Status string `json:"status"`
 		Detail string `json:"detail"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	next := strings.TrimSpace(in.Status)
@@ -992,7 +992,7 @@ func (h *H) t41QaToWO(c *gin.Context) {
 	wo := model.WorkOrder{
 		Code: fmt.Sprintf("T41Q%06d", row.ID), PlantID: row.PlantID, OrgPath: h.bizPlantOrgPath(row.PlantID),
 		Type: "维修", Title: fmt.Sprintf("一管一档%s整改 %s", label, row.PipeCode),
-		Content: row.Detail, Priority: prio, Status: "pending", Creator: t41Actor(c),
+		Content: row.Detail, Priority: prio, Status: "pending", Creator: t41DrainActor(c),
 	}
 	due := time.Now().AddDate(0, 0, 14)
 	wo.DueAt = &due
@@ -1058,7 +1058,7 @@ func (h *H) t41CctvList(c *gin.Context) {
 }
 
 func (h *H) t41LoadCctv(c *gin.Context) (*T41CctvInspection, bool) {
-	id, ok := t41ID(c, "id")
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return nil, false
 	}
@@ -1094,7 +1094,7 @@ func (h *H) t41CctvCreate(c *gin.Context) {
 		Inspector   string `json:"inspector"`
 		InspectDate string `json:"inspectDate"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	if in.PipeID == 0 {
@@ -1119,7 +1119,7 @@ func (h *H) t41CctvCreate(c *gin.Context) {
 	}
 	inspector := strings.TrimSpace(in.Inspector)
 	if inspector == "" {
-		inspector = t41Actor(c)
+		inspector = t41DrainActor(c)
 	}
 	if t41RuneLen(inspector) > 64 {
 		resp.Fail(c, http.StatusBadRequest, "检测人不能超过 64 字")
@@ -1127,7 +1127,7 @@ func (h *H) t41CctvCreate(c *gin.Context) {
 	}
 	insDate := time.Now()
 	if strings.TrimSpace(in.InspectDate) != "" {
-		t, err := t41ParseTime(in.InspectDate, true)
+		t, err := t41DrainParseTime(in.InspectDate, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "检测日期格式不正确")
 			return
@@ -1161,7 +1161,7 @@ func (h *H) t41CctvUpdate(c *gin.Context) {
 		InspectDate string `json:"inspectDate"`
 		Status      string `json:"status"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	fields := map[string]any{}
@@ -1173,7 +1173,7 @@ func (h *H) t41CctvUpdate(c *gin.Context) {
 		fields["inspector"] = v
 	}
 	if v := strings.TrimSpace(in.InspectDate); v != "" {
-		t, err := t41ParseTime(v, true)
+		t, err := t41DrainParseTime(v, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "检测日期格式不正确")
 			return
@@ -1217,7 +1217,7 @@ func (h *H) t41CctvAddDefect(c *gin.Context) {
 		PhotoRef    string  `json:"photoRef"`
 		Remark      string  `json:"remark"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	_, spec, err := t41DefectScore(in.DefectCode, in.DefectLevel)
@@ -1273,7 +1273,7 @@ func (h *H) t41CctvRemoveDefect(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "已修复的检测单不能删除缺陷")
 		return
 	}
-	defID, ok := t41ID(c, "defectId")
+	defID, ok := t41DrainID(c, "defectId")
 	if !ok {
 		return
 	}
@@ -1348,7 +1348,7 @@ func (h *H) t41CctvToWO(c *gin.Context) {
 		Code: fmt.Sprintf("T41C%06d", row.ID), PlantID: row.PlantID, OrgPath: h.bizPlantOrgPath(row.PlantID),
 		Type: "维修", Title: fmt.Sprintf("CCTV %s级管段修复 %s", row.PipeGrade, row.PipeCode),
 		Content:  fmt.Sprintf("%s 概算 %.2f 元。%s", row.InspectCode, row.EstCostYuan, row.RepairAdvice),
-		Priority: prio, Status: "pending", Creator: t41Actor(c), DueAt: &due,
+		Priority: prio, Status: "pending", Creator: t41DrainActor(c), DueAt: &due,
 	}
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&wo).Error; err != nil {
@@ -1380,7 +1380,7 @@ func t41PermitBizOK(v string) bool {
 	}
 }
 
-func (h *H) t41PermitList(c *gin.Context) {
+func (h *H) t41DrainPermitList(c *gin.Context) {
 	p, s := bizPageArgs(c)
 	q := h.DB.Model(&T41DrainPermit{})
 	if pid, filtered, ok := h.t41FilterPlant(c); !ok {
@@ -1403,8 +1403,8 @@ func (h *H) t41PermitList(c *gin.Context) {
 	resp.OK(c, gin.H{"list": list, "total": total, "page": p, "size": s})
 }
 
-func (h *H) t41LoadPermit(c *gin.Context) (*T41DrainPermit, bool) {
-	id, ok := t41ID(c, "id")
+func (h *H) t41DrainLoadPermit(c *gin.Context) (*T41DrainPermit, bool) {
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return nil, false
 	}
@@ -1419,7 +1419,7 @@ func (h *H) t41LoadPermit(c *gin.Context) (*T41DrainPermit, bool) {
 	return &row, true
 }
 
-func (h *H) t41PermitCreate(c *gin.Context) {
+func (h *H) t41DrainPermitCreate(c *gin.Context) {
 	var in struct {
 		PermitNo      string  `json:"permitNo"`
 		PlantID       uint    `json:"plantId"`
@@ -1429,7 +1429,7 @@ func (h *H) t41PermitCreate(c *gin.Context) {
 		MaxFlowTpd    float64 `json:"maxFlowTpd"`
 		ExpireAt      string  `json:"expireAt"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	if !t41PermitBizOK(in.BizType) {
@@ -1463,7 +1463,7 @@ func (h *H) t41PermitCreate(c *gin.Context) {
 	}
 	var exp *time.Time
 	if in.BizType != "cancel" {
-		t, err := t41ParseTime(in.ExpireAt, true)
+		t, err := t41DrainParseTime(in.ExpireAt, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "请填写许可有效期")
 			return
@@ -1489,8 +1489,8 @@ func (h *H) t41PermitCreate(c *gin.Context) {
 	resp.OK(c, row)
 }
 
-func (h *H) t41PermitUpdate(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+func (h *H) t41DrainPermitUpdate(c *gin.Context) {
+	row, ok := h.t41DrainLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1503,7 +1503,7 @@ func (h *H) t41PermitUpdate(c *gin.Context) {
 		MaxFlowTpd    float64 `json:"maxFlowTpd"`
 		ExpireAt      string  `json:"expireAt"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	fields := map[string]any{}
@@ -1518,7 +1518,7 @@ func (h *H) t41PermitUpdate(c *gin.Context) {
 		fields["max_flow_tpd"] = in.MaxFlowTpd
 	}
 	if v := strings.TrimSpace(in.ExpireAt); v != "" {
-		t, err := t41ParseTime(v, true)
+		t, err := t41DrainParseTime(v, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "有效期格式不正确")
 			return
@@ -1561,7 +1561,7 @@ func t41SyncHousehold(tx *gorm.DB, permit *T41DrainPermit) error {
 }
 
 func (h *H) t41PermitDecide(c *gin.Context) {
-	row, ok := h.t41LoadPermit(c)
+	row, ok := h.t41DrainLoadPermit(c)
 	if !ok {
 		return
 	}
@@ -1569,7 +1569,7 @@ func (h *H) t41PermitDecide(c *gin.Context) {
 		Status   string `json:"status"`
 		Approver string `json:"approver"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	next := strings.TrimSpace(in.Status)
@@ -1583,7 +1583,7 @@ func (h *H) t41PermitDecide(c *gin.Context) {
 	}
 	approver := strings.TrimSpace(in.Approver)
 	if approver == "" {
-		approver = t41Actor(c)
+		approver = t41DrainActor(c)
 	}
 	if next != "reviewing" && approver == "" {
 		resp.Fail(c, http.StatusBadRequest, "请填写审批人")
@@ -1667,7 +1667,7 @@ func (h *H) t41GreaseCreate(c *gin.Context) {
 		NextCleanAt string  `json:"nextCleanAt"`
 		CleanVendor string  `json:"cleanVendor"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	var hh model.Household
@@ -1688,7 +1688,7 @@ func (h *H) t41GreaseCreate(c *gin.Context) {
 	}
 	var next *time.Time
 	if strings.TrimSpace(in.NextCleanAt) != "" {
-		t, err := t41ParseTime(in.NextCleanAt, true)
+		t, err := t41DrainParseTime(in.NextCleanAt, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "下次清掏日期格式不正确")
 			return
@@ -1707,7 +1707,7 @@ func (h *H) t41GreaseCreate(c *gin.Context) {
 }
 
 func (h *H) t41LoadGrease(c *gin.Context) (*T41GreaseTrap, bool) {
-	id, ok := t41ID(c, "id")
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return nil, false
 	}
@@ -1732,7 +1732,7 @@ func (h *H) t41GreaseUpdate(c *gin.Context) {
 		CleanVendor string  `json:"cleanVendor"`
 		NextCleanAt string  `json:"nextCleanAt"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	fields := map[string]any{}
@@ -1743,7 +1743,7 @@ func (h *H) t41GreaseUpdate(c *gin.Context) {
 		fields["clean_vendor"] = v
 	}
 	if v := strings.TrimSpace(in.NextCleanAt); v != "" {
-		t, err := t41ParseTime(v, true)
+		t, err := t41DrainParseTime(v, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "下次清掏日期格式不正确")
 			return
@@ -1772,18 +1772,18 @@ func (h *H) t41GreaseClean(c *gin.Context) {
 		CleanVendor string  `json:"cleanVendor"`
 		SludgeKg    float64 `json:"sludgeKg"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	if in.SludgeKg < 0 {
 		resp.Fail(c, http.StatusBadRequest, "清掏污泥量不能为负")
 		return
 	}
-	cleanAt, err := t41ParseTime(in.CleanAt, true)
+	cleanAt, err := t41DrainParseTime(in.CleanAt, true)
 	if err != nil {
 		cleanAt = time.Now()
 	}
-	nextAt, err := t41ParseTime(in.NextCleanAt, true)
+	nextAt, err := t41DrainParseTime(in.NextCleanAt, true)
 	if err != nil {
 		resp.Fail(c, http.StatusBadRequest, "请填写下次清掏日期")
 		return
@@ -1839,7 +1839,7 @@ func (h *H) t41EnfCreate(c *gin.Context) {
 		FineYuan      float64 `json:"fineYuan"`
 		DeadlineAt    string  `json:"deadlineAt"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	var hh model.Household
@@ -1865,7 +1865,7 @@ func (h *H) t41EnfCreate(c *gin.Context) {
 	}
 	var deadline *time.Time
 	if strings.TrimSpace(in.DeadlineAt) != "" {
-		t, err := t41ParseTime(in.DeadlineAt, true)
+		t, err := t41DrainParseTime(in.DeadlineAt, true)
 		if err != nil {
 			resp.Fail(c, http.StatusBadRequest, "整改期限格式不正确")
 			return
@@ -1889,7 +1889,7 @@ func (h *H) t41EnfCreate(c *gin.Context) {
 }
 
 func (h *H) t41EnfUpdate(c *gin.Context) {
-	id, ok := t41ID(c, "id")
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return
 	}
@@ -1906,7 +1906,7 @@ func (h *H) t41EnfUpdate(c *gin.Context) {
 		DeductPoints *int     `json:"deductPoints"`
 		FineYuan     *float64 `json:"fineYuan"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	next := strings.TrimSpace(in.Status)
@@ -1996,7 +1996,7 @@ func (h *H) t41OutfallCreate(c *gin.Context) {
 		PlantID     uint   `json:"plantId"`
 		RiverName   string `json:"riverName"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	if !h.t41Allow(c, in.PlantID) {
@@ -2020,7 +2020,7 @@ func (h *H) t41OutfallCreate(c *gin.Context) {
 }
 
 func (h *H) t41LoadOutfall(c *gin.Context) (*T41OutfallRemediation, bool) {
-	id, ok := t41ID(c, "id")
+	id, ok := t41DrainID(c, "id")
 	if !ok {
 		return nil, false
 	}
@@ -2049,7 +2049,7 @@ func (h *H) t41OutfallStep(c *gin.Context) {
 		Note   string `json:"note"`
 		DoneAt string `json:"doneAt"`
 	}
-	if !t41Bind(c, &in) {
+	if !t41DrainBind(c, &in) {
 		return
 	}
 	note := strings.TrimSpace(in.Note)
@@ -2057,7 +2057,7 @@ func (h *H) t41OutfallStep(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "请填写不超过 255 字的本步结论")
 		return
 	}
-	done, err := t41ParseTime(in.DoneAt, true)
+	done, err := t41DrainParseTime(in.DoneAt, true)
 	if err != nil {
 		resp.Fail(c, http.StatusBadRequest, "请填写本步完成时间")
 		return
