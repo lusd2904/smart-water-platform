@@ -114,6 +114,9 @@ func main() {
 			{"T42EAM大中小修与特检锁票", handler.PolishT42EamDemoData},
 			{"T42外勤清疏与防汛复盘", handler.PolishT42FieldDemoData},
 			{"T42供水管网GIS画像校准", handler.PolishT42PipeGisDemoData},
+			{"T43物联多协议网关与风暴抑制", handler.PolishT43IotDemoData},
+			{"T43数据血缘质量调度与月报锁", handler.PolishT43DataGovDemoData},
+			{"T43AI知识RAG切片与审签闭环", handler.PolishT43AiCollabDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)

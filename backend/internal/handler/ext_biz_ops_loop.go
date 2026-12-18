@@ -790,6 +790,12 @@ func (h *H) t29b4MonthlyApprove(c *gin.Context) {
 		resp.Fail(c, 400, "请填写退回原因")
 		return
 	}
+	if in.Pass {
+		if msg := h.t43DataMonthlyUnlockBlock(mr.PlantID, mr.Month); msg != "" {
+			resp.Fail(c, 400, msg)
+			return
+		}
+	}
 	if op == "" {
 		op = "审核通过"
 	}

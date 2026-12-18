@@ -458,3 +458,77 @@ func TestT43DataDemoPolishEmptyGuardAndIdempotency(t *testing.T) {
 			vCnt, rCnt, lCnt, lockedCnt, unlockedCnt, iCnt)
 	}
 }
+
+func TestT43DataLockBlocksMonthlyReportApprove(t *testing.T) {
+	h, _ := t43DataTestEnv(t)
+	if err := h.DB.AutoMigrate(&BizLabRecord{}, &BizDailyReport{}, &BizInspection{}, &BizInspectItem{}, &T29b4MonthlyReport{}); err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	api := r.Group("/api", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{
+			UserID:   10,
+			Role:     "plant_mgr",
+			Org:      model.Org{Base: model.Base{ID: 2}, Path: "/1/2/", Code: "P1", Name: "城南净水厂", Type: "plant"},
+			RootPath: "/1/2/",
+			PlantIDs: []uint{1},
+		})
+		c.Next()
+	})
+	h.registerT43DataGov(api)
+	h.t29b4Register(api)
+
+	curMonth := bizNow().Format("2006-01")
+	mr := T29b4MonthlyReport{
+		PlantID: 1,
+		Month:   curMonth,
+		Status:  "submitted",
+	}
+	if err := h.DB.Create(&mr).Error; err != nil {
+		t.Fatal(err)
+	}
+	lk := T43DataQualityLock{
+		PlantID:         1,
+		Month:           curMonth,
+		CompositeScore:  76.5,
+		ThresholdScore:  85.0,
+		OpenSevereCount: 2,
+		Status:          "locked",
+		LockReason:      "存在未闭环严重数据质量问题",
+	}
+	if err := h.DB.Create(&lk).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 存在生效质量锁时，审核通过月报必须返回 HTTP 400 拦截
+	code, res := t43DataDoJSON(t, r, http.MethodPost, "/api/biz/report/ops/monthly/"+strconv.Itoa(int(mr.ID))+"/approve", map[string]any{
+		"pass":    true,
+		"opinion": "尝试直接审核通过",
+	})
+	if code != http.StatusBadRequest || !strings.Contains(res["msg"].(string), "月报审核已被数据质量反向锁定") {
+		t.Fatalf("期望数据质量反向锁定返回 400，实际 %d: %v", code, res)
+	}
+
+	// 2. 提交集团特批解锁后，再次审核通过月报成功放行并变为 approved
+	code, uRes := t43DataDoJSON(t, r, http.MethodPost, "/api/biz/t43-data/locks/"+strconv.Itoa(int(lk.ID))+"/unlock", map[string]any{
+		"approvalDocNo":  "JT-TP-2026-T43",
+		"overrideReason": "临时传感维护已记录在案，集团质量委员会特批解锁月报",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("特批解锁月报锁期望 200，实际 %d: %v", code, uRes)
+	}
+
+	code, okRes := t43DataDoJSON(t, r, http.MethodPost, "/api/biz/report/ops/monthly/"+strconv.Itoa(int(mr.ID))+"/approve", map[string]any{
+		"pass":    true,
+		"opinion": "特批解锁后审核通过",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("解锁后审核月报期望 200，实际 %d: %v", code, okRes)
+	}
+	var saved T29b4MonthlyReport
+	h.DB.First(&saved, mr.ID)
+	if saved.Status != "approved" {
+		t.Fatalf("解锁后月报应变为 approved，实际 %s", saved.Status)
+	}
+}
