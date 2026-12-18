@@ -1,0 +1,1184 @@
+package handler
+
+// T44-01：集团全域统一待办指挥中枢与红线阻塞融合
+//
+// 本文件采用零冲突自注册模式：
+//   - 通过 init() + AddRoutes 自注册 /api/biz/t44-hub/*，挂载 h.bizAudit() 与 h.bizLoad()，受 work 菜单守卫保护。
+//   - 提供包内可复用聚合函数 t44HubCollectTodos，按 menus[group] 与 sc.PlantIDs / org_path 严格过滤，
+//     对全部 10 类 T41-T43 专业业务表前置 HasTable 守卫，缺表静默跳过。
+//   - 仅使用 GET 请求，所有非导出标识符均以 t44Hub 为前缀，避免与同包文件冲突。
+
+import (
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
+	"swplatform/pkg/resp"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+func init() {
+	AddRoutes(func(h *H, a *gin.RouterGroup) { h.registerT44UnifiedHub(a) })
+}
+
+// registerT44UnifiedHub 自注册统一待办指挥中枢接口（仅使用 GET/POST/PUT）。
+func (h *H) registerT44UnifiedHub(a *gin.RouterGroup) {
+	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
+	g := b.Group("/t44-hub", bizMenuGuard("work"))
+	bizR(g, http.MethodGet, "/summary", "集团全域统一待办指挥中枢汇总", h.t44HubSummary)
+	bizR(g, http.MethodGet, "/redlines", "集团全域高危红线硬阻塞清单", h.t44HubRedlines)
+}
+
+// ---------------------------------------------------------------- 常量与业务域映射
+
+const (
+	t44HubDomainSafetyRedline = "safety_redline" // 安全与防汛红线
+	t44HubDomainWaterQuality  = "water_quality"  // 水质与环保合规
+	t44HubDomainSupplyDrain   = "supply_drain"   // 供排调度与客服
+	t44HubDomainAssetFinance  = "asset_finance"  // 设备大修与经营
+	t44HubDomainDataAI        = "data_ai"        // 数据治理与 AI 协同
+
+	t44HubSludgeDiffThreshold  = 3.0  // 污泥三段平衡超差红线阈值（%）
+	t44HubOverBudgetTolerance  = 1.10 // 大中小修决算超预算容忍度（+10%）
+	t44HubLimitPerTable        = 80   // 单表聚合上限，避免极端大库拖慢首页
+)
+
+var t44HubDomainOrder = []string{
+	t44HubDomainSafetyRedline,
+	t44HubDomainWaterQuality,
+	t44HubDomainSupplyDrain,
+	t44HubDomainAssetFinance,
+	t44HubDomainDataAI,
+}
+
+var t44HubDomainNames = map[string]string{
+	t44HubDomainSafetyRedline: "安全与防汛红线",
+	t44HubDomainWaterQuality:  "水质与环保合规",
+	t44HubDomainSupplyDrain:   "供排调度与客服",
+	t44HubDomainAssetFinance:  "设备大修与经营",
+	t44HubDomainDataAI:        "数据治理与 AI 协同",
+}
+
+var t44HubLimsStatusNames = map[string]string{
+	"planned":        "待采样",
+	"sampled":        "已采样待检",
+	"retained":       "留样待核验",
+	"draft":          "待提交初审",
+	"reviewed":       "待复核",
+	"approved":       "待审签发布",
+	"pending_review": "待复核",
+	"rejected":       "已退回待重检",
+}
+
+var t44HubSampleTypeNames = map[string]string{
+	"raw":      "原水样",
+	"finished": "出厂水",
+	"terminal": "管网末梢",
+	"wwtp_out": "污水出水",
+}
+
+var t44HubHseTypeNames = map[string]string{
+	"confined_space": "受限空间",
+	"hot_work":       "动火作业",
+	"height":         "高处作业",
+	"hoist":          "吊装作业",
+	"temp_elec":      "临时用电",
+	"blind_plate":    "盲板抽堵",
+	"excavation":     "动土作业",
+	"road_break":     "断路作业",
+}
+
+var t44HubHseStatusNames = map[string]string{
+	"draft":       "待气体检测",
+	"gas_checked": "待审批签发",
+	"approved":    "已签发待开工",
+	"working":     "高危作业中",
+	"suspended":   "暂停待复工",
+}
+
+var t44HubSludgeStatusNames = map[string]string{
+	"created":    "已建单待出厂",
+	"dispatched": "在途待签收",
+	"received":   "已签收待核验",
+	"verified":   "已核验待归档",
+}
+
+var t44HubDispatchStatusNames = map[string]string{
+	"issued":    "待签收",
+	"acked":     "已签收待执行",
+	"executing": "调度执行中",
+}
+
+var t44HubMountainStatusNames = map[string]string{
+	"issued":    "待叫应",
+	"acked":     "已叫应待转移",
+	"evacuated": "已转移待销号",
+}
+
+var t44HubBurstStatusNames = map[string]string{
+	"reported":       "已接报待关阀",
+	"valves_closed":  "已关阀待抢修",
+	"repairing":      "抢修中待冲洗",
+	"flushed_tested": "已冲洗待复水",
+}
+
+var t44HubHotlineStatusNames = map[string]string{
+	"open":        "待受理",
+	"dispatched":  "已派单处置中",
+	"handled":     "已处置待回访",
+	"supervising": "低分督办中",
+}
+
+var t44HubOverhaulStatusNames = map[string]string{
+	"draft":     "草稿",
+	"budgeted":  "待预算审批",
+	"approved":  "已批待开工",
+	"executing": "施工中",
+	"accepted":  "已验收待决算",
+}
+
+// ---------------------------------------------------------------- 数据视图结构
+
+type t44HubItem struct {
+	bizWorkItem
+	Domain        string `json:"domain"`
+	DomainName    string `json:"domainName"`
+	Module        string `json:"module"`
+	PlantID       uint   `json:"plantId"`
+	PlantName     string `json:"plantName"`
+	IsRedline     bool   `json:"isRedline"`
+	RedlineReason string `json:"redlineReason,omitempty"`
+	Urgent        bool   `json:"urgent"`
+}
+
+type t44HubDomainStat struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	Count        int64  `json:"count"`
+	RedlineCount int64  `json:"redlineCount"`
+}
+
+type t44HubPlantRank struct {
+	PlantID   uint   `json:"plantId"`
+	PlantName string `json:"plantName"`
+	Total     int64  `json:"total"`
+	Redlines  int64  `json:"redlines"`
+	Urgent    int64  `json:"urgent"`
+}
+
+type t44HubRedlineItem struct {
+	Kind       string    `json:"kind"`
+	ID         uint      `json:"id"`
+	Domain     string    `json:"domain"`
+	DomainName string    `json:"domainName"`
+	Module     string    `json:"module"`
+	PlantID    uint      `json:"plantId"`
+	PlantName  string    `json:"plantName"`
+	Title      string    `json:"title"`
+	Reason     string    `json:"reason"`
+	Status     string    `json:"status"`
+	Severity   string    `json:"severity"` // critical|high
+	Link       string    `json:"link"`
+	Time       time.Time `json:"time"`
+}
+
+// ---------------------------------------------------------------- 通用辅助（全 t44Hub 前缀）
+
+func t44HubEmptyDomainCounts() map[string]int64 {
+	m := make(map[string]int64, len(t44HubDomainOrder))
+	for _, k := range t44HubDomainOrder {
+		m[k] = 0
+	}
+	return m
+}
+
+func t44HubOr(val, fallback string) string {
+	if s := strings.TrimSpace(val); s != "" {
+		return s
+	}
+	return fallback
+}
+
+func t44HubPickTime(candidates ...interface{}) time.Time {
+	for _, c := range candidates {
+		switch v := c.(type) {
+		case *time.Time:
+			if v != nil && !v.IsZero() {
+				return *v
+			}
+		case time.Time:
+			if !v.IsZero() {
+				return v
+			}
+		}
+	}
+	return time.Now()
+}
+
+func t44HubPlantLabel(names map[uint]string, pid uint) string {
+	if pid == 0 {
+		return "全网/集团"
+	}
+	if n := strings.TrimSpace(names[pid]); n != "" {
+		return n
+	}
+	return fmt.Sprintf("厂站#%d", pid)
+}
+
+func t44HubAllowZeroPlant(sc *mw.Scope, singlePlant bool) bool {
+	if singlePlant || sc == nil {
+		return false
+	}
+	return sc.Role == "admin" || sc.Org.Type == "group" || sc.RootPath == "/1/"
+}
+
+func t44HubApplyPlantScope(q *gorm.DB, sc *mw.Scope, singlePlant bool) (*gorm.DB, bool) {
+	if sc == nil {
+		return q, false
+	}
+	allowZero := t44HubAllowZeroPlant(sc, singlePlant)
+	if len(sc.PlantIDs) == 0 {
+		if allowZero {
+			return q.Where("plant_id = 0"), true
+		}
+		return q, false
+	}
+	if allowZero {
+		return q.Where("plant_id IN ? OR plant_id = 0", sc.PlantIDs), true
+	}
+	return q.Where("plant_id IN ?", sc.PlantIDs), true
+}
+
+func t44HubApplyOrgScope(q *gorm.DB, sc *mw.Scope, singlePlant bool) *gorm.DB {
+	if sc == nil {
+		return q.Where("1 = 0")
+	}
+	if !singlePlant && sc.Role == "admin" {
+		return q
+	}
+	root := strings.TrimSpace(sc.RootPath)
+	if root == "" {
+		root = strings.TrimSpace(sc.Org.Path)
+	}
+	if root == "" {
+		return q.Where("org_path = ''")
+	}
+	if singlePlant {
+		// 指定单厂筛选时，只匹配归属该厂组织路径或其下级的水利任务，避免混入全集团记录
+		return q.Where("org_path LIKE ?", root+"%")
+	}
+	return q.Where("org_path = '' OR org_path LIKE ? OR org_path IN ?", root+"%", bizAncestors(root))
+}
+
+func t44HubMapLookup(m map[string]string, key, fallback string) string {
+	if v, ok := m[key]; ok && v != "" {
+		return v
+	}
+	if key != "" {
+		return key
+	}
+	return fallback
+}
+
+func t44HubSortItems(items []t44HubItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].IsRedline != items[j].IsRedline {
+			return items[i].IsRedline
+		}
+		if items[i].Overdue != items[j].Overdue {
+			return items[i].Overdue
+		}
+		li, lj := items[i].Level, items[j].Level
+		if li <= 0 {
+			li = 3
+		}
+		if lj <= 0 {
+			lj = 3
+		}
+		if li != lj {
+			return li < lj
+		}
+		return items[i].Time.After(items[j].Time)
+	})
+}
+
+// ---------------------------------------------------------------- 包内可复用聚合函数
+
+// t44HubCollectTodos 汇聚 T41–T43 全部 10 类专业业务待办，返回标准化待办条目及 5 大业务域计数。
+// 供后续主线接入 ext_biz.go 的 bizWorkHome 复用；对每张表均前置 HasTable 守卫，缺表静默跳过。
+func (h *H) t44HubCollectTodos(sc *mw.Scope, menus map[string]bool, names map[uint]string, now time.Time) ([]bizWorkItem, map[string]int64) {
+	rich, domainCounts := h.t44HubCollectRich(sc, menus, names, now, false)
+	out := make([]bizWorkItem, 0, len(rich))
+	for _, it := range rich {
+		out = append(out, it.bizWorkItem)
+	}
+	return out, domainCounts
+}
+
+func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uint]string, now time.Time, singlePlant bool) ([]t44HubItem, map[string]int64) {
+	domainCounts := t44HubEmptyDomainCounts()
+	if h == nil || h.DB == nil || sc == nil {
+		return []t44HubItem{}, domainCounts
+	}
+	if names == nil {
+		names = map[uint]string{}
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	items := make([]t44HubItem, 0, 64)
+	addItem := func(it t44HubItem) {
+		it.DomainName = t44HubDomainNames[it.Domain]
+		it.PlantName = t44HubPlantLabel(names, it.PlantID)
+		if it.IsRedline || it.Overdue || it.Level == 1 {
+			it.Urgent = true
+		}
+		items = append(items, it)
+		if _, ok := domainCounts[it.Domain]; ok {
+			domainCounts[it.Domain]++
+		}
+	}
+
+	// 1. t41_lims_samples（menus["report"]，待复核/待一二三级签发等非终态样本 → /biz/report/lims）
+	if menus["report"] && h.DB.Migrator().HasTable("t41_lims_samples") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T41LimsSample{}), sc, singlePlant); ok {
+			var rows []T41LimsSample
+			q.Where("status NOT IN ?", []string{"disposed", "published", "closed", "completed"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				overdue := r.RetainUntil != nil && r.RetainUntil.Before(now)
+				lv := 2
+				if overdue || r.Status == "rejected" {
+					lv = 1
+				}
+				pname := t44HubPlantLabel(names, r.PlantID)
+				stText := t44HubMapLookup(t44HubLimsStatusNames, r.Status, "待复核签发")
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "lims_sample",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("LIMS样本 %s · %s", t44HubOr(r.Barcode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.PointName, "水质采样点")),
+						Sub:     fmt.Sprintf("%s · %s · 采样人 %s", pname, t44HubMapLookup(t44HubSampleTypeNames, r.SampleType, "水质样本"), t44HubOr(r.Collector, "待指定")),
+						Status:  stText,
+						Action:  "样本复核签发",
+						Level:   lv,
+						Time:    t44HubPickTime(r.SampledAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/report/lims",
+						Overdue: overdue,
+					},
+					Domain:  t44HubDomainWaterQuality,
+					Module:  "专业 LIMS 实验室",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+
+	// 2. t41_hse_permits（menus["safety"]，draft/gas_checked/approved/working/suspended 等未关闭高危作业票 → /biz/safety/hse-permits）
+	if menus["safety"] && h.DB.Migrator().HasTable("t41_hse_permits") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T41HsePermit{}), sc, singlePlant); ok {
+			var rows []T41HsePermit
+			q.Where("status IN ?", []string{"draft", "gas_checked", "approved", "working", "suspended"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				typeName := t44HubMapLookup(t44HubHseTypeNames, r.PermitType, "高危作业")
+				stText := t44HubMapLookup(t44HubHseStatusNames, r.Status, "未关闭")
+				gasTimeout := r.Status == "working" && t41NeedsContinuousGas(r.PermitType) && (r.LastGasAt == nil || now.Sub(*r.LastGasAt) > t41GasRetestWindow)
+				overdue := gasTimeout || r.Status == "suspended"
+				reason := fmt.Sprintf("%s作业票 [%s] 当前处于「%s」状态，尚未关票闭环", typeName, t44HubOr(r.Code, fmt.Sprintf("#%d", r.ID)), stText)
+				if gasTimeout {
+					reason = fmt.Sprintf("%s作业中气体检测超时未复测，触发安全红线阻断", typeName)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "hse_permit",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("[%s] %s (%s)", typeName, t44HubOr(r.Title, "高危作业票"), t44HubOr(r.Code, fmt.Sprintf("#%d", r.ID))),
+						Sub:     fmt.Sprintf("%s · %s · 申请人 %s", pname, t44HubOr(r.WorkArea, "厂区作业面"), t44HubOr(r.Applicant, "--")),
+						Status:  stText,
+						Action:  "门禁审批/关票",
+						Level:   1,
+						Time:    t44HubPickTime(r.ApprovedAt, r.LastGasAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/safety/hse-permits",
+						Overdue: overdue,
+					},
+					Domain:        t44HubDomainSafetyRedline,
+					Module:        "八大高危作业票",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 3. t41_ops_handovers（menus["report"]，待接班确认的电子交接班记录 → /biz/report/handover）
+	if menus["report"] && h.DB.Migrator().HasTable("t41_ops_handovers") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T41OpsHandover{}), sc, singlePlant); ok {
+			var rows []T41OpsHandover
+			q.Where("status <> ?", "confirmed").
+				Order("shift_date desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "ops_handover",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("%s %s 电子交接班待确认", t44HubOr(r.ShiftDate, "当班"), t44HubOr(r.ShiftName, "班次")),
+						Sub:    fmt.Sprintf("%s · 交班 %s → 接班 %s", pname, t44HubOr(r.HandoverFrom, "--"), t44HubOr(r.HandoverTo, "--")),
+						Status: "待接班确认",
+						Action: "接班确认",
+						Level:  2,
+						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:   "/biz/report/handover",
+					},
+					Domain:  t44HubDomainWaterQuality,
+					Module:  "生产电子交接班",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+
+	// 4. t41_sludge_manifests（menus["material"]，过磅/三段平衡超差告警或在途待确认联单 → /biz/material/sludge）
+	if menus["material"] && h.DB.Migrator().HasTable("t41_sludge_manifests") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T41SludgeManifest{}), sc, singlePlant); ok {
+			var rows []T41SludgeManifest
+			q.Where("status <> ? OR (diff_pct IS NOT NULL AND diff_pct > ? AND (diff_approved_by = '' OR diff_approved_at IS NULL))",
+				"archived", t44HubSludgeDiffThreshold).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				unapprovedDiff := r.DiffPct != nil && *r.DiffPct > t44HubSludgeDiffThreshold && (strings.TrimSpace(r.DiffApprovedBy) == "" || r.DiffApprovedAt == nil)
+				stText := t44HubMapLookup(t44HubSludgeStatusNames, r.Status, "在途待核验")
+				sub := fmt.Sprintf("%s · 出厂净重 %.1f kg → %s", pname, r.OutNetWeightKg, t44HubOr(r.DestUnit, "处置单位"))
+				action := "联单核验确认"
+				lv := 2
+				redlineReason := ""
+				if unapprovedDiff {
+					stText = "超差红线待审"
+					sub = fmt.Sprintf("%s · 三段平衡偏差 %.2f%%（超 %.1f%% 红线）", pname, *r.DiffPct, t44HubSludgeDiffThreshold)
+					action = "超差复核审批"
+					lv = 1
+					redlineReason = fmt.Sprintf("污泥联单 %s 三段平衡偏差 %.2f%% 超过 %.1f%% 红线，未审批禁止归档", r.ManifestNo, *r.DiffPct, t44HubSludgeDiffThreshold)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "sludge_manifest",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("污泥联单 %s · %s", t44HubOr(r.ManifestNo, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.CarrierPlate, "待派车")),
+						Sub:     sub,
+						Status:  stText,
+						Action:  action,
+						Level:   lv,
+						Time:    t44HubPickTime(r.InAt, r.OutAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/material/sludge",
+						Overdue: unapprovedDiff,
+					},
+					Domain:        t44HubDomainWaterQuality,
+					Module:        "污泥五联单",
+					PlantID:       r.PlantID,
+					IsRedline:     unapprovedDiff,
+					RedlineReason: redlineReason,
+				})
+			}
+		}
+	}
+
+	// 5. t41_hydro_dispatch_orders 与 t41_hydro_mountain_alerts（menus["hydro"]，→ /biz/hydro/flood）
+	if menus["hydro"] && h.DB.Migrator().HasTable("t41_hydro_dispatch_orders") {
+		var rows []T41HydroDispatchOrder
+		t44HubApplyOrgScope(h.DB.Model(&T41HydroDispatchOrder{}), sc, singlePlant).
+			Where("status IN ?", []string{"issued", "acked", "executing"}).
+			Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+		for _, r := range rows {
+			stText := t44HubMapLookup(t44HubDispatchStatusNames, r.Status, "调度中")
+			lv := 2
+			if r.Status == "issued" {
+				lv = 1
+			}
+			addItem(t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:   "hydro_dispatch",
+					ID:     r.ID,
+					Title:  fmt.Sprintf("防洪调度令 %s · %s", t44HubOr(r.OrderCode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.ReservoirName, "水库")),
+					Sub:    fmt.Sprintf("目标流量 %.1f m³/s · 目标水位 %.2f m · 下达人 %s", r.TargetFlowM3s, r.TargetLevelM, t44HubOr(r.Issuer, "--")),
+					Status: stText,
+					Action: "签收执行调度",
+					Level:  lv,
+					Time:   t44HubPickTime(r.IssuedAt, r.UpdatedAt, r.CreatedAt),
+					Link:   "/biz/hydro/flood",
+				},
+				Domain:  t44HubDomainSafetyRedline,
+				Module:  "防洪调度令",
+				PlantID: 0,
+			})
+		}
+	}
+	if menus["hydro"] && h.DB.Migrator().HasTable("t41_hydro_mountain_alerts") {
+		var rows []T41HydroMountainAlert
+		t44HubApplyOrgScope(h.DB.Model(&T41HydroMountainAlert{}), sc, singlePlant).
+			Where("status <> ?", "closed").
+			Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+		for _, r := range rows {
+			stText := t44HubMapLookup(t44HubMountainStatusNames, r.Status, "预警待闭环")
+			deadlineOver := r.Status == "issued" && r.IssuedAt != nil && r.ResponseDeadlineMin > 0 &&
+				r.IssuedAt.Add(time.Duration(r.ResponseDeadlineMin)*time.Minute).Before(now)
+			unacked := r.Status == "issued" || r.AckedAt == nil || r.IsTimeout || deadlineOver
+			reason := ""
+			if unacked {
+				reason = fmt.Sprintf("山洪预警 %s（%s%s）尚未完成叫应闭环，降雨量 %.1f mm", t44HubOr(r.AlertCode, fmt.Sprintf("#%d", r.ID)), r.TownName, r.VillageName, r.RainfallMm)
+			}
+			addItem(t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:    "hydro_mountain",
+					ID:      r.ID,
+					Title:   fmt.Sprintf("山洪叫应 %s · %s%s", t44HubOr(r.AlertCode, fmt.Sprintf("#%d", r.ID)), r.TownName, r.VillageName),
+					Sub:     fmt.Sprintf("降雨 %.1f mm · 组织人 %s · 时限 %d 分钟", r.RainfallMm, t44HubOr(r.WhoOrganize, "待指派"), r.ResponseDeadlineMin),
+					Status:  stText,
+					Action:  "立即叫应闭环",
+					Level:   1,
+					Time:    t44HubPickTime(r.IssuedAt, r.UpdatedAt, r.CreatedAt),
+					Link:    "/biz/hydro/flood",
+					Overdue: r.IsTimeout || deadlineOver,
+				},
+				Domain:        t44HubDomainSafetyRedline,
+				Module:        "山洪灾害叫应",
+				PlantID:       0,
+				IsRedline:     unacked,
+				RedlineReason: reason,
+			})
+		}
+	}
+
+	// 6. t41_supply_burst_valves（menus["order"]，爆管关阀未复水关闭台账 → /biz/order/supply-dma）
+	if menus["order"] && h.DB.Migrator().HasTable("t41_supply_burst_valves") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T41SupplyBurstValve{}), sc, singlePlant); ok {
+			var rows []T41SupplyBurstValve
+			q.Where("status <> ?", "reopened").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				stText := t44HubMapLookup(t44HubBurstStatusNames, r.Status, "未复水")
+				overdue := r.OutageHours >= 12 || (r.CreatedAt.Add(12*time.Hour).Before(now))
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "burst_valve",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("爆管关阀 %s · %s (DN%d)", t44HubOr(r.EventCode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.Location, "管网位置"), r.PipeDnMm),
+						Sub:     fmt.Sprintf("%s · 影响 %d 户 · 停水 %.1f h", pname, r.AffectedHouseholds, r.OutageHours),
+						Status:  stText,
+						Action:  "复水核验关阀",
+						Level:   1,
+						Time:    t44HubPickTime(r.TestedAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/order/supply-dma",
+						Overdue: overdue,
+					},
+					Domain:        t44HubDomainSupplyDrain,
+					Module:        "爆管关阀闭环",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: fmt.Sprintf("供水管网 %s 爆管关阀尚未复水闭环（影响 %d 户，当前：%s）", t44HubOr(r.Location, r.EventCode), r.AffectedHouseholds, stText),
+				})
+			}
+		}
+	}
+
+	// 7. t42_cis_meter_readings 与 t42_hotline_tickets（menus["public"]，→ /biz/public/supply-cis）
+	if menus["public"] && h.DB.Migrator().HasTable("t42_cis_meter_readings") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T42CisMeterReading{}), sc, singlePlant); ok {
+			var rows []T42CisMeterReading
+			q.Where("status = ?", "pending_verify").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "cis_reading",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("异常抄表复核 %s · %s", t44HubOr(r.ReadCode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.CustomerName, r.AccountCode)),
+						Sub:    fmt.Sprintf("%s · %s · 本期 %.1f m³（突增 %.1f%%）", pname, t44HubOr(r.PeriodMonth, "当期"), r.UsageM3, r.SpikePct),
+						Status: "待人工复核",
+						Action: "抄表异常复核",
+						Level:  2,
+						Time:   t44HubPickTime(r.RecordedAt, r.UpdatedAt, r.CreatedAt),
+						Link:   "/biz/public/supply-cis",
+					},
+					Domain:  t44HubDomainSupplyDrain,
+					Module:  "供水营业 CIS",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+	if menus["public"] && h.DB.Migrator().HasTable("t42_hotline_tickets") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T42HotlineTicket{}), sc, singlePlant); ok {
+			var rows []T42HotlineTicket
+			q.Where("status <> ?", "closed").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isLowScore := r.Status == "supervising" || (r.SatisfyScore > 0 && r.SatisfyScore <= 2)
+				lv := 2
+				if isLowScore || r.Urgency == "紧急" {
+					lv = 1
+				}
+				scoreNote := ""
+				if r.SatisfyScore > 0 {
+					scoreNote = fmt.Sprintf(" · 满意度 %d 分", r.SatisfyScore)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "hotline_ticket",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("96热线 %s · %s", t44HubOr(r.TicketCode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.Category, "客服工单")),
+						Sub:     fmt.Sprintf("%s · %s · %s%s", pname, t44HubOr(r.CallerName, "市民"), t44HubOr(r.Address, "服务区域"), scoreNote),
+						Status:  t44HubMapLookup(t44HubHotlineStatusNames, r.Status, "未结案"),
+						Action:  "热线督办结案",
+						Level:   lv,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/public/supply-cis",
+						Overdue: isLowScore,
+					},
+					Domain:  t44HubDomainSupplyDrain,
+					Module:  "96xxx 客服热线",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+
+	// 8. t42_eam_overhauls 与 t42_eam_special_locks（menus["equip"]，→ /biz/equip/overhaul）
+	if menus["equip"] && h.DB.Migrator().HasTable("t42_eam_overhauls") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T42EamOverhaul{}), sc, singlePlant); ok {
+			var rows []T42EamOverhaul
+			q.Where("status IN ? OR (status <> ? AND budget_yuan > 0 AND final_account_yuan > budget_yuan * ? AND over_budget_approved = ?)",
+				[]string{"budgeted", "accepted"}, "settled", t44HubOverBudgetTolerance, false).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				overBudget := r.BudgetYuan > 0 && r.FinalAccountYuan > r.BudgetYuan*t44HubOverBudgetTolerance+1e-6 && !r.OverBudgetApproved
+				stText := t44HubMapLookup(t44HubOverhaulStatusNames, r.Status, "待审批决算")
+				action := "大修审批决算"
+				lv := 2
+				if overBudget {
+					stText = "超概待批决算"
+					action = "超概审批放行"
+					lv = 1
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "eam_overhaul",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("[%s] %s (%s)", t44HubOr(r.RepairLevel, "设备修"), t44HubOr(r.Title, "维保工程"), t44HubOr(r.OrderCode, fmt.Sprintf("#%d", r.ID))),
+						Sub:     fmt.Sprintf("%s · 预算 ¥%.0f / 决算 ¥%.0f", pname, r.BudgetYuan, r.FinalAccountYuan),
+						Status:  stText,
+						Action:  action,
+						Level:   lv,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/equip/overhaul",
+						Overdue: overBudget,
+					},
+					Domain:  t44HubDomainAssetFinance,
+					Module:  "大中小修预算决算",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+	if menus["equip"] && h.DB.Migrator().HasTable("t42_eam_special_locks") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T42EamSpecialLock{}), sc, singlePlant); ok {
+			var rows []T42EamSpecialLock
+			q.Where("status = ?", "locked").
+				Order("triggered_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				reason := t44HubOr(r.LockReason, fmt.Sprintf("特种设备 %s（%s）定检超期，已联锁冻结区域作业", r.EquipName, r.EquipCode))
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "eam_special_lock",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("特检超期锁票 %s · %s", t44HubOr(r.LockCode, fmt.Sprintf("#%d", r.ID)), t44HubOr(r.EquipName, r.EquipCode)),
+						Sub:     fmt.Sprintf("%s · 区域 %s · 定检到期 %s", pname, t44HubOr(r.WorkArea, "--"), r.NextInspectAt.Format("2006-01-02")),
+						Status:  "超期锁票中",
+						Action:  "特检复检解锁",
+						Level:   1,
+						Time:    t44HubPickTime(r.TriggeredAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/equip/overhaul",
+						Overdue: true,
+					},
+					Domain:        t44HubDomainAssetFinance,
+					Module:        "特种设备超期锁票",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 9. t43_data_quality_locks（menus["data"]，月报质量反向锁 status='locked' → /biz/data/lineage-lock）
+	if menus["data"] && h.DB.Migrator().HasTable("t43_data_quality_locks") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T43DataQualityLock{}), sc, singlePlant); ok {
+			var rows []T43DataQualityLock
+			q.Where("status = ?", "locked").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				reason := t44HubOr(r.LockReason, fmt.Sprintf("%s %s 数据质量综合分 %.1f 低于阈值 %.1f（严重问题 %d 项），月报审核已反向锁定", pname, r.Month, r.CompositeScore, r.ThresholdScore, r.OpenSevereCount))
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "data_quality_lock",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("月报质量反向锁 · %s %s", pname, r.Month),
+						Sub:     fmt.Sprintf("综合分 %.1f / 阈值 %.1f · 严重问题 %d 项", r.CompositeScore, r.ThresholdScore, r.OpenSevereCount),
+						Status:  "反向锁定中",
+						Action:  "质量整改解锁",
+						Level:   1,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/data/lineage-lock",
+						Overdue: true,
+					},
+					Domain:        t44HubDomainDataAI,
+					Module:        "数据质量月报锁",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 10. t43_ai_proposals（menus["config"]，pending_review 待人工审签 AI 建议单 → /biz/config/ai-collab）
+	if menus["config"] && h.DB.Migrator().HasTable("t43_ai_proposals") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T43AiProposal{}), sc, singlePlant); ok {
+			var rows []T43AiProposal
+			q.Where("status = ?", "pending_review").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "ai_proposal",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("AI研判待审签 · %s (%s)", t44HubOr(r.Title, "智能建议单"), t44HubOr(r.ProposalCode, fmt.Sprintf("#%d", r.ID))),
+						Sub:    fmt.Sprintf("%s · %s · 置信度 %.0f%%", pname, t44HubOr(r.Domain, "AI 协同"), r.ConfidencePct),
+						Status: "待人工审签",
+						Action: "AI审签处置",
+						Level:  2,
+						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:   "/biz/config/ai-collab",
+					},
+					Domain:  t44HubDomainDataAI,
+					Module:  "AI 人机审签协同",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+
+	return items, domainCounts
+}
+
+// ---------------------------------------------------------------- 既有基础待办采集（兼容未建表场景）
+
+func (h *H) t44HubCollectBaseTodos(b *bizCtx, sc *mw.Scope, names map[uint]string, now time.Time) []t44HubItem {
+	items := make([]t44HubItem, 0, 32)
+	if h == nil || h.DB == nil || b == nil || sc == nil || len(sc.PlantIDs) == 0 {
+		return items
+	}
+
+	// 1. 未关闭预警 alarms
+	if b.menus["work"] && (b.admin() || b.can("order.handle") || b.can("order.supervise")) && h.DB.Migrator().HasTable(&model.Alarm{}) {
+		q := h.DB.Where("plant_id IN ? AND status <> ?", sc.PlantIDs, "closed")
+		if !b.admin() && !b.can("order.handle") {
+			q = q.Where("level <= ?", 2)
+		}
+		var als []model.Alarm
+		q.Order("level, created_at desc").Limit(40).Find(&als)
+		for _, a := range als {
+			pname := t44HubPlantLabel(names, a.PlantID)
+			stText := "未确认"
+			if a.Status == "ack" {
+				stText = "已确认处理中"
+			}
+			items = append(items, t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:   "alarm",
+					ID:     a.ID,
+					Title:  a.Title,
+					Sub:    fmt.Sprintf("%s · %s", pname, t44HubOr(a.Category, "运行预警")),
+					Status: stText,
+					Action: "研判处置",
+					Level:  a.Level,
+					Time:   a.CreatedAt,
+					Link:   fmt.Sprintf("/biz/work/alarms?status=all&id=%d", a.ID),
+				},
+				Domain:     t44HubDomainSafetyRedline,
+				DomainName: t44HubDomainNames[t44HubDomainSafetyRedline],
+				Module:     "预警处置中心",
+				PlantID:    a.PlantID,
+				PlantName:  pname,
+				Urgent:     a.Level <= 1,
+			})
+		}
+	}
+
+	// 2. 待办工单 work_orders
+	if b.menus["order"] && h.DB.Migrator().HasTable(&model.WorkOrder{}) {
+		var sts []string
+		if b.admin() || b.can("order.handle") {
+			sts = append(sts, "draft", "pending", "processing")
+		}
+		if b.admin() || b.can("order.review") {
+			sts = append(sts, "review")
+		}
+		if len(sts) == 0 && b.can("order.supervise") {
+			sts = append(sts, "draft", "pending", "processing", "review")
+		}
+		if len(sts) > 0 {
+			q := h.DB.Where("plant_id IN ? AND status IN ?", sc.PlantIDs, sts)
+			if b.self() {
+				q = q.Where("(creator = ? OR assignee = ? OR assignee = '')", b.User.Name, b.User.Name)
+			}
+			var wos []model.WorkOrder
+			q.Order("created_at desc").Limit(40).Find(&wos)
+			act := map[string]string{"draft": "确认派发", "pending": "接单", "processing": "处理提交", "review": "审核结案"}
+			for _, w := range wos {
+				pname := t44HubPlantLabel(names, w.PlantID)
+				overdue := w.DueAt != nil && w.DueAt.Before(now)
+				items = append(items, t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "workorder",
+						ID:      w.ID,
+						Title:   w.Title,
+						Sub:     fmt.Sprintf("%s · %s", pname, w.Code),
+						Status:  t44HubOr(bizWoStatusName[w.Status], w.Status),
+						Action:  t44HubOr(act[w.Status], "办理工单"),
+						Level:   w.Priority,
+						Time:    w.CreatedAt,
+						Link:    fmt.Sprintf("/biz/order/workorders?id=%d", w.ID),
+						Overdue: overdue,
+					},
+					Domain:     t44HubDomainSupplyDrain,
+					DomainName: t44HubDomainNames[t44HubDomainSupplyDrain],
+					Module:     "工单流转中心",
+					PlantID:    w.PlantID,
+					PlantName:  pname,
+					Urgent:     overdue || w.Priority == 1,
+				})
+			}
+		}
+	}
+
+	// 3. 待审采购申请 biz_purchase_reqs
+	if b.menus["material"] && (b.admin() || b.can("material.purchase.approve")) && h.DB.Migrator().HasTable(&BizPurchaseReq{}) {
+		stages := []string{"pending_region"}
+		if b.admin() || b.Root.Type == "group" {
+			stages = append(stages, "pending_group")
+		}
+		var prs []BizPurchaseReq
+		h.DB.Where("plant_id IN ? AND status IN ?", sc.PlantIDs, stages).Order("created_at desc").Limit(30).Find(&prs)
+		for _, p := range prs {
+			pname := t44HubPlantLabel(names, p.PlantID)
+			items = append(items, t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:   "purchase",
+					ID:     p.ID,
+					Title:  p.Title,
+					Sub:    fmt.Sprintf("%s · %s · ¥%.0f", pname, p.Applicant, p.Amount),
+					Status: t44HubOr(bizPurchaseStatusName[p.Status], "待审批"),
+					Action: "采购审批",
+					Level:  2,
+					Time:   p.CreatedAt,
+					Link:   fmt.Sprintf("/biz/material/purchase?id=%d", p.ID),
+				},
+				Domain:     t44HubDomainAssetFinance,
+				DomainName: t44HubDomainNames[t44HubDomainAssetFinance],
+				Module:     "物资采购审批",
+				PlantID:    p.PlantID,
+				PlantName:  pname,
+			})
+		}
+	}
+
+	// 4. 待审运行日报 biz_daily_reports
+	if b.menus["report"] && (b.admin() || b.can("report.daily.approve")) && h.DB.Migrator().HasTable(&BizDailyReport{}) {
+		var ds []BizDailyReport
+		h.DB.Where("plant_id IN ? AND status = ?", sc.PlantIDs, "submitted").Order("day desc").Limit(30).Find(&ds)
+		for _, d := range ds {
+			pname := t44HubPlantLabel(names, d.PlantID)
+			items = append(items, t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:   "daily",
+					ID:     d.ID,
+					Title:  fmt.Sprintf("%s %s 运行日报", pname, d.Day),
+					Sub:    "填报人 " + t44HubOr(d.Submitter, "--"),
+					Status: "待审核",
+					Action: "日报审核",
+					Level:  2,
+					Time:   d.UpdatedAt,
+					Link:   fmt.Sprintf("/biz/report/daily?plantId=%d&day=%s", d.PlantID, d.Day),
+				},
+				Domain:     t44HubDomainWaterQuality,
+				DomainName: t44HubDomainNames[t44HubDomainWaterQuality],
+				Module:     "运行日报审核",
+				PlantID:    d.PlantID,
+				PlantName:  pname,
+			})
+		}
+	}
+
+	return items
+}
+
+// ---------------------------------------------------------------- 请求范围解析
+
+func (h *H) t44HubResolveScope(c *gin.Context) (*bizCtx, *mw.Scope, map[uint]string, bool, bool) {
+	b := bizGet(c)
+	scCopy := *b.sc
+	singlePlant := false
+
+	if p := strings.TrimSpace(c.Query("plantId")); p != "" {
+		pid, err := strconv.Atoi(p)
+		if err != nil || pid <= 0 || !bizHasPlant(b.sc, uint(pid)) {
+			resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
+			return nil, nil, nil, false, false
+		}
+		scCopy.PlantIDs = []uint{uint(pid)}
+		if orgPath := h.bizPlantOrgPath(uint(pid)); orgPath != "" {
+			scCopy.RootPath = orgPath
+			scCopy.Org.Path = orgPath
+		}
+		singlePlant = true
+	}
+
+	names := map[uint]string{}
+	if len(scCopy.PlantIDs) > 0 && h.DB.Migrator().HasTable(&model.Plant{}) {
+		names = h.plantNames(scCopy.PlantIDs)
+	}
+	return b, &scCopy, names, singlePlant, true
+}
+
+// ---------------------------------------------------------------- HTTP 接口处理器
+
+// t44HubSummary GET /api/biz/t44-hub/summary
+// 聚合既有基础待办 + 10 类 T41-T43 专业待办 + 5 大业务域统计 + 厂站待办热力排行 + 统一排序待办列表。
+func (h *H) t44HubSummary(c *gin.Context) {
+	b, sc, names, singlePlant, ok := h.t44HubResolveScope(c)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	domainFilter := strings.TrimSpace(c.Query("domain"))
+	urgentOnly := c.Query("urgentOnly") == "1" || strings.EqualFold(c.Query("urgentOnly"), "true")
+	kw := strings.ToLower(strings.TrimSpace(c.Query("kw")))
+
+	// 1. 采集专业待办与基础待办
+	t44Items, _ := h.t44HubCollectRich(sc, b.menus, names, now, singlePlant)
+	baseItems := h.t44HubCollectBaseTodos(b, sc, names, now)
+
+	allItems := make([]t44HubItem, 0, len(t44Items)+len(baseItems))
+	allItems = append(allItems, t44Items...)
+	allItems = append(allItems, baseItems...)
+
+	// 2. 基于当前可见全集统计 5 大业务域分布、红线列表、厂站热力排行
+	domainCounts := t44HubEmptyDomainCounts()
+	domainRedlines := t44HubEmptyDomainCounts()
+	plantRankMap := map[uint]*t44HubPlantRank{}
+	redlineItems := make([]t44HubRedlineItem, 0, 16)
+	involvedPlants := map[uint]bool{}
+
+	for _, it := range allItems {
+		if _, exists := domainCounts[it.Domain]; exists {
+			domainCounts[it.Domain]++
+			if it.IsRedline {
+				domainRedlines[it.Domain]++
+			}
+		}
+		if it.PlantID > 0 {
+			involvedPlants[it.PlantID] = true
+			pr, exists := plantRankMap[it.PlantID]
+			if !exists {
+				pr = &t44HubPlantRank{PlantID: it.PlantID, PlantName: it.PlantName}
+				plantRankMap[it.PlantID] = pr
+			}
+			pr.Total++
+			if it.IsRedline {
+				pr.Redlines++
+			}
+			if it.Urgent {
+				pr.Urgent++
+			}
+		}
+		if it.IsRedline {
+			sev := "high"
+			if it.Overdue || it.Kind == "eam_special_lock" || it.Kind == "data_quality_lock" || it.Kind == "hydro_mountain" {
+				sev = "critical"
+			}
+			redlineItems = append(redlineItems, t44HubRedlineItem{
+				Kind:       it.Kind,
+				ID:         it.ID,
+				Domain:     it.Domain,
+				DomainName: it.DomainName,
+				Module:     it.Module,
+				PlantID:    it.PlantID,
+				PlantName:  it.PlantName,
+				Title:      it.Title,
+				Reason:     t44HubOr(it.RedlineReason, it.Sub),
+				Status:     it.Status,
+				Severity:   sev,
+				Link:       it.Link,
+				Time:       it.Time,
+			})
+		}
+	}
+
+	// 3. 排序厂站热力排行与域列表
+	domains := make([]t44HubDomainStat, 0, len(t44HubDomainOrder))
+	for _, k := range t44HubDomainOrder {
+		domains = append(domains, t44HubDomainStat{
+			Key:          k,
+			Name:         t44HubDomainNames[k],
+			Count:        domainCounts[k],
+			RedlineCount: domainRedlines[k],
+		})
+	}
+	plantRanking := make([]t44HubPlantRank, 0, len(plantRankMap))
+	for _, v := range plantRankMap {
+		plantRanking = append(plantRanking, *v)
+	}
+	sort.Slice(plantRanking, func(i, j int) bool {
+		if plantRanking[i].Total != plantRanking[j].Total {
+			return plantRanking[i].Total > plantRanking[j].Total
+		}
+		if plantRanking[i].Redlines != plantRanking[j].Redlines {
+			return plantRanking[i].Redlines > plantRanking[j].Redlines
+		}
+		return plantRanking[i].PlantID < plantRanking[j].PlantID
+	})
+
+	// 4. 应用筛选条件（domain / urgentOnly / kw）
+	filtered := make([]t44HubItem, 0, len(allItems))
+	var urgentCnt, overdueCnt, redlineCnt int64
+	for _, it := range allItems {
+		if domainFilter != "" && it.Domain != domainFilter {
+			continue
+		}
+		if urgentOnly && !it.Urgent {
+			continue
+		}
+		if kw != "" {
+			hay := strings.ToLower(it.Title + " " + it.Sub + " " + it.Status + " " + it.Module + " " + it.PlantName + " " + it.DomainName)
+			if !strings.Contains(hay, kw) {
+				continue
+			}
+		}
+		if it.Urgent {
+			urgentCnt++
+		}
+		if it.Overdue {
+			overdueCnt++
+		}
+		if it.IsRedline {
+			redlineCnt++
+		}
+		filtered = append(filtered, it)
+	}
+	t44HubSortItems(filtered)
+
+	sort.SliceStable(redlineItems, func(i, j int) bool {
+		if redlineItems[i].Severity != redlineItems[j].Severity {
+			return redlineItems[i].Severity == "critical"
+		}
+		return redlineItems[i].Time.After(redlineItems[j].Time)
+	})
+
+	resp.OK(c, gin.H{
+		"items":        filtered,
+		"todo":         filtered,
+		"domainCounts": domainCounts,
+		"domains":      domains,
+		"plantRanking": plantRanking,
+		"redlines":     redlineItems,
+		"counts": gin.H{
+			"total":    len(filtered),
+			"allTotal": len(allItems),
+			"redlines": len(redlineItems),
+			"filteredRedlines": redlineCnt,
+			"plants":   len(involvedPlants),
+			"dataAi":   domainCounts[t44HubDomainDataAI],
+			"urgent":   urgentCnt,
+			"overdue":  overdueCnt,
+		},
+	})
+}
+
+// t44HubRedlines GET /api/biz/t44-hub/redlines
+// 专汇总 6 类红线硬阻塞事项：特检超期锁票、月报质量反向锁、爆管待复水、污泥超差、HSE 未关票/待签发、山洪未叫应。
+func (h *H) t44HubRedlines(c *gin.Context) {
+	b, sc, names, singlePlant, ok := h.t44HubResolveScope(c)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	kw := strings.ToLower(strings.TrimSpace(c.Query("kw")))
+
+	rich, _ := h.t44HubCollectRich(sc, b.menus, names, now, singlePlant)
+	list := make([]t44HubRedlineItem, 0, 16)
+	byKind := map[string]int64{}
+
+	for _, it := range rich {
+		if !it.IsRedline {
+			continue
+		}
+		if kw != "" {
+			hay := strings.ToLower(it.Title + " " + it.RedlineReason + " " + it.Sub + " " + it.PlantName + " " + it.Module)
+			if !strings.Contains(hay, kw) {
+				continue
+			}
+		}
+		sev := "high"
+		if it.Overdue || it.Kind == "eam_special_lock" || it.Kind == "data_quality_lock" || it.Kind == "hydro_mountain" {
+			sev = "critical"
+		}
+		list = append(list, t44HubRedlineItem{
+			Kind:       it.Kind,
+			ID:         it.ID,
+			Domain:     it.Domain,
+			DomainName: it.DomainName,
+			Module:     it.Module,
+			PlantID:    it.PlantID,
+			PlantName:  it.PlantName,
+			Title:      it.Title,
+			Reason:     t44HubOr(it.RedlineReason, it.Sub),
+			Status:     it.Status,
+			Severity:   sev,
+			Link:       it.Link,
+			Time:       it.Time,
+		})
+		byKind[it.Kind]++
+	}
+
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].Severity != list[j].Severity {
+			return list[i].Severity == "critical"
+		}
+		return list[i].Time.After(list[j].Time)
+	})
+
+	resp.OK(c, gin.H{
+		"list":   list,
+		"total":  len(list),
+		"byKind": byKind,
+	})
+}
