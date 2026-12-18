@@ -21,8 +21,18 @@ function AlarmActs({ a, onDone }) {
   </span>
 }
 
-export const kindName = { workorder: '工单', alarm: '预警', purchase: '采购', daily: '日报', report: '填报', task: '任务', assess: '考核', system: '系统', material: '物资' }
-const kindColor = { workorder: 'blue', alarm: 'red', purchase: 'orange', daily: 'purple', report: 'purple', task: 'green', assess: 'orange', system: 'gray' }
+export const kindName = {
+  workorder: '工单', alarm: '预警', purchase: '采购', daily: '日报', report: '填报', task: '任务', assess: '考核', system: '系统', material: '物资',
+  lims_sample: 'LIMS化验', hse_permit: '作业票', ops_handover: '交接班', sludge_manifest: '污泥联单',
+  hydro_dispatch: '防洪调度', hydro_mountain: '山洪叫应', burst_valve: '爆管关阀', cis_reading: '抄表复核',
+  hotline_ticket: '96xxx工单', eam_overhaul: '大修工程', eam_special_lock: '特检锁票', data_quality_lock: '月报锁批', ai_proposal: 'AI审签',
+}
+const kindColor = {
+  workorder: 'blue', alarm: 'red', purchase: 'orange', daily: 'purple', report: 'purple', task: 'green', assess: 'orange', system: 'gray',
+  lims_sample: 'aqua', hse_permit: 'red', ops_handover: 'purple', sludge_manifest: 'orange',
+  hydro_dispatch: 'red', hydro_mountain: 'red', burst_valve: 'red', cis_reading: 'blue',
+  hotline_ticket: 'orange', eam_overhaul: 'purple', eam_special_lock: 'red', data_quality_lock: 'orange', ai_proposal: 'purple',
+}
 const KindTag = ({ k }) => <Tag c={kindColor[k] || 'gray'}>{kindName[k] || k}</Tag>
 
 export default function Work({ sub }) {
@@ -41,6 +51,9 @@ const cnt = (arr, k) => (arr || []).find(x => x.k === String(k))?.n || 0
 const KIND_IC = {
   workorder: ['wrench', 'blue'], alarm: ['alert', 'red'], purchase: ['box', 'orange'], daily: ['clipboard', 'purple'], report: ['clipboard', 'purple'],
   task: ['checkSq', 'green'], assess: ['users', 'orange'], system: ['settings', 'gray'], material: ['box', 'aqua'],
+  lims_sample: ['flask', 'aqua'], hse_permit: ['lock', 'red'], ops_handover: ['clipboard', 'purple'], sludge_manifest: ['box', 'orange'],
+  hydro_dispatch: ['wave', 'red'], hydro_mountain: ['cloudRain', 'red'], burst_valve: ['drop', 'red'], cis_reading: ['gauge', 'blue'],
+  hotline_ticket: ['headset', 'orange'], eam_overhaul: ['wrench', 'purple'], eam_special_lock: ['shield', 'red'], data_quality_lock: ['db', 'orange'], ai_proposal: ['bot', 'purple'],
 }
 const TONE_BG = { blue: ['#eff6ff', '#1677ff'], red: ['#fef2f2', '#ef4444'], orange: ['#fffbeb', '#d97706'], purple: ['#f5f3ff', '#7c3aed'], green: ['#ecfdf5', '#10b981'], gray: ['#f1f5f9', '#64748b'], aqua: ['#ecfeff', '#0891b2'] }
 const KindIcon = ({ k }) => { const [ic, t] = KIND_IC[k] || ['file', 'gray']; const [bg, fg] = TONE_BG[t]; return <span className="biz-todo-kind" style={{ background: bg, color: fg }} title={kindName[k] || k}><BizIcon n={ic} s={18} /></span> }
@@ -62,8 +75,8 @@ const WEEK = '日一二三四五六'
 
 // 常用快捷办理：只列当前角色有菜单权限的真实子页
 const QUICK = [
-  ['report', 'lab', 'flask', '化验录入', 'aqua'], ['report', 'daily', 'clipboard', '运行日报', 'blue'], ['order', 'leak', 'drop', '漏损工单', 'blue'],
-  ['safety', 'hazards', 'alert', '隐患上报', 'red'], ['equip', 'ledger', 'cpu', '设备台账', 'purple'], ['data', 'quality', 'db', '数据质量', 'green'],
+  ['work', 'command-hub', 'spark', '全域指挥中心', 'purple'], ['report', 'lims', 'flask', 'LIMS 化验', 'aqua'], ['safety', 'hse-permits', 'lock', '八大作业票', 'red'],
+  ['hydro', 'flood', 'cloudRain', '防汛山洪', 'red'], ['assess', 'contract-rural', 'users', '外委农水考核', 'orange'], ['order', 'leak', 'drop', '漏损工单', 'blue'],
 ]
 
 function isUrgentTodoItem(it, nowTs) {

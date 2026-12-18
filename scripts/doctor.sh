@@ -85,7 +85,24 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/drainage/pumps/overview-ext
 /api/ai/vision/overview
 /api/biz/work/home
-/api/open/quality'
+/api/biz/t41-lims/samples
+/api/biz/t41-hse/summary
+/api/biz/t41-sludge-chem/sludge-manifests
+/api/biz/t41-drainage/cctv
+/api/biz/t41-hydro/overview
+/api/biz/t41-supply/dma-balances
+/api/biz/t41-group/projects
+/api/biz/t42-cis/accounts
+/api/biz/t42-eam/overhauls
+/api/biz/t42-field/overview
+/api/biz/t42-pipe-gis/profiles
+/api/biz/t43-iot/overview
+/api/biz/t43-data/quality/runs
+/api/biz/t43-ai/overview
+/api/biz/t44-hub/summary
+/api/biz/t44-assess/deductions
+/api/open/quality
+/api/open/t44/service-stats'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

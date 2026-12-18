@@ -41,7 +41,7 @@ const wip = (code, name, from) => ({ code, name, wip: true, from })
 export const BIZ_MENUS = [
   // ---------------- 日常办理
   { code: 'work', name: '我的工作', icon: 'checkSq', pic: 'layout', section: 'daily', desc: '工作台、待办、预警处置、消息中心',
-    subs: [s('home', '工作台'), s('alarms', '预警处置'),
+    subs: [s('home', '工作台'), s('command-hub', '全域待办指挥中心', { page: lazy(() => import('./UnifiedCommandHub')) }), s('alarms', '预警处置'),
       s('cockpit-cmds', '驾驶舱指挥台账', { page: lazy(() => import('./work/CockpitCmds')), from: '驾驶舱智能控制 / 防汛响应 / AI 视觉处置' }),
       s('board', '工单看板'), s('messages', '消息中心')] },
   { code: 'report', name: '运行填报', icon: 'clipboard', pic: 'flask', section: 'daily', desc: '化验录入、专业LIMS、电子交接班、运行日报、巡检与农污',
@@ -85,7 +85,8 @@ export const BIZ_MENUS = [
   { code: 'assess', name: '人员考核', icon: 'users', pic: 'user', section: 'manage', desc: '人员档案、班组排班、证书、外委合同、月度考核',
     subs: [s('staff', '人员档案'), s('shifts', '班组排班'),
       s('certs', '证书管理'),
-      s('contracts', '外委合同'), s('indicators', '考核指标'), s('score', '月度考核')] },
+      s('contracts', '外委合同'), s('contract-rural', '外委扣款与农水考核', { page: lazy(() => import('./AssessContractRural')) }),
+      s('indicators', '考核指标'), s('score', '月度考核')] },
   { code: 'public', name: '公众服务', icon: 'headset', pic: 'chat', section: 'manage', desc: '供水营业 CIS 与 96xxx 热线、报装接水、诉求受理、信息公开',
     subs: [s('supply-cis', '供水营业与 96xxx 热线', { page: lazy(() => import('./SupplyCisOps')) }),
       s('appeal', '诉求受理', { from: '公众服务 › 公众诉求' }), s('disclose', '信息公开', { from: '公众服务 › 信息公开' }),

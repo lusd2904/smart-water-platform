@@ -826,6 +826,8 @@ func (h *H) bizWorkHome(c *gin.Context) {
 				Time: t.DueAt, Link: "/biz/order/tasks", Overdue: t.DueAt.Before(now)})
 		}
 	}
+	hubTodos, domainCounts := h.t44HubCollectTodos(sc, b.menus, names, now)
+	todo = append(todo, hubTodos...)
 
 	// 已办
 	var logs []BizWoLog
@@ -900,7 +902,7 @@ func (h *H) bizWorkHome(c *gin.Context) {
 	for _, t := range todo {
 		byKind[t.Kind]++
 	}
-	resp.OK(c, gin.H{"todo": todo, "done": done, "mine": mine, "messages": msgs, "todoByKind": byKind,
+	resp.OK(c, gin.H{"todo": todo, "done": done, "mine": mine, "messages": msgs, "todoByKind": byKind, "domainCounts": domainCounts,
 		"counts": gin.H{"todo": len(todo), "done": len(done), "mine": len(mine), "unread": unread}})
 }
 

@@ -117,6 +117,7 @@ func main() {
 			{"T43物联多协议网关与风暴抑制", handler.PolishT43IotDemoData},
 			{"T43数据血缘质量调度与月报锁", handler.PolishT43DataGovDemoData},
 			{"T43AI知识RAG切片与审签闭环", handler.PolishT43AiCollabDemoData},
+			{"T44外委扣款与农水农污考核", handler.PolishT44AssessRuralDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)
