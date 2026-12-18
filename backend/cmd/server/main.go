@@ -110,9 +110,13 @@ func main() {
 			{"水利四预与矩阵", handler.PolishT41HydroOpsDemoData},
 			{"供水水平衡与表务", handler.PolishT41SupplyOpsDemoData},
 			{"集团工程业财与物联在线率", handler.PolishT41GroupCoreDemoData},
+			{"T42供水CIS营业与热线", handler.PolishT42CisDemoData},
+			{"T42EAM大中小修与特检锁票", handler.PolishT42EamDemoData},
+			{"T42外勤清疏与防汛复盘", handler.PolishT42FieldDemoData},
+			{"T42供水管网GIS画像校准", handler.PolishT42PipeGisDemoData},
 		} {
 			if err := p.fn(g); err != nil {
-				log.Printf("T41[%s]演示校准失败: %v", p.name, err)
+				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)
 			}
 		}
 	}

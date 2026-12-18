@@ -1263,6 +1263,12 @@ func (h *H) t41ApproveBlock(row T41HsePermit, approver string, now time.Time) st
 	if approver != "" && approver == strings.TrimSpace(row.Applicant) {
 		return "签发被拒绝：审批人与申请人不能为同一人"
 	}
+	if msg, eq := h.t42EamSpecialEquipLockMsg(row.PlantID, row.WorkArea, now); msg != "" {
+		if eq != nil && h.DB != nil && h.DB.Migrator().HasTable(&T42EamSpecialLock{}) {
+			_, _ = h.t42EamRecordLock(h.DB, row.PlantID, eq, row.WorkArea, row.Code, msg)
+		}
+		return msg
+	}
 	return ""
 }
 

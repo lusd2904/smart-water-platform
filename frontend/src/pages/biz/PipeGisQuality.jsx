@@ -4,7 +4,7 @@
 import React, { useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer,
-  Field, Input, Area, Select, Check, PlantSelect, Search, BizChart, toast, fmtN, fmtT,
+  Field, Input, Area, Select, Check, PlantSelect, Search, FilterBar, BizChart, toast, fmtN, fmtT,
 } from './kit'
 
 const PAGE_SIZE = 15

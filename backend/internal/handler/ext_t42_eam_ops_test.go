@@ -456,3 +456,56 @@ func TestT42EamPolishDemoDataEmptyGuardAndIdempotency(t *testing.T) {
 		t.Fatalf("PolishT42EamDemoData 非幂等: %+v -> %+v", c1, c2)
 	}
 }
+
+func TestT42EamBlocksT41HsePermitApprove(t *testing.T) {
+	db, h, _ := t42EamBoot(t)
+	if err := db.AutoMigrate(&model.Alarm{}, &model.WorkOrder{}, &model.Device{}, &model.MetricPoint{}); err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	api := r.Group("/api", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{
+			UserID:   11,
+			Role:     "admin",
+			RootPath: "/1/",
+			PlantIDs: []uint{1},
+			Org:      model.Org{Path: "/1/", Name: "水务集团"},
+		})
+		c.Next()
+	})
+	h.registerT42EamOps(api)
+	h.registerT41HseOps(api)
+
+	// 登记有效持证与受限空间作业票（申请人与审批人不同），且完成合格测气
+	certID := t41MakeCert(t, r, "2099-12-31", "T42-HSE-CERT-01", "监护人赵敏")
+	permitID := t41MakePermit(t, r, "confined_space", "生化池清淤检修", "作业申请人陈立", "监护人赵敏", []uint{certID})
+	t41PostGas(t, r, permitID, 20.9, false)
+
+	// 写入同一厂站、作业区匹配的已超期特种设备
+	expiredAt := time.Now().Add(-72 * time.Hour)
+	if err := db.Create(&T41EamSpecialEquip{
+		PlantID:       1,
+		EquipCode:     "T42-SPEC-BIO-01",
+		EquipName:     "生化池起重行车",
+		SpecCategory:  "起重机械",
+		CertNo:        "TS-2024-0099",
+		LastInspectAt: expiredAt.AddDate(-1, 0, 0),
+		NextInspectAt: expiredAt,
+		InspectOrg:    "苏州特检院",
+		Status:        "expired",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 签发 HSE 作业票应被特检超期锁票联动拦截返回 HTTP 400，并自动写入锁票审计记录
+	got := t41Read(t, t41HseCall(r, http.MethodPost, t41PermitPath(permitID, "/approve"), map[string]any{}))
+	if got.HTTP != http.StatusBadRequest || !strings.Contains(got.Msg, "特种设备定检超期锁票") {
+		t.Fatalf("特种设备定检超期应拦截 HSE 签发返回 400，实际 %d %s", got.HTTP, got.Raw)
+	}
+	var lockCnt int64
+	db.Model(&T42EamSpecialLock{}).Where("plant_id = ? AND status = ?", 1, "locked").Count(&lockCnt)
+	if lockCnt == 0 {
+		t.Fatalf("联动拦截后应向 t42_eam_special_locks 写入 locked 审计记录，实际 count=%d", lockCnt)
+	}
+}
