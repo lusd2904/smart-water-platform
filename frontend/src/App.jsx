@@ -43,6 +43,13 @@ function Screen() {
     <Route path="/login" element={<Login />} />
     <Route path="/" element={<Authed><ErrorBoundary variant="dark" scopeName="统一门户" resetKeys={[pathname]}><Portal /></ErrorBoundary></Authed>} />
     <Route path="/workbench" element={<Navigate to={legacyTo('/workbench')} replace />} />
+    <Route path="/cockpit" element={<Navigate to="/cockpit/overview" replace />} />
+    <Route path="/supply" element={<Navigate to="/supply/overview" replace />} />
+    <Route path="/drainage" element={<Navigate to="/drainage/twin" replace />} />
+    <Route path="/wwtp" element={<Navigate to="/wwtp/twin" replace />} />
+    <Route path="/rural" element={<Navigate to="/rural/rural" replace />} />
+    <Route path="/hydro" element={<Navigate to="/hydro/rain" replace />} />
+    <Route path="/ai" element={<Navigate to="/ai/ask" replace />} />
     <Route path="/:nav1/:nav2" element={<Authed><ErrorBoundary variant="dark" scopeName="驾驶舱模块" resetKeys={[pathname]}><Biz /></ErrorBoundary></Authed>} />
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></ScreenFit>

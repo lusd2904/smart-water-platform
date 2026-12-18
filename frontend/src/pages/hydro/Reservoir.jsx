@@ -256,7 +256,7 @@ export default function Reservoir() {
       tip: f => {
         const p = f.properties || {}
         if (p.kind === 'res') return `<b>${escapeHtml(p.name)}</b>（${escapeHtml(p.scale)}）· ${escapeHtml(p.state)}<br/>水位 ${escapeHtml(fmt(+p.level, 2))} m · 汛限 ${escapeHtml(fmt(+p.floodLimit, 2))} m<br/>蓄水 ${escapeHtml(fmt(+p.storage, 0))} / ${escapeHtml(fmt(+p.capacity, 0))} 万m³<br/>入库 ${escapeHtml(fmt(+p.inflow, 1))} · 出库 ${escapeHtml(fmt(+p.outflow, 1))} m³/s${p.rainCap == null || p.rainCap === '' ? '' : `<br/>可纳雨 ${escapeHtml(fmt(+p.rainCap, 1))} mm`}`
-        const gateExtra = p.actualPct == null || p.actualPct === '' ? '' : `<br/>开度 ${escapeHtml(fmt(+p.actualPct, 1))}% · 指令差 ${escapeHtml(fmt(+p.diffPct, 1))} · 曲线泄量 ${escapeHtml(fmt(+p.curveFlow, 1))} m³/s<br/>远控只读，不下发`
+        const gateExtra = p.actualPct == null || p.actualPct === '' ? '' : `<br/>开度 ${escapeHtml(fmt(+p.actualPct, 1))}% · 指令差 ${escapeHtml(fmt(+p.diffPct, 1))} · 理论泄流曲线（水位查算） ${escapeHtml(fmt(+p.curveFlow, 1))} m³/s<br/>下泄流量（实测） ${escapeHtml(fmt(+p.flow, 1))} m³/s · 远控只读，不下发`
         return `<b>${escapeHtml(p.name)}</b> · ${escapeHtml(p.state)}<br/>${escapeHtml(p.river)} · 开${escapeHtml(p.unitWord)} ${escapeHtml(p.on)}/${escapeHtml(p.units)}<br/>内河 ${escapeHtml(fmt(+p.inner, 2))} m（控制 ${escapeHtml(fmt(+p.target, 2))}）· 外河 ${escapeHtml(fmt(+p.outer, 2))} m<br/>流量 ${escapeHtml(fmt(+p.flow, 1))} m³/s${gateExtra}`
       },
       onClick: f => {

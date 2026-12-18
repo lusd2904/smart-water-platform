@@ -68,11 +68,11 @@ export default function Production() {
     const r = rangeOf(rk)
     const base = { plantIds: [pid], groupBy: 'time', granularity: r.gran, timeRange: { preset: r.preset } }
     Promise.all([
-      api.metricQuery({ ...base, metrics: ['inflow', 'power', 'pac', 'carbon', 'sludge'] }),
+      api.metricQuery({ ...base, metrics: ['inflow', 'power', 'pac', 'carbon', 'pam', 'sodium_hypochlorite', 'sludge'] }),
       api.metricQuery({ ...base, metrics: ['cod_in', 'nh3_in', 'tn_in', 'tp_in'] }),
       api.metricQuery({ ...base, metrics: ['cod_out', 'nh3_out', 'tn_out', 'tp_out'] }),
       api.metricQuery({ ...base, metrics: ['do_avg', 'mlss'] }),
-      api.metricQuery({ plantIds: [pid], groupBy: 'none', timeRange: { preset: r.preset }, metrics: ['inflow', 'power', 'pac', 'carbon', 'sludge', 'do_avg'] }),
+      api.metricQuery({ plantIds: [pid], groupBy: 'none', timeRange: { preset: r.preset }, metrics: ['inflow', 'power', 'pac', 'carbon', 'pam', 'sodium_hypochlorite', 'sludge', 'do_avg'] }),
     ]).then(([a, b, c, e, s]) => { if (active) setD({ a: toSeries(a), b: toSeries(b), c: toSeries(c), e: toSeries(e), sum: s.rows?.[0] || {} }) }).catch(() => { if (active) { setD(null); setFail(true) } })
     return () => { active = false }
   }, [pid, rk])
@@ -93,7 +93,18 @@ export default function Production() {
       }
       return n ? +((1 - sOut / sIn) * 100).toFixed(1) : null
     }
-    return { cod: calc('cod_in', 'cod_out'), nh3: calc('nh3_in', 'nh3_out'), tn: calc('tn_in', 'tn_out'), tp: calc('tp_in', 'tp_out') }
+    const weightedLag = (inK, outK) => {
+      const flow = d.a.col('inflow'), ins = d.b.col(inK), outs = d.c.col(outK)
+      const lag = d.a.dims?.length > 24 ? 12 : 1
+      let weightedIn = 0, weightedOut = 0
+      for (let i = 0; i < ins.length; i += 1) {
+        const outIndex = i + lag
+        const q = Number(flow[i])
+        if (Number.isFinite(q) && q > 0 && ins[i] != null && outs[outIndex] != null) { weightedIn += Number(ins[i]) * q; weightedOut += Number(outs[outIndex]) * q }
+      }
+      return weightedIn > 0 ? +((1 - weightedOut / weightedIn) * 100).toFixed(1) : null
+    }
+    return { cod: weightedLag('cod_in', 'cod_out'), nh3: weightedLag('nh3_in', 'nh3_out'), tn: weightedLag('tn_in', 'tn_out'), tp: weightedLag('tp_in', 'tp_out') }
   }, [d])
   const x = s => ({ type: 'category', data: s.dims.map(shortDim), axisLabel: { color: '#7f9bb8', hideOverlap: true, margin: 8 } })
   const dz = rk === '7d' ? { dataZoom: [{ type: 'inside' }] } : {}
@@ -234,17 +245,17 @@ export default function Production() {
         { k: '用电量', v: s.power != null ? s.power / 10000 : null, n: 2, unit: '万kWh' },
         { k: '吨水电耗', v: s.kwh_t, n: 3, unit: 'kWh/m³', color: 'var(--hud-primary)' },
       ]} />
-      <HudKpi k="药耗" icon="flask" kind="dual" sv={[
-        { k: 'PAC 投加', v: s.pac != null ? s.pac / 1000 : null, n: 2, unit: 't' },
-        { k: '碳源投加', v: s.carbon != null ? s.carbon / 1000 : null, n: 2, unit: 't' },
-      ]} />
+      <HudKpi k="药耗（折纯/投加量）" icon="flask" kind="dual" sv={[
+        { k: 'PAC 絮凝剂', v: s.pac != null ? s.pac / 1000 : null, n: 2, unit: 't' },
+        { k: '碳源（乙酸钠等）', v: s.carbon != null ? s.carbon / 1000 : null, n: 2, unit: 't' },
+      ]} sub={<>PAC {s.pac != null ? fmt(s.pac / 1000, 2) : '--'}t · 碳源 {s.carbon != null ? fmt(s.carbon / 1000, 2) : '--'}t · PAM {s.pam != null ? fmt(s.pam / 1000, 2) : '--'}t · 次氯酸钠 {s.sodium_hypochlorite != null ? fmt(s.sodium_hypochlorite / 1000, 2) : '--'}t</>} />
       <HudKpi k="平均 DO" icon="wind" v={s.do_avg} n={2} unit="mg/L" color="var(--hud-ok)" sub="好氧段溶解氧均值" />
     </HudKpis>
     <ProductionBalance latest={L} summary={s} period={r.t} plantName={plant?.shortName || plant?.name} />
 
     <HudPanel title={`处理水量与负荷率 · ${r.t}`} icon="chart" ext={band && <span title="负荷率健康区间：80%~95% 为高效区；>100% 为超负荷警示" style={{ color: band.c }}>平均 {fmt(loadAvg, 1)}% · {band.t}</span>}>{chart('flow', 'a')}</HudPanel>
-    <HudPanel title={`进水水质 · ${r.t}`} icon="drop"
-      ext={<span>mg/L · 去除率 COD {removalAvg.cod ?? '--'}% / NH₃ {removalAvg.nh3 ?? '--'}% / TN {removalAvg.tn ?? '--'}% / TP {removalAvg.tp ?? '--'}%</span>}>
+      <HudPanel title={`进水水质 · ${r.t}`} icon="drop"
+      ext={<span>mg/L · 去除率（24h 流量加权，HRT 10–18h 滞后窗）COD {removalAvg.cod ?? '--'}% / NH₃ {removalAvg.nh3 ?? '--'}% / TN {removalAvg.tn ?? '--'}% / TP {removalAvg.tp ?? '--'}%</span>}>
       {chart('inq', 'b')}
     </HudPanel>
     <HudPanel title={`出水水质（限值占比）· ${r.t}`} icon="checkSq" ext={<span style={{ color: '#fbbf24' }}>{stdLabel}</span>}>{chart('outq', 'c')}</HudPanel>

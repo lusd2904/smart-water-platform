@@ -290,7 +290,7 @@ export default function Quality() {
       <WwCap k="统计范围" v={cp?.plants?.length ?? '--'} unit="座污水厂" />
       <HudSeg value={view} onChange={setView} items={VIEWS} />
       <span className="t-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-        {plantStd}（日均 COD≤{limit.cod_out ?? '--'} · 氨氮≤{limit.nh3_out ?? '--'} · TN≤{limit.tn_out ?? '--'} · TP≤{limit.tp_out ?? '--'} mg/L，临限 {(warnRatio * 100).toFixed(0)}%）
+        {plantStd}（国标日均值 + 2025年第24号公告修改单瞬时值〔2026-03-01起施行〕 + 企标内控；日均 COD≤{limit.cod_out ?? '--'} · 氨氮≤{limit.nh3_out ?? '--'} · TN≤{limit.tn_out ?? '--'} · TP≤{limit.tp_out ?? '--'} mg/L，临限 {(warnRatio * 100).toFixed(0)}%）
       </span>
       {cp?.plants?.length > 1 && <select aria-label="选择污水厂" value={qPlant || ''} onChange={e => setQPid(+e.target.value)} style={{ marginLeft: 8, height: 30, padding: '0 8px', borderRadius: 6, background: '#0d1e38', color: '#dbeafe', border: '1px solid rgba(148,195,240,.3)' }}>
         {cp.plants.map(p => <option key={p.plantId} value={p.plantId}>{p.name}</option>)}
@@ -299,7 +299,7 @@ export default function Quality() {
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="出水综合达标率（四项日均）" icon="checkSq" v={measuredDays > 0 ? passDays / measuredDays * 100 : null} n={2} unit="%" color="var(--hud-ok)"
-        sub={cp?.rateBasis ? `达标 ${passDays} / 实测 ${measuredDays} 项日` : '按许可证日均值判定'} />
+        sub={cp?.rateBasis ? `国标日均达标 ${passDays} / 实测 ${measuredDays} 项日 · 修改单瞬时值与企标内控另行判定` : 'GB 18918-2002 日均值判定；同步展示修改单瞬时值与企标内控'} />
       <HudKpi k="COD / 氨氮" icon="drop" kind="dual" sv={rateKpi(ITEMS[0], ITEMS[1])} />
       <HudKpi k="总氮 / 总磷" icon="flask" kind="dual" sv={rateKpi(ITEMS[2], ITEMS[3])} />
       <HudKpi k="超限 / 临限预警" icon="alert" kind="dual" sv={[

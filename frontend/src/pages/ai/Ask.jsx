@@ -119,7 +119,7 @@ export default function Ask() {
 
     <AskContext context={context} busy={busy} onAsk={ask} />
 
-    <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px' }}>
+    <div className="grid ai-fill" style={{ gridTemplateColumns: '300px minmax(0,1fr) 440px', minHeight: 0, overflow: 'hidden' }}>
       <div className="ai-col">
         <HudPanel title="推荐问题" icon="compass" ext="点击即问" flex={1}>
           <div className="ai-sugg">{SUGGEST_GROUPS.map(group => <section key={group.title} style={{ marginBottom: 8 }}>
@@ -141,15 +141,15 @@ export default function Ask() {
         </HudPanel>
       </div>
 
-      <HudPanel ai title={<>智能问数<EngineBadge /></>} ext={<PageAbility nav2="智能问数" />} noPad bodyStyle={{ overflow: 'hidden' }}>
-        <div className="ai-chat" ref={listRef}>
+      <HudPanel ai title={<>智能问数<EngineBadge /></>} ext={<PageAbility nav2="智能问数" />} noPad bodyStyle={{ minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', paddingBottom: 'var(--hud-copilot-safe-h, 60px)' }}>
+        <div className="ai-chat" ref={listRef} style={{ minHeight: 0, overflowY: 'auto', paddingBottom: 12 }}>
           {msgs.map(m => m.role === 'user'
             ? <ChatRow key={m.id} me>{m.text}</ChatRow>
             : m.welcome ? <ChatRow key={m.id}><Welcome name={engine} onAsk={ask} busy={busy} /></ChatRow>
               : <Answer key={m.id} m={m} active={sel?.id === m.id} onSelect={() => setSel(m)} defs={defs} plants={plants} limits={limits} admin={isAdmin(me)} onAsk={ask} />)}
           {busy && <ChatRow busy><ThinkSteps steps={THINK} cur={think} /></ChatRow>}
         </div>
-        <div className="ai-input">
+        <div className="ai-input" style={{ flex: 'none', marginBottom: 8 }}>
           <input className="ipt" value={input} placeholder="输入你的问题，例如：今日供水量与压力合格率" disabled={busy}
             onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && ask()} />
           <button className="hud-btn" disabled={busy || !input.trim()} onClick={() => ask()}><Icon n="send" s={14} />{busy ? '分析中…' : '发送'}</button>

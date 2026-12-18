@@ -350,7 +350,7 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       <div><span>可纳雨</span><b>{feature.rainCapAvailMm == null ? '--' : <>{fmt(feature.rainCapAvailMm, 1)} <small>mm</small></>}</b></div>
       <div><span>闸门指令差</span><b>{gate.diffPct == null ? '--' : <>{fmt(gate.diffPct, 1)} <small>%</small></>}</b></div>
       <div><span>闸门开度</span><b>{fmt(shownOpening, 1)} <small>%</small></b></div>
-      <div><span>{previewOpening == null && !stormRise ? '曲线泄量' : '预演泄量'}</span><b>{fmt(previewOpening == null && !stormRise ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
+      <div><span>{previewOpening == null && !stormRise ? '下泄流量（实测）' : '预演泄量'}</span><b>{fmt(previewOpening == null && !stormRise ? liveSeriesFlow : shownOutflow, 1)} <small>m³/s</small></b></div>
     </div>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 9, paddingTop: 8, borderTop: '1px solid rgba(89, 169, 211, 0.22)', flexWrap: 'wrap' }}>
       <span style={{ fontSize: 11, color: '#9fc5df' }}>
@@ -371,6 +371,8 @@ export default function ReservoirDam3D({ reservoir = {}, feature = {}, gate = {}
       explodeTarget={explodeTarget}
       explodeOpen={explodeOpen}
       onExplodeOpenChange={setExplodeOpen}
+      hideToolbarExplode
+      hideViewBar
       className="dam3-canvas"
       engineOpts={engineOpts}
       views={RESERVOIR_VIEWS}

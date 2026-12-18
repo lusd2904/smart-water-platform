@@ -10,6 +10,14 @@ const SOURCE_LABEL = {
   stale: '种子',
 }
 
+export const PT_KIND = {
+  energy_total: '总能耗', head: '扬程', iot: '物联网实测', volume_total: '总水量',
+  flow: '流量', level: '液位', pressure: '压力', conductivity: '电导率', cod: '化学需氧量',
+  nh3: '氨氮', tn: '总氮', tp: '总磷', depth: '水深',
+}
+
+const pointKindLabel = value => PT_KIND[String(value || '').toLowerCase()] || (value ? String(value) : '测点')
+
 const RULES = [
   { key: 'quality_spike', label: '水质突变' },
   { key: 'cond_spike', label: '电导突变' },
@@ -63,11 +71,17 @@ function ruleDisplay(state) {
 
 export function DrainageRuleMonitor({ data, onSelect, emptyText }) {
   const observations = Array.isArray(data?.observations) ? data.observations : null
+  const [page, setPage] = React.useState(1)
+  const pageSize = 18
   if (observations === null) return <div className="t29-dtwin-empty">缺测</div>
   if (observations.length === 0) return <div className="t29-dtwin-empty">{emptyText || '暂无排水户观测'}</div>
+  const pageCount = Math.max(1, Math.ceil(observations.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageRows = observations.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   return <div className="t29-dtwin-monitor">
-    {observations.map(observation => {
+    <div className="t29-dtwin-monitor-summary">共 {observations.length} 户 · 当前显示 {pageRows.length} 户</div>
+    {pageRows.map(observation => {
       const rootMeta = {
         source: observation?.source ?? 'missing',
         isDemo: observation?.isDemo === true,
@@ -90,7 +104,7 @@ export function DrainageRuleMonitor({ data, onSelect, emptyText }) {
       >
         <span className="t29-dtwin-household-head">
           <span className="t29-dtwin-household-name">{observation?.name || '未命名排水户'}</span>
-          <span className="t29-dtwin-household-kind">{observation?.industry || observation?.level || '排水户'}</span>
+          <span className="t29-dtwin-household-kind">{pointKindLabel(observation?.pointType || observation?.kind || observation?.industry || observation?.level || '排水户')}</span>
         </span>
         <span className="t29-dtwin-row-meta">
           <SourceMeta meta={rootMeta} />
@@ -112,6 +126,11 @@ export function DrainageRuleMonitor({ data, onSelect, emptyText }) {
         </span>
       </div>
     })}
+    {pageCount > 1 && <nav className="t29-dtwin-pagination" aria-label="排水户监视器分页">
+      <button type="button" disabled={currentPage <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>上一页</button>
+      <span>第 {currentPage} / {pageCount} 页</span>
+      <button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(value => Math.min(pageCount, value + 1))}>下一页</button>
+    </nav>}
   </div>
 }
 

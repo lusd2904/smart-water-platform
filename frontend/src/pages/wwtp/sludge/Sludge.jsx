@@ -205,11 +205,11 @@ export default function Sludge() {
     </>} right={<><PlantDetail kind="sludge" preset={r.preset} /><HudRange value={rk} onChange={setRk} ranges={RANGES} /></>} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
-      <HudKpi k="湿泥产量与脱水含水率" icon="box" kind="dual" sv={[
+      <HudKpi k="湿泥产量 / 绝干泥量 / 含水率" icon="box" kind="dual" sv={[
         { k: `吨水泥量 ${ps.sl != null ? fmt(ps.sl, 2) : '--'} t/万m³`, v: nz(s.sludge), n: 1, unit: 't', color: 'var(--hud-orange)' },
         { k: summaryStats.moistMeasured ? `≤80% ${summaryStats.pass80}厂 · ≤60% ${summaryStats.pass60}厂` : '化验含水率待接入', v: summaryStats.avgMoisture, n: 1, unit: '%', color: summaryStats.avgMoisture != null && summaryStats.avgMoisture <= 80 ? 'var(--hud-ok)' : undefined },
       ]} />
-      <HudKpi k="泥饼外运与联单闭环" icon="clipboard" kind="dual" sv={[
+      <HudKpi k="污泥五联单闭环态势" icon="clipboard" kind="dual" sv={[
         { k: summaryStats.destSet.length ? summaryStats.destSet.slice(0, 2).join(' / ') : '联单发运未接入', v: summaryStats.tripCount > 0 ? summaryStats.tripCount : null, n: 0, unit: '批' },
         { k: summaryStats.tripCount ? `已签收 ${summaryStats.signedTrips}/${summaryStats.tripCount} 批` : '处置去向依厂站台账', v: summaryStats.closedRate, n: 1, unit: '%', color: summaryStats.closedRate != null && summaryStats.closedRate >= 90 ? 'var(--hud-ok)' : 'var(--hud-warn)' },
       ]} />

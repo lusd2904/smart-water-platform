@@ -114,7 +114,7 @@ export default function WaterPlant3D({ plant, processData, rawData, loading, imm
     }
   }, [selected, engineReady])
 
-  return <TwinCanvas introScene="waterplant" explodeScene="waterplant" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={views} activeView={view} onView={key => { worldRef.current?.stopPatrol(); worldRef.current?.setActiveView(key); setPatrol(false); setView(key) }}
+  return <TwinCanvas introScene="waterplant" explodeScene="waterplant" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} hideToolbarExplode key={String(plant?.id || 'plant') + ':' + String(plant?.name || '')} className="wp3-canvas" engineOpts={engineOptions} views={views} activeView={view} onView={key => { worldRef.current?.stopPatrol(); worldRef.current?.setActiveView(key); setPatrol(false); setView(key) }}
     roofCut={roofCut} onRoofCut={setRoofCut} shellAlpha={shellAlpha} onShellAlpha={setShellAlpha}
     clipRange={{ min: .5, max: 7.5, step: .2 }} clipValue={clipValue} onClipChange={v => setClipValue(v >= 7.5 ? null : v)} clipLabel="剖切高度"
     patrol={patrol} onPatrol={setPatrol}

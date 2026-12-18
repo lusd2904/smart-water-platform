@@ -12,9 +12,9 @@
 .digital-human button { cursor: pointer; }
 .digital-human button:disabled { cursor: not-allowed; opacity: .5; }
 .digital-human button:focus-visible, .digital-human summary:focus-visible { outline: 2px solid #82e9ff; outline-offset: 3px; }
-.dh-anchor { position: absolute; width: 60px; height: 60px; pointer-events: none; }
+.dh-anchor { position: absolute; width: 56px; height: 56px; pointer-events: none; }
 .dh-avatar {
-  position: relative; display: grid; place-items: center; width: 60px; height: 60px; padding: 0;
+  position: relative; display: grid; place-items: center; width: 56px; height: 56px; padding: 0;
   border: 1px solid rgba(90, 214, 255, .45); border-radius: 50%; pointer-events: auto;
   background: radial-gradient(ellipse at 50% 70%, rgba(25, 123, 172, .52), rgba(4, 21, 44, .96) 72%);
   box-shadow: 0 0 24px var(--dh-glow), inset 0 0 16px rgba(39, 160, 230, .28), 0 8px 22px rgba(0, 6, 21, .55);

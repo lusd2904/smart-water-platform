@@ -779,7 +779,7 @@ export default function DispatchSandtable3D({ plants = EMPTY, pumps = EMPTY, sto
   }, [selected, syncExplodeTarget])
   const total = plants.length + pumps.length + storages.length + csos.length
   return <div className="drh3d-stage">
-    <TwinCanvas introScene="dispatch" explodeScene="dispatch" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} className="drh3d-canvas" engineOpts={{ background: 0x0b1f38, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
+    <TwinCanvas introScene="dispatch" explodeScene="dispatch" explodeTarget={explodeTarget} explodeOpen={explodeOpen} onExplodeOpenChange={setExplodeOpen} hideToolbarExplode className="drh3d-canvas" engineOpts={{ background: 0x0b1f38, clipping: false, shadowRadius: 24 }} onEngineReady={onReady}
       legend={<><div>街道雨污管网 → 提升泵站与调蓄池 → 污水厂处理 → 排口拍门入河</div><div>蓝色流带：雨水主干管 · 青色流带：厂间转输 · 入河羽流：暴雨超越</div><div>厂负荷、湿井液位、池容和排口状态绑定实时数据；缺测如实显示暂无</div><div>本地降雨与水力过程为联调推演，标牌显示实时值</div>{!total && <div>暂无厂站池口数据</div>}</>} />
     <div className="drh3d-controls"><span>本地推演工况</span>{MODES.map(mode => <button key={mode.id} type="button" aria-pressed={modeId === mode.id} className={modeId === mode.id ? 'is-active' : ''} onClick={() => setModeId(mode.id)}>{mode.name}</button>)}{onClose && <button type="button" onClick={onClose}>返回 GIS</button>}</div>
     <div className="drh3d-readonly">本地只读高程联调推演，不直接下发自控</div>

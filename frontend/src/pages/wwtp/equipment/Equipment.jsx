@@ -48,7 +48,7 @@ const tagForCategoryText = text => {
 function fallbackStandardBadge(r) {
   const cat = String(r?.category || '')
   const name = String(r?.name || '')
-  const kw = Number(r?.powerKw) || 0
+  const kw = Number(r?.powerKw ?? 0)
   const text = `${cat} ${name}`
   if (/(泵|鼓风|风机|离心|搅拌)/.test(text) && kw >= 15) {
     return {
@@ -424,14 +424,14 @@ function Ledger() {
   const typeItems = [{ k: '', t: '全部归属' }, ...Object.entries(ST).map(([k, t]) => ({ k, t }))]
   const catItems = [{ k: '', t: '全部类别' }, ...(stats?.byCategory || []).map(c => ({ k: c.category, t: c.category, r: c.n }))]
   const stItems = [{ k: '', t: '全部状态' }, ...Object.entries(STATUS).map(([k, t]) => ({ k, t }))]
-  const runRate = agg?.total ? 100 * (agg.status.running || 0) / agg.total : null
+  const goodRate = agg?.total ? 100 * (agg.total - (agg.status.fault ?? 0)) / agg.total : null
 
   return <div className="ww-e eq-ledger">
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="设备总数" icon="cpu" v={agg?.total} n={0} unit="台"
         sub={agg ? `厂内 ${fmt(agg.type.plant?.n || 0, 0)} · 泵站 ${fmt(agg.type.pump?.n || 0, 0)} · 农污 ${fmt(agg.type.rural?.n || 0, 0)}` : null} />
-      <HudKpi k="运行率" icon="activity" kind="gauge" v={runRate} pct={runRate || 0} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
-        sub={agg ? `运行 ${fmt(agg.status.running || 0, 0)} 台` : null} />
+      <HudKpi k="设备完好率" icon="activity" kind="gauge" v={goodRate} pct={goodRate ?? 0} n={1} unit="%" ringColor="var(--hud-ok)" color="var(--hud-ok)"
+        sub={agg ? `故障 ${fmt(agg.status.fault ?? 0, 0)} 台 · 备用机纳入完好口径` : null} />
       <HudKpi k="故障 / 检修" icon="wrench" kind="dual" sv={[
         { k: '故障设备', v: agg ? agg.status.fault || 0 : null, n: 0, unit: '台', color: 'var(--hud-danger)' },
         { k: '检修中', v: agg ? agg.status.maintain || 0 : null, n: 0, unit: '台', color: 'var(--hud-warn)' },

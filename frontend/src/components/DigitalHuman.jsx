@@ -29,8 +29,9 @@ function viewportSize() {
 function screenBounds(viewport) {
   const left = Math.min(EDGE_GAP, Math.max(0, (viewport.width - AVATAR_SIZE) / 2))
   const top = Math.min(TOP_SAFE, Math.max(0, viewport.height - AVATAR_SIZE - 8))
+  const bottomSafe = viewport.height >= 800 ? 66 : EDGE_GAP
   return { left, right: Math.max(left, viewport.width - AVATAR_SIZE - EDGE_GAP),
-    top, bottom: Math.max(top, viewport.height - AVATAR_SIZE - EDGE_GAP) }
+    top, bottom: Math.max(top, viewport.height - AVATAR_SIZE - bottomSafe) }
 }
 
 function keepOnScreen(position, viewport) {
