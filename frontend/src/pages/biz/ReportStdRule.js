@@ -36,5 +36,5 @@ export const finiteValue = value => value == null || String(value).trim() === ''
 export const exceeds = (value, rule) => { const n = finiteValue(value); return n != null && !!rule && ((rule.min != null && n < rule.min) || (rule.max != null && n > rule.max)) }
 export const limitText = rule => !rule ? '未设标准' : rule.min != null ? rule.max != null ? `${rule.min}–${rule.max}` : `≥ ${rule.min}` : `≤ ${rule.max}`
 
-export const INDUSTRY_AVG = { kwh: 0.33, drug: 43 } // kWh/m³, g/m³；与运行对标页异常口径一致
+export const INDUSTRY_AVG = { kwh: 0.33, drug: 43, pac: 25, carbon: 18 } // kWh/m³, g/m³；PAC 与碳源按分项独立核算，保留 drug 仅供兼容参考
 export const consumptionWarning = (value, avg) => value == null || avg == null ? '' : value > avg * 1.1 ? 'biz-err' : value > avg ? 'biz-warn' : ''

@@ -786,6 +786,178 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 		}
 	}
 
+	// 11. t45_fence_sos_events（menus["safety"]，电子围栏/人员SOS未闭环告警 → /biz/safety/protect?tab=sos）
+	if menus["safety"] && h.DB.Migrator().HasTable("t45_fence_sos_events") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T45FenceSosEvent{}), sc, singlePlant); ok {
+			var rows []T45FenceSosEvent
+			q.Where("status IN ?", []string{"open", "acked"}).
+				Order("triggered_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			sosNames := map[string]string{
+				"fence_intrusion": "电子围栏越界",
+				"sos_help":        "人员一键SOS",
+				"stay_timeout":    "危险区超时滞留",
+			}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				evLabel := t44HubMapLookup(sosNames, r.EventType, "围栏/SOS")
+				stLabel := "未响应"
+				actLabel := "响应确认"
+				if r.Status == "acked" {
+					stLabel = "处置中待闭环"
+					actLabel = "处置销号"
+				}
+				reason := fmt.Sprintf("%s %s 发生%s（区域：%s，人员：%s）", pname, t44HubOr(r.EventCode, ""), evLabel, t44HubOr(r.ZoneName, "--"), t44HubOr(r.PersonName, "--"))
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t45_fence_sos",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("%s · %s", evLabel, t44HubOr(r.ZoneName, r.EventCode)),
+						Sub:     fmt.Sprintf("%s · 人员 %s（%s）", pname, t44HubOr(r.PersonName, "--"), t44HubOr(r.BadgeNo, "--")),
+						Status:  stLabel,
+						Action:  actLabel,
+						Level:   1,
+						Time:    t44HubPickTime(r.TriggeredAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/safety/protect?tab=sos",
+						Overdue: r.Status == "open",
+					},
+					Domain:        t44HubDomainSafetyRedline,
+					Module:        "电子围栏与人员SOS",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 12. t45_fire_facilities（menus["safety"]，消防设施超期/故障 → /biz/safety/protect?tab=fire）
+	if menus["safety"] && h.DB.Migrator().HasTable("t45_fire_facilities") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T45FireFacility{}), sc, singlePlant); ok {
+			var rows []T45FireFacility
+			q.Where("status IN ?", []string{"overdue", "fault"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				stLabel := "故障待修"
+				if r.Status == "overdue" {
+					stLabel = "定检超期"
+				}
+				reason := fmt.Sprintf("%s 消防设施 %s（%s，位置：%s）状态为%s，须立即点检换装", pname, r.Name, r.FacCode, t44HubOr(r.Location, "--"), stLabel)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t45_fire_facility",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("消防%s · %s", stLabel, t44HubOr(r.Name, r.FacCode)),
+						Sub:     fmt.Sprintf("%s · %s · 到期 %s", pname, t44HubOr(r.Location, "--"), t44HubOr(r.ExpireDate, "--")),
+						Status:  stLabel,
+						Action:  "点检/报修",
+						Level:   1,
+						Time:    t44HubPickTime(r.LastInspectAt, r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/safety/protect?tab=fire",
+						Overdue: r.Status == "overdue",
+					},
+					Domain:        t44HubDomainSafetyRedline,
+					Module:        "消防设施超期故障",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 13. t45_env_online_marks（menus["report"]，待审 CEMS/在线监测异常法定标记 → /biz/report/env-permit?tab=marks）
+	if menus["report"] && h.DB.Migrator().HasTable("t45_env_online_marks") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T45EnvOnlineMark{}), sc, singlePlant); ok {
+			var rows []T45EnvOnlineMark
+			q.Where("status = ?", "pending").
+				Order("created_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			markTypeNames := map[string]string{
+				"maintenance": "停运检修",
+				"fault":       "故障排查",
+				"calibration": "校准比对",
+				"shutdown":    "工况停机",
+			}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				mtName := t44HubMapLookup(markTypeNames, r.MarkType, "异常标记")
+				lvl := 2
+				stLabel := "待审核凭证"
+				if r.NeedsDualReview {
+					lvl = 1
+					stLabel = "待双人复核"
+				}
+				reason := ""
+				if r.NeedsDualReview {
+					reason = fmt.Sprintf("%s 在线标记 %s（%s）延迟补标或累计超时，触发双人复核门禁", pname, r.MarkCode, r.PointName)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "t45_env_online_mark",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("在线异常标记 · %s（%s）", t44HubOr(r.PointName, r.MetricCode), mtName),
+						Sub:    fmt.Sprintf("%s · 凭证 %s · 时长 %.1fh", pname, t44HubOr(r.VoucherNo, "--"), r.DurationHours),
+						Status: stLabel,
+						Action: "凭证审签",
+						Level:  lvl,
+						Time:   t44HubPickTime(r.EndAt, r.UpdatedAt, r.CreatedAt),
+						Link:   "/biz/report/env-permit?tab=marks",
+					},
+					Domain:        t44HubDomainWaterQuality,
+					Module:        "在线异常法定标记",
+					PlantID:       r.PlantID,
+					IsRedline:     r.NeedsDualReview,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// 14. t45_env_inspections（menus["report"]，未销号环保督察问题 → /biz/report/env-permit?tab=inspections）
+	if menus["report"] && h.DB.Migrator().HasTable("t45_env_inspections") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T45EnvInspection{}), sc, singlePlant); ok {
+			var rows []T45EnvInspection
+			q.Where("status <> ?", "closed").
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			inspStNames := map[string]string{
+				"open":       "待派单整改",
+				"rectifying": "整改中",
+				"verified":   "已复核待销号",
+			}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isMajor := r.Severity == "major"
+				lvl := 2
+				if isMajor {
+					lvl = 1
+				}
+				reason := ""
+				if isMajor {
+					reason = fmt.Sprintf("%s 重大环保督察问题 %s（%s）未销号，阻塞排污许可执行报告归档", pname, r.InspectCode, r.SourceOrg)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t45_env_inspection",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("环保督察整改 · %s（%s）", t44HubOr(r.InspectCode, ""), t44HubOr(r.SourceOrg, "督察组")),
+						Sub:     fmt.Sprintf("%s · %s · 期限 %s", pname, t44HubOr(r.IssueDesc, "--"), t44HubOr(r.Deadline, "--")),
+						Status:  t44HubMapLookup(inspStNames, r.Status, "整改中"),
+						Action:  "督察销号",
+						Level:   lvl,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    "/biz/report/env-permit?tab=inspections",
+						Overdue: isMajor,
+					},
+					Domain:        t44HubDomainWaterQuality,
+					Module:        "环保督察整改销号",
+					PlantID:       r.PlantID,
+					IsRedline:     isMajor,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
 	return items, domainCounts
 }
 

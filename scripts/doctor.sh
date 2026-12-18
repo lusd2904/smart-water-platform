@@ -101,6 +101,10 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t43-ai/overview
 /api/biz/t44-hub/summary
 /api/biz/t44-assess/deductions
+/api/biz/t45-env/overview
+/api/biz/t45-carbon/overview
+/api/biz/t45-mobile/summary
+/api/biz/t45-safety-doc/overview
 /api/open/quality
 /api/open/t44/service-stats'
   while IFS= read -r endpoint; do

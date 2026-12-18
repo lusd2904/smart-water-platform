@@ -9,8 +9,9 @@ import Portal from './pages/portal/Portal'
 import registry from './pages/registry'
 import { legacyTo } from './pages/biz/menu'
 
-// 业务系统（浅色后台）与公众免登录页：不套 ScreenFit，按需加载
+// 业务系统（浅色后台）、移动外勤 H5（/m）与公众免登录页：不套 ScreenFit，按需加载
 const BizApp = lazy(() => import('./pages/biz/BizApp'))
+const MobileApp = lazy(() => import('./pages/mobile/MobileApp'))
 const OpenApp = lazy(() => import('./pages/open/OpenApp'))
 
 function Biz() {
@@ -59,6 +60,7 @@ export default function App() {
   const { pathname } = useLocation()
   return <Suspense fallback={null}><Routes>
     <Route path="/biz/*" element={<Authed><ErrorBoundary variant="light" scopeName="业务系统" resetKeys={[pathname]}><BizApp /></ErrorBoundary></Authed>} />
+    <Route path="/m/*" element={<Authed><ErrorBoundary variant="light" scopeName="移动外勤端" resetKeys={[pathname]}><MobileApp /></ErrorBoundary></Authed>} />
     <Route path="/open/*" element={<ErrorBoundary variant="light" scopeName="公众服务门户" resetKeys={[pathname]}><OpenApp /></ErrorBoundary>} />
     <Route path="*" element={<Screen />} />
   </Routes></Suspense>

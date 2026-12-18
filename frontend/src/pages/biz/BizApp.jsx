@@ -172,6 +172,7 @@ function TopBar({ fold, onFold, onCmd, unread }) {
     <div className="biz-top-r">
       <button type="button" className="biz-cmd" onClick={onCmd} title="搜索菜单（⌘K / Ctrl+K）">
         <BizIcon n="search" s={15} /><span>搜索功能 / 菜单</span><kbd className="biz-kbd">{isMac ? '⌘ K' : 'Ctrl K'}</kbd></button>
+      <button type="button" className="biz-top-chip" onClick={() => go('/m')} title="进入移动外勤端（H5）"><BizIcon n="phone" s={15} /><span className="biz-chip-txt">外勤H5</span></button>
       <button type="button" className="biz-top-chip" onClick={() => go('/?tab=biz')} title="返回门户"><BizIcon n="home" s={15} /><span className="biz-chip-txt">门户</span></button>
       <button type="button" className="biz-top-chip biz-pri" onClick={() => go(cockpit)} title="回到驾驶舱"><BizIcon n="gauge" s={15} /><span className="biz-chip-txt">驾驶舱</span></button>
       <span className="biz-top-sep" />

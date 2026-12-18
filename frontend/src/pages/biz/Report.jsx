@@ -239,7 +239,8 @@ function DailyFill({ onChanged }) {
   const inflowVal = finiteValue(f.inflow), powerVal = finiteValue(f.power)
   const pacVal = finiteValue(f.pac), carbonVal = finiteValue(f.carbon)
   const unitPower = inflowVal > 0 && powerVal != null ? powerVal / inflowVal : null
-  const unitDrug = inflowVal > 0 && pacVal != null && carbonVal != null ? (pacVal + carbonVal) * 1000 / inflowVal : null
+  const unitPac = inflowVal > 0 && pacVal != null ? pacVal * 1000 / inflowVal : null
+  const unitCarbon = inflowVal > 0 && carbonVal != null ? carbonVal * 1000 / inflowVal : null
   const load = inflowVal > 0 && d?.capacity ? inflowVal / (d.capacity * 10000) * 100 : null
   const physicsWarnings = useMemo(() => d ? buildPhysicsWarnings({
     inflow: f.inflow, power: f.power, lab: d.lab, onlineValues, day,
@@ -268,7 +269,8 @@ function DailyFill({ onChanged }) {
       [
         ...dailyNums.map(([k, n, u]) => [r.plantName || '', day, r.statusName || '', n, u, f[k] ?? '']),
         [r.plantName || '', day, r.statusName || '', '折算吨水电耗', 'kWh/m³', unitPower != null ? unitPower.toFixed(3) : ''],
-        [r.plantName || '', day, r.statusName || '', '折算吨水药耗', 'g/m³', unitDrug != null ? unitDrug.toFixed(1) : ''],
+        [r.plantName || '', day, r.statusName || '', '折算 PAC 单耗', 'g/m³', unitPac != null ? unitPac.toFixed(1) : ''],
+        [r.plantName || '', day, r.statusName || '', '折算碳源单耗', 'g/m³', unitCarbon != null ? unitCarbon.toFixed(1) : ''],
         [r.plantName || '', day, r.statusName || '', '设计负荷率', '%', load != null ? load.toFixed(1) : ''],
         ...Object.entries(d?.lab || {}).map(([k, v]) => [r.plantName || '', day, r.statusName || '', `当日化验(${k})`, '', v ?? '']),
         [r.plantName || '', day, r.statusName || '', '运行情况', '-', f.runNote || ''],

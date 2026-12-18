@@ -104,15 +104,21 @@ export function QualityLinks({ plantId, day, supply = false, both = false }) {
 export function ConsumptionBar({ values = {} }) {
   const flow = finiteValue(values.inflow), power = finiteValue(values.power), pac = finiteValue(values.pac), carbon = finiteValue(values.carbon)
   const kwh = flow > 0 && power != null ? power / flow : null
-  const drug = flow > 0 && pac != null && carbon != null ? (pac + carbon) * 1000 / flow : null
+  const pacUnit = flow > 0 && pac != null ? pac * 1000 / flow : null
+  const carbonUnit = flow > 0 && carbon != null ? carbon * 1000 / flow : null
+  const cards = [
+    [kwh, INDUSTRY_AVG.kwh, '吨水电耗', 'kWh/m³', 3],
+    [pacUnit, INDUSTRY_AVG.pac, 'PAC 单耗', 'g/m³', 1],
+    [carbonUnit, INDUSTRY_AVG.carbon, '碳源单耗', 'g/m³', 1],
+  ]
   return <div style={{ margin: '12px 0' }} aria-live="polite">
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-      {[[kwh, INDUSTRY_AVG.kwh, '吨水电耗', 'kWh/m³', 3], [drug, INDUSTRY_AVG.drug, '吨水药耗', 'g/m³', 1]].map(([v, avg, name, unit, digits]) => <div key={name} className={`biz-alert ${consumptionWarning(v, avg)}`} style={{ flex: '1 1 240px', marginBottom: 4 }}>
+      {cards.map(([v, avg, name, unit, digits]) => <div key={name} className={`biz-alert ${consumptionWarning(v, avg)}`} style={{ flex: '1 1 200px', marginBottom: 4 }}>
         <b>{name}　{v == null ? '待核算' : `${v.toFixed(digits)} ${unit}`}</b>
-        <div>{v == null ? '需填写正水量及完整消耗量；零水量/缺项不折算' : v > avg * 1.1 ? '红色预警：超过参考均值 10%' : v > avg ? '黄色预警：超过参考均值' : '参考范围内'} · 参考均值 {avg} {unit}</div>
+        <div>{v == null ? '需填写正水量及对应消耗量；缺项不折算' : v > avg * 1.1 ? '红色预警：超过参考均值 10%' : v > avg ? '黄色预警：超过参考均值' : '参考范围内'} · 参考均值 {avg} {unit}</div>
       </div>)}
     </div>
-    <div className="biz-muted">实时核算：用电量 ÷ 水量；药耗 =（PAC + 碳源）× 1000 ÷ 水量。参考值沿用系统运行对标口径（行业均值参考，非强制标准）。</div>
+    <div className="biz-muted">实时核算：用电量 ÷ 水量；无机混凝剂（PAC）与有机碳源按国标分项独立折算单耗（g/m³），严禁跨类混加。参考值为行业均值参考，非强制标准。</div>
   </div>
 }
 

@@ -118,6 +118,10 @@ func main() {
 			{"T43数据血缘质量调度与月报锁", handler.PolishT43DataGovDemoData},
 			{"T43AI知识RAG切片与审签闭环", handler.PolishT43AiCollabDemoData},
 			{"T44外委扣款与农水农污考核", handler.PolishT44AssessRuralDemoData},
+			{"T45排污许可与执行报告", handler.PolishT45EnvPermitDemoData},
+			{"T45双碳核算与绿电核销", handler.PolishT45CarbonDemoData},
+			{"T45移动外勤打卡与快报", handler.PolishT45MobileDemoData},
+			{"T45安全培训消防SOS与数字化移交", handler.PolishT45SafetyDocDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)

@@ -633,12 +633,29 @@ func (h *H) t29b4MonthlyGet(c *gin.Context) {
 	for i := range recent {
 		recent[i].StatusName = bizDailyStatusName[recent[i].Status]
 	}
+
+	qualityLock := gin.H{"locked": false}
+	if msg := h.t43DataMonthlyUnlockBlock(pid, month); msg != "" {
+		ql := gin.H{"locked": true, "reason": msg}
+		if h.DB.Migrator().HasTable(&T43DataQualityLock{}) {
+			var lk T43DataQualityLock
+			if h.DB.Where("plant_id = ? AND month = ? AND status = ?", pid, month, "locked").
+				Order("id desc").Limit(1).Find(&lk).Error == nil && lk.ID > 0 {
+				ql["compositeScore"] = lk.CompositeScore
+				ql["thresholdScore"] = lk.ThresholdScore
+				ql["openSevereCount"] = lk.OpenSevereCount
+			}
+		}
+		qualityLock = ql
+	}
+
 	resp.OK(c, gin.H{
 		"report":      mr,
 		"aggregation": agg,
 		"editable":    editable,
 		"approvable":  approvable,
 		"recent":      recent,
+		"qualityLock": qualityLock,
 	})
 }
 

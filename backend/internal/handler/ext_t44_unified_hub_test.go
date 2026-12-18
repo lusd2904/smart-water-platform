@@ -532,3 +532,63 @@ func TestT44HubQueryFilters(t *testing.T) {
 		}
 	}
 }
+
+// 用例 5：验证 T45 围栏 SOS、消防超期故障、在线异常标记与环保督察待办无缝融入全域统一待办与红线清单。
+func TestT45HubIntegratesSafetyAndEnvRedlines(t *testing.T) {
+	db, h := t44HubTestOpenDB(t, true)
+	groupOrg, _, _ := t44HubTestSeedOrgAndPlants(t, db)
+	if err := db.AutoMigrate(&T45FenceSosEvent{}, &T45FireFacility{}, &T45EnvOnlineMark{}, &T45EnvInspection{}); err != nil {
+		t.Fatalf("迁移 T45 融合表失败: %v", err)
+	}
+	now := time.Now()
+	db.Create(&T45FenceSosEvent{
+		EventCode: "SOS-HUB-01", PlantID: 2, EventType: "sos_help", ZoneName: "污泥沼气区",
+		PersonName: "张巡检", BadgeNo: "B-09", TriggeredAt: now, Status: "open",
+	})
+	db.Create(&T45FireFacility{
+		FacCode: "FIRE-HUB-01", PlantID: 2, Name: "可燃气体报警器", FacType: "可燃气体报警器",
+		Location: "脱水机房", ExpireDate: "2026-01-01", PressureOk: false, Status: "fault",
+	})
+	db.Create(&T45EnvOnlineMark{
+		MarkCode: "MK-HUB-01", PlantID: 2, PointName: "总排口COD", MetricCode: "cod_out",
+		MarkType: "calibration", StartAt: now.Add(-2 * time.Hour), EndAt: now.Add(-1 * time.Hour),
+		DurationHours: 1, VoucherNo: "JZ-001", Reason: "零点漂移校准", NeedsDualReview: true,
+		Status: "pending", SubmittedBy: "李化验",
+	})
+	db.Create(&T45EnvInspection{
+		InspectCode: "INSP-HUB-01", PlantID: 2, SourceOrg: "省环保督察组", Severity: "major",
+		IssueDesc: "在线采样管路保温整改", Deadline: "2026-12-31", Status: "rectifying",
+	})
+
+	r := t44HubTestRouter(h, 1, "admin", "/1/", groupOrg, []uint{1, 2})
+	var sumResp struct {
+		Items    []t44HubItem        `json:"items"`
+		Redlines []t44HubRedlineItem `json:"redlines"`
+		Counts   map[string]int64    `json:"counts"`
+	}
+	t44HubTestDecode(t, t44HubTestGet(r, "/api/biz/t44-hub/summary"), &sumResp)
+	if sumResp.Counts["total"] != 4 || sumResp.Counts["redlines"] != 4 {
+		t.Fatalf("T45 融合后预期 total=4 redlines=4，实际 counts=%+v", sumResp.Counts)
+	}
+
+	wantLinks := map[string]string{
+		"t45_fence_sos":       "/biz/safety/protect?tab=sos",
+		"t45_fire_facility":   "/biz/safety/protect?tab=fire",
+		"t45_env_online_mark": "/biz/report/env-permit?tab=marks",
+		"t45_env_inspection":  "/biz/report/env-permit?tab=inspections",
+	}
+	for kind, wantLink := range wantLinks {
+		hit := false
+		for _, rl := range sumResp.Redlines {
+			if rl.Kind == kind {
+				hit = true
+				if rl.Link != wantLink {
+					t.Fatalf("T45 红线 %s 跳转链接应为 %s，实际=%s", kind, wantLink, rl.Link)
+				}
+			}
+		}
+		if !hit {
+			t.Fatalf("T45 红线未融合类型 %s", kind)
+		}
+	}
+}

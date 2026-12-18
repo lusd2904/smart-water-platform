@@ -1,5 +1,6 @@
 // T29-B4：运行月报填报与审核（月度自动聚合 + 补充说明填报 + 审核归档 + 月报列表）
 import React, { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { INDUSTRY_AVG, consumptionWarning } from './ReportStdRule'
 import {
   biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Field,
@@ -89,6 +90,7 @@ export default function ReportMonthly() {
 }
 
 function MonthlyFill({ onChanged }) {
+  const go = useNavigate()
   const plants = usePlants()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId') || (plants[0] ? String(plants[0].id) : '')
@@ -163,8 +165,10 @@ function MonthlyFill({ onChanged }) {
   const carbonNum = f.carbonTotal === '' || f.carbonTotal == null ? null : Number(f.carbonTotal)
   const unitPowerVal = inflowNum > 0 && powerNum != null ? powerNum / inflowNum : null
   const unitPower = unitPowerVal != null ? unitPowerVal.toFixed(3) : null
-  const unitDrugVal = inflowNum > 0 && (pacNum != null || carbonNum != null) ? ((pacNum || 0) + (carbonNum || 0)) * 1000 / inflowNum : null
-  const unitDrug = unitDrugVal != null ? unitDrugVal.toFixed(1) : null
+  const unitPacVal = inflowNum > 0 && pacNum != null ? pacNum * 1000 / inflowNum : null
+  const unitPac = unitPacVal != null ? unitPacVal.toFixed(1) : null
+  const unitCarbonVal = inflowNum > 0 && carbonNum != null ? carbonNum * 1000 / inflowNum : null
+  const unitCarbon = unitCarbonVal != null ? unitCarbonVal.toFixed(1) : null
   const srcText = srcLabel[agg?.source || 'missing']
 
   const summaryRows = [
@@ -187,13 +191,22 @@ function MonthlyFill({ onChanged }) {
       status: consTag(unitPowerVal, INDUSTRY_AVG.kwh),
     },
     {
-      k: 'unitDrug',
-      name: '吨水药耗（衍生）',
+      k: 'unitPac',
+      name: 'PAC 单耗（衍生）',
       unit: 'g/m³',
-      aggVal: agg?.inflowTotal > 0 && (agg?.pacTotal != null || agg?.carbonTotal != null) ? (((agg.pacTotal || 0) + (agg.carbonTotal || 0)) * 1000 / agg.inflowTotal).toFixed(1) : '--',
-      curVal: unitDrug ?? '--',
-      source: <span className="biz-muted" style={NUM_STYLE}>均值 ≤ {INDUSTRY_AVG.drug}</span>,
-      status: consTag(unitDrugVal, INDUSTRY_AVG.drug),
+      aggVal: agg?.inflowTotal > 0 && agg?.pacTotal != null ? (agg.pacTotal * 1000 / agg.inflowTotal).toFixed(1) : '--',
+      curVal: unitPac ?? '--',
+      source: <span className="biz-muted" style={NUM_STYLE}>均值 ≤ {INDUSTRY_AVG.pac}</span>,
+      status: consTag(unitPacVal, INDUSTRY_AVG.pac),
+    },
+    {
+      k: 'unitCarbon',
+      name: '碳源单耗（衍生）',
+      unit: 'g/m³',
+      aggVal: agg?.inflowTotal > 0 && agg?.carbonTotal != null ? (agg.carbonTotal * 1000 / agg.inflowTotal).toFixed(1) : '--',
+      curVal: unitCarbon ?? '--',
+      source: <span className="biz-muted" style={NUM_STYLE}>均值 ≤ {INDUSTRY_AVG.carbon}</span>,
+      status: consTag(unitCarbonVal, INDUSTRY_AVG.carbon),
     },
   ]
 
@@ -248,6 +261,16 @@ function MonthlyFill({ onChanged }) {
     </div>
 
     {!d ? <Loading st={st} /> : <>
+      {d?.qualityLock?.locked && <div className="biz-alert biz-err" role="alert" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 260 }}>
+          <b>数据质量反向锁定提示（T43-02 硬门禁）</b>：{d.qualityLock.reason}
+          {d.qualityLock.compositeScore != null && <span style={{ marginLeft: 8, ...NUM_STYLE }}>
+            （当前综合分 {fmtN(d.qualityLock.compositeScore, 1)} / 阈值 {fmtN(d.qualityLock.thresholdScore, 1)} · 严重问题 {d.qualityLock.openSevereCount ?? 0} 项）
+          </span>}
+          {r?.status === 'submitted' && <span style={{ marginLeft: 8 }}>当前月报处于待审态，需完成质量整改或经集团特批解锁后方可审核通过。</span>}
+        </div>
+        <Btn sm kind="danger" onClick={() => go('/biz/data/lineage-lock')}>前往数据质量整改 / 解锁</Btn>
+      </div>}
       <div className="biz-stats">
         <Stat k="日报覆盖 / 已审" v={`${agg?.dailyCount ?? 0} / ${agg?.approvedDaily ?? 0}`} unit="天" icon="calendar" tone="blue" sub={srcText} />
         <Stat k="月水质达标率" v={agg?.waterPassRate == null ? '缺测' : fmtN(agg.waterPassRate, 1)} unit={agg?.waterPassRate == null ? '' : '%'} icon="drop"
@@ -256,9 +279,12 @@ function MonthlyFill({ onChanged }) {
         <Stat k="月度电单耗" v={unitPower ?? '--'} unit={unitPower ? 'kWh/m³' : ''} icon="zap"
           tone={unitPowerVal == null ? 'gray' : unitPowerVal > INDUSTRY_AVG.kwh * 1.1 ? 'red' : unitPowerVal > INDUSTRY_AVG.kwh ? 'orange' : 'green'}
           color={consColor(unitPowerVal, INDUSTRY_AVG.kwh)} sub={`参考均值 ${INDUSTRY_AVG.kwh} kWh/m³`} />
-        <Stat k="月度药耗单耗" v={unitDrug ?? '--'} unit={unitDrug ? 'g/m³' : ''} icon="flask"
-          tone={unitDrugVal == null ? 'gray' : unitDrugVal > INDUSTRY_AVG.drug * 1.1 ? 'red' : unitDrugVal > INDUSTRY_AVG.drug ? 'orange' : 'green'}
-          color={consColor(unitDrugVal, INDUSTRY_AVG.drug)} sub={`参考均值 ${INDUSTRY_AVG.drug} g/m³`} />
+        <Stat k="月度 PAC 单耗" v={unitPac ?? '--'} unit={unitPac ? 'g/m³' : ''} icon="flask"
+          tone={unitPacVal == null ? 'gray' : unitPacVal > INDUSTRY_AVG.pac * 1.1 ? 'red' : unitPacVal > INDUSTRY_AVG.pac ? 'orange' : 'green'}
+          color={consColor(unitPacVal, INDUSTRY_AVG.pac)} sub={`参考均值 ${INDUSTRY_AVG.pac} g/m³`} />
+        <Stat k="月度碳源单耗" v={unitCarbon ?? '--'} unit={unitCarbon ? 'g/m³' : ''} icon="flask"
+          tone={unitCarbonVal == null ? 'gray' : unitCarbonVal > INDUSTRY_AVG.carbon * 1.1 ? 'red' : unitCarbonVal > INDUSTRY_AVG.carbon ? 'orange' : 'green'}
+          color={consColor(unitCarbonVal, INDUSTRY_AVG.carbon)} sub={`参考均值 ${INDUSTRY_AVG.carbon} g/m³`} />
         <Stat k="本月维保 / 维修" v={`${agg?.maintDoneCount ?? 0} / ${agg?.faultCount ?? 0}`} unit="次" icon="wrench" tone="aqua" sub="维保完成 / 故障维修工单" />
       </div>
 
