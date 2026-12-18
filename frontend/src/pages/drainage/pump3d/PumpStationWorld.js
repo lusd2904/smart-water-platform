@@ -225,7 +225,7 @@ export class PumpStationWorld {
     this.root.userData.infrastructureMaterials = [asphalt, stripe, fence, turf, trunk, leaf, wall, roof, sign, cabinMat, cabinGlass, cabinRoof]
   }
   addLabels() {
-    const names = this.kind === 'storage' ? [['前池湿井', -17, 7, -2], ['地下调蓄池', 9, 7, -1], ['放空泵站', -17, 4, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 10, -2], ['电气控制区', 8, 4, 1]] : [['进水格栅湿井', -17, 7, -2], ['提升泵机间', 7, 7, -2], ['电气控制区', 19, 4, 6]]
+    const names = this.kind === 'storage' ? [['前池湿井', -17, 5.2, -2], ['地下调蓄池', 9, 5.2, -1], ['放空泵站', -17, 3.0, 7]] : this.kind === 'integrated' ? [['一体化预制泵站', -1, 7.8, -2], ['电气控制区', 8, 3.0, 1]] : [['进水格栅湿井', -17, 5.2, -2], ['提升泵机间', 7, 5.2, -2], ['电气控制区', 19, 3.0, 6]]
     this.labels = names.map(([text, x, y, z], index) => ({ id: `pump-label-${index}`, html: `<b>${text}</b>`, anchor: new THREE.Vector3(x, y, z), priority: 5 }))
     this.engine.setLabels?.(this.labels)
   }

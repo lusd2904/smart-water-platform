@@ -140,10 +140,10 @@ export default function Secondary3D({ pumphouse = {}, tank = {}, dataMeta, secur
           if (engine.disposed) return
           stage.visible = true
           const tankModel = modelsRef.current?.tank
-          const tankAnchor = tankModel?.position?.clone?.()?.add?.(new THREE.Vector3(0, 3.6, 0)) || new THREE.Vector3(-3.65, 3.6, -1.65)
+          const tankAnchor = tankModel?.position?.clone?.()?.add?.(new THREE.Vector3(0, 2.3, 0)) || new THREE.Vector3(-3.65, 2.3, -1.65)
           engine.setLabels?.([
             { id: 'tank', html: '生活水箱', anchor: tankAnchor, priority: 4 },
-            { id: 'skid', html: '无负压变频泵组', anchor: new THREE.Vector3(.7, 3.1, -.45), priority: 3 },
+            { id: 'skid', html: '无负压变频泵组', anchor: new THREE.Vector3(.7, 2.0, -.45), priority: 3 },
           ])
           setLoadProgress(1); setEngineReady(true); engine.markActive()
         } }

@@ -486,7 +486,7 @@ export default class WaterPlantWorld {
     const units = [...this.units.values()].filter(u => u.state?.ok === false || (this.activeView === 'all' ? OVERVIEW_LABELS.has(u.type) : u.view === this.activeView))
     this.engine.setLabels?.(units.map(u => ({
       id: u.type, html: u.label || '<b>' + String(MODEL_TYPES.indexOf(u.type) + 1).padStart(2, '0') + ' · ' + esc(u.name) + '</b><span>' + esc(u.metric) + ' -- ' + u.unit + '</span>',
-      anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0] + (this.activeView === 'all' ? (MODEL_TYPES.indexOf(u.type) % 2 ? 2 : -2) : 0), this.activeView === 'all' ? 12 : 9, u.pos[2]),
+      anchor: u.group.userData.labelAnchor?.clone?.().multiply(u.group.scale).add(u.group.position) || new THREE.Vector3(u.pos[0] + (this.activeView === 'all' ? (MODEL_TYPES.indexOf(u.type) % 2 ? 2 : -2) : 0), this.activeView === 'all' ? 6.5 : 5.0, u.pos[2]),
       // Priorities below 10 let the shared label layer hide a label when no free slot exists.
       priority: u.state?.ok === false ? 9 : this.hoveredType === u.type ? 1 : this.activeView === 'all' ? 3 : 8,
       cls: (u.state?.ok === false ? 'wp3-alarm ' : u.state?.ok == null ? 'wp3-missing ' : '') + (this.activeView === 'all' && this.hoveredType !== u.type ? 'wp3-overview' : ''), onClick: () => this.select(u.type),

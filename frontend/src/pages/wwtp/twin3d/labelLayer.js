@@ -34,12 +34,20 @@ const DAY_THEME_CSS = `
 .t3-labels.is-day .t3-label .t3-label-box span,
 .t3-labels.is-day .t3-label .t3-label-box small{color:#d3ebff;}
 .t3-labels.is-day .t3-label .t3-label-stem{
-  background:linear-gradient(180deg,rgba(12,52,98,.92),rgba(14,78,138,.36));
-  box-shadow:0 0 2px rgba(255,255,255,.45);
+  background:linear-gradient(180deg,rgba(14,84,148,.96),rgba(56,189,248,.78));
+  box-shadow:0 0 3px rgba(255,255,255,.55);
 }
 .t3-labels.is-day .t3-label .t3-label-stem::after{
-  background:#0b4a82;
-  box-shadow:0 0 0 1.5px rgba(255,255,255,.85),0 1px 4px rgba(8,24,52,.35);
+  background:#38bdf8;
+  border:1.5px solid #ffffff;
+  box-shadow:0 0 0 1px rgba(12,52,98,.75),0 1px 5px rgba(8,24,52,.42);
+}
+.t3-labels.is-day .t3-label.is-hovered,
+.t3-labels.is-day .t3-label.is-sel{z-index:20;}
+.t3-labels.is-day .t3-label.is-hovered .t3-label-stem,
+.t3-labels.is-day .t3-label.is-sel .t3-label-stem{
+  background:linear-gradient(180deg,#e0f7ff,#38bdf8);
+  box-shadow:0 0 6px rgba(56,189,248,.7);
 }
 .t3-labels.is-day .t3-label.t3-lb-unit .l2{color:#d3ebff;}
 .t3-labels.is-day .t3-label.t3-lb-unit .l2 b{color:#7dd3fc;}
@@ -55,13 +63,15 @@ const DAY_THEME_CSS = `
   color:#e6f4ff;
   border-color:rgba(125,211,252,.65);
 }
-.t3-labels.is-day .t3-label.t3-lb-aux .t3-label-stem{background:rgba(12,52,98,.78);}
+.t3-labels.is-day .t3-label.t3-lb-aux .t3-label-stem{background:rgba(14,84,148,.82);}
 .t3-labels.is-day .t3-label.t3-lb-eq .t3-label-box{
   background:rgba(10,31,64,.90);
   color:#f0f8ff;
   border-color:rgba(147,213,255,.62);
 }
 .t3-labels.is-day .t3-label.is-sel .t3-label-box,
+.t3-labels.is-day .t3-label.is-hovered .t3-label-box,
+.t3-labels.is-day .t3-label.t3-lb-eq.is-hovered .t3-label-box,
 .t3-labels.is-day .t3-label.t3-lb-eq.is-sel .t3-label-box{
   background:rgba(8,76,146,.95);
   border-color:#bae6fd;
@@ -165,6 +175,54 @@ function ensureThemeStyle() {
   document.head.appendChild(style)
 }
 
+function ccw(ax, ay, bx, by, cx, cy) {
+  return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+}
+
+function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  if (Math.hypot(ax - cx, ay - cy) < 2) return false
+  if (Math.max(ax, bx) < Math.min(cx, dx) || Math.max(cx, dx) < Math.min(ax, bx)) return false
+  if (Math.max(ay, by) < Math.min(cy, dy) || Math.max(cy, dy) < Math.min(ay, by)) return false
+  return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+    ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
+}
+
+function buildNearCandidates(sx, sy, w, h, maxStem) {
+  const out = []
+  const vertGaps = [8, 16, 26, 36, 48, 62]
+  const topOffsets = [0, -22, 22, -44, 44, -66, 66]
+  const wideOffset = Math.min(96, Math.round(w * 0.45))
+  if (wideOffset > 66) topOffsets.push(-wideOffset, wideOffset)
+  for (const gap of vertGaps) {
+    if (gap > maxStem + 6) break
+    for (const dx of topOffsets) {
+      out.push({
+        x: Math.round(sx - w / 2 + dx),
+        y: Math.round(sy - gap - h),
+        w,
+        h,
+        dirPenalty: dx === 0 ? 0 : 4 + Math.abs(dx) * 0.12,
+      })
+    }
+  }
+  const sideGaps = [8, 18, 30, 44]
+  const sideDy = [0, -16, 16, -32, 32]
+  for (const gap of sideGaps) {
+    if (gap > maxStem + 6) break
+    for (const dy of sideDy) {
+      out.push({ x: Math.round(sx + gap), y: Math.round(sy - h / 2 + dy), w, h, dirPenalty: 12 + Math.abs(dy) * 0.12 })
+      out.push({ x: Math.round(sx - w - gap), y: Math.round(sy - h / 2 + dy), w, h, dirPenalty: 12 + Math.abs(dy) * 0.12 })
+    }
+  }
+  for (const gap of [8, 18, 30, 44]) {
+    if (gap > maxStem + 6) break
+    for (const dx of [0, -24, 24, -48, 48]) {
+      out.push({ x: Math.round(sx - w / 2 + dx), y: Math.round(sy + gap), w, h, dirPenalty: 18 + Math.abs(dx) * 0.12 })
+    }
+  }
+  return out
+}
+
 export class LabelLayer {
   constructor(onChange = () => {}) {
     this.el = document.createElement('div'); this.el.className = 't3-labels'
@@ -199,15 +257,16 @@ export class LabelLayer {
       if (notify) this.onChange?.()
     }
   }
-  add({ id, html = '', anchor, priority = 0, cls = '', onClick, avoid = [] }) {
+  add({ id, html = '', anchor, priority = 0, cls = '', onClick, onHover, avoid = [], maxStem = null, keepClose = false }) {
     const wrap = document.createElement('div'); wrap.className = 't3-label ' + cls
+    wrap.style.display = 'none'
     wrap.innerHTML = `<div class="t3-label-box"></div><div class="t3-label-stem"></div>`
     if (onClick) { wrap.classList.add('clickable'); wrap.addEventListener('click', e => { e.stopPropagation(); onClick() }) }
     this.el.appendChild(wrap)
-    const it = { id, wrap, box: wrap.firstChild, stem: wrap.lastChild, anchor, priority, w: 0, h: 0, dirty: true, hidden: false, html: null, avoid }
-    if (cls.includes('t3-lb-unit')) {
+    const it = { id, wrap, box: wrap.firstChild, stem: wrap.lastChild, anchor, priority, cls, w: 0, h: 0, dirty: true, hidden: false, html: null, avoid, maxStem, keepClose }
+    if (onHover || cls.includes('t3-lb-unit') || cls.includes('t3-lb-eq')) {
       for (const [event, active] of [['pointerenter', true], ['pointerleave', false]]) wrap.addEventListener(event, () => {
-        it.hovered = active; this.setClass(it, 'is-hovered', active); this.onChange()
+        it.hovered = active; this.setClass(it, 'is-hovered', active); onHover?.(active); this.onChange()
       })
     }
     this.setHtml(it, html)
@@ -221,7 +280,6 @@ export class LabelLayer {
     this.el.style.display = ''
     const copilotBox = copilotSafeBlocker(this.el, width, height)
     const placed = copilotBox ? [...blockers, copilotBox] : blockers.slice()
-    const protectedRects = [...new Set(this.items.flatMap(it => it.avoid))].map(box => _boxRect(box, camera, width, height)).filter(Boolean)
     const list = []
     for (const it of this.items) {
       if (it.hidden) { it.wrap.style.display = 'none'; continue }
@@ -229,35 +287,58 @@ export class LabelLayer {
       _v.copy(p).project(camera)
       if (_v.z > 1 || _v.z < -1 || Math.abs(_v.x) > 1.05 || Math.abs(_v.y) > 1.05) { it.wrap.style.display = 'none'; continue }
       it.wrap.style.display = ''
-      if (it.dirty || !it.w) { it.w = it.box.offsetWidth; it.h = it.box.offsetHeight; it.dirty = false }
+      if (it.dirty || !it.w) {
+        it.w = Math.ceil(it.box.offsetWidth)
+        it.h = Math.ceil(it.box.offsetHeight)
+        if (it.w > 0 && it.h > 0) it.dirty = false
+      }
       list.push({ it, sx: (_v.x + 1) / 2 * width, sy: (1 - _v.y) / 2 * height, depth: _v.z })
     }
     list.sort((a, b) => ((b.it.priority + (b.it.boost || 0)) - (a.it.priority + (a.it.boost || 0))) || (a.depth - b.depth))
-    const pad = 6, stemGap = 10
+    const pad = 4
+    const placedLeaders = []
+    const overlapsAny = (r, rects) => rects.some(q => r.x < q.x + q.w + pad && r.x + r.w + pad > q.x && r.y < q.y + q.h + pad && r.y + r.h + pad > q.y)
     for (const L of list) {
       const { it, sx, sy } = L
-      // 八个方向逐圈搜索；标签矩形不得覆盖任何核心构筑物或已放置标签。
-      const out = sx < width / 2 ? -1 : 1
-      const directions = [[0, -1], [out, -1], [-out, -1], [out, 0], [-out, 0], [out, 1], [-out, 1], [0, 1]]
-      let best = null
-      for (let ring = 0; ring < 12 && !best; ring++) {
-        const gap = stemGap + ring * Math.max(24, it.h + pad)
-        for (const [dx, dy] of directions) {
-          const r = { x: Math.round(sx - it.w / 2 + dx * (it.w / 2 + gap)), y: Math.round(sy - it.h / 2 + dy * (it.h / 2 + gap)), w: it.w, h: it.h }
-          if (r.x < 2 || r.x + r.w > width - 2 || r.y < 2 || r.y + r.h > height - 2) continue
-          const overlaps = q => r.x < q.x + q.w + pad && r.x + r.w + pad > q.x && r.y < q.y + q.h + pad && r.y + r.h + pad > q.y
-          if (placed.some(overlaps) || protectedRects.some(overlaps)) continue
-          best = r
-          break
+      const isEquip = it.keepClose || it.cls.includes('t3-lb-eq')
+      const focused = it.hovered || it.wrap.classList.contains('is-hovered') || it.wrap.classList.contains('is-sel') || it.wrap.classList.contains('is-patrol') || it.wrap.classList.contains('is-alarm')
+      const baseMax = Number.isFinite(it.maxStem) ? it.maxStem : (isEquip ? 52 : 68)
+      const maxStem = focused ? Math.max(baseMax, isEquip ? 76 : 96) : (it.priority >= 10 ? Math.max(baseMax, 92) : baseMax)
+      const localAvoid = !isEquip && it.avoid?.length
+        ? it.avoid.map(box => _boxRect(box, camera, width, height)).filter(rect => rect && rect.w < 180 && rect.h < 180)
+        : []
+      const candidates = buildNearCandidates(sx, sy, it.w, it.h, maxStem)
+      let best = null, bestCost = Infinity
+      for (const cand of candidates) {
+        if (cand.x < 2 || cand.x + it.w > width - 2 || cand.y < 2 || cand.y + it.h > height - 2) continue
+        if (overlapsAny(cand, placed)) continue
+        const x = Math.max(cand.x, Math.min(cand.x + it.w, sx))
+        const y = Math.max(cand.y, Math.min(cand.y + it.h, sy))
+        const dist = Math.hypot(sx - x, sy - y)
+        if (dist > maxStem) continue
+        let crossings = 0
+        for (const lead of placedLeaders) {
+          if (segmentsCross(sx, sy, x, y, lead.sx, lead.sy, lead.x, lead.y)) crossings++
+        }
+        let anchorHits = 0
+        for (const other of list) {
+          if (other.it === it) continue
+          if (other.sx >= cand.x - 6 && other.sx <= cand.x + it.w + 6 && other.sy >= cand.y - 6 && other.sy <= cand.y + it.h + 6) anchorHits++
+        }
+        const avoidPenalty = localAvoid.length && overlapsAny(cand, localAvoid) ? 90 : 0
+        const cost = dist + cand.dirPenalty + crossings * 260 + anchorHits * 160 + avoidPenalty
+        if (cost < bestCost) {
+          bestCost = cost
+          best = { x: cand.x, y: cand.y, w: it.w, h: it.h, ax: x, ay: y, dist }
         }
       }
       if (!best) { it.wrap.style.display = 'none'; continue }
-      placed.push(best)
-      const x = Math.max(best.x, Math.min(best.x + it.w, sx)), y = Math.max(best.y, Math.min(best.y + it.h, sy))
+      placed.push({ x: best.x, y: best.y, w: best.w, h: best.h })
+      placedLeaders.push({ sx, sy, x: best.ax, y: best.ay })
       it.wrap.style.transform = `translate(${best.x}px, ${best.y}px)`
-      it.stem.style.height = Math.hypot(sx - x, sy - y) + 'px'
-      it.stem.style.left = (x - best.x) + 'px'; it.stem.style.top = (y - best.y) + 'px'
-      it.stem.style.transform = `rotate(${Math.atan2(sy - y, sx - x) - Math.PI / 2}rad)`
+      it.stem.style.height = Math.round(best.dist * 10) / 10 + 'px'
+      it.stem.style.left = (best.ax - best.x) + 'px'; it.stem.style.top = (best.ay - best.y) + 'px'
+      it.stem.style.transform = `rotate(${Math.atan2(sy - best.ay, sx - best.ax) - Math.PI / 2}rad)`
     }
   }
   // 切换 class（如远景紧凑态/悬停展开），尺寸随之变化需重新测量

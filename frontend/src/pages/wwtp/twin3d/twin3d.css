@@ -46,12 +46,13 @@
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box{color:#eaf6ff;background:rgba(6,22,46,.9);border-color:rgba(56,189,248,.68);box-shadow:0 3px 12px rgba(2,10,24,.55);text-shadow:none;backdrop-filter:blur(6px)}
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box b{color:#ffffff}
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box span,.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-box small{color:#9fd2f5}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem{background:linear-gradient(180deg,rgba(56,189,248,.92),rgba(56,189,248,.18))}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem::after{background:#38bdf8;box-shadow:0 0 6px rgba(56,189,248,.8)}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem{background:linear-gradient(180deg,rgba(56,189,248,.96),rgba(56,189,248,.62))}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label .t3-label-stem::after{background:#38bdf8;border-color:#fff;box-shadow:0 0 8px rgba(56,189,248,.9)}
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2{color:#9cc9f0}
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 b{color:#38bdf8}
 .t3-stage.is-engineering .t3-labels.is-engineering .t3-lb-unit .l2 .dv{color:#7fa6cc}
-.t3-stage.is-engineering .t3-labels.is-engineering .t3-label.is-sel .t3-label-box{color:#ffffff;background:rgba(12,78,138,.94);border-color:#7dd3fc;box-shadow:0 0 14px rgba(56,189,248,.5)}
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label.is-sel .t3-label-box,
+.t3-stage.is-engineering .t3-labels.is-engineering .t3-label.is-hovered .t3-label-box{color:#ffffff;background:rgba(12,78,138,.94);border-color:#7dd3fc;box-shadow:0 0 14px rgba(56,189,248,.55)}
 
 .t3-patrol{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:5;background:var(--hud-glass,rgba(3,30,70,.92));border:1px solid var(--hud-border-hi,rgba(56,189,248,.55));color:var(--hud-t1,#dff4ff);
   padding:5px 14px;font-size:13px;white-space:nowrap;box-shadow:0 0 16px rgba(56,189,248,.22)}
@@ -82,11 +83,13 @@
 /* 三维标签 */
 .t3-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2}
 .t3-label{position:absolute;left:0;top:0;will-change:transform}
+.t3-label.is-hovered,.t3-label.is-sel{z-index:20}
 .t3-label.clickable .t3-label-box{pointer-events:auto;cursor:pointer}
 .t3-label-box{position:relative;white-space:nowrap;font-size:12px;line-height:1.35;color:#e6f4ff;background:rgba(4,26,60,.86);border:1px solid rgba(125,211,252,.55);
-  padding:3px 8px;border-radius:3px;box-shadow:0 2px 10px rgba(0,0,0,.35)}
-.t3-label-stem{position:absolute;width:1px;transform-origin:top center;background:linear-gradient(180deg,rgba(125,211,252,.9),rgba(125,211,252,.1));pointer-events:none}
-.t3-label-stem::after{content:"";position:absolute;left:-2px;bottom:-2px;width:5px;height:5px;border-radius:50%;background:#7dd3fc}
+  padding:3px 8px;border-radius:3px;box-shadow:0 2px 10px rgba(0,0,0,.35);transition:border-color .14s,background .14s,box-shadow .14s}
+.t3-label-stem{position:absolute;width:1.5px;transform-origin:top center;background:linear-gradient(180deg,rgba(125,211,252,.95),rgba(56,189,248,.58));pointer-events:none}
+.t3-label-stem::after{content:"";position:absolute;left:-2.75px;bottom:-3.5px;width:7px;height:7px;border-radius:50%;background:#38bdf8;border:1.5px solid #e0f7ff;box-shadow:0 0 8px rgba(56,189,248,.9);box-sizing:border-box}
+.t3-label.is-hovered .t3-label-stem,.t3-label.is-sel .t3-label-stem{background:linear-gradient(180deg,#e0f7ff,#38bdf8);box-shadow:0 0 6px rgba(56,189,248,.7)}
 .t3-lb-unit .l1{display:flex;align-items:center;gap:5px;font-size:13px}
 .t3-lb-unit .l1 b{color:#fff;font-weight:600}
 .t3-lb-unit .l1 b{max-width:24ch;overflow:hidden;text-overflow:ellipsis}
@@ -104,7 +107,8 @@
 .t3-label.is-patrol .t3-label-box{border-color:#ffd166;box-shadow:0 0 14px rgba(255,209,102,.55)}
 .t3-lb-aux .t3-label-box{background:rgba(4,24,56,.84);color:#9cd6ff;border-color:rgba(47,180,255,.45);font-size:11.5px;padding:1px 6px}
 .t3-lb-aux .t3-label-stem{background:rgba(47,180,255,.55)}.t3-lb-aux .t3-label-stem::after{display:none}
-.t3-lb-eq .t3-label-box{font-size:11.5px;padding:1px 6px;background:rgba(4,26,60,.8);border-color:rgba(125,211,252,.35)}
+.t3-lb-eq .t3-label-box{font-size:11.5px;padding:1px 6px;background:rgba(4,26,60,.82);border-color:rgba(125,211,252,.42)}
+.t3-label.is-hovered .t3-label-box,.t3-lb-eq.is-hovered .t3-label-box{border-color:#bae6fd;background:rgba(6,88,162,.96);box-shadow:0 0 14px rgba(56,189,248,.62);color:#fff}
 .t3-lb-eq.is-sel .t3-label-box{border-color:#7dd3fc;background:rgba(0,110,200,.95)}
 .t3-labels .dot,.t3-side .dot{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none;margin-right:4px;background:#34d399;box-shadow:0 0 6px currentColor}
 .dot.st-run,.dot.st-running{background:#34d399;color:#34d399}.dot.st-idle,.dot.st-stopped{background:#fbbf24;color:#fbbf24}

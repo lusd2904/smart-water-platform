@@ -2,10 +2,13 @@
 .tw3-root[data-theme="night"] { background: radial-gradient(ellipse at 50% 38%, #0c2137 0%, #071424 56%, #040b16 100%); }
 .tw3-host, .tw3-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; outline: none; }
 .tw3-label-layer { position: absolute; inset: 0 auto auto 0; z-index: 2; overflow: hidden; pointer-events: none; }
-.tw3-label-layer .t3-label { position: absolute; top: 0; left: 0; white-space: nowrap; pointer-events: none; }
-.tw3-label-layer .t3-label.clickable { pointer-events: auto; cursor: pointer; }
-.tw3-label-layer .t3-label-box { padding: 5px 8px; border: 1px solid rgba(125,211,252,.45); border-radius: 4px; background: rgba(13,31,58,.92); color: #e0f2fe; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
-.tw3-label-layer .t3-label-stem { position: absolute; top: 100%; width: 1px; background: rgba(125,211,252,.65); }
+.tw3-label-layer .t3-label { position: absolute; top: 0; left: 0; white-space: nowrap; pointer-events: none; will-change: transform; }
+.tw3-label-layer .t3-label.is-hovered, .tw3-label-layer .t3-label.is-sel { z-index: 20; }
+.tw3-label-layer .t3-label.clickable .t3-label-box { pointer-events: auto; cursor: pointer; }
+.tw3-label-layer .t3-label-box { padding: 5px 8px; border: 1px solid rgba(125,211,252,.45); border-radius: 4px; background: rgba(13,31,58,.92); color: #e0f2fe; box-shadow: 0 3px 12px rgba(0,0,0,.3); transition: border-color .14s, background .14s, box-shadow .14s; }
+.tw3-label-layer .t3-label-stem { position: absolute; width: 1.5px; transform-origin: top center; pointer-events: none; background: linear-gradient(180deg, rgba(125,211,252,.95), rgba(56,189,248,.58)); }
+.tw3-label-layer .t3-label-stem::after { content: ""; position: absolute; left: -2.75px; bottom: -3.5px; width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; border: 1.5px solid #e0f7ff; box-shadow: 0 0 8px rgba(56,189,248,.9); box-sizing: border-box; }
+.tw3-label-layer .t3-label.is-hovered .t3-label-stem, .tw3-label-layer .t3-label.is-sel .t3-label-stem { background: linear-gradient(180deg, #e0f7ff, #38bdf8); box-shadow: 0 0 6px rgba(56,189,248,.7); }
 .tw3-bar { position: absolute; z-index: 5; top: 10px; left: 12px; right: 12px; display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; box-sizing: border-box; min-height: 34px; max-width: calc(100% - 24px); padding: 4px 6px; overflow-x: auto; white-space: nowrap; scrollbar-width: thin; border: 1px solid rgba(91,148,192,.32); border-radius: 8px; background: rgba(5,17,31,.84); box-shadow: 0 3px 12px rgba(0,0,0,.2); backdrop-filter: blur(10px); }
 .tw3-bar > * { flex-shrink: 0; }
 .tw3-view-group, .tw3-extra { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }

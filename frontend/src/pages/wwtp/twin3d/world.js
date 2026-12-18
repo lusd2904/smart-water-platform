@@ -418,12 +418,12 @@ export class TwinWorld {
     for (const [unitId, list] of this.byUnit) {
       const main = list.filter(it => !it.aux); if (!main.length) continue
       const anchor = new THREE.Vector3(); main.forEach(it => anchor.add(new THREE.Vector3(it.x, 0, it.z))); anchor.multiplyScalar(1 / main.length)
-      anchor.y = Math.max(...main.map(it => it.h)) + 2
-      const it = this.labels.add({ id: 'u' + unitId, anchor, priority: 5, cls: 't3-lb-unit is-compact', avoid: main.map(item => item.box), onClick: () => this.selectUnit(unitId, { fly: true }) })
+      anchor.y = Math.max(...main.map(it => it.h)) + 0.9
+      const it = this.labels.add({ id: 'u' + unitId, anchor, priority: 5, cls: 't3-lb-unit is-compact', onClick: () => this.selectUnit(unitId, { fly: true }) })
       this.unitLabels.set(unitId, it); this.refreshLabel(unitId)
     }
     this.auxLabels = this.items.filter(it => it.aux).map(it => {
-      const lb = this.labels.add({ id: it.key, anchor: new THREE.Vector3(it.x, it.h + 1.5, it.z), priority: 1, cls: 't3-lb-aux', html: `<span>${TYPE_NAME[it.type] || it.name}</span>` })
+      const lb = this.labels.add({ id: it.key, anchor: new THREE.Vector3(it.x, it.h + 0.6, it.z), priority: 1, cls: 't3-lb-aux', html: `<span>${TYPE_NAME[it.type] || it.name}</span>` })
       return lb
     })
   }
@@ -693,6 +693,7 @@ export class TwinWorld {
     if (this.hovered) this.applyTint(this.hovered, 0)
     this.hovered = p
     if (p && p.unitId != null) this.applyTint(p, 1)
+    for (const lb of this.equipLabels) this.labels.setClass(lb, 'is-hovered', !!p?.equip && lb.equip === p.equip)
     this.renderer.domElement.style.cursor = p && (p.unitId != null || p.item.obj.userData.floors) ? 'pointer' : ''
     this.refreshRings()
     this.emit('hover', p ? { unitId: p.unitId, equip: p.equip ? this.equipInfo(p.equip) : null, name: p.item.unit?.name || p.item.name || TYPE_NAME[p.item.type], building: p.unitId == null && !!p.item.obj.userData.floors, exploded: this.exploded === p.item } : null)
@@ -733,6 +734,7 @@ export class TwinWorld {
     this.clearEquipLabels()
     if (unitId != null) this.buildEquipLabels(unitId)
     this.syncCut()
+    this._blk = null
     this.refreshRings(); this.markActive()
     if (!silent) this.emit('select', unitId)
   }
@@ -957,7 +959,8 @@ export class TwinWorld {
     if (this.selEquip) this.applyTint({ equip: this.selEquip }, 0)
     this.selEquip = e
     if (e) { this.applyTint({ equip: e }, 1); if (fly) this.flyToEquip(e) }
-    this.equipLabels.forEach(lb => lb.wrap.classList.toggle('is-sel', lb.equip === e))
+    this.equipLabels.forEach(lb => this.labels.setClass(lb, 'is-sel', lb.equip === e))
+    this._blk = null
     this.markActive()
     this.emit('equip', e ? this.equipInfo(e) : null)
   }
@@ -983,8 +986,12 @@ export class TwinWorld {
   }
   buildEquipLabels(unitId) {
     for (const it of this.byUnit.get(unitId) || []) for (const e of it.equip.slice(0, 16)) {
-      const anchor = () => { const b = e._box || (e._box = new THREE.Box3().setFromObject(e.object)); return new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y + 0.6, (b.min.z + b.max.z) / 2) }
-      const lb = this.labels.add({ id: 'e' + it.key + e.i, anchor, priority: 3, cls: 't3-lb-eq', onClick: () => this.selectEquip(e) })
+      const anchor = () => { const b = e._box || (e._box = new THREE.Box3().setFromObject(e.object)); return new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y + 0.25, (b.min.z + b.max.z) / 2) }
+      const lb = this.labels.add({
+        id: 'e' + it.key + e.i, anchor, priority: 5, keepClose: true, maxStem: 48, cls: 't3-lb-eq',
+        onClick: () => this.selectEquip(e),
+        onHover: active => this.setHover(active ? { item: it, unitId: it.unitId, equip: e } : null),
+      })
       lb.equip = e; this.equipLabels.push(lb)
     }
     this.refreshEquipLabels()
@@ -1003,7 +1010,7 @@ export class TwinWorld {
       if (e.device?.status !== 'fault') continue
       const b = new THREE.Box3().setFromObject(e.object); if (b.isEmpty()) continue
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.faultTex, depthTest: false, transparent: true }))
-      sp.position.set((b.min.x + b.max.x) / 2, b.max.y + 3.2, (b.min.z + b.max.z) / 2); sp.scale.set(2.6, 2.6, 1); sp.renderOrder = 20
+      sp.position.set((b.min.x + b.max.x) / 2, b.max.y + 1.1, (b.min.z + b.max.z) / 2); sp.scale.set(2.2, 2.2, 1); sp.renderOrder = 20
       this.scene.add(sp); this.faultMarks.push(sp)
     }
     this.markActive()
@@ -1198,13 +1205,18 @@ export class TwinWorld {
     const d = this.camera.position.distanceTo(this.controls.target)
     const far = d > this.radius * 1.1
     for (const lb of this.auxLabels || []) lb.hidden = far
-    for (const lb of this.equipLabels) lb.hidden = d > 120
+    for (const lb of this.equipLabels) {
+      const focusedEq = lb.hovered || lb.equip === this.hovered?.equip || lb.equip === this.selEquip
+      lb.hidden = d > 135 && !focusedEq
+      lb.boost = focusedEq ? 10 : lb.equip?.device?.status === 'fault' ? 4 : 0
+    }
     // 单元铭牌：全景（距离接近全景镜头）只显示“名称 + 故障数”一行；拉近、悬停、选中、巡检时展开参数行
     const compact = d > (this._allDist || this.radius * 1.2) * 0.62
     const hov = this.hovered?.unitId
     for (const [uid, lb] of this.unitLabels) {
       const st = this.byUnit.get(uid)?.[0]?.status
       const focus = lb.hovered || uid === hov || uid === this.selected || uid === this.patrolUnit
+      lb.priority = this.selected == null ? 5 : (uid === this.selected ? 9 : 2)
       this.labels.setClass(lb, 'is-compact', compact && !focus)
       lb.boost = focus ? 8 : st === 'fault' ? 2 : 0
     }
@@ -1215,6 +1227,9 @@ export class TwinWorld {
     // 与 twin.css 的标签裁剪区一致，避免候选位置落到不可见的 HUD 区域。
     if (this.host.closest('.tw-bg') && this.size) {
       out.push({ x: 0, y: 0, w: this.size.w, h: 176 }, { x: 0, y: this.size.h - 140, w: this.size.w, h: 140 })
+      if (!this.host.closest('.tw-bg.full')) {
+        out.push({ x: 0, y: 0, w: 376, h: this.size.h }, { x: this.size.w - 376, y: 0, w: 376, h: this.size.h })
+      }
     }
     if (sel) {
       const r0 = this.host.getBoundingClientRect(), sc = r0.width / (this.host.clientWidth || 1)

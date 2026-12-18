@@ -606,7 +606,7 @@ function addPlant(world, plant, point, choosePlant, eventCount) {
   if (world.labels.filter(label => label.cls === 'city3d-plant-label').length < 8) world.labels.push({
     id: 'plant-' + plant.id,
     html: '<span class="city3d-label-dot"></span><b>' + escapeHtml(plant.shortName || plant.name || '未命名厂站') + '</b>',
-    anchor: point.clone().add(new THREE.Vector3(0, 5.6 * scale, 0)), priority: 20,
+    anchor: point.clone().add(new THREE.Vector3(0, 3.2 * scale, 0)), priority: 20,
     cls: 'city3d-plant-label', onClick: () => choosePlant(plant),
   })
   return stage

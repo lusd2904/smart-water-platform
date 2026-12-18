@@ -526,7 +526,8 @@ export class TwinEngine {
     this.controls.update(); const tickActive = this.tick?.(this.t, dt)
     if (firstFrameStarted) this._recordTiming('fix13i-engine-first-frame-tick-end', { duration: Math.round(performance.now() - firstFrameStarted) })
     const rect = this.renderer.domElement.getBoundingClientRect(), scaleX = rect.width / Math.max(1, this.renderer.domElement.clientWidth), scaleY = rect.height / Math.max(1, this.renderer.domElement.clientHeight)
-    const blockers = [...this.host.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } })
+    const blockerRoot = this.host.closest?.('.tw3-root') || this.host.parentElement || this.host
+    const blockers = [...blockerRoot.querySelectorAll('[data-blockers]')].map(el => { const r = el.getBoundingClientRect(); return { x: (r.left - rect.left) / (scaleX || 1), y: (r.top - rect.top) / (scaleY || 1), w: r.width / (scaleX || 1), h: r.height / (scaleY || 1) } }).filter(b => b.w > 0 && b.h > 0)
     this.labels.update(this.camera, this.renderer.domElement.clientWidth, this.renderer.domElement.clientHeight, blockers)
     if (firstFrameStarted) this._recordTiming('fix13i-engine-first-frame-labels-end', { duration: Math.round(performance.now() - firstFrameStarted) })
     // Keep a full-scene safety scan while limiting its traversal to twice per second.
