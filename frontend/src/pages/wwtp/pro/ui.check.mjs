@@ -6,7 +6,10 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter } from 'react-router-dom'
+import * as rrd from 'react-router-dom'
+
+const MemoryRouter = rrd.MemoryRouter ?? rrd.default?.MemoryRouter
+assert.equal(typeof MemoryRouter, 'function', 'MemoryRouter 加载失败')
 
 const temporary = await mkdtemp(resolve('node_modules/.t27-wwtp-'))
 try {
