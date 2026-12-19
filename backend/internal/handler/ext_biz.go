@@ -515,7 +515,18 @@ func (h *H) bizNotify(orgPath string, exclude uint, kind, title, content, link, 
 		}
 	}
 	if len(msgs) > 0 {
-		h.DB.Create(&msgs)
+		if h.DB.Create(&msgs).Error == nil {
+			uids := make([]uint, 0, len(msgs))
+			for _, m := range msgs {
+				uids = append(uids, m.UserID)
+			}
+			t46SsePublish(uids, map[string]any{
+				"title":  title,
+				"kind":   kind,
+				"link":   link,
+				"sender": sender,
+			})
+		}
 	}
 }
 

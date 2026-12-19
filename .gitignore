@@ -12,3 +12,4 @@ backend/sw-seed
 .DS_Store
 __MACOSX/
 __pycache__/
+backups/

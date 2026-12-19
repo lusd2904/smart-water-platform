@@ -271,7 +271,7 @@ function MonthlyFill({ onChanged }) {
         </div>
         <Btn sm kind="danger" onClick={() => go('/biz/data/lineage-lock')}>前往数据质量整改 / 解锁</Btn>
       </div>}
-      <div className="biz-stats">
+      <div className="biz-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
         <Stat k="日报覆盖 / 已审" v={`${agg?.dailyCount ?? 0} / ${agg?.approvedDaily ?? 0}`} unit="天" icon="calendar" tone="blue" sub={srcText} />
         <Stat k="月水质达标率" v={agg?.waterPassRate == null ? '缺测' : fmtN(agg.waterPassRate, 1)} unit={agg?.waterPassRate == null ? '' : '%'} icon="drop"
           tone={agg?.waterPassRate == null ? 'gray' : agg.waterPassRate >= 95 ? 'green' : 'red'}

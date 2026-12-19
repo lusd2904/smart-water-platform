@@ -108,10 +108,10 @@ export default function EnvPermitOps() {
     const list = d?.quotaSeries || []
     if (!list.length) return null
     return {
-      legend: { data: ['COD配额占比', 'NH3-N配额占比', 'TN配额占比', 'TP配额占比'], top: 0 },
-      grid: { left: 48, right: 20, top: 38, bottom: 42 },
+      legend: { data: ['COD配额占比', 'NH3-N配额占比', 'TN配额占比', 'TP配额占比'], top: 0, right: 8, textStyle: { fontSize: 11 } },
+      grid: { left: 48, right: 20, top: 52, bottom: 42 },
       xAxis: { type: 'category', data: list.map(x => x.label), axisLabel: { interval: 0, fontSize: 11 } },
-      yAxis: { type: 'value', name: '占比 (%)', min: 0 },
+      yAxis: { type: 'value', name: '占比 (%)', nameGap: 14, min: 0 },
       tooltip: { trigger: 'axis', valueFormatter: v => (v == null ? '--' : `${fmtN(v, 1)}%`) },
       series: [
         { name: 'COD配额占比', type: 'bar', barMaxWidth: 20, data: list.map(x => x.codPct ?? null) },
@@ -138,7 +138,7 @@ export default function EnvPermitOps() {
     if (!list.length) return null
     return {
       legend: { data: ['累计时长 (h)', '标记次数'], top: 0 },
-      grid: { left: 48, right: 48, top: 38, bottom: 28 },
+      grid: { left: 48, right: 48, top: 48, bottom: 28 },
       xAxis: { type: 'category', data: list.map(x => x.name) },
       yAxis: [
         { type: 'value', name: '时长 (h)', min: 0 },

@@ -28,8 +28,9 @@ export default function BizApp() {
 
 function Shell({ me }) {
   const loc = useLocation()
+  const go = useNavigate()
   const rootRef = useRef()
-  const unread = useUnread()
+  const { unread, liveAlert, dismissAlert } = useLiveAlerts()
   const [fold, setFold] = useFold()
   const [cmdk, setCmdk] = useState(false)
   // ⌘K / Ctrl+K 打开命令面板（只在业务系统内监听）
@@ -51,6 +52,18 @@ function Shell({ me }) {
         </Routes>
       </main>
     </div>
+    {liveAlert && <div className={'biz-live-alert' + (liveAlert.critical ? ' is-crit' : '')} role="status" aria-live="polite">
+      <div className="biz-live-hd">
+        <BizIcon n="alert" s={15} />
+        <b>{liveAlert.tag || '实时提醒'}</b>
+        <button type="button" className="biz-live-x" aria-label="关闭提醒" onClick={dismissAlert}>×</button>
+      </div>
+      <div className="biz-live-t">{liveAlert.title}</div>
+      {liveAlert.sub && <div className="biz-live-s">{liveAlert.sub}</div>}
+      <div className="biz-live-ft">
+        <Btn sm kind={liveAlert.critical ? 'danger' : 'pri'} onClick={() => { const to = liveAlert.link; dismissAlert(); go(to || '/biz/work/command-hub') }}>直达处置</Btn>
+      </div>
+    </div>}
     {cmdk && <CmdK onClose={() => setCmdk(false)} />}
     <ToastHost /><PromptHost />
   </div>
@@ -113,21 +126,134 @@ function FromBar() {
     <span className="biz-sp" /><Btn sm kind="soft" icon="chevLeft" onClick={() => go(from)}>返回驾驶舱</Btn></div>
 }
 
-// ---------------------------------------------------------------- 未读消息（顶栏铃铛与侧栏共用）
-function useUnread() {
+// ---------------------------------------------------------------- 未读消息与 SSE 实时红线推送（断线指数退避 + 60s 轮询兜底）
+function parseSseChunk(raw, onEvent) {
+  const lines = raw.split(/\r?\n/)
+  let ev = 'message'
+  const dataLines = []
+  for (const line of lines) {
+    if (!line || line.startsWith(':')) continue
+    if (line.startsWith('event:')) ev = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+  }
+  if (!dataLines.length) return
+  try {
+    onEvent(ev, JSON.parse(dataLines.join('\n')))
+  } catch { /* 忽略非 JSON 心跳帧 */ }
+}
+
+function useLiveAlerts() {
   const { me, menu } = useBiz()
   const { ver } = useApp() || {}
   const [unread, setUnread] = useState(0)
+  const [liveAlert, setLiveAlert] = useState(null)
+  const lastMsgIdRef = useRef(null)
+  const lastRedlineRef = useRef(null)
   const hasWork = menu('work')
+
   useEffect(() => {
-    if (!hasWork) return
+    if (!hasWork) {
+      setUnread(0)
+      setLiveAlert(null)
+      return undefined
+    }
     let alive = true
-    const f = () => biz.get('/work/messages', { unread: 1, size: 1 }).then(d => alive && setUnread(d?.unread || 0)).catch(() => {})
-    f(); const t = setInterval(f, 60000)
-    window.addEventListener('biz-msg-changed', f)
-    return () => { alive = false; clearInterval(t); window.removeEventListener('biz-msg-changed', f) }
+    let ctrl = null
+    let retryTimer = null
+    let backoff = 2000
+
+    const pollUnread = () => {
+      biz.get('/work/messages', { unread: 1, size: 1 })
+        .then(d => { if (alive) setUnread(d?.unread || 0) })
+        .catch(() => {})
+    }
+
+    const handleEvent = (evName, payload) => {
+      if (!alive || !payload || typeof payload !== 'object') return
+      if (typeof payload.unread === 'number') setUnread(payload.unread)
+
+      const msg = payload.latestMsg
+      const redCount = typeof payload.redlineCount === 'number' ? payload.redlineCount : null
+      const topRed = Array.isArray(payload.topRedlines) && payload.topRedlines.length ? payload.topRedlines[0] : null
+
+      if (evName === 'snapshot') {
+        if (lastMsgIdRef.current == null) lastMsgIdRef.current = msg?.id || 0
+        if (lastRedlineRef.current == null && redCount != null) lastRedlineRef.current = redCount
+        return
+      }
+      if (evName === 'alert') {
+        const prevMsgId = lastMsgIdRef.current ?? 0
+        const prevRed = lastRedlineRef.current ?? 0
+        if (msg?.id && msg.id > prevMsgId) {
+          lastMsgIdRef.current = msg.id
+          if (redCount != null) lastRedlineRef.current = redCount
+          setLiveAlert({
+            tag: msg.kind === 'alarm' ? '实时红线预警' : '新业务提醒',
+            title: msg.title || payload.event?.title || '收到新消息提醒',
+            sub: msg.sender ? `来源：${msg.sender}` : '',
+            link: msg.link || payload.event?.link || '/biz/work/messages',
+            critical: msg.kind === 'alarm',
+          })
+        } else if (redCount != null && redCount > prevRed && topRed) {
+          lastRedlineRef.current = redCount
+          setLiveAlert({
+            tag: '红线阻塞新增',
+            title: topRed.title || '检测到新的红线待办',
+            sub: `${topRed.plantName || ''}${topRed.module ? ' · ' + topRed.module : ''}`,
+            link: topRed.link || '/biz/work/command-hub',
+            critical: topRed.severity === 'critical',
+          })
+        }
+      }
+    }
+
+    const connect = async () => {
+      if (!alive) return
+      const token = localStorage.getItem('sw_token') || ''
+      if (!token) return
+      ctrl = new AbortController()
+      try {
+        const res = await fetch('/api/biz/work/stream', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+          signal: ctrl.signal,
+        })
+        if (!res.ok || !res.body) throw new Error('sse unavailable')
+        backoff = 2000
+        const reader = res.body.getReader()
+        const dec = new TextDecoder()
+        let buf = ''
+        while (alive) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buf += dec.decode(value, { stream: true })
+          const parts = buf.split(/\r?\n\r?\n/)
+          buf = parts.pop() || ''
+          parts.forEach(p => parseSseChunk(p, handleEvent))
+        }
+      } catch {
+        // 断线自动静默退避重连，避免产生 console error
+      }
+      if (alive) {
+        retryTimer = setTimeout(connect, backoff)
+        backoff = Math.min(30000, backoff * 2)
+      }
+    }
+
+    pollUnread()
+    connect()
+    const pollTimer = setInterval(pollUnread, 60000)
+    window.addEventListener('biz-msg-changed', pollUnread)
+    return () => {
+      alive = false
+      if (retryTimer) clearTimeout(retryTimer)
+      if (ctrl) ctrl.abort()
+      clearInterval(pollTimer)
+      window.removeEventListener('biz-msg-changed', pollUnread)
+    }
   }, [hasWork, ver, me])
-  return hasWork ? unread : 0
+
+  return { unread: hasWork ? unread : 0, liveAlert, dismissAlert: () => setLiveAlert(null) }
 }
 
 // 侧栏折叠：用户手动切换后记住；未手动切换时 <1440 宽默认折叠到 64px
