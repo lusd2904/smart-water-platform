@@ -242,7 +242,9 @@ func (h *H) registerT51Attachments(a *gin.RouterGroup) {
 		if _, err := t51AttEnsureDir(t51AttUploadDir()); err != nil {
 			fmt.Println("t51att mkdir:", err)
 		}
-		_ = PolishT51AttachmentDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT51AttachmentDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/files", h.t51AttAudit(), h.bizLoad())

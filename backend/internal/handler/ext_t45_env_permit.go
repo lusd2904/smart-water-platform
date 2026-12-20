@@ -502,7 +502,9 @@ func (h *H) registerT45EnvPermit(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t45env automigrate:", err)
 		}
-		_ = PolishT45EnvPermitDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT45EnvPermitDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t45-env", h.bizAudit(), h.bizLoad(), bizMenuGuard("report"))

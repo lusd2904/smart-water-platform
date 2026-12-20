@@ -423,7 +423,9 @@ func (h *H) registerT45CarbonOps(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t45carbon automigrate:", err)
 		}
-		_ = PolishT45CarbonDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT45CarbonDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t45-carbon", h.bizAudit(), h.bizLoad(), bizMenuGuard("finance"))

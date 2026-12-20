@@ -629,7 +629,9 @@ func (h *H) registerT48BudgetSafety(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t48budsaf automigrate:", err)
 		}
-		_ = PolishT48BudgetSafetyDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT48BudgetSafetyDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t48-budget-safety", h.bizAudit(), h.bizLoad())

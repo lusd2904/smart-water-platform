@@ -571,7 +571,9 @@ func (h *H) registerT50PppContract(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50pppcon automigrate:", err)
 		}
-		_ = PolishT50PppContractDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50PppContractDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t50-ppp-contract", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("finance", "project"))

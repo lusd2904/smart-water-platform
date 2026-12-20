@@ -300,7 +300,9 @@ func (h *H) registerT45MobileOps(a *gin.RouterGroup) {
 		if err := h.DB.AutoMigrate(&T45MobileCheckin{}, &T45MobileReport{}); err != nil {
 			fmt.Println("t45mobile automigrate:", err)
 		}
-		_ = PolishT45MobileDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT45MobileDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t45-mobile", h.bizAudit(), h.bizLoad(), bizMenuGuard("work"))

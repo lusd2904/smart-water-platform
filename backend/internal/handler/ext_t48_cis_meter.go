@@ -613,7 +613,9 @@ func (h *H) registerT48CisMeter(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t48cis automigrate:", err)
 		}
-		_ = PolishT48CisMeterDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT48CisMeterDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t48-cis", h.bizAudit(), h.bizLoad(), bizMenuGuard("cis"))

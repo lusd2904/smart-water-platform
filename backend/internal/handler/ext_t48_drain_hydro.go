@@ -566,7 +566,9 @@ func (h *H) registerT48DrainHydro(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t48-drain-hydro automigrate:", err)
 		}
-		_ = PolishT48DrainHydroDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT48DrainHydroDemoData(h.DB)
+		}
 	}
 	if a == nil {
 		return

@@ -978,7 +978,9 @@ func (h *H) registerT50GovHseEsg(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50govesg automigrate:", err)
 		}
-		_ = PolishT50GovHseEsgDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50GovHseEsgDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t50-gov-hse-esg", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("report", "safety", "finance"))

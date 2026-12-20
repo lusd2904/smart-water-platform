@@ -360,7 +360,9 @@ func (h *H) registerT45SafetyDoc(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t45safdoc automigrate:", err)
 		}
-		_ = PolishT45SafetyDocDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT45SafetyDocDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t45-safety-doc", h.bizAudit(), h.bizLoad())
