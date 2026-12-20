@@ -981,6 +981,231 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 		}
 	}
 
+	// ------------------------------------------------------------ T48 全产业链主业核心待办与红线
+	// T48-02: 欠费停复水审批单（menus["cis"]，→ /biz/cis/billing?tab=shutoffs&id=<id>）
+	if menus["cis"] && h.DB.Migrator().HasTable("t48_cis_shutoff_orders") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48CisShutoffOrder{}), sc, singlePlant); ok {
+			var rows []T48CisShutoffOrder
+			q.Where("status IN ?", []string{"reminded", "approved"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			stNames := map[string]string{"reminded": "已催告待批", "approved": "已批待停水"}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isCrit := r.UserCategory == "resident" && r.OverdueDays >= 60
+				lvl := 2
+				if isCrit {
+					lvl = 1
+				}
+				reason := ""
+				if isCrit {
+					reason = fmt.Sprintf("%s 居民停水单 %s 逾期 %d 天（≥60天民生红线），需审慎复核审批", pname, r.OrderCode, r.OverdueDays)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t48_cis_shutoff",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("停复水单 · %s（%s）", t44HubOr(r.OrderCode, ""), t44HubOr(r.CustomerName, "用水户")),
+						Sub:     fmt.Sprintf("%s · 欠费 ¥%.2f · 逾期 %d 天", pname, r.ArrearsAmount, r.OverdueDays),
+						Status:  t44HubMapLookup(stNames, r.Status, "待办"),
+						Action:  "停复水审批",
+						Level:   lvl,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    fmt.Sprintf("/biz/cis/billing?tab=shutoffs&id=%d", r.ID),
+						Overdue: r.OverdueDays >= 60,
+					},
+					Domain:        t44HubDomainSupplyDrain,
+					Module:        "欠费停复水闭环",
+					PlantID:       r.PlantID,
+					IsRedline:     isCrit,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// T48-02: JJG 162 到期轮换贸易水表（menus["cis"]，→ /biz/cis/audit-meter?tab=meters&id=<id>）
+	if menus["cis"] && h.DB.Migrator().HasTable("t48_cis_water_meters") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48CisWaterMeter{}), sc, singlePlant); ok {
+			var rows []T48CisWaterMeter
+			q.Where("status = ?", "due_rotate").
+				Order("next_due_date asc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t48_cis_meter_due",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("水表到期轮换 · %s（DN%d）", t44HubOr(r.MeterCode, ""), r.CaliberDn),
+						Sub:     fmt.Sprintf("%s · %s · 强检到期 %s", pname, t44HubOr(r.CustomerName, "贸易结算户"), t44HubOr(r.NextDueDate, "--")),
+						Status:  "待强检轮换",
+						Action:  "安排轮换",
+						Level:   2,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    fmt.Sprintf("/biz/cis/audit-meter?tab=meters&id=%d", r.ID),
+						Overdue: r.NextDueDate != "" && r.NextDueDate < now.Format("2006-01-02"),
+					},
+					Domain:  t44HubDomainSupplyDrain,
+					Module:  "JJG 162 表务强检",
+					PlantID: r.PlantID,
+				})
+			}
+		}
+	}
+
+	// T48-04: 污水核心工艺参数变更审批（menus["wwtp"]，注意列名 change_status）
+	if menus["wwtp"] && h.DB.Migrator().HasTable("t48_wwtp_process_changes") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48WwtpProcessChange{}), sc, singlePlant); ok {
+			var rows []T48WwtpProcessChange
+			q.Where("change_status IN ?", []string{"submitted", "approved"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			stNames := map[string]string{"submitted": "待审批", "approved": "已批待执行"}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isHigh := r.RiskLevel == "high"
+				lvl := 2
+				if isHigh {
+					lvl = 1
+				}
+				reason := ""
+				if isHigh {
+					reason = fmt.Sprintf("%s 高风险工艺变更 %s（%s %s→%s），须双人审批并落实回退预案", pname, r.ChangeCode, r.ParamName, r.BeforeVal, r.AfterVal)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "t48_wwtp_change",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("工艺参数变更 · %s（%s）", t44HubOr(r.ChangeCode, ""), t44HubOr(r.ParamName, "核心参数")),
+						Sub:    fmt.Sprintf("%s · %s → %s", pname, t44HubOr(r.BeforeVal, "--"), t44HubOr(r.AfterVal, "--")),
+						Status: t44HubMapLookup(stNames, r.Status, "待审批"),
+						Action: "审批执行",
+						Level:  lvl,
+						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:   fmt.Sprintf("/biz/wwtp/process-plan?tab=changes&id=%d", r.ID),
+					},
+					Domain:        t44HubDomainWaterQuality,
+					Module:        "工艺变更审批",
+					PlantID:       r.PlantID,
+					IsRedline:     isHigh,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// T48-05: 排水第三方施工保护受控审批（menus["drainage"]，注意列名 prot_stage）
+	if menus["drainage"] && h.DB.Migrator().HasTable("t48_drain_third_party_prots") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48DrainThirdPartyProt{}), sc, singlePlant); ok {
+			var rows []T48DrainThirdPartyProt
+			q.Where("prot_stage IN ?", []string{"reported", "scheme_approved", "suspended"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			stNames := map[string]string{"reported": "待审方案", "scheme_approved": "待进场监护", "suspended": "责令停工"}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isRed := r.Stage == "suspended" || r.RiskLevel == "high"
+				lvl := 2
+				if isRed {
+					lvl = 1
+				}
+				reason := ""
+				if isRed {
+					reason = fmt.Sprintf("%s 第三方涉管施工 %s（%s）当前状态「%s」/高风险，严防挖断主干管", pname, r.ProtCode, r.ProjectName, t44HubMapLookup(stNames, r.Stage, r.Stage))
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t48_drain_third_party",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("第三方施工保护 · %s（%s）", t44HubOr(r.ProtCode, ""), t44HubOr(r.ProjectName, "涉管施工")),
+						Sub:     fmt.Sprintf("%s · %s", pname, t44HubOr(r.ConstructorOrg, "施工单位")),
+						Status:  t44HubMapLookup(stNames, r.Stage, "待处置"),
+						Action:  "监护审批",
+						Level:   lvl,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    fmt.Sprintf("/biz/drainage/maint-env?tab=third-party&id=%d", r.ID),
+						Overdue: r.Stage == "suspended",
+					},
+					Domain:        t44HubDomainSupplyDrain,
+					Module:        "第三方施工保护",
+					PlantID:       r.PlantID,
+					IsRedline:     isRed,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// T48-06: 全面预算超支红灯预警（menus["finance"]，alert_level='red'）
+	if menus["finance"] && h.DB.Migrator().HasTable("t48_annual_budgets") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48AnnualBudget{}), sc, singlePlant); ok {
+			var rows []T48AnnualBudget
+			q.Where("alert_level = ?", "red").
+				Order("exec_rate_pct desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				reason := fmt.Sprintf("%s 预算科目 %s（%s）执行率 %.1f%% 已超 100%% 红灯线", pname, r.CostCenter, r.Category, r.ExecRatePct)
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:    "t48_budget_red",
+						ID:      r.ID,
+						Title:   fmt.Sprintf("超预算红灯 · %s（%s/%s）", t44HubOr(r.BudgetCode, ""), r.CostCenter, r.Category),
+						Sub:     fmt.Sprintf("%s · 执行率 %.1f%% · 预算 %.2f 万元", pname, r.ExecRatePct, r.AnnualBudgetWan),
+						Status:  "红灯超支",
+						Action:  "核查控费",
+						Level:   1,
+						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:    fmt.Sprintf("/biz/finance/budget-cost?tab=budgets&id=%d", r.ID),
+						Overdue: true,
+					},
+					Domain:        t44HubDomainAssetFinance,
+					Module:        "全面预算控费",
+					PlantID:       r.PlantID,
+					IsRedline:     true,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
+	// T48-06: 变配电电气两票在办/待许可（menus["safety"]，→ /biz/safety/two-tickets?tab=two-tickets&id=<id>）
+	if menus["safety"] && h.DB.Migrator().HasTable("t48_electric_two_tickets") {
+		if q, ok := t44HubApplyPlantScope(h.DB.Model(&T48ElectricTwoTicket{}), sc, singlePlant); ok {
+			var rows []T48ElectricTwoTicket
+			q.Where("status IN ?", []string{"draft", "issued", "permitted", "executing"}).
+				Order("updated_at desc, id desc").Limit(t44HubLimitPerTable).Find(&rows)
+			stNames := map[string]string{"draft": "草稿待签发", "issued": "已签发待许可", "permitted": "已许可待开工", "executing": "执行中"}
+			tpNames := map[string]string{"work_first": "第一种工作票", "work_second": "第二种工作票", "switch_op": "倒闸操作票"}
+			for _, r := range rows {
+				pname := t44HubPlantLabel(names, r.PlantID)
+				isRed := r.TicketType == "work_first" || r.TicketType == "switch_op"
+				lvl := 2
+				if isRed {
+					lvl = 1
+				}
+				reason := ""
+				if isRed {
+					reason = fmt.Sprintf("%s %s（%s %s）尚未终结闭环，涉高压电气红线", pname, t44HubMapLookup(tpNames, r.TicketType, "电气票"), r.SubstationName, r.VoltageLevel)
+				}
+				addItem(t44HubItem{
+					bizWorkItem: bizWorkItem{
+						Kind:   "t48_electric_ticket",
+						ID:     r.ID,
+						Title:  fmt.Sprintf("%s · %s（%s）", t44HubMapLookup(tpNames, r.TicketType, "电气两票"), t44HubOr(r.TicketCode, ""), r.VoltageLevel),
+						Sub:    fmt.Sprintf("%s · %s", pname, t44HubOr(r.SubstationName, "变配电室")),
+						Status: t44HubMapLookup(stNames, r.Status, "在办"),
+						Action: "许可闭环",
+						Level:  lvl,
+						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
+						Link:   fmt.Sprintf("/biz/safety/two-tickets?tab=two-tickets&id=%d", r.ID),
+					},
+					Domain:        t44HubDomainSafetyRedline,
+					Module:        "变配电电气两票",
+					PlantID:       r.PlantID,
+					IsRedline:     isRed,
+					RedlineReason: reason,
+				})
+			}
+		}
+	}
+
 	return items, domainCounts
 }
 

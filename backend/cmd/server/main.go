@@ -123,6 +123,12 @@ func main() {
 			{"T45双碳核算与绿电核销", handler.PolishT45CarbonDemoData},
 			{"T45移动外勤打卡与快报", handler.PolishT45MobileDemoData},
 			{"T45安全培训消防SOS与数字化移交", handler.PolishT45SafetyDocDemoData},
+			{"T48存量业务硬伤纠偏与去DEMO清洗", handler.PolishT48BizCleanData},
+			{"T48营销营业阶梯账单与JJG162表务", handler.PolishT48CisMeterDemoData},
+			{"T48供水制水GB5749与农村供排运营", handler.PolishT48SupplyRuralDemoData},
+			{"T48污水计划工艺变更HJ355与再生水", handler.PolishT48WwtpReclaimedDemoData},
+			{"T48排水养护黑臭河道与水利生态基流", handler.PolishT48DrainHydroDemoData},
+			{"T48全面预算全成本与电气两票演练", handler.PolishT48BudgetSafetyDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)

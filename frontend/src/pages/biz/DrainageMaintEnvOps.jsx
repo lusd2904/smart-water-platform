@@ -132,8 +132,9 @@ export default function DrainageMaintEnvOps() {
     const arr = charts.riverQuality || []
     if (!arr.length) return null
     return {
-      grid: { left: 48, right: 48, top: 36, bottom: 30 },
-      xAxis: { type: 'category', data: arr.map(x => x.name) },
+      legend: { top: 0, left: 'center' },
+      grid: { left: 52, right: 56, top: 52, bottom: 34 },
+      xAxis: { type: 'category', data: arr.map(x => x.name), axisLabel: { interval: 0, fontSize: 11, formatter: v => (v && v.length > 8 ? v.slice(0, 8) + '\n' + v.slice(8) : v) } },
       yAxis: [
         { type: 'value', name: '透明度(cm)' },
         { type: 'value', name: 'DO(mg/L)' },

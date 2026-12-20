@@ -77,8 +77,8 @@ export default function HydroResourceOps() {
     const arr = charts.ecoCompare || []
     if (!arr.length) return null
     return {
-      grid: { left: 48, right: 20, top: 36, bottom: 36 },
-      xAxis: { type: 'category', data: arr.map(x => x.name), axisLabel: { interval: 0, fontSize: 11 } },
+      grid: { left: 48, right: 20, top: 40, bottom: 44 },
+      xAxis: { type: 'category', data: arr.map(x => x.name), axisLabel: { interval: 0, fontSize: 11, formatter: v => (v && v.length > 7 ? v.slice(0, 7) + '\n' + v.slice(7) : v) } },
       yAxis: { type: 'value', name: 'm³/s' },
       series: [
         { name: '核定生态基流', type: 'bar', barWidth: 22, data: arr.map(x => x.minFlow), itemStyle: { color: '#94a3b8' } },

@@ -343,7 +343,7 @@ function Ledger({ initialStationId = '' }) {
           <div style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fbff', border: '1px solid #dbeafe' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: '#1e40af' }}>
-                <Tag c="blue" dot>旋转机械振动标准</Tag> ISO 10816-3 / GB/T 6075.3
+                <Tag c="blue" dot>旋转机械振动标准</Tag> ISO 10816-3 / GB/T 29531-2013
               </span>
               <span className="biz-muted" style={{ fontSize: 12 }}>共 <b>{stdSummary.rotTotal}</b> 台（≥15kW 套用第1/2组区界）</span>
             </div>

@@ -69,7 +69,8 @@ export default function ReclaimedWaterOps() {
     if (!s.length) return null
     return {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['外供量 (万m³)', '厂内自用 (万m³)', '回用率 (%)'] },
+      legend: { top: 0, left: 'center', data: ['外供量 (万m³)', '厂内自用 (万m³)', '回用率 (%)'] },
+      grid: { left: 52, right: 56, top: 50, bottom: 28 },
       xAxis: { type: 'category', data: s.map(x => x.plantName || `厂站${x.plantId}`) },
       yAxis: [
         { type: 'value', name: '水量 万m³' },
@@ -88,7 +89,8 @@ export default function ReclaimedWaterOps() {
     if (!s.length) return null
     return {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['销售收入 (万元)', '外供水量 (万m³)'] },
+      legend: { top: 0, left: 'center', data: ['销售收入 (万元)', '外供水量 (万m³)'] },
+      grid: { left: 54, right: 56, top: 50, bottom: 28 },
       xAxis: { type: 'category', data: s.map(x => x.name) },
       yAxis: [
         { type: 'value', name: '收入 万元' },
@@ -179,10 +181,10 @@ export default function ReclaimedWaterOps() {
   }
 
   const logCols = [
-    { k: 'logCode', t: '台账编号', w: 138, r: r => <b style={NUM_STYLE}>{r.logCode}</b> },
-    { k: 'plantName', t: '厂站', w: 96 },
+    { k: 'logCode', t: '台账编号', w: 146, r: r => <b style={{ ...NUM_STYLE, whiteSpace: 'nowrap' }}>{r.logCode}</b> },
+    { k: 'plantName', t: '厂站', w: 96, r: r => <span style={{ whiteSpace: 'nowrap' }}>{r.plantName}</span> },
     { k: 'customerName', t: '大用户', w: 160, r: r => <div>{r.customerName}{r.usageName && <div className="biz-muted" style={{ fontSize: 12 }}>{r.usageName}</div>}</div> },
-    { k: 'period', t: '月份', w: 82, r: r => <span style={NUM_STYLE}>{r.period}</span> },
+    { k: 'period', t: '月份', w: 86, r: r => <span style={{ ...NUM_STYLE, whiteSpace: 'nowrap' }}>{r.period}</span> },
     { k: 'vols', t: '产 / 外供 / 自用(万m³)', w: 162, num: true, r: r => <span style={NUM_STYLE}>{fmtVal(r.producedWanM3, 1)} / <b>{fmtVal(r.suppliedWanM3, 1)}</b> / {fmtVal(r.selfUsedWanM3, 1)}</span> },
     { k: 'reuseRatePct', t: '回用率', w: 82, num: true, r: r => <b style={{ ...NUM_STYLE, color: '#047857' }}>{r.reuseRatePct != null ? `${fmtN(r.reuseRatePct, 1)}%` : '--'}</b> },
     { k: 'quality', t: '浊度/余氯/BOD5/氨氮', w: 156, num: true, r: r => <span style={{ ...NUM_STYLE, fontSize: 12 }}>{fmtVal(r.turbidityNtu, 1)} / {fmtVal(r.residualChlorine, 2)} / {fmtVal(r.bod5MgL, 1)} / {fmtVal(r.nh3nMgL, 1)}</span> },

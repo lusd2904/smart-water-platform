@@ -12,6 +12,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -677,6 +678,141 @@ func t48CleanEnvAndCarbon(tx *gorm.DB) error {
 	for _, pair := range prjPairs {
 		if err := t48RenameUniqueKey(tx, "t45_energy_saving_projects", "proj_code", pair[0], pair[1]); err != nil {
 			return err
+		}
+	}
+
+	// T45 安全培训/消防设施/电子围栏 SOS/工程数字化移交 清洗 T45-DEMO 编号
+	trnPairs := [][2]string{
+		{"TRN-T45-DEMO-01", "TRN-202612-01"},
+		{"TRN-T45-DEMO-02", "TRN-202612-02"},
+		{"TRN-T45-DEMO-03", "TRN-202612-03"},
+		{"TRN-T45-DEMO-04", "TRN-202612-04"},
+		{"TRN-T45-DEMO-05", "TRN-202612-05"},
+	}
+	for _, pair := range trnPairs {
+		if err := t48RenameUniqueKey(tx, "t45_safety_trainings", "train_code", pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	firePairs := [][2]string{
+		{"FIRE-T45-DEMO-01", "FIRE-202612-01"},
+		{"FIRE-T45-DEMO-02", "FIRE-202612-02"},
+		{"FIRE-T45-DEMO-03", "FIRE-202612-03"},
+		{"FIRE-T45-DEMO-04", "FIRE-202612-04"},
+		{"FIRE-T45-DEMO-05", "FIRE-202612-05"},
+		{"FIRE-T45-DEMO-06", "FIRE-202612-06"},
+	}
+	for _, pair := range firePairs {
+		if err := t48RenameUniqueKey(tx, "t45_fire_facilities", "fac_code", pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	sosPairs := [][2]string{
+		{"SOS-T45-DEMO-01", "SOS-202612-01"},
+		{"SOS-T45-DEMO-02", "SOS-202612-02"},
+		{"SOS-T45-DEMO-03", "SOS-202612-03"},
+		{"SOS-T45-DEMO-04", "SOS-202612-04"},
+	}
+	for _, pair := range sosPairs {
+		if err := t48RenameUniqueKey(tx, "t45_fence_sos_events", "event_code", pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	hoPairs := [][2]string{
+		{"HO-T45-DEMO-01", "HO-202612-01"},
+		{"HO-T45-DEMO-02", "HO-202612-02"},
+		{"HO-T45-DEMO-03", "HO-202612-03"},
+	}
+	for _, pair := range hoPairs {
+		if err := t48RenameUniqueKey(tx, "t45_digital_handovers", "handover_code", pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+
+	// 清洗 t45_carbon_inventories.factor_snapshot_json 中残留的历史 GRN-T45-DEMO-* 快照重复项
+	if tx.Migrator().HasTable("t45_carbon_inventories") {
+		var invs []struct {
+			ID                 uint
+			FactorSnapshotJson string
+		}
+		if err := tx.Table("t45_carbon_inventories").
+			Select("id, factor_snapshot_json").
+			Where("factor_snapshot_json LIKE ?", "%T45-DEMO%").
+			Scan(&invs).Error; err != nil {
+			return err
+		}
+		for _, inv := range invs {
+			var snap map[string]any
+			if err := json.Unmarshal([]byte(inv.FactorSnapshotJson), &snap); err != nil {
+				continue
+			}
+			if raw, ok := snap["greenLedgers"].([]any); ok {
+				cleaned := make([]any, 0, len(raw))
+				seen := map[string]bool{}
+				for _, item := range raw {
+					m, ok := item.(map[string]any)
+					if !ok {
+						cleaned = append(cleaned, item)
+						continue
+					}
+					code, _ := m["ledgerCode"].(string)
+					if strings.Contains(code, "T45-DEMO") {
+						continue
+					}
+					if code != "" && seen[code] {
+						continue
+					}
+					seen[code] = true
+					cleaned = append(cleaned, m)
+				}
+				snap["greenLedgers"] = cleaned
+			}
+			if b, err := json.Marshal(snap); err == nil {
+				if err := tx.Table("t45_carbon_inventories").
+					Where("id = ?", inv.ID).
+					Update("factor_snapshot_json", string(b)).Error; err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	// 校准存量 t48_reclaimed_supply_logs 中违背水量守恒（产水 > 同期处理量或回用率 > 100%）的历史演示行
+	if tx.Migrator().HasTable("t48_reclaimed_supply_logs") {
+		var logRow struct {
+			ID               uint
+			WwtpTreatedWanM3 float64
+			ProducedWanM3    float64
+			SuppliedWanM3    float64
+			SelfUsedWanM3    float64
+			UnitPriceYuan    float64
+		}
+		err := tx.Table("t48_reclaimed_supply_logs").
+			Select("id, wwtp_treated_wan_m3, produced_wan_m3, supplied_wan_m3, self_used_wan_m3, unit_price_yuan").
+			Where("log_code = ? AND (produced_wan_m3 > wwtp_treated_wan_m3 OR reuse_rate_pct > 100)", "RL-202612-HQ").
+			Limit(1).Scan(&logRow).Error
+		if err == nil && logRow.ID > 0 && logRow.WwtpTreatedWanM3 > 0 {
+			prod := math.Round(math.Min(38.0, logRow.WwtpTreatedWanM3*0.50)*100) / 100
+			sup := math.Round(prod*0.75*100) / 100
+			self := math.Round(prod*0.16*100) / 100
+			reusePct := math.Round((sup+self)/logRow.WwtpTreatedWanM3*10000) / 100
+			rev := math.Round(sup*logRow.UnitPriceYuan*100) / 100
+			saved := math.Round((sup*4.10+self*4.10-rev)*100) / 100
+			if saved < 0 {
+				saved = 0
+			}
+			if err := tx.Table("t48_reclaimed_supply_logs").
+				Where("id = ?", logRow.ID).
+				Updates(map[string]any{
+					"produced_wan_m3":       prod,
+					"supplied_wan_m3":       sup,
+					"self_used_wan_m3":      self,
+					"reuse_rate_pct":        reusePct,
+					"revenue_wan":           rev,
+					"fresh_water_saved_wan": saved,
+				}).Error; err != nil {
+				return err
+			}
 		}
 	}
 	return nil

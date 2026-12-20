@@ -406,7 +406,7 @@ func (h *H) registerT48DrainHydro(a *gin.RouterGroup) {
 		return
 	}
 
-	g := a.Group("/biz/t48-drain-hydro", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t48-drain-hydro", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("drainage", "hydro"))
 	needDrainWrite := bizNeedAny("archive.household.edit", "safety.hazard.handle", "safety.hazard.accept")
 	needDrainAccept := bizNeedAny("safety.hazard.accept", "archive.household.edit")
 	needHydroWrite := bizNeedAny("order.dispatch.edit", "safety.levee.close", "safety.hazard.handle", "safety.hazard.accept")

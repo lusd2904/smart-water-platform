@@ -551,7 +551,7 @@ func (h *H) registerT48SupplyRural(a *gin.RouterGroup) {
 		_ = PolishT48SupplyRuralDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t48-supply-rural", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t48-supply-rural", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("supply", "rural"))
 
 	bizR(g, "GET", "/overview", "供水制水与农村供排运营总览", h.t48SupRurOverview)
 

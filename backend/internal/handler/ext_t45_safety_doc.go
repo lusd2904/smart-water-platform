@@ -1718,35 +1718,35 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 		// 1. 安全培训考核记录（已通过、待补考、待考核）
 		trainSeeds := []T45SafetyTraining{
 			{
-				TrainCode: "TRN-T45-DEMO-01", PlantID: pAt(0).ID,
+				TrainCode: "TRN-202612-01", PlantID: pAt(0).ID,
 				Topic: "有限空间作业与气体检测实操考核", Category: "有限空间",
 				TraineeName: "沈建国", TeamName: "运行一班", TrainDate: lastWeek,
 				ExamScore: 94, PassLine: 80, CertNo: "SF-YXKJ-2026-001", ValidUntil: nextYear,
 				Status: "passed", Examiner: "陈安监",
 			},
 			{
-				TrainCode: "TRN-T45-DEMO-02", PlantID: pAt(0).ID,
+				TrainCode: "TRN-202612-02", PlantID: pAt(0).ID,
 				Topic: "次氯酸钠与PAC危化品泄漏应急处置", Category: "危化品",
 				TraineeName: "陆明华", TeamName: "化验加药组", TrainDate: lastWeek,
 				ExamScore: 88, PassLine: 80, CertNo: "SF-WHP-2026-002", ValidUntil: nextYear,
 				Status: "passed", Examiner: "陈安监",
 			},
 			{
-				TrainCode: "TRN-T45-DEMO-03", PlantID: pAt(1).ID,
+				TrainCode: "TRN-202612-03", PlantID: pAt(1).ID,
 				Topic: "汛期防倒灌与应急抽排联调演练考核", Category: "防汛应急",
 				TraineeName: "顾志强", TeamName: "泵站巡检组", TrainDate: yesterday,
 				ExamScore: 68, PassLine: 80, CertNo: "", ValidUntil: "",
 				Status: "failed", Examiner: "周安全",
 			},
 			{
-				TrainCode: "TRN-T45-DEMO-04", PlantID: pAt(2).ID,
+				TrainCode: "TRN-202612-04", PlantID: pAt(2).ID,
 				Topic: "10kV 配电房倒闸与触电急救培训", Category: "电气安全",
 				TraineeName: "王海涛", TeamName: "电气维修班", TrainDate: yesterday,
 				ExamScore: 74, PassLine: 80, CertNo: "", ValidUntil: "",
 				Status: "failed", Examiner: "周安全",
 			},
 			{
-				TrainCode: "TRN-T45-DEMO-05", PlantID: pAt(3).ID,
+				TrainCode: "TRN-202612-05", PlantID: pAt(3).ID,
 				Topic: "2026年新入职运维人员厂级三级安全教育", Category: "新员工三级",
 				TraineeName: "徐思远", TeamName: "综合运维组", TrainDate: today,
 				ExamScore: 0, PassLine: 80, CertNo: "", ValidUntil: "",
@@ -1768,37 +1768,37 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 		// 2. 消防设施点检台账（正常 / 临期 / 超期 / 故障）
 		fireSeeds := []T45FireFacility{
 			{
-				FacCode: "FIRE-T45-DEMO-01", PlantID: pAt(0).ID,
+				FacCode: "FIRE-202612-01", PlantID: pAt(0).ID,
 				Name: "4kg ABC 干粉灭火器 #01", FacType: "干粉灭火器",
 				Location: "综合楼一层中控大厅东侧", ExpireDate: nextYear,
 				LastInspectAt: &tInsp1, PressureOk: true, Status: "normal",
 			},
 			{
-				FacCode: "FIRE-T45-DEMO-02", PlantID: pAt(0).ID,
+				FacCode: "FIRE-202612-02", PlantID: pAt(0).ID,
 				Name: "室内消火栓箱 FH-02", FacType: "室内消火栓",
 				Location: "鼓风机房西门通道", ExpireDate: soonExpire,
 				LastInspectAt: &tInsp1, PressureOk: true, Status: "normal",
 			},
 			{
-				FacCode: "FIRE-T45-DEMO-03", PlantID: pAt(1).ID,
+				FacCode: "FIRE-202612-03", PlantID: pAt(1).ID,
 				Name: "沼气/可燃气体报警器 GD-03", FacType: "可燃气体报警器",
 				Location: "污泥浓缩脱水间南侧", ExpireDate: nextYear,
 				LastInspectAt: &tInsp2, PressureOk: false, Status: "fault",
 			},
 			{
-				FacCode: "FIRE-T45-DEMO-04", PlantID: pAt(1).ID,
+				FacCode: "FIRE-202612-04", PlantID: pAt(1).ID,
 				Name: "消防应急照明双头灯 EL-04", FacType: "应急照明",
 				Location: "高压配电室安全出口", ExpireDate: pastExpire,
 				LastInspectAt: &tInsp2, PressureOk: true, Status: "overdue",
 			},
 			{
-				FacCode: "FIRE-T45-DEMO-05", PlantID: pAt(2).ID,
+				FacCode: "FIRE-202612-05", PlantID: pAt(2).ID,
 				Name: "正压式防毒呼吸面具 AM-05", FacType: "防毒面具",
 				Location: "加药间应急器材柜", ExpireDate: pastExpire,
 				LastInspectAt: &tInsp2, PressureOk: true, Status: "overdue",
 			},
 			{
-				FacCode: "FIRE-T45-DEMO-06", PlantID: pAt(3).ID,
+				FacCode: "FIRE-202612-06", PlantID: pAt(3).ID,
 				Name: "8kg 推车式干粉灭火器 #06", FacType: "干粉灭火器",
 				Location: "次氯酸钠储罐区防溢堤外", ExpireDate: nextYear,
 				LastInspectAt: &tInsp1, PressureOk: true, Status: "normal",
@@ -1819,20 +1819,20 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 		// 3. 电子围栏与人员定位 SOS 事件（open / acked / closed）
 		sosSeeds := []T45FenceSosEvent{
 			{
-				EventCode: "SOS-T45-DEMO-01", PlantID: pAt(0).ID,
+				EventCode: "SOS-202612-01", PlantID: pAt(0).ID,
 				EventType: "fence_intrusion", ZoneName: "进水泵房深井禁入区",
 				PersonName: "赵伟（外委）", BadgeNo: "UWB-2041",
 				TriggeredAt: tSos1, Status: "open",
 			},
 			{
-				EventCode: "SOS-T45-DEMO-02", PlantID: pAt(1).ID,
+				EventCode: "SOS-202612-02", PlantID: pAt(1).ID,
 				EventType: "sos_help", ZoneName: "污泥储仓地下管廊 B 区",
 				PersonName: "钱亮", BadgeNo: "UWB-1082",
 				TriggeredAt: tSos2, AckBy: "中控值班长-林芳", AckAt: &tSos2Ack,
 				Status: "acked",
 			},
 			{
-				EventCode: "SOS-T45-DEMO-03", PlantID: pAt(2).ID,
+				EventCode: "SOS-202612-03", PlantID: pAt(2).ID,
 				EventType: "stay_timeout", ZoneName: "生物反应池好氧段栈桥",
 				PersonName: "孙敏", BadgeNo: "UWB-1105",
 				TriggeredAt: tSos3, AckBy: "中控值班长-林芳", AckAt: &tSos3Ack,
@@ -1840,7 +1840,7 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 				Status:     "closed", ClosedBy: "安全总监-陈安监", ClosedAt: &tSos3Close,
 			},
 			{
-				EventCode: "SOS-T45-DEMO-04", PlantID: pAt(0).ID,
+				EventCode: "SOS-202612-04", PlantID: pAt(0).ID,
 				EventType: "fence_intrusion", ZoneName: "10kV 变压器围栏北侧",
 				PersonName: "吴强（访客）", BadgeNo: "UWB-9012",
 				TriggeredAt: now.Add(-10 * time.Minute), Status: "open",
@@ -1910,7 +1910,7 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 		// 5. 工程数字化移交清单（preparing 缺件 / submitted 待验收 / archived 已归档）
 		hoSeeds := []T45DigitalHandover{
 			{
-				HandoverCode: "HO-T45-DEMO-01", PlantID: pAt(0).ID,
+				HandoverCode: "HO-202612-01", PlantID: pAt(0).ID,
 				ProjectCode: "GC-2026-SZ01", ProjectName: "吴中城南污水厂三期扩建工程",
 				HasAsBuiltDrawings: true, HasEquipLedger: true,
 				HasIoPointTable: true, HasTwin3dModel: true,
@@ -1919,7 +1919,7 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 				AcceptedBy: "档案中心主任-马洁", AcceptedAt: &tAcc,
 			},
 			{
-				HandoverCode: "HO-T45-DEMO-02", PlantID: pAt(1).ID,
+				HandoverCode: "HO-202612-02", PlantID: pAt(1).ID,
 				ProjectCode: "GC-2026-SZ02", ProjectName: "园区东部泵站提标与除臭改造工程",
 				HasAsBuiltDrawings: true, HasEquipLedger: true,
 				HasIoPointTable: true, HasTwin3dModel: false,
@@ -1927,7 +1927,7 @@ func PolishT45SafetyDocDemoData(db *gorm.DB) error {
 				Status:        "submitted", SubmittedBy: "施工总包-郑凯",
 			},
 			{
-				HandoverCode: "HO-T45-DEMO-03", PlantID: pAt(2).ID,
+				HandoverCode: "HO-202612-03", PlantID: pAt(2).ID,
 				ProjectCode: "GC-2026-SZ03", ProjectName: "高新再生水厂膜车间二期更新项目",
 				HasAsBuiltDrawings: true, HasEquipLedger: false,
 				HasIoPointTable: false, HasTwin3dModel: false,

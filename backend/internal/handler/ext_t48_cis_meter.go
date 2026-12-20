@@ -460,7 +460,7 @@ func (h *H) registerT48CisMeter(a *gin.RouterGroup) {
 		_ = PolishT48CisMeterDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t48-cis", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t48-cis", h.bizAudit(), h.bizLoad(), bizMenuGuard("cis"))
 	needWrite := bizNeedAny("public.appeal.handle", "public.appeal.visit", "finance.edit")
 	needApprove := bizNeedAny("finance.approve", "public.appeal.visit", "public.appeal.handle")
 

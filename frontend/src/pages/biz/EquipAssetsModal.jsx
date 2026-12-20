@@ -113,7 +113,7 @@ export function classifyDeviceStandard(device) {
         badge: 'ISO 10816-3 第1组',
         badgeColor: 'blue',
         subBadge: '>300 kW · 刚性支承',
-        standardText: 'GB/T 6075.3 第1组 · A≤2.3 / B≤4.5 / C≤7.1 mm/s',
+        standardText: 'GB/T 29531-2013 第1组 · A≤2.3 / B≤4.5 / C≤7.1 mm/s',
         thresholds: { aMax: 2.3, bMax: 4.5, cMax: 7.1 },
         checkpoints: '非旋转部件振动速度有效值 (mm/s)、轴承温度、轴系对中',
       }
@@ -127,7 +127,7 @@ export function classifyDeviceStandard(device) {
         badge: 'ISO 10816-3 第2组',
         badgeColor: 'blue',
         subBadge: '15–300 kW · 刚性支承',
-        standardText: 'GB/T 6075.3 第2组 · A≤1.4 / B≤2.8 / C≤4.5 mm/s',
+        standardText: 'GB/T 29531-2013 第2组 · A≤1.4 / B≤2.8 / C≤4.5 mm/s',
         thresholds: { aMax: 1.4, bMax: 2.8, cMax: 4.5 },
         checkpoints: '非旋转部件振动速度有效值 (mm/s)、轴承温升、机械密封',
       }

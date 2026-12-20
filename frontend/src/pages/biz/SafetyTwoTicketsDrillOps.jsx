@@ -139,9 +139,9 @@ export default function SafetyTwoTicketsDrillOps() {
     if (!items.length) return null
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, right: 10 },
-      grid: { left: 48, right: 44, top: 34, bottom: 28 },
-      xAxis: { type: 'category', data: items.map(x => SCENARIO_NAME[x.scenario] || x.scenario) },
+      legend: { top: 0, left: 'center' },
+      grid: { left: 48, right: 48, top: 50, bottom: 36 },
+      xAxis: { type: 'category', data: items.map(x => SCENARIO_NAME[x.scenario] || x.scenario), axisLabel: { interval: 0, fontSize: 11 } },
       yAxis: [
         { type: 'value', name: '场次', minInterval: 1 },
         { type: 'value', name: '均分', min: 0, max: 100 },

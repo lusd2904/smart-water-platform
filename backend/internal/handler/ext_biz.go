@@ -66,10 +66,13 @@ type bizMenuDef struct {
 	Name string `json:"name"`
 }
 
-// 顺序即 /api/biz/me 返回 menus 的顺序，与前端 menu.js 一致（日常办理 / 资产与安全 / 管理 / 平台）
+// 顺序即 /api/biz/me 返回 menus 的顺序，与前端 menu.js 一致（日常协同 / 供水与营销 / 排水与污水 / 水利与农村 / 资产安全与经营 / 数字中台）
 var bizMenus = []bizMenuDef{
-	{"work", "我的工作"}, {"report", "运行填报"}, {"order", "工单任务"},
-	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"}, {"hydro", "水利四预与水库"},
+	{"work", "我的工作"}, {"report", "运行填报与合规"}, {"order", "工单与调度"},
+	{"supply", "供水生产与管网"}, {"cis", "营销营业与表务"},
+	{"wwtp", "污水运营与再生水"}, {"drainage", "排水养护与水环境"},
+	{"hydro", "水利四预与资源"}, {"rural", "农村供排运维"},
+	{"equip", "设备资产"}, {"safety", "安全应急"}, {"archive", "档案台账"},
 	{"material", "物资采购"}, {"assess", "人员考核"}, {"public", "公众服务"}, {"project", "工程建设与转固"}, {"finance", "集团业财与绩效"},
 	{"data", "数据治理"}, {"iot", "物联网"}, {"config", "基础配置"}, {"system", "系统管理"}}
 
@@ -78,6 +81,9 @@ var bizMenusT22 = []string{"equip", "safety", "archive", "public", "data"}
 
 // T41 新增的菜单组：已有库的 biz_role_perms 行由 bizMigrateT41 按默认矩阵一次性追加
 var bizMenusT41 = []string{"hydro", "project", "finance"}
+
+// T48 新增的全产业链主业菜单组：已有库的 biz_role_perms 行由 bizMigrateT48Menus 按默认矩阵一次性追加
+var bizMenusT48 = []string{"supply", "cis", "wwtp", "drainage", "rural"}
 
 type bizBtnDef struct {
 	Code  string `json:"code"`
@@ -163,8 +169,9 @@ type bizPermDef struct {
 
 var bizDefaultPerms = map[string]bizPermDef{
 	// T22：按原驾驶舱导航权限授权新组——集团/厂长原有 nav.*，新增 5 组全给；班组原只有 nav.wwtp，只给设备资产、安全应急
-	"admin": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{"*"}, "subtree"},
-	"group_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{
+	// T48：新增 5 个主业组（supply/cis/wwtp/drainage/rural）；operator 仅追加 supply/wwtp/rural（不授 cis/drainage/archive）
+	"admin": {[]string{"work", "report", "order", "supply", "cis", "wwtp", "drainage", "hydro", "rural", "equip", "safety", "archive", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{"*"}, "subtree"},
+	"group_mgr": {[]string{"work", "report", "order", "supply", "cis", "wwtp", "drainage", "hydro", "rural", "equip", "safety", "archive", "material", "assess", "public", "project", "finance", "data", "iot", "config", "system"}, []string{
 		"order.create", "order.supervise", "order.comment", "task.supervise", "material.purchase.approve", "material.supplier.edit",
 		"assess.contract.edit", "assess.indicator.edit", "assess.score", "config.edit", "system.audit.view",
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
@@ -172,7 +179,7 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"data.quality.fix", "data.share.approve", "iot.bind.edit",
 		"safety.levee.report",
 		"project.edit", "finance.edit", "finance.approve", "report.env.approve"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
-	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config"}, []string{
+	"plant_mgr": {[]string{"work", "report", "order", "supply", "cis", "wwtp", "drainage", "hydro", "rural", "equip", "safety", "archive", "material", "assess", "public", "project", "finance", "data", "iot", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
 		"material.item.edit", "material.txn", "material.purchase.apply",
@@ -182,7 +189,7 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
 		"data.quality.fix", "iot.bind.edit",
 		"project.edit", "finance.edit", "report.env.approve"}, "subtree"},
-	"operator": {[]string{"work", "report", "order", "equip", "safety", "hydro", "material"}, []string{
+	"operator": {[]string{"work", "report", "order", "supply", "wwtp", "hydro", "rural", "equip", "safety", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
 		"equip.spare.txn", "equip.inspect.towo", "safety.hazard.handle", "safety.levee.report",
@@ -659,6 +666,11 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	} else if ok {
 		fmt.Println("biz migrate: t47 rbac buttons applied")
 	}
+	if ok, err := h.bizMigrateT48Menus(); err != nil {
+		fmt.Println("biz migrate t48 menus:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t48 supply/cis/wwtp/drainage/rural menus applied")
+	}
 }
 
 // bizMigrateT22_2 已有库一次性追加 T22-2 新按钮码：每个角色行只追加默认矩阵里有、该行还没有的 bizButtonsT22_2，
@@ -683,6 +695,12 @@ func (h *H) bizMigrateT47Buttons() (bool, error) {
 	return h.migrateOnce("t47_rbac_buttons", func(tx *gorm.DB) error {
 		return bizAppendDefaultButtons(tx, bizButtonsT47)
 	})
+}
+
+// bizMigrateT48Menus 已有库一次性追加 T48 新增的 5 个全产业链主业菜单组：
+// supply / cis / wwtp / drainage / rural（严格按默认矩阵追加，不授 operator cis/drainage）。
+func (h *H) bizMigrateT48Menus() (bool, error) {
+	return h.bizMigrateAppendMenus("t48_biz_menus", bizMenusT48)
 }
 
 // bizAppendDefaultButtons 给已有 biz_role_perms 行追加 codes 中「默认矩阵里有、该行还没有」的按钮码；

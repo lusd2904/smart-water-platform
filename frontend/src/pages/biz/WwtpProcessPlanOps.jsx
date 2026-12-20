@@ -107,7 +107,8 @@ export default function WwtpProcessPlanOps() {
     if (!s.length) return null
     return {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['计划电耗 (kWh/m³)', '实际电耗 (kWh/m³)', '计划碳源 (g/m³)', '实际碳源 (g/m³)'] },
+      legend: { top: 0, left: 'center', textStyle: { fontSize: 11 }, data: ['计划电耗 (kWh/m³)', '实际电耗 (kWh/m³)', '计划碳源 (g/m³)', '实际碳源 (g/m³)'] },
+      grid: { left: 54, right: 58, top: 58, bottom: 28 },
       xAxis: { type: 'category', data: s.map(x => x.plantName || `厂站${x.plantId}`) },
       yAxis: [
         { type: 'value', name: '电耗 kWh/m³' },
@@ -127,7 +128,8 @@ export default function WwtpProcessPlanOps() {
     if (!s.length) return null
     return {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['合格率 (%)', '最大相对误差 (%)'] },
+      legend: { top: 0, left: 'center', data: ['合格率 (%)', '最大相对误差 (%)'] },
+      grid: { left: 50, right: 50, top: 50, bottom: 28 },
       xAxis: { type: 'category', data: s.map(x => x.factorCode) },
       yAxis: [
         { type: 'value', name: '合格率 %', max: 100 },
@@ -199,9 +201,9 @@ export default function WwtpProcessPlanOps() {
   }
 
   const planCols = [
-    { k: 'planCode', t: '计划编码', w: 145, r: r => <b style={NUM_STYLE}>{r.planCode}</b> },
-    { k: 'plantName', t: '厂站', w: 110 },
-    { k: 'period', t: '月份', w: 86, r: r => <span style={NUM_STYLE}>{r.period}</span> },
+    { k: 'planCode', t: '计划编码', w: 150, r: r => <b style={{ ...NUM_STYLE, whiteSpace: 'nowrap' }}>{r.planCode}</b> },
+    { k: 'plantName', t: '厂站', w: 104, r: r => <span style={{ whiteSpace: 'nowrap' }}>{r.plantName}</span> },
+    { k: 'period', t: '月份', w: 88, r: r => <span style={{ ...NUM_STYLE, whiteSpace: 'nowrap' }}>{r.period}</span> },
     { k: 'planVolumeWanM3', t: '计划/实际(万m³)', w: 138, num: true, r: r => <span style={NUM_STYLE}>{fmtVal(r.planVolumeWanM3)} / <b>{fmtPos(r.actualVolumeWanM3)}</b></span> },
     { k: 'loadRatePct', t: '负荷率', w: 84, num: true, r: r => <span style={NUM_STYLE}>{r.loadRatePct > 0 ? `${fmtN(r.loadRatePct, 1)}%` : '--'}</span> },
     { k: 'power', t: '电耗 计/实', w: 118, num: true, r: r => <span style={NUM_STYLE}>{fmtVal(r.planPowerKwhM3, 3)} / {fmtPos(r.actualPowerKwhM3, 3)}</span> },

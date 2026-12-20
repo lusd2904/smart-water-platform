@@ -94,8 +94,8 @@ export default function SupplyPlantOps() {
     const list = d?.plantLogSeries || []
     if (!list.length) return null
     return {
-      legend: { data: ['制水出厂量(万m³)', '自用水率(%)'], top: 0, right: 10 },
-      grid: { left: 52, right: 52, top: 44, bottom: 32 },
+      legend: { data: ['制水出厂量(万m³)', '自用水率(%)'], top: 0, left: 'center' },
+      grid: { left: 52, right: 56, top: 52, bottom: 32 },
       xAxis: { type: 'category', data: list.map(x => x.name), axisLabel: { interval: 0, fontSize: 11 } },
       yAxis: [
         { type: 'value', name: '万m³', min: 0 },

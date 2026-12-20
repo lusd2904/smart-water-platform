@@ -119,7 +119,8 @@ export default function FinanceBudgetCostOps() {
           return `${row.label} (${row.budgetCode})<br/>执行率：<b>${fmtVal(row.execRatePct, 2)}%</b><br/>已用+承诺：${fmtVal(row.usedWan)} / 预算 ${fmtVal(row.budgetWan)} 万元`
         },
       },
-      grid: { left: 120, right: 32, top: 20, bottom: 26 },
+      legend: { show: false },
+      grid: { left: 120, right: 32, top: 32, bottom: 26 },
       xAxis: { type: 'value', name: '%', max: v => Math.max(115, Math.ceil(v.max / 10) * 10) },
       yAxis: { type: 'category', data: sorted.map(x => x.label) },
       series: [{
@@ -166,8 +167,8 @@ export default function FinanceBudgetCostOps() {
     if (!bench.length) return null
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, right: 6, textStyle: { fontSize: 11 } },
-      grid: { left: 50, right: 18, top: 38, bottom: 28 },
+      legend: { top: 0, left: 'center', textStyle: { fontSize: 11 } },
+      grid: { left: 50, right: 18, top: 54, bottom: 28 },
       xAxis: { type: 'category', data: bench.map(x => x.plantName || `厂站${x.plantId}`) },
       yAxis: { type: 'value', name: '元/m³' },
       series: [

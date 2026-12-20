@@ -575,7 +575,7 @@ func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
 		_ = PolishT48WwtpReclaimedDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t48-wwtp", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t48-wwtp", h.bizAudit(), h.bizLoad(), bizMenuGuard("wwtp"))
 
 	bizR(g, "GET", "/overview", "查询污水生产计划工艺变更HJ355与再生水总览", h.t48WwtpOverview)
 
@@ -2388,7 +2388,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			{
 				LogCode: "RL-202612-HQ", PlantID: p2.ID, CustomerID: c3Ref.ID, CustomerName: c3Ref.CustomerName,
 				Period: curPeriod, WwtpTreatedWanM3: t48WwtpRound2(c2 * 20 * 0.76),
-				ProducedWanM3: 92.0, SuppliedWanM3: 76.4, SelfUsedWanM3: 12.0,
+				ProducedWanM3: 38.0, SuppliedWanM3: 28.5, SelfUsedWanM3: 6.2,
 				TurbidityNtu: 1.4, ResidualChlorine: 0.30, Bod5MgL: 3.9, Nh3nMgL: 0.7,
 				UnitPriceYuan: c3Ref.UnitPriceYuan, Status: "settled",
 				QualityNote: "湿地景观补水水质达标稳定，生态活水补给量同比提升12%。",
