@@ -361,3 +361,33 @@ func CORSWithOrigins(allowedOrigins string) gin.HandlerFunc {
 		c.Next()
 	}
 }
+
+// MaxBodySize 限制非只读请求的请求体大小；文件上传相关路径使用 uploadBytes，其余路径使用 defaultBytes。
+func MaxBodySize(defaultBytes, uploadBytes int64) gin.HandlerFunc {
+	if defaultBytes <= 0 {
+		defaultBytes = 10 << 20
+	}
+	if uploadBytes <= 0 {
+		uploadBytes = 50 << 20
+	}
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+		limit := defaultBytes
+		p := c.Request.URL.Path
+		if strings.Contains(p, "/files") || strings.Contains(p, "/upload") || strings.Contains(p, "/attachments") || strings.Contains(p, "/import") {
+			limit = uploadBytes
+		}
+		if c.Request.ContentLength > limit {
+			resp.Fail(c, http.StatusRequestEntityTooLarge, "请求体过大")
+			return
+		}
+		if c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}

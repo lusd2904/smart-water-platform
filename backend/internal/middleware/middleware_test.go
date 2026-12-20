@@ -1,9 +1,13 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,5 +268,92 @@ func TestCORSAllowlist(t *testing.T) {
 		if tc.want != "" && w.Header().Get("Vary") != "Origin" {
 			t.Fatal("missing Vary: Origin")
 		}
+	}
+}
+
+func TestMaxBodySize(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(MaxBodySize(0, 0)) // 验证默认兜底 10MB / 50MB
+
+	handler := func(c *gin.Context) {
+		if _, err := io.ReadAll(c.Request.Body); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				c.String(http.StatusRequestEntityTooLarge, "max-bytes-error")
+				return
+			}
+			c.String(http.StatusInternalServerError, err.Error())
+			return
+		}
+		c.Status(http.StatusOK)
+	}
+	r.Any("/api/normal", handler)
+	r.POST("/api/upload", handler)
+	r.POST("/api/files/save", handler)
+	r.POST("/api/attachments", handler)
+	r.POST("/api/import", handler)
+
+	// 只读方法直接放行
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/api/normal", nil)
+		req.ContentLength = 100 << 20
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s 应直接放行，实际 %d", method, w.Code)
+		}
+	}
+
+	// 普通路由超过 10MB 返回 413 中文 JSON
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/normal", bytes.NewReader([]byte("x")))
+	req.ContentLength = (10 << 20) + 1
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("普通路由超限应返回 413，实际 %d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":413`) || !strings.Contains(w.Body.String(), "请求体过大") {
+		t.Fatalf("413 响应内容不符合预期: %s", w.Body.String())
+	}
+
+	// 普通路由恰好 10MB 放行（使用已知 ContentLength，空 body 仅测头部判定）
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/normal", http.NoBody)
+	req.ContentLength = 10 << 20
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("普通路由未超限应放行，实际 %d", w.Code)
+	}
+
+	// 上传类路由放行至 50MB，超 50MB 拦截
+	for _, path := range []string{"/api/upload", "/api/files/save", "/api/attachments", "/api/import"} {
+		w = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		req.ContentLength = 12 << 20
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("上传路由 %s 12MB 应放行，实际 %d", path, w.Code)
+		}
+
+		w = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		req.ContentLength = (50 << 20) + 1
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("上传路由 %s 超过 50MB 应返回 413，实际 %d", path, w.Code)
+		}
+	}
+
+	// chunked / 未知长度请求超限触发 *http.MaxBytesError
+	rSmall := gin.New()
+	rSmall.Use(MaxBodySize(8, 16))
+	rSmall.POST("/api/normal", handler)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/normal", strings.NewReader("0123456789"))
+	req.ContentLength = -1
+	rSmall.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || w.Body.String() != "max-bytes-error" {
+		t.Fatalf("chunked 超限应触发 *http.MaxBytesError，实际 code=%d body=%q", w.Code, w.Body.String())
 	}
 }

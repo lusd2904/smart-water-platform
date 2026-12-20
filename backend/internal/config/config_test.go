@@ -8,6 +8,7 @@ func TestConfigDefaultsAndEnvParsing(t *testing.T) {
 		"SW_LLM_ALLOW_NO_KEY", "SW_ALLOW_PROD_DEMO",
 		"SW_LOGIN_MAX_FAILS", "SW_LOGIN_LOCK_MIN", "SW_LOGIN_IP_PER_5MIN",
 		"SW_AI_RATE_PER_MIN", "SW_AI_RATE_PER_HOUR",
+		"SW_MAX_BODY_MB", "SW_TILE_CACHE_MAX_MB",
 	}
 	for _, k := range keys {
 		t.Setenv(k, "")
@@ -26,6 +27,9 @@ func TestConfigDefaultsAndEnvParsing(t *testing.T) {
 	if def.AIRatePerMin != 30 || def.AIRatePerHour != 300 {
 		t.Fatalf("AI 限流默认值异常: %+v", def)
 	}
+	if def.MaxBodyMB != 10 || def.MaxBodyBytes() != 10<<20 || def.TileCacheMaxMB != 256 {
+		t.Fatalf("请求体或瓦片缓存默认值异常: MaxBodyMB=%d bytes=%d TileCacheMaxMB=%d", def.MaxBodyMB, def.MaxBodyBytes(), def.TileCacheMaxMB)
+	}
 
 	t.Setenv("SW_REDIS_ADDR", " redis:6379 ")
 	t.Setenv("SW_REDIS_PASSWORD", "s3cr3t-test")
@@ -37,6 +41,8 @@ func TestConfigDefaultsAndEnvParsing(t *testing.T) {
 	t.Setenv("SW_LOGIN_IP_PER_5MIN", "20")
 	t.Setenv("SW_AI_RATE_PER_MIN", "12")
 	t.Setenv("SW_AI_RATE_PER_HOUR", "120")
+	t.Setenv("SW_MAX_BODY_MB", "16")
+	t.Setenv("SW_TILE_CACHE_MAX_MB", "512")
 
 	cfg := Load()
 	if cfg.RedisAddr != "redis:6379" || cfg.RedisPassword != "s3cr3t-test" || cfg.RedisDB != 2 {
@@ -51,16 +57,24 @@ func TestConfigDefaultsAndEnvParsing(t *testing.T) {
 	if cfg.AIRatePerMin != 12 || cfg.AIRatePerHour != 120 {
 		t.Fatalf("AI 限流环境变量解析失败: min=%d hour=%d", cfg.AIRatePerMin, cfg.AIRatePerHour)
 	}
+	if cfg.MaxBodyMB != 16 || cfg.MaxBodyBytes() != 16<<20 || cfg.TileCacheMaxMB != 512 {
+		t.Fatalf("请求体或瓦片缓存环境变量解析失败: MaxBodyMB=%d bytes=%d TileCacheMaxMB=%d", cfg.MaxBodyMB, cfg.MaxBodyBytes(), cfg.TileCacheMaxMB)
+	}
 }
 
 func TestConfigInvalidIntFallback(t *testing.T) {
 	t.Setenv("SW_REDIS_DB", "-1")
 	t.Setenv("SW_LOGIN_MAX_FAILS", "0")
 	t.Setenv("SW_AI_RATE_PER_MIN", "abc")
+	t.Setenv("SW_MAX_BODY_MB", "-5")
+	t.Setenv("SW_TILE_CACHE_MAX_MB", "0")
 
 	cfg := Load()
-	if cfg.RedisDB != 0 || cfg.LoginMaxFails != 10 || cfg.AIRatePerMin != 30 {
-		t.Fatalf("非法整数未回退默认值: db=%d max=%d aiMin=%d", cfg.RedisDB, cfg.LoginMaxFails, cfg.AIRatePerMin)
+	if cfg.RedisDB != 0 || cfg.LoginMaxFails != 10 || cfg.AIRatePerMin != 30 || cfg.MaxBodyMB != 10 || cfg.TileCacheMaxMB != 256 {
+		t.Fatalf("非法整数未回退默认值: db=%d max=%d aiMin=%d maxBody=%d tileCache=%d", cfg.RedisDB, cfg.LoginMaxFails, cfg.AIRatePerMin, cfg.MaxBodyMB, cfg.TileCacheMaxMB)
+	}
+	if (Config{MaxBodyMB: 0}).MaxBodyBytes() != 10<<20 || (Config{MaxBodyMB: -3}).MaxBodyBytes() != 10<<20 {
+		t.Fatalf("MaxBodyBytes 非正数未按 10MB 兜底")
 	}
 }
 
@@ -88,10 +102,47 @@ func TestValidateSecurityProdDemoGate(t *testing.T) {
 				Env:           tc.env,
 				SeedDemo:      tc.seed,
 				AllowProdDemo: tc.allow,
+				CORSOrigins:   "https://sw.example.com",
 			}
 			err := cfg.ValidateSecurity()
 			if tc.wantErr && err == nil {
 				t.Fatalf("预期返回错误，实际为 nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("预期放行，实际返回错误: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateSecurityProdCORSGate(t *testing.T) {
+	const secret = "unit-test-jwt-secret"
+	cases := []struct {
+		name    string
+		env     string
+		cors    string
+		wantErr bool
+	}{
+		{name: "prod 通配符 CORS 应拒绝", env: "prod", cors: "*", wantErr: true},
+		{name: "prod 空 CORS 应拒绝", env: "prod", cors: "   ", wantErr: true},
+		{name: "production 带空格通配符应拒绝", env: " PRODUCTION ", cors: " * ", wantErr: true},
+		{name: "prod 指定域名应放行", env: "prod", cors: "https://sw.example.com", wantErr: false},
+		{name: "prod 多域名应放行", env: "prod", cors: "https://a.example.com,https://b.example.com", wantErr: false},
+		{name: "本地空环境允许通配符", env: "", cors: "*", wantErr: false},
+		{name: "开发环境允许空值", env: "dev", cors: "", wantErr: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{
+				JWTSecret:   secret,
+				Env:         tc.env,
+				SeedDemo:    false,
+				CORSOrigins: tc.cors,
+			}
+			err := cfg.ValidateSecurity()
+			if tc.wantErr && err == nil {
+				t.Fatalf("预期拒绝启动，实际返回 nil")
 			}
 			if !tc.wantErr && err != nil {
 				t.Fatalf("预期放行，实际返回错误: %v", err)

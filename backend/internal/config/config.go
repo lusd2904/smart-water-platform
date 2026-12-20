@@ -30,6 +30,16 @@ type Config struct {
 	LoginIPPer5Min int
 	AIRatePerMin   int
 	AIRatePerHour  int
+	MaxBodyMB      int
+	TileCacheMaxMB int
+}
+
+// MaxBodyBytes 返回普通接口请求体上限（字节），未配置或非正数时按 10MB 兜底。
+func (c Config) MaxBodyBytes() int64 {
+	if c.MaxBodyMB <= 0 {
+		return 10 << 20
+	}
+	return int64(c.MaxBodyMB) << 20
 }
 
 func env(k, d string) string {
@@ -76,8 +86,14 @@ func (c Config) ValidateSecurity() error {
 		return fmt.Errorf("未配置环境变量 SW_JWT_SECRET，拒绝启动：请设置高强度随机 JWT 签名密钥")
 	}
 	envName := strings.ToLower(strings.TrimSpace(c.Env))
-	if (envName == "prod" || envName == "production") && c.SeedDemo && !c.AllowProdDemo {
-		return fmt.Errorf("生产环境禁止默认开启演示数据（SW_ENV=%s 且 SW_SEED_DEMO=true），请将 SW_SEED_DEMO 设为 false，或确需在生产演示时显式设置 SW_ALLOW_PROD_DEMO=true", envName)
+	if envName == "prod" || envName == "production" {
+		if c.SeedDemo && !c.AllowProdDemo {
+			return fmt.Errorf("生产环境禁止默认开启演示数据（SW_ENV=%s 且 SW_SEED_DEMO=true），请将 SW_SEED_DEMO 设为 false，或确需在生产演示时显式设置 SW_ALLOW_PROD_DEMO=true", envName)
+		}
+		cors := strings.TrimSpace(c.CORSOrigins)
+		if cors == "" || cors == "*" {
+			return fmt.Errorf("生产环境禁止将 SW_CORS_ORIGINS 留空或设为通配符 *（SW_ENV=%s），请显式配置允许的跨域域名列表", envName)
+		}
 	}
 	return nil
 }
@@ -99,5 +115,7 @@ func Load() Config {
 		LoginIPPer5Min: envInt("SW_LOGIN_IP_PER_5MIN", 30, false),
 		AIRatePerMin:   envInt("SW_AI_RATE_PER_MIN", 30, false),
 		AIRatePerHour:  envInt("SW_AI_RATE_PER_HOUR", 300, false),
+		MaxBodyMB:      envInt("SW_MAX_BODY_MB", 10, false),
+		TileCacheMaxMB: envInt("SW_TILE_CACHE_MAX_MB", 256, false),
 	}
 }

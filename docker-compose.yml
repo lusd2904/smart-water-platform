@@ -113,6 +113,8 @@ services:
       SW_DEMO_FEED_KEEP_DAYS: ${SW_DEMO_FEED_KEEP_DAYS:-45}
       SW_ENV: ${SW_ENV:-}
       SW_CORS_ORIGINS: ${SW_CORS_ORIGINS:-*}
+      # 普通接口请求体上限（MB，默认 10）；上传/导入类路由由后端单独放宽
+      SW_MAX_BODY_MB: ${SW_MAX_BODY_MB:-10}
       SW_LLM_BASE_URL: ${SW_LLM_BASE_URL:-}
       SW_LLM_API_KEY: ${SW_LLM_API_KEY:-}
       SW_LLM_MODEL: ${SW_LLM_MODEL:-}
@@ -121,6 +123,8 @@ services:
       GIN_MODE: release
       TZ: Asia/Shanghai
       SW_TILE_CACHE: /app/tile_cache
+      # 底图瓦片磁盘缓存容量上限（MB，默认 256），超限后按修改时间从旧到新淘汰至 80% 水位
+      SW_TILE_CACHE_MAX_MB: ${SW_TILE_CACHE_MAX_MB:-256}
       SW_UPLOAD_DIR: /app/uploads
       # SW_TILE_URL: 自定义底图瓦片模板（含 {s}{x}{y}{z}），默认高德
       SW_IOT_ENABLE: ${SW_IOT_ENABLE:-false}
