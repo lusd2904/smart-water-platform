@@ -86,6 +86,8 @@ func t48SupRurSetupTest(t *testing.T, seedDemo bool) *t48SupRurTestCtx {
 	})
 	ctx.h.registerT48SupplyRural(api)
 	if !seedDemo {
+		db.Where("1 = 1").Delete(&T49RuralPatrolLog{})
+		db.Where("1 = 1").Delete(&T49SupplyFilterDisinfect{})
 		db.Where("1 = 1").Delete(&T48RuralSeasonalStop{})
 		db.Where("1 = 1").Delete(&T48RuralFeeCollection{})
 		db.Where("1 = 1").Delete(&T48RuralStationProfile{})
@@ -624,15 +626,28 @@ func TestT48SupRurPolishEmptyGuardAndIdempotent(t *testing.T) {
 	if err := PolishT48SupplyRuralDemoData(ctx.h.DB); err != nil {
 		t.Fatalf("二次幂等执行失败: %v", err)
 	}
-	var c1, c2, c3, c4, c5, c6 int64
+	var c1, c2, c3, c4, c5, c6, c7, c8 int64
 	ctx.h.DB.Model(&T48SupplyPlantLog{}).Count(&c1)
 	ctx.h.DB.Model(&T48WaterIntakePermit{}).Count(&c2)
 	ctx.h.DB.Model(&T48Gb5749FullReport{}).Count(&c3)
 	ctx.h.DB.Model(&T48RuralStationProfile{}).Count(&c4)
 	ctx.h.DB.Model(&T48RuralFeeCollection{}).Count(&c5)
 	ctx.h.DB.Model(&T48RuralSeasonalStop{}).Count(&c6)
-	if c1 != 4 || c2 != 4 || c3 != 3 || c4 != 5 || c5 != 3 || c6 != 2 {
-		t.Fatalf("幂等写入计数异常: logs=%d permits=%d reports=%d stations=%d fees=%d stops=%d", c1, c2, c3, c4, c5, c6)
+	ctx.h.DB.Model(&T49SupplyFilterDisinfect{}).Count(&c7)
+	ctx.h.DB.Model(&T49RuralPatrolLog{}).Count(&c8)
+	if c1 != 16 || c2 != 6 || c3 != 6 || c4 != 10 || c5 != 10 || c6 != 5 || c7 != 12 || c8 != 16 {
+		t.Fatalf("幂等写入计数异常: logs=%d permits=%d reports=%d stations=%d fees=%d stops=%d filters=%d patrols=%d", c1, c2, c3, c4, c5, c6, c7, c8)
+	}
+
+	// 4b. 校验历史空 categories_json 可幂等回填
+	ctx.h.DB.Model(&T48Gb5749FullReport{}).Where("report_code = ?", "QA-GB5749-2026H2-01").Update("categories_json", "")
+	if err := PolishT48SupplyRuralDemoData(ctx.h.DB); err != nil {
+		t.Fatalf("categories_json 回填重入失败: %v", err)
+	}
+	var rep97 T48Gb5749FullReport
+	ctx.h.DB.Where("report_code = ?", "QA-GB5749-2026H2-01").First(&rep97)
+	if strings.TrimSpace(rep97.CategoriesJson) == "" || !strings.Contains(rep97.CategoriesJson, "microbial") {
+		t.Fatalf("97项报告 categories_json 幂等回填失败: %s", rep97.CategoriesJson)
 	}
 
 	// 5. 总览接口校验
@@ -642,8 +657,222 @@ func TestT48SupRurPolishEmptyGuardAndIdempotent(t *testing.T) {
 		t.Fatalf("overview 接口失败: %d %v", code, out)
 	}
 	ov := t48SupRurData(t, out)
-	if ov["gb5749Full97Count"] != float64(1) || ov["overQuotaCount"] != float64(1) || ov["seasonalStopActive"] != float64(1) {
+	if ov["gb5749Full97Count"] != float64(2) || ov["overQuotaCount"] != float64(1) || ov["seasonalStopActive"] != float64(1) {
 		t.Fatalf("overview 统计异常: %v", ov)
+	}
+	if ov["filterDisinfectCount"] != float64(12) || ov["ruralPatrolCount"] != float64(16) {
+		t.Fatalf("overview T49 新增统计异常: filter=%v patrol=%v", ov["filterDisinfectCount"], ov["ruralPatrolCount"])
+	}
+	if _, ok := ov["ctPassRatePct"]; !ok {
+		t.Fatalf("overview 缺少 ctPassRatePct")
+	}
+	if _, ok := ov["avgPumpEffPct"]; !ok {
+		t.Fatalf("overview 缺少 avgPumpEffPct")
+	}
+	if _, ok := ov["ruralRecentTrend"]; !ok {
+		t.Fatalf("overview 缺少 ruralRecentTrend")
+	}
+}
+
+func TestT49SupRurFilterCtAndRuralPatrol(t *testing.T) {
+	ctx := t48SupRurSetupTest(t, false)
+
+	// 1. 参数门禁：停留时间<=0 / 折流系数>1 / 滤后浊度>滤前浊度拦 400
+	code, _ := t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "1# V型滤池",
+		"preTurbidityNtu": 1.2, "postTurbidityNtu": 0.12, "contactTankMin": 0, "baffleFactor": 0.6, "disinfectClMgL": 0.6, "waterTempC": 8.5,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("停留时间<=0 应拦 400，实际 %d", code)
+	}
+	code, _ = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "1# V型滤池",
+		"preTurbidityNtu": 1.2, "postTurbidityNtu": 0.12, "contactTankMin": 40, "baffleFactor": 1.2, "disinfectClMgL": 0.6, "waterTempC": 8.5,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("折流系数>1 应拦 400，实际 %d", code)
+	}
+	code, _ = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "1# V型滤池",
+		"preTurbidityNtu": 0.5, "postTurbidityNtu": 0.8, "contactTankMin": 40, "baffleFactor": 0.6, "disinfectClMgL": 0.6, "waterTempC": 8.5,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("滤后浊度高于滤前浊度未强制放行应拦 400，实际 %d", code)
+	}
+
+	// 2. 低温 (<10℃) CT 自动核定 15.0：0.5 * 40 * 0.6 = 12.0 < 15.0 -> ctPass=false, status=warning
+	code, out := t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"recordCode": "PROC-T49-COLD", "plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "1# V型滤池",
+		"filterRunHours": 36, "preTurbidityNtu": 1.5, "postTurbidityNtu": 0.12, "headLossM": 1.9,
+		"backwashMinutes": 16, "initialDrainMin": 5, "contactTankMin": 40, "baffleFactor": 0.6,
+		"disinfectClMgL": 0.5, "waterTempC": 8.5, "pumpEffPct": 80.2, "clearTankLevelPct": 62,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("低温工艺记录创建失败: %d %v", code, out)
+	}
+	fd := t48SupRurData(t, out)
+	if fd["ctValue"] != 12.0 || fd["ctRequired"] != 15.0 || fd["ctPass"] != false || fd["status"] != "warning" {
+		t.Fatalf("低温 CT 精算异常: %v", fd)
+	}
+	fid := uint(fd["id"].(float64))
+
+	// 3. 整改闭环补氯复检 -> 重新精算 CT: 0.7 * 40 * 0.6 = 16.8 >= 15.0 -> ctPass=true, status=rectified
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect/"+t48SupRurItoaUint(fid)+"/rectify", map[string]any{
+		"disinfectClMgL": 0.7, "postTurbidityNtu": 0.11, "note": "上调补氯泵频率并复检达标",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("整改闭环失败: %d %v", code, out)
+	}
+	rfd := t48SupRurData(t, out)
+	if rfd["ctValue"] != 16.8 || rfd["ctPass"] != true || rfd["status"] != "rectified" {
+		t.Fatalf("整改后 CT 重算异常: %v", rfd)
+	}
+
+	// 4. 常温 (>=10℃) CT 自动核定 10.0：0.5 * 40 * 0.6 = 12.0 >= 10.0 -> ctPass=true, status=normal
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"recordCode": "PROC-T49-WARM", "plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "2# 炭砂生物滤池",
+		"filterRunHours": 32, "preTurbidityNtu": 1.4, "postTurbidityNtu": 0.13, "headLossM": 1.8,
+		"backwashMinutes": 15, "initialDrainMin": 5, "contactTankMin": 40, "baffleFactor": 0.6,
+		"disinfectClMgL": 0.5, "waterTempC": 16.0, "pumpEffPct": 81.5, "clearTankLevelPct": 65,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("常温工艺记录创建失败: %d %v", code, out)
+	}
+	wfd := t48SupRurData(t, out)
+	if wfd["ctRequired"] != 10.0 || wfd["ctPass"] != true || wfd["status"] != "normal" {
+		t.Fatalf("常温 CT 精算异常: %v", wfd)
+	}
+
+	// 5. 强制录入滤后高于滤前异常（带说明放行）
+	code, _ = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/filter-disinfect", map[string]any{
+		"recordCode": "PROC-T49-FORCE", "plantId": 1, "waterworksName": "白洋湾水厂", "recordDate": "2026-12-20", "filterGroup": "超滤膜组A",
+		"preTurbidityNtu": 0.5, "postTurbidityNtu": 0.7, "contactTankMin": 40, "baffleFactor": 0.6,
+		"disinfectClMgL": 0.7, "waterTempC": 12.0, "pumpEffPct": 78, "clearTankLevelPct": 60,
+		"forceAbnormal": true, "note": "反洗初滤水阀门短时回漏复核留痕",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("forceAbnormal=true 且填说明应放行，实际 %d", code)
+	}
+
+	// 6. 制水日报全景详情聚合接口
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/plant-logs", map[string]any{
+		"logCode": "SP-T49-DET", "plantId": 1, "waterworksName": "白洋湾水厂", "logDate": "2026-12-20",
+		"designCapWanM3D": 40, "rawWaterWanM3": 35, "treatedWanM3": 34, "outTurbidityNtu": 0.12, "outResidualCl": 0.6, "pipeEndCl": 0.25,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("创建制水日志失败: %d %v", code, out)
+	}
+	logID := uint(t48SupRurData(t, out)["id"].(float64))
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-supply-rural/plant-logs/"+t48SupRurItoaUint(logID)+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("制水日报详情接口失败: %d %v", code, out)
+	}
+	ldet := t48SupRurData(t, out)
+	if ldet["selfUseWanM3"] != 1.0 {
+		t.Fatalf("质量守恒自用水量计算错误: %v", ldet["selfUseWanM3"])
+	}
+	if fls, ok := ldet["recentFilters"].([]any); !ok || len(fls) != 3 {
+		t.Fatalf("制水详情应关联最近 3 条滤池记录，实际 %v", ldet["recentFilters"])
+	}
+
+	// 7. GB 5749-2022 97项结构化分组校核：3+15+17+2+6 = 43 常规 + 54 扩展 = 97
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/gb5749-reports", map[string]any{
+		"reportCode": "QA-T49-97", "plantId": 1, "waterworksName": "白洋湾水厂", "samplePoint": "出厂水",
+		"reportType": "full_97", "sampleDate": "2026-12-20", "labName": "国家城市供水水质监测网苏州监测站",
+		"totalItems": 97, "passedItems": 97, "testerName": "顾建华",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("创建 97 项报告失败: %d %v", code, out)
+	}
+	repID := uint(t48SupRurData(t, out)["id"].(float64))
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-supply-rural/gb5749-reports/"+t48SupRurItoaUint(repID)+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("97项报告详情接口失败: %d %v", code, out)
+	}
+	rdet := t48SupRurData(t, out)
+	if rdet["routineCount"] != float64(43) || rdet["extCount"] != float64(54) {
+		t.Fatalf("GB 5749-2022 分组口径错误: routine=%v ext=%v", rdet["routineCount"], rdet["extCount"])
+	}
+	cats, _ := rdet["categories"].([]any)
+	if len(cats) != 6 {
+		t.Fatalf("97项报告应含 6 大分组(常规5组+扩展1组)，实际 %d", len(cats))
+	}
+
+	// 8. 农村巡检门禁 + 自动刷新 LastPatrolDate + 一站一档 360° 聚合接口
+	code, _ = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/rural-patrols", map[string]any{
+		"stationCode": "RF-NOT-EXIST", "patrolDate": "2026-12-20", "patrolType": "routine",
+	})
+	if code != http.StatusNotFound {
+		t.Fatalf("不存在站点巡检应返回 404，实际 %d", code)
+	}
+
+	// 创建本厂站点与跨厂站点
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/rural-stations", map[string]any{
+		"stationCode": "RF-T49-01", "plantId": 1, "townName": "金庭镇", "villageName": "明月湾村",
+		"stationName": "明月湾农污测试站", "stationCategory": "rural_sewage", "designCapM3D": 150,
+		"processType": "A2O+湿地", "lastPatrolDate": "2026-12-01",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("创建农村站点失败: %d %v", code, out)
+	}
+	stID := uint(t48SupRurData(t, out)["id"].(float64))
+
+	ctx.h.DB.Create(&T48RuralStationProfile{
+		StationCode: "RF-T49-OTHER", PlantID: 2, TownName: "望亭镇", VillageName: "迎湖村",
+		StationName: "跨厂站点", StationCategory: "rural_sewage", DesignCapM3D: 80, RunStatus: "running",
+	})
+	code, _ = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/rural-patrols", map[string]any{
+		"stationCode": "RF-T49-OTHER", "patrolDate": "2026-12-20", "patrolType": "routine",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("跨厂巡检登记应返回 403，实际 %d", code)
+	}
+
+	// 正常登记巡检 -> 自动刷新 LastPatrolDate
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/rural-patrols", map[string]any{
+		"patrolCode": "RPTL-T49-01", "stationCode": "RF-T49-01", "patrolDate": "2026-12-19", "patrolType": "quality_check",
+		"powerMeterKwh": 1200.5, "flowMeterM3": 3400.2, "blowerPumpOk": true, "fenceOdorOk": true,
+		"tailwaterDest": "农田灌溉回用", "inCodMgL": 210, "outCodMgL": 29.5, "outNh3nMgL": 2.4, "outTurbidityNtu": 3.1,
+		"photoVoucher": "IMG-T49-01",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("正常巡检登记失败: %d %v", code, out)
+	}
+	if pass, _ := t48SupRurData(t, out)["passFlag"].(bool); !pass {
+		t.Fatalf("合格快检 passFlag 应为 true")
+	}
+
+	// 校验主表 last_patrol_date 自动更新
+	var refreshed T48RuralStationProfile
+	ctx.h.DB.First(&refreshed, stID)
+	if refreshed.LastPatrolDate != "2026-12-19" {
+		t.Fatalf("巡检写入后主档 LastPatrolDate 应刷新为 2026-12-19，实际 %s", refreshed.LastPatrolDate)
+	}
+
+	// 异常快检（出水 COD 超 50）-> passFlag=false
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-supply-rural/rural-patrols", map[string]any{
+		"patrolCode": "RPTL-T49-02", "stationCode": "RF-T49-01", "patrolDate": "2026-12-20", "patrolType": "fault_inspect",
+		"blowerPumpOk": false, "fenceOdorOk": true, "outCodMgL": 65.0, "outNh3nMgL": 9.2,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("异常巡检登记失败: %d %v", code, out)
+	}
+	if pass, _ := t48SupRurData(t, out)["passFlag"].(bool); pass {
+		t.Fatalf("异常巡检 passFlag 应为 false")
+	}
+
+	// 一站一档 360° 详情聚合接口验证
+	code, out = t48SupRurDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-supply-rural/rural-stations/"+t48SupRurItoaUint(stID)+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("一站一档详情聚合接口失败: %d %v", code, out)
+	}
+	sdet := t48SupRurData(t, out)
+	pts, _ := sdet["patrols"].([]any)
+	if len(pts) != 2 {
+		t.Fatalf("一站一档详情应含 2 条巡检记录，实际 %d", len(pts))
+	}
+	if stMap, ok := sdet["station"].(map[string]any); !ok || stMap["lastPatrolDate"] != "2026-12-20" {
+		t.Fatalf("一站一档详情站点 lastPatrolDate 应为 2026-12-20，实际 %v", sdet["station"])
 	}
 }
 
