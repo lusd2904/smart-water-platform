@@ -121,6 +121,9 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t50-ppp-contract/overview
 /api/biz/t50-joint-dam/overview
 /api/biz/t50-gov-hse-esg/overview
+/api/plants?bizType=water_supply
+/api/biz/files?bizType=gb5749&bizId=1
+/api/biz/t45-mobile/field-targets
 /api/open/quality
 /api/open/t44/service-stats'
   while IFS= read -r endpoint; do

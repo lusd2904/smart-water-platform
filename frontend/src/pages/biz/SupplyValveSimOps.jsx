@@ -248,7 +248,7 @@ export default function SupplyValveSimOps() {
       </div>
     )}
 
-    {focusId > 0 && (
+    {focusId > 0 && tab !== 'dma' && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <BizIcon n="pin" s={15} c="#1677ff" />
@@ -275,7 +275,7 @@ export default function SupplyValveSimOps() {
       <ValvesTab topPlantId={topPlantId} focusId={focusId} zoneOptions={zoneOptions} canEdit={canEdit} onChanged={ov.reload} />
     )}
     {tab === 'dma' && (
-      <Suspense fallback={<Loading />}><SupplyDmaOps /></Suspense>
+      <Suspense fallback={<Loading />}><SupplyDmaOps embedded /></Suspense>
     )}
   </>
 }

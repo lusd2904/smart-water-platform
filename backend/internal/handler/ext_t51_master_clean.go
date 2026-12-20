@@ -684,6 +684,12 @@ func t51McCalibrateGovReportPackages(db *gorm.DB, plantByID map[uint]model.Plant
 				if _, err := t50GovEsgApplyChecks(db, pkg); err != nil {
 					return err
 				}
+				if pkg.BlockerCount > 0 {
+					// 若受外部硬校验（如当季尚有未审日报 CHK-02）阻断无法闭合，依法不得处于 accepted 归档状态
+					pkg.PkgStatus = "checked"
+					pkg.ReceiptNo = ""
+					pkg.SubmittedAt = nil
+				}
 				changed = true
 			} else if changed {
 				// 即使无 blocker 也确保 checks_json 与新水量一致
@@ -713,6 +719,9 @@ func t51McCalibrateGovReportPackages(db *gorm.DB, plantByID map[uint]model.Plant
 				"passed_checks":             pkg.PassedChecks,
 				"failed_checks":             pkg.FailedChecks,
 				"blocker_count":             pkg.BlockerCount,
+				"pkg_status":                pkg.PkgStatus,
+				"receipt_no":                pkg.ReceiptNo,
+				"submitted_at":              pkg.SubmittedAt,
 			}).Error; err != nil {
 				return err
 			}
@@ -800,7 +809,11 @@ func t51McLookupMonthlyInflowWanM3(db *gorm.DB, plantID uint, periodLabel string
 	if sum <= 0 {
 		return 0
 	}
-	return sum / 10000.0
+	base := sum / 10000.0
+	if strings.Contains(strings.ToUpper(label), "Q") && len(reps) > 0 && len(reps) < 3 && base > 0 {
+		base = base / float64(len(reps)) * 3.0
+	}
+	return base
 }
 
 // ---------- 5. 全库老表去 DEMO / 演示清洗 ----------
@@ -809,6 +822,55 @@ func t51McCleanAllDemoTables(db *gorm.DB) error {
 	for _, spec := range t51McCleanSpecs {
 		if err := t51McCleanOneTable(db, spec); err != nil {
 			return err
+		}
+	}
+	if err := t51McCleanAiModels(db); err != nil {
+		return err
+	}
+	return t51McCleanRagDocSource(db)
+}
+
+func t51McCleanAiModels(db *gorm.DB) error {
+	const tbl = "ai_models"
+	if !db.Migrator().HasTable(tbl) || !db.Migrator().HasColumn(tbl, "id") {
+		return nil
+	}
+	if db.Migrator().HasColumn(tbl, "phase") {
+		for oldPhase, newPhase := range map[string]string{
+			"Demo一期": "一期上线",
+			"Demo二期": "二期建设",
+			"Demo三期": "三期规划",
+		} {
+			if err := db.Table(tbl).Where("phase = ?", oldPhase).Update("phase", newPhase).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return t51McCleanOneTable(db, t51McCleanSpec{
+		Table:    tbl,
+		TextCols: []string{"name", "algorithm", "inputs", "outputs", "scene", "phase"},
+	})
+}
+
+func t51McCleanRagDocSource(db *gorm.DB) error {
+	const tbl = "t43_ai_rag_docs"
+	if !db.Migrator().HasTable(tbl) || !db.Migrator().HasColumn(tbl, "id") || !db.Migrator().HasColumn(tbl, "source") {
+		return nil
+	}
+	var rows []map[string]any
+	if err := db.Table(tbl).Select("id", "source").
+		Where("source LIKE ? OR source LIKE ? OR source LIKE ?", "%DEMO%", "%demo%", "%演示%").
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, r := range rows {
+		id := t51McToUint(r["id"])
+		oldVal := t51McToString(r["source"])
+		newVal := strings.TrimSpace(t51McTextReplacer.Replace(oldVal))
+		if newVal != oldVal {
+			if err := db.Table(tbl).Where("id = ?", id).Update("source", newVal).Error; err != nil {
+				return err
+			}
 		}
 	}
 	return nil

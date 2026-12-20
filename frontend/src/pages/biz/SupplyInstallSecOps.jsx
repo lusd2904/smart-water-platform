@@ -328,7 +328,7 @@ export default function SupplyInstallSecOps() {
       </div>
     )}
 
-    {focusId > 0 && (
+    {focusId > 0 && tab !== 'meter-sec' && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <BizIcon n="pin" s={15} c="#1677ff" />
@@ -352,7 +352,7 @@ export default function SupplyInstallSecOps() {
     {tab === 'installs' && <InstallsTab topPlantId={topPlantId} focusId={focusId} canEdit={canEdit} onChanged={ov.reload} />}
     {tab === 'sec-rooms' && <SecRoomsTab topPlantId={topPlantId} focusId={focusId} canEdit={canEdit} onChanged={ov.reload} />}
     {tab === 'clean-logs' && <CleanOverviewTab topPlantId={topPlantId} onOpenRoom={() => setQs({ tab: 'sec-rooms' })} />}
-    {tab === 'meter-sec' && <Suspense fallback={<Loading />}><SupplyMeterSecOps /></Suspense>}
+    {tab === 'meter-sec' && <Suspense fallback={<Loading />}><SupplyMeterSecOps embedded /></Suspense>}
   </>
 }
 

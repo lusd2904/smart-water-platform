@@ -799,7 +799,7 @@ export default function SludgeResourceOps() {
       </div>
     )}
 
-    {focusId > 0 && (
+    {focusId > 0 && tab === 'batches' && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <BizIcon n="pin" s={15} c="#1677ff" />

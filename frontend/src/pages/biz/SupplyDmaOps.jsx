@@ -78,20 +78,23 @@ function previewCjj92(f) {
   return { realLoss, nrw, rwl, rn, rbl, grade, policyMet, mnfSuspect }
 }
 
-export default function SupplyDmaOps() {
+export default function SupplyDmaOps({ embedded = false } = {}) {
   const { can } = useBiz() || { can: () => true }
   const canEdit = can('order.leak.handle') || can('order.dispatch.edit')
   const [qs, setQs] = useQS()
-  const tab = qs('tab') === 'burst' ? 'burst' : 'dma'
+  const tabKey = embedded ? 'subTab' : 'tab'
+  const tab = qs(tabKey) === 'burst' ? 'burst' : 'dma'
   const focusId = Number(qs('id')) || null
 
   return <>
-    <div className="biz-page-hd">
-      <div>
-        <h2 className="biz-page-t">供水 DMA 水平衡与爆管关阀调度</h2>
-        <div className="biz-page-s">CJJ 92-2016/2018 法定修正核算（独立保留 NRW 与 RBL）· MNF 夜间大户扣减 · 爆管关阀联动及 GB 5749 复水准入</div>
+    {!embedded && (
+      <div className="biz-page-hd">
+        <div>
+          <h2 className="biz-page-t">供水 DMA 水平衡与爆管关阀调度</h2>
+          <div className="biz-page-s">CJJ 92-2016/2018 法定修正核算（独立保留 NRW 与 RBL）· MNF 夜间大户扣减 · 爆管关阀联动及 GB 5749 复水准入</div>
+        </div>
       </div>
-    </div>
+    )}
 
     {focusId > 0 && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
@@ -105,7 +108,7 @@ export default function SupplyDmaOps() {
 
     <Tabs
       value={tab}
-      onChange={k => setQs({ tab: k })}
+      onChange={k => setQs({ [tabKey]: k })}
       items={[
         { k: 'dma', n: 'IWA 水平衡与 CJJ 92 修正台账', icon: 'chart' },
         { k: 'burst', n: '爆管关阀与复水门禁闭环', icon: 'alert' },

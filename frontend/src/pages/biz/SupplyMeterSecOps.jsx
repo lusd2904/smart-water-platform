@@ -42,25 +42,28 @@ const SEC_STATUS = {
   offline: ['gray', '离线'],
 }
 
-export default function SupplyMeterSecOps() {
+export default function SupplyMeterSecOps({ embedded = false } = {}) {
   const [qs, setQs] = useQS()
   const { can } = useBiz() || { can: () => true }
   const canHandle = can('order.leak.handle') || can('order.dispatch.edit')
-  const tab = qs('tab') === 'tank' ? 'tank' : 'meter'
+  const tabKey = embedded ? 'subTab' : 'tab'
+  const tab = qs(tabKey) === 'tank' ? 'tank' : 'meter'
   const focusId = Number(qs('id')) || null
   const secSt = useLoad(() => http.get('/supply/secondary/overview').catch(() => null), [])
 
   return <>
-    <div className="biz-page-hd">
-      <div>
-        <h2 className="biz-page-t">供水大口径表务强检与二供水箱清洗</h2>
-        <div className="biz-page-s">大口径结算水表周期强制检定与示值偏差监控 · 二次供水蓄水设施半年清洗消毒与 GB 5749 复检结案门禁 · 联动既有二供泵房/水箱台账</div>
+    {!embedded && (
+      <div className="biz-page-hd">
+        <div>
+          <h2 className="biz-page-t">供水大口径表务强检与二供水箱清洗</h2>
+          <div className="biz-page-s">大口径结算水表周期强制检定与示值偏差监控 · 二次供水蓄水设施半年清洗消毒与 GB 5749 复检结案门禁 · 联动既有二供泵房/水箱台账</div>
+        </div>
       </div>
-    </div>
+    )}
 
     <Tabs
       value={tab}
-      onChange={k => setQs({ tab: k, id: '' })}
+      onChange={k => setQs({ [tabKey]: k, id: '' })}
       items={[
         { k: 'meter', n: '大口径水表强检管理', icon: 'gauge' },
         { k: 'tank', n: '二供水箱半年清洗与 GB 5749 复检', icon: 'shield' },

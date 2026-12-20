@@ -135,6 +135,8 @@ func main() {
 			{"T50PPP特许经营保底调价与合同防超付", handler.PolishT50PppContractDemoData},
 			{"T50厂网泵闸河暴雨联调与大坝监测联控", handler.PolishT50JointDamDemoData},
 			{"T50三部委勾稽上报碳资产ESG与LEC预防", handler.PolishT50GovHseEsgDemoData},
+			{"T51主数据biz_type、4座非污水厂站与全库去DEMO清洗", handler.PolishT51MasterDataAndClean},
+			{"T51统一附件影像留证示范佐证初始化", handler.PolishT51AttachmentDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)

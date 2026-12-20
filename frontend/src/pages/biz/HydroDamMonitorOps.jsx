@@ -1,12 +1,14 @@
 // T50-05 大坝与堤防工程安全监测（SL 725 / SL 601）与三类坝限运险情联控系统
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Tabs, Table, Pager, Card, Stat, Tag, Btn,
-  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, AttachPanel, toast, fmtN, today,
+  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, AttachPanel, Loading, toast, fmtN, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
-const VALID_TABS = ['points', 'readings', 'incidents']
+const SafetyGroup = lazy(() => import('./Safety'))
+
+const VALID_TABS = ['points', 'readings', 'incidents', 'levee']
 
 const DAM_GRADE = {
   grade1_safe: { label: '一类坝·安全', tag: 'green' },
@@ -339,7 +341,7 @@ export default function HydroDamMonitorOps() {
   const plants = usePlants()
   const [get, set] = useQS()
   const rawTab = get('tab')
-  const tab = VALID_TABS.includes(rawTab) ? rawTab : 'points'
+  const tab = VALID_TABS.includes(rawTab) ? rawTab : (get('hazardId') ? 'levee' : 'points')
   const rawFocusId = Number(get('id'))
   const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
   const focusedRef = useRef('')
@@ -915,10 +917,11 @@ export default function HydroDamMonitorOps() {
         { k: 'points', n: '大坝/堤防安全监测测点矩阵', c: ptTotal, icon: 'pin' },
         { k: 'readings', n: '历次监测读数与库水位相关性', c: damOv.readingCount || null, icon: 'activity' },
         { k: 'incidents', n: '险情应急与三类坝限运联控', c: damOv.activeIncidentCnt || null, icon: 'shield' },
+        { k: 'levee', n: '堤防险情台账', icon: 'alert' },
       ]}
     />
 
-    {focusId > 0 && (
+    {focusId > 0 && tab !== 'levee' && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px' }}>
         <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
         <Btn sm kind="soft" icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
@@ -1017,6 +1020,10 @@ export default function HydroDamMonitorOps() {
           </div>
         </Card>
       </div>
+    )}
+
+    {tab === 'levee' && (
+      <Suspense fallback={<Loading />}><SafetyGroup sub="levee" /></Suspense>
     )}
 
     {/* 测点监测全景 Drawer (width=820) */}

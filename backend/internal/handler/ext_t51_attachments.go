@@ -739,7 +739,7 @@ func PolishT51AttachmentDemoData(db *gorm.DB) error {
 			note: "出厂水 GB 5749-2022 全项检测报告电子摘要",
 		},
 		{
-			fileCode: "ATT-T51-SECCLN-002", bizType: "sec_clean", tableName: "t50_sec_clean_records",
+			fileCode: "ATT-T51-SECCLN-002", bizType: "sec_clean", tableName: "t50_sec_pump_handovers", altTable: "t50_sec_clean_records",
 			category: "evidence", origName: "二次供水蓄水设施清洗消毒留证卡.svg",
 			title: "二次供水蓄水设施清洗消毒留证卡", subtitle: "水箱排空刷洗、紫外消毒及余氯复测闭环凭证",
 			badge: "闭环合格", accentColor: "#0891b2", stampText: "洗消确认",
@@ -826,7 +826,26 @@ func PolishT51AttachmentDemoData(db *gorm.DB) error {
 			return err
 		}
 		if existing.ID > 0 {
-			if targetPath, pErr := t51AttResolvePath(baseDir, existing.StoredName); pErr == nil {
+			if existing.BizID != bizID || existing.PlantID != plantID {
+				targetPath, pErr := t51AttResolvePath(baseDir, existing.StoredName)
+				if pErr != nil {
+					return pErr
+				}
+				if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
+					return err
+				}
+				if err := os.WriteFile(targetPath, svgBytes, 0o640); err != nil {
+					return err
+				}
+				if err := db.Model(&T51BizAttachment{}).Where("id = ?", existing.ID).Updates(map[string]any{
+					"biz_id":     bizID,
+					"plant_id":   plantID,
+					"size_bytes": int64(len(svgBytes)),
+					"sha256_hex": shaHex,
+				}).Error; err != nil {
+					return err
+				}
+			} else if targetPath, pErr := t51AttResolvePath(baseDir, existing.StoredName); pErr == nil {
 				if _, statErr := os.Stat(targetPath); os.IsNotExist(statErr) {
 					if mkErr := os.MkdirAll(filepath.Dir(targetPath), 0o750); mkErr == nil {
 						_ = os.WriteFile(targetPath, svgBytes, 0o640)
