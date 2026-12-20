@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  backend-test:
+  backend-verify:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,11 +21,52 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: 运行静态检查、测试与构建
+      - name: 运行静态检查、测试覆盖率与构建
         run: |
           go vet ./...
-          go test ./...
+          go test -cover ./...
           go build ./...
+          go build ./cmd/migrate
+
+  backend-mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: sw_ci_test
+          MYSQL_ROOT_PASSWORD: ci_test_pass_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_test_pass_only --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SW_TEST_MYSQL_DSN: "root:ci_test_pass_only@tcp(127.0.0.1:3306)/sw_ci_test?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_REDIS_ADDR: "127.0.0.1:6379"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 设置 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: 运行真实 MySQL 8.0 与 Redis 集成测试
+        run: go test -v -count=1 ./internal/integration/... ./internal/migrate/... ./internal/cache/...
 
   frontend-verify:
     runs-on: ubuntu-latest
@@ -62,3 +103,20 @@ jobs:
             echo "运行 $file"
             node "$file"
           done
+
+  iot-rust-verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: iot-platform
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 设置 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: 运行 Rust 工作区测试与 Clippy 静态检查
+        run: |
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
