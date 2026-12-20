@@ -849,7 +849,9 @@ func (h *H) registerT48SupplyRural(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t48suprur automigrate:", err)
 		}
-		_ = PolishT48SupplyRuralDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT48SupplyRuralDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t48-supply-rural", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("supply", "rural"))

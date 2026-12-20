@@ -842,7 +842,9 @@ func (h *H) registerT50JointDam(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50-joint-dam automigrate:", err)
 		}
-		_ = PolishT50JointDamDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50JointDamDemoData(h.DB)
+		}
 	}
 	if a == nil {
 		return

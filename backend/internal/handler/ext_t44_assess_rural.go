@@ -361,7 +361,9 @@ func (h *H) registerT44AssessRural(a *gin.RouterGroup) {
 		if err := h.DB.AutoMigrate(&T44ContractDeduction{}, &T44RuralFacility{}, &T44RuralSubsidy{}); err != nil {
 			fmt.Println("t44assess automigrate:", err)
 		}
-		_ = PolishT44AssessRuralDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT44AssessRuralDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t44-assess", h.bizAudit(), h.bizLoad(), bizMenuGuard("assess"))

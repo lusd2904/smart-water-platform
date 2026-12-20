@@ -817,7 +817,9 @@ func (h *H) registerT50EamScm(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50eamscm automigrate:", err)
 		}
-		_ = PolishT50EamScmDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50EamScmDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t50-eam-scm", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("equip", "material"))

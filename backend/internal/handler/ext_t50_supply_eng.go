@@ -682,7 +682,9 @@ func (h *H) registerT50SupplyEng(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50supeng automigrate:", err)
 		}
-		_ = PolishT50SupplyEngDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50SupplyEngDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t50-supply-eng", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("supply", "cis"))

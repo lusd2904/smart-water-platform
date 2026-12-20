@@ -849,7 +849,9 @@ func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t48wwtp automigrate:", err)
 		}
-		_ = PolishT48WwtpReclaimedDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT48WwtpReclaimedDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t48-wwtp", h.bizAudit(), h.bizLoad(), bizMenuGuard("wwtp"))

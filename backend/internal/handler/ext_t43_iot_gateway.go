@@ -1852,6 +1852,10 @@ func (h *H) t43IotOfflineToWO(c *gin.Context) {
 }
 
 func (h *H) t43IotCalibrate(c *gin.Context) {
+	if !h.DemoSeedEnabled() {
+		resp.Fail(c, http.StatusForbidden, "当前环境已禁用演示数据初始化（SW_SEED_DEMO=false）")
+		return
+	}
 	if err := PolishT43IotDemoData(h.DB); err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "初始化 IoT 网关演示数据失败："+err.Error())
 		return

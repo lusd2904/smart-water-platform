@@ -187,8 +187,10 @@ func (h *H) registerT41HydroOps(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t41-hydro automigrate:", err)
 		}
-		// 若系统基础组织和用户表已就绪，自动幂等补齐演示台账
-		_ = PolishT41HydroOpsDemoData(h.DB)
+		// 仅在启用演示造数时自动幂等补齐演示台账
+		if h.DemoSeedEnabled() {
+			_ = PolishT41HydroOpsDemoData(h.DB)
+		}
 	}
 	if a == nil {
 		return

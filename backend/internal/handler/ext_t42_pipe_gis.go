@@ -919,6 +919,10 @@ func (h *H) t42PipeProfileToWO(c *gin.Context) {
 }
 
 func (h *H) t42PipeCalibrate(c *gin.Context) {
+	if !h.DemoSeedEnabled() {
+		t42PipeErr(c, http.StatusForbidden, "当前环境已禁用演示数据校准（SW_SEED_DEMO=false）")
+		return
+	}
 	if err := PolishT42PipeGisDemoData(h.DB); err != nil {
 		t42PipeErr(c, http.StatusInternalServerError, "执行现网工程画像校准失败: "+err.Error())
 		return

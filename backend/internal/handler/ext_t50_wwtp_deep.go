@@ -652,7 +652,9 @@ func (h *H) registerT50WwtpDeep(a *gin.RouterGroup) {
 		); err != nil {
 			fmt.Println("t50wwtpdeep automigrate:", err)
 		}
-		_ = PolishT50WwtpDeepDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT50WwtpDeepDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t50-wwtp-deep", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("wwtp", "material"))

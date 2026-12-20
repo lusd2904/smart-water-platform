@@ -206,7 +206,9 @@ func (h *H) registerT41SludgeChem(a *gin.RouterGroup) {
 			&BizPurchaseReq{},
 			&BizPurchaseItem{},
 		)
-		_ = PolishT41SludgeChemDemoData(h.DB)
+		if h.DemoSeedEnabled() {
+			_ = PolishT41SludgeChemDemoData(h.DB)
+		}
 	}
 
 	g := a.Group("/biz/t41-sludge-chem", h.bizAudit(), h.bizLoad(), bizMenuGuard("material"))
