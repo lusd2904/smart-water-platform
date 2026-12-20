@@ -168,34 +168,35 @@ func (h *H) registerT42CisOps(a *gin.RouterGroup) {
 		)
 	}
 	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
-	g := b.Group("/t42-cis")
+	g := b.Group("/t42-cis", bizMenuGuard("public"))
+	needWrite := bizNeedAny("public.appeal.handle", "public.appeal.visit")
 
 	// 1. 供水户表强绑定档案
 	bizR(g, "GET", "/accounts", "供水户表档案列表", h.t42CisAccountList)
-	bizR(g, "POST", "/accounts", "新建供水户表档案", h.t42CisAccountCreate)
-	bizR(g, "PUT", "/accounts/:id", "更新供水户表档案", h.t42CisAccountUpdate)
+	bizR(g, "POST", "/accounts", "新建供水户表档案", needWrite, h.t42CisAccountCreate)
+	bizR(g, "PUT", "/accounts/:id", "更新供水户表档案", needWrite, h.t42CisAccountUpdate)
 
 	// 2. 抄表流水与异常复核出账
 	bizR(g, "GET", "/readings", "抄表流水列表", h.t42CisReadingList)
-	bizR(g, "POST", "/readings", "新增抄表流水", h.t42CisReadingCreate)
-	bizR(g, "PUT", "/readings/:id", "重算更新抄表流水", h.t42CisReadingUpdate)
-	bizR(g, "POST", "/readings/:id/verify", "异常抄表人工复核", h.t42CisReadingVerify)
-	bizR(g, "POST", "/readings/:id/bill", "抄表水费出账", h.t42CisReadingBill)
+	bizR(g, "POST", "/readings", "新增抄表流水", needWrite, h.t42CisReadingCreate)
+	bizR(g, "PUT", "/readings/:id", "重算更新抄表流水", needWrite, h.t42CisReadingUpdate)
+	bizR(g, "POST", "/readings/:id/verify", "异常抄表人工复核", needWrite, h.t42CisReadingVerify)
+	bizR(g, "POST", "/readings/:id/bill", "抄表水费出账", needWrite, h.t42CisReadingBill)
 
 	// 3. 报装接水业扩 7 步流程
 	bizR(g, "GET", "/install-apps", "报装接水业扩列表", h.t42CisInstallList)
-	bizR(g, "POST", "/install-apps", "登记报装接水申请", h.t42CisInstallCreate)
-	bizR(g, "PUT", "/install-apps/:id", "更新报装接水信息", h.t42CisInstallUpdate)
-	bizR(g, "POST", "/install-apps/:id/advance", "推进报装接水阶段", h.t42CisInstallAdvance)
+	bizR(g, "POST", "/install-apps", "登记报装接水申请", needWrite, h.t42CisInstallCreate)
+	bizR(g, "PUT", "/install-apps/:id", "更新报装接水信息", needWrite, h.t42CisInstallUpdate)
+	bizR(g, "POST", "/install-apps/:id/advance", "推进报装接水阶段", needWrite, h.t42CisInstallAdvance)
 
 	// 4. 96xxx 客服热线与满意度闭环
 	bizR(g, "GET", "/tickets", "96xxx热线工单列表", h.t42CisTicketList)
-	bizR(g, "POST", "/tickets", "登记96xxx热线工单", h.t42CisTicketCreate)
-	bizR(g, "PUT", "/tickets/:id", "更新96xxx热线工单", h.t42CisTicketUpdate)
-	bizR(g, "POST", "/tickets/:id/to-wo", "热线工单派发运维", h.t42CisTicketToWO)
-	bizR(g, "POST", "/tickets/:id/handle", "热线工单处置反馈", h.t42CisTicketHandle)
-	bizR(g, "POST", "/tickets/:id/supervise", "热线低分转二次督办", h.t42CisTicketSupervise)
-	bizR(g, "POST", "/tickets/:id/close", "热线工单回访结案", h.t42CisTicketClose)
+	bizR(g, "POST", "/tickets", "登记96xxx热线工单", needWrite, h.t42CisTicketCreate)
+	bizR(g, "PUT", "/tickets/:id", "更新96xxx热线工单", needWrite, h.t42CisTicketUpdate)
+	bizR(g, "POST", "/tickets/:id/to-wo", "热线工单派发运维", needWrite, h.t42CisTicketToWO)
+	bizR(g, "POST", "/tickets/:id/handle", "热线工单处置反馈", needWrite, h.t42CisTicketHandle)
+	bizR(g, "POST", "/tickets/:id/supervise", "热线低分转二次督办", needWrite, h.t42CisTicketSupervise)
+	bizR(g, "POST", "/tickets/:id/close", "热线工单回访结案", needWrite, h.t42CisTicketClose)
 	bizR(g, "GET", "/hotline-stats", "96xxx热线诉求与满意度统计", h.t42CisHotlineStats)
 }
 

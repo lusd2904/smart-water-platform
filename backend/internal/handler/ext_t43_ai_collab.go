@@ -851,30 +851,31 @@ func (h *H) registerT43AiCollab(a *gin.RouterGroup) {
 	if a == nil {
 		return
 	}
-	g := a.Group("/biz/t43-ai", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t43-ai", h.bizAudit(), h.bizLoad(), bizMenuGuard("config"))
+	needEdit := bizNeed("config.edit")
 
 	bizR(g, http.MethodGet, "/overview", "AI知识协同总览", h.t43AiOverview)
 
 	// Tab 1：RAG 文档切片与召回检索
 	bizR(g, http.MethodGet, "/rag/docs", "RAG知识文档列表", h.t43AiRagDocList)
 	bizR(g, http.MethodGet, "/rag/docs/:id/chunks", "RAG文档切片明细", h.t43AiRagDocChunks)
-	bizR(g, http.MethodPost, "/rag/docs", "录入知识文档并切片", h.t43AiRagDocCreate)
-	bizR(g, http.MethodPut, "/rag/docs/:id", "更新知识文档与状态", h.t43AiRagDocUpdate)
-	bizR(g, http.MethodPost, "/rag/sync-kb", "同步既有制度至RAG切片", h.t43AiRagSyncKb)
-	bizR(g, http.MethodPost, "/rag/search", "RAG切片语义召回检索", h.t43AiRagSearch)
+	bizR(g, http.MethodPost, "/rag/docs", "录入知识文档并切片", needEdit, h.t43AiRagDocCreate)
+	bizR(g, http.MethodPut, "/rag/docs/:id", "更新知识文档与状态", needEdit, h.t43AiRagDocUpdate)
+	bizR(g, http.MethodPost, "/rag/sync-kb", "同步既有制度至RAG切片", needEdit, h.t43AiRagSyncKb)
+	bizR(g, http.MethodPost, "/rag/search", "RAG切片语义召回检索", needEdit, h.t43AiRagSearch)
 
 	// Tab 2：AI 研判建议单人机审签
 	bizR(g, http.MethodGet, "/proposals", "AI研判建议单列表", h.t43AiProposalList)
 	bizR(g, http.MethodGet, "/proposals/:id", "AI研判建议单详情", h.t43AiProposalDetail)
-	bizR(g, http.MethodPost, "/proposals", "新建AI研判建议单", h.t43AiProposalCreate)
-	bizR(g, http.MethodPut, "/proposals/:id", "编辑AI研判建议单", h.t43AiProposalUpdate)
-	bizR(g, http.MethodPost, "/proposals/:id/submit", "提交AI研判建议审签", h.t43AiProposalSubmit)
-	bizR(g, http.MethodPost, "/proposals/:id/approve", "异人审批放行AI研判建议", h.t43AiProposalApprove)
-	bizR(g, http.MethodPost, "/proposals/:id/reject", "驳回AI研判建议单", h.t43AiProposalReject)
+	bizR(g, http.MethodPost, "/proposals", "新建AI研判建议单", needEdit, h.t43AiProposalCreate)
+	bizR(g, http.MethodPut, "/proposals/:id", "编辑AI研判建议单", needEdit, h.t43AiProposalUpdate)
+	bizR(g, http.MethodPost, "/proposals/:id/submit", "提交AI研判建议审签", needEdit, h.t43AiProposalSubmit)
+	bizR(g, http.MethodPost, "/proposals/:id/approve", "异人审批放行AI研判建议", needEdit, h.t43AiProposalApprove)
+	bizR(g, http.MethodPost, "/proposals/:id/reject", "驳回AI研判建议单", needEdit, h.t43AiProposalReject)
 
 	// Tab 3：处置复盘与反哺案例库
 	bizR(g, http.MethodGet, "/feedbacks", "AI处置复盘与反哺台账", h.t43AiFeedbackList)
-	bizR(g, http.MethodPost, "/proposals/:id/feedback", "填报处置复盘并反哺案例库", h.t43AiProposalFeedback)
+	bizR(g, http.MethodPost, "/proposals/:id/feedback", "填报处置复盘并反哺案例库", needEdit, h.t43AiProposalFeedback)
 }
 
 // ---------------------------------------------------------------- 总览与统计

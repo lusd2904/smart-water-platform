@@ -168,38 +168,39 @@ func (h *H) registerT41SupplyOps(a *gin.RouterGroup) {
 		)
 	}
 	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
-	g := b.Group("/t41-supply")
+	g := b.Group("/t41-supply", bizMenuGuard("order"))
+	needWrite := bizNeedAny("order.leak.handle", "order.dispatch.edit")
 
 	// DMA 水平衡与 CJJ 92 修正
 	bizR(g, "GET", "/dma-balances", "DMA水平衡与CJJ92台账", h.t41DmaBalanceList)
-	bizR(g, "POST", "/dma-balances", "新增DMA水平衡核算", h.t41DmaBalanceCreate)
-	bizR(g, "PUT", "/dma-balances/:id", "更新DMA水平衡与修正", h.t41DmaBalanceUpdate)
-	bizR(g, "POST", "/dma-balances/:id/trigger-leak", "MNF疑似漏失下发检漏", h.t41DmaBalanceTriggerLeak)
+	bizR(g, "POST", "/dma-balances", "新增DMA水平衡核算", needWrite, h.t41DmaBalanceCreate)
+	bizR(g, "PUT", "/dma-balances/:id", "更新DMA水平衡与修正", needWrite, h.t41DmaBalanceUpdate)
+	bizR(g, "POST", "/dma-balances/:id/trigger-leak", "MNF疑似漏失下发检漏", needWrite, h.t41DmaBalanceTriggerLeak)
 
 	// 爆管关阀与复水门禁
 	bizR(g, "GET", "/bursts", "爆管关阀事件列表", h.t41BurstList)
-	bizR(g, "POST", "/bursts", "登记爆管事件", h.t41BurstCreate)
-	bizR(g, "PUT", "/bursts/:id", "更新爆管关阀信息", h.t41BurstUpdate)
-	bizR(g, "POST", "/bursts/:id/close-valves", "确认关阀联动工单公告", h.t41BurstCloseValves)
-	bizR(g, "POST", "/bursts/:id/repair", "爆管抢修施工", h.t41BurstRepair)
-	bizR(g, "POST", "/bursts/:id/flush-test", "复水冲洗与水质复检", h.t41BurstFlushTest)
-	bizR(g, "POST", "/bursts/:id/reopen", "爆管复水通水准入", h.t41BurstReopen)
+	bizR(g, "POST", "/bursts", "登记爆管事件", needWrite, h.t41BurstCreate)
+	bizR(g, "PUT", "/bursts/:id", "更新爆管关阀信息", needWrite, h.t41BurstUpdate)
+	bizR(g, "POST", "/bursts/:id/close-valves", "确认关阀联动工单公告", needWrite, h.t41BurstCloseValves)
+	bizR(g, "POST", "/bursts/:id/repair", "爆管抢修施工", needWrite, h.t41BurstRepair)
+	bizR(g, "POST", "/bursts/:id/flush-test", "复水冲洗与水质复检", needWrite, h.t41BurstFlushTest)
+	bizR(g, "POST", "/bursts/:id/reopen", "爆管复水通水准入", needWrite, h.t41BurstReopen)
 
 	// 大口径水表强检
 	bizR(g, "GET", "/big-meters", "大口径水表强检台账", h.t41BigMeterList)
-	bizR(g, "POST", "/big-meters", "新增大口径水表", h.t41BigMeterCreate)
-	bizR(g, "PUT", "/big-meters/:id", "更新大口径水表", h.t41BigMeterUpdate)
-	bizR(g, "POST", "/big-meters/:id/verify", "登记强检结果", h.t41BigMeterVerify)
-	bizR(g, "POST", "/big-meters/:id/replace", "更换大口径水表", h.t41BigMeterReplace)
+	bizR(g, "POST", "/big-meters", "新增大口径水表", needWrite, h.t41BigMeterCreate)
+	bizR(g, "PUT", "/big-meters/:id", "更新大口径水表", needWrite, h.t41BigMeterUpdate)
+	bizR(g, "POST", "/big-meters/:id/verify", "登记强检结果", needWrite, h.t41BigMeterVerify)
+	bizR(g, "POST", "/big-meters/:id/replace", "更换大口径水表", needWrite, h.t41BigMeterReplace)
 
 	// 二供水箱半年清洗与 GB 5749 复检
 	bizR(g, "GET", "/tank-cleans", "二供水箱清洗台账", h.t41TankCleanList)
-	bizR(g, "POST", "/tank-cleans", "新增二供水箱清洗计划", h.t41TankCleanCreate)
-	bizR(g, "PUT", "/tank-cleans/:id", "更新二供水箱清洗计划", h.t41TankCleanUpdate)
-	bizR(g, "POST", "/tank-cleans/:id/start", "开始二供水箱清洗消毒", h.t41TankCleanStart)
-	bizR(g, "POST", "/tank-cleans/:id/finish-clean", "完成清洗待复检", h.t41TankCleanFinishClean)
-	bizR(g, "POST", "/tank-cleans/:id/lab", "录入GB5749复检", h.t41TankCleanLab)
-	bizR(g, "POST", "/tank-cleans/:id/close", "二供水箱清洗验收结案", h.t41TankCleanClose)
+	bizR(g, "POST", "/tank-cleans", "新增二供水箱清洗计划", needWrite, h.t41TankCleanCreate)
+	bizR(g, "PUT", "/tank-cleans/:id", "更新二供水箱清洗计划", needWrite, h.t41TankCleanUpdate)
+	bizR(g, "POST", "/tank-cleans/:id/start", "开始二供水箱清洗消毒", needWrite, h.t41TankCleanStart)
+	bizR(g, "POST", "/tank-cleans/:id/finish-clean", "完成清洗待复检", needWrite, h.t41TankCleanFinishClean)
+	bizR(g, "POST", "/tank-cleans/:id/lab", "录入GB5749复检", needWrite, h.t41TankCleanLab)
+	bizR(g, "POST", "/tank-cleans/:id/close", "二供水箱清洗验收结案", needWrite, h.t41TankCleanClose)
 }
 
 // ---------------------------------------------------------------- 通用工具

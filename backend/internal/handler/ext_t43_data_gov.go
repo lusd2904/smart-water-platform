@@ -124,29 +124,30 @@ func (h *H) registerT43DataGov(a *gin.RouterGroup) {
 		}
 	}
 
-	g := a.Group("/biz/t43-data", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t43-data", h.bizAudit(), h.bizLoad(), bizMenuGuard("data"))
+	needWrite := bizNeedAny("data.quality.fix", "data.share.approve")
 
 	// 1. 元数据血缘影响分析
 	bizR(g, "GET", "/lineage/assets", "血缘分析可选数据资产列表", h.t43DataLineageAssets)
 	bizR(g, "GET", "/lineage/impact", "数据血缘上下游影响分析", h.t43DataLineageImpactGet)
-	bizR(g, "POST", "/lineage/assess", "保存血缘影响分析评审单", h.t43DataLineageAssess)
+	bizR(g, "POST", "/lineage/assess", "保存血缘影响分析评审单", needWrite, h.t43DataLineageAssess)
 	bizR(g, "GET", "/lineage/impacts", "血缘影响评审单台账", h.t43DataLineageImpacts)
 
 	// 2. 指标语义版本发布锁定
 	bizR(g, "GET", "/metric-versions", "指标语义版本台账", h.t43DataMetricVersions)
-	bizR(g, "POST", "/metric-versions", "新建指标语义版本草稿", h.t43DataMetricVersionCreate)
-	bizR(g, "PUT", "/metric-versions/:id", "编辑指标语义版本草稿", h.t43DataMetricVersionUpdate)
-	bizR(g, "POST", "/metric-versions/:id/lock", "锁定发布指标语义版本", h.t43DataMetricVersionLock)
-	bizR(g, "POST", "/metric-versions/:id/fork", "从已有指标版本派生新草稿", h.t43DataMetricVersionFork)
+	bizR(g, "POST", "/metric-versions", "新建指标语义版本草稿", needWrite, h.t43DataMetricVersionCreate)
+	bizR(g, "PUT", "/metric-versions/:id", "编辑指标语义版本草稿", needWrite, h.t43DataMetricVersionUpdate)
+	bizR(g, "POST", "/metric-versions/:id/lock", "锁定发布指标语义版本", needWrite, h.t43DataMetricVersionLock)
+	bizR(g, "POST", "/metric-versions/:id/fork", "从已有指标版本派生新草稿", needWrite, h.t43DataMetricVersionFork)
 
 	// 3. 质量巡检调度、问题派单与月报解锁门禁
 	bizR(g, "GET", "/quality/runs", "质量巡检调度记录与得分趋势", h.t43DataQualityRuns)
-	bizR(g, "POST", "/quality/run", "执行厂站数据质量巡检并刷新月报锁", h.t43DataQualityRun)
+	bizR(g, "POST", "/quality/run", "执行厂站数据质量巡检并刷新月报锁", needWrite, h.t43DataQualityRun)
 	bizR(g, "GET", "/quality/locks", "月报质量反向锁定台账", h.t43DataQualityLocks)
-	bizR(g, "POST", "/locks/:id/unlock", "月报质量锁硬门禁解锁", h.t43DataLockUnlock)
+	bizR(g, "POST", "/locks/:id/unlock", "月报质量锁硬门禁解锁", needWrite, h.t43DataLockUnlock)
 	bizR(g, "GET", "/quality/issues", "质量问题与派单状态台账", h.t43DataQualityIssues)
-	bizR(g, "POST", "/issues/:id/to-wo", "质量问题幂等派发整改工单", h.t43DataIssueToWO)
-	bizR(g, "POST", "/issues/:id/resolve", "质量问题整改状态流转", h.t43DataIssueResolve)
+	bizR(g, "POST", "/issues/:id/to-wo", "质量问题幂等派发整改工单", needWrite, h.t43DataIssueToWO)
+	bizR(g, "POST", "/issues/:id/resolve", "质量问题整改状态流转", needWrite, h.t43DataIssueResolve)
 }
 
 // ---------------------------------------------------------------- 基础辅助

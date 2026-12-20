@@ -395,8 +395,9 @@ func TestT44HubAggregateAllTenCategoriesAndRedlines(t *testing.T) {
 		for _, it := range redResp.List {
 			if it.Kind == kind {
 				found = true
-				if it.Link != wantLink || strings.TrimSpace(it.Reason) == "" {
-					t.Fatalf("红线项 %s 链接或阻塞原因异常: link=%s reason=%s", kind, it.Link, it.Reason)
+				wantWithID := wantLink + "?id=" + strconv.FormatUint(uint64(it.ID), 10)
+				if it.Link != wantWithID || strings.TrimSpace(it.Reason) == "" {
+					t.Fatalf("红线项 %s 链接或阻塞原因异常: link=%s want=%s reason=%s", kind, it.Link, wantWithID, it.Reason)
 				}
 			}
 		}
@@ -582,8 +583,9 @@ func TestT45HubIntegratesSafetyAndEnvRedlines(t *testing.T) {
 		for _, rl := range sumResp.Redlines {
 			if rl.Kind == kind {
 				hit = true
-				if rl.Link != wantLink {
-					t.Fatalf("T45 红线 %s 跳转链接应为 %s，实际=%s", kind, wantLink, rl.Link)
+				wantWithID := wantLink + "&id=" + strconv.FormatUint(uint64(rl.ID), 10)
+				if rl.Link != wantWithID {
+					t.Fatalf("T45 红线 %s 跳转链接应为 %s，实际=%s", kind, wantWithID, rl.Link)
 				}
 			}
 		}

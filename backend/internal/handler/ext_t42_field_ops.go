@@ -389,28 +389,30 @@ func (h *H) registerT42FieldOps(a *gin.RouterGroup) {
 	if a == nil {
 		return
 	}
-	g := a.Group("/biz/t42-field", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t42-field", h.bizAudit(), h.bizLoad(), bizMenuGuard("safety"))
+	needWrite := bizNeedAny("safety.hazard.handle", "safety.hazard.accept")
+	needClose := bizNeedAny("safety.hazard.accept", "safety.levee.close")
 
 	bizR(g, http.MethodGet, "/overview", "外勤防汛复盘总览", h.t42FieldOverview)
 
 	// Tab 1: 外勤巡检与清疏轨迹留痕
 	bizR(g, http.MethodGet, "/patrols", "外勤巡检清疏列表", h.t42FieldPatrolList)
-	bizR(g, http.MethodPost, "/patrols", "登记外勤巡检清疏", h.t42FieldPatrolCreate)
-	bizR(g, http.MethodPut, "/patrols/:id", "更新外勤巡检清疏", h.t42FieldPatrolUpdate)
-	bizR(g, http.MethodPost, "/patrols/:id/to-wo", "巡检异常一键派修工单", h.t42FieldPatrolToWO)
+	bizR(g, http.MethodPost, "/patrols", "登记外勤巡检清疏", needWrite, h.t42FieldPatrolCreate)
+	bizR(g, http.MethodPut, "/patrols/:id", "更新外勤巡检清疏", needWrite, h.t42FieldPatrolUpdate)
+	bizR(g, http.MethodPost, "/patrols/:id/to-wo", "巡检异常一键派修工单", needWrite, h.t42FieldPatrolToWO)
 
 	// Tab 2: 防汛移动泵车与物资领还
 	bizR(g, http.MethodGet, "/assets", "防汛移动装备台账列表", h.t42FieldAssetList)
-	bizR(g, http.MethodPost, "/assets", "新增防汛移动装备", h.t42FieldAssetCreate)
-	bizR(g, http.MethodPut, "/assets/:id", "更新防汛移动装备", h.t42FieldAssetUpdate)
+	bizR(g, http.MethodPost, "/assets", "新增防汛移动装备", needWrite, h.t42FieldAssetCreate)
+	bizR(g, http.MethodPut, "/assets/:id", "更新防汛移动装备", needWrite, h.t42FieldAssetUpdate)
 	bizR(g, http.MethodGet, "/loans", "防汛物资领还流水列表", h.t42FieldLoanList)
-	bizR(g, http.MethodPost, "/loans", "防汛物资领用出库", h.t42FieldLoanBorrow)
-	bizR(g, http.MethodPost, "/loans/:id/return", "防汛物资归还入库", h.t42FieldLoanReturn)
+	bizR(g, http.MethodPost, "/loans", "防汛物资领用出库", needWrite, h.t42FieldLoanBorrow)
+	bizR(g, http.MethodPost, "/loans/:id/return", "防汛物资归还入库", needWrite, h.t42FieldLoanReturn)
 
 	// Tab 3: 汛后灾情自动复盘报告
 	bizR(g, http.MethodGet, "/reviews", "汛后灾情复盘报告列表", h.t42FieldReviewList)
-	bizR(g, http.MethodPost, "/reviews/generate", "聚合生成汛后复盘报告", h.t42FieldReviewGenerate)
-	bizR(g, http.MethodPut, "/reviews/:id", "审阅归档汛后复盘报告", h.t42FieldReviewUpdate)
+	bizR(g, http.MethodPost, "/reviews/generate", "聚合生成汛后复盘报告", needClose, h.t42FieldReviewGenerate)
+	bizR(g, http.MethodPut, "/reviews/:id", "审阅归档汛后复盘报告", needClose, h.t42FieldReviewUpdate)
 }
 
 // ---------------------------------------------------------------- 总览

@@ -272,32 +272,34 @@ func (h *H) registerT42EamOps(a *gin.RouterGroup) {
 			fmt.Println("t42 eam ops automigrate:", err)
 		}
 	}
-	g := a.Group("/biz/t42-eam", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t42-eam", h.bizAudit(), h.bizLoad(), bizMenuGuard("equip"))
+	needApprove := bizNeedAny("equip.inspect.edit", "finance.approve")
+	needWrite := bizNeedAny("equip.spare.txn", "equip.inspect.edit")
 
 	// 大中小修预算决算
 	bizR(g, "GET", "/overhauls", "大中小修工程列表", h.t42EamOverhaulList)
-	bizR(g, "POST", "/overhauls", "新建大中小修工程", h.t42EamOverhaulCreate)
-	bizR(g, "PUT", "/overhauls/:id", "更新大中小修工程", h.t42EamOverhaulUpdate)
-	bizR(g, "POST", "/overhauls/:id/budget", "提交大中小修预算", h.t42EamOverhaulBudget)
-	bizR(g, "POST", "/overhauls/:id/approve", "审批大中小修预算", h.t42EamOverhaulApprove)
-	bizR(g, "POST", "/overhauls/:id/start", "大中小修开工（含特检锁票门禁）", h.t42EamOverhaulStart)
-	bizR(g, "POST", "/overhauls/:id/accept", "大中小修竣工验收", h.t42EamOverhaulAccept)
-	bizR(g, "POST", "/overhauls/:id/overbudget-approve", "超概决算审批放行", h.t42EamOverhaulOverBudgetApprove)
-	bizR(g, "POST", "/overhauls/:id/settle", "大中小修决算（含超10%门禁）", h.t42EamOverhaulSettle)
+	bizR(g, "POST", "/overhauls", "新建大中小修工程", needWrite, h.t42EamOverhaulCreate)
+	bizR(g, "PUT", "/overhauls/:id", "更新大中小修工程", needWrite, h.t42EamOverhaulUpdate)
+	bizR(g, "POST", "/overhauls/:id/budget", "提交大中小修预算", needWrite, h.t42EamOverhaulBudget)
+	bizR(g, "POST", "/overhauls/:id/approve", "审批大中小修预算", needApprove, h.t42EamOverhaulApprove)
+	bizR(g, "POST", "/overhauls/:id/start", "大中小修开工（含特检锁票门禁）", needWrite, h.t42EamOverhaulStart)
+	bizR(g, "POST", "/overhauls/:id/accept", "大中小修竣工验收", needApprove, h.t42EamOverhaulAccept)
+	bizR(g, "POST", "/overhauls/:id/overbudget-approve", "超概决算审批放行", needApprove, h.t42EamOverhaulOverBudgetApprove)
+	bizR(g, "POST", "/overhauls/:id/settle", "大中小修决算（含超10%门禁）", needApprove, h.t42EamOverhaulSettle)
 
 	// 备件 ABC 分类盘点调库
 	bizR(g, "GET", "/materials", "备件盘点可选物资", h.t42EamMaterialOptions)
 	bizR(g, "GET", "/abc-counts", "备件ABC盘点列表", h.t42EamAbcList)
-	bizR(g, "POST", "/abc-counts", "新建备件ABC盘点单", h.t42EamAbcCreate)
-	bizR(g, "PUT", "/abc-counts/:id", "修改备件ABC盘点单", h.t42EamAbcUpdate)
-	bizR(g, "POST", "/abc-counts/:id/count", "录入ABC实盘数量", h.t42EamAbcCount)
-	bizR(g, "POST", "/abc-counts/:id/apply", "ABC盘点过账调库", h.t42EamAbcApply)
+	bizR(g, "POST", "/abc-counts", "新建备件ABC盘点单", needWrite, h.t42EamAbcCreate)
+	bizR(g, "PUT", "/abc-counts/:id", "修改备件ABC盘点单", needWrite, h.t42EamAbcUpdate)
+	bizR(g, "POST", "/abc-counts/:id/count", "录入ABC实盘数量", needWrite, h.t42EamAbcCount)
+	bizR(g, "POST", "/abc-counts/:id/apply", "ABC盘点过账调库", needApprove, h.t42EamAbcApply)
 
 	// 特种设备超期锁票联动
-	bizR(g, "POST", "/permits/precheck", "特种设备超期锁票预检", h.t42EamPermitPrecheck)
+	bizR(g, "POST", "/permits/precheck", "特种设备超期锁票预检", needWrite, h.t42EamPermitPrecheck)
 	bizR(g, "GET", "/special-equips", "厂站特种设备定检状态", h.t42EamSpecialEquipSummary)
 	bizR(g, "GET", "/locks", "特种设备锁票审计台账", h.t42EamLockList)
-	bizR(g, "POST", "/locks/:id/unlock", "特种设备复检后解锁", h.t42EamLockUnlock)
+	bizR(g, "POST", "/locks/:id/unlock", "特种设备复检后解锁", needApprove, h.t42EamLockUnlock)
 }
 
 // ---------------------------------------------------------------- 特种设备超期锁票核心

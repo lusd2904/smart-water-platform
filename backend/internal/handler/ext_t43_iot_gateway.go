@@ -170,22 +170,23 @@ func (h *H) registerT43IotGateway(a *gin.RouterGroup) {
 	if a == nil {
 		return
 	}
-	g := a.Group("/biz/t43-iot", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t43-iot", h.bizAudit(), h.bizLoad(), bizMenuGuard("iot"))
+	needEdit := bizNeed("iot.bind.edit")
 	bizR(g, http.MethodGet, "/overview", "IoT网关与风暴抑制总览", h.t43IotOverview)
 	bizR(g, http.MethodGet, "/gateways", "IoT多协议网关列表", h.t43IotGatewayList)
-	bizR(g, http.MethodPost, "/gateways", "新建IoT多协议网关", h.t43IotGatewayCreate)
-	bizR(g, http.MethodPut, "/gateways/:id", "更新IoT多协议网关", h.t43IotGatewayUpdate)
-	bizR(g, http.MethodPost, "/gateways/:id/decode", "协议报文真解码校验", h.t43IotGatewayDecode)
+	bizR(g, http.MethodPost, "/gateways", "新建IoT多协议网关", needEdit, h.t43IotGatewayCreate)
+	bizR(g, http.MethodPut, "/gateways/:id", "更新IoT多协议网关", needEdit, h.t43IotGatewayUpdate)
+	bizR(g, http.MethodPost, "/gateways/:id/decode", "协议报文真解码校验", needEdit, h.t43IotGatewayDecode)
 	bizR(g, http.MethodGet, "/maint-windows", "维护屏蔽窗口列表", h.t43IotMaintList)
-	bizR(g, http.MethodPost, "/maint-windows", "创建维护屏蔽窗口", h.t43IotMaintCreate)
-	bizR(g, http.MethodPut, "/maint-windows/:id", "修改维护屏蔽窗口", h.t43IotMaintUpdate)
-	bizR(g, http.MethodPost, "/maint-windows/:id/cancel", "取消维护屏蔽窗口", h.t43IotMaintCancel)
+	bizR(g, http.MethodPost, "/maint-windows", "创建维护屏蔽窗口", needEdit, h.t43IotMaintCreate)
+	bizR(g, http.MethodPut, "/maint-windows/:id", "修改维护屏蔽窗口", needEdit, h.t43IotMaintUpdate)
+	bizR(g, http.MethodPost, "/maint-windows/:id/cancel", "取消维护屏蔽窗口", needEdit, h.t43IotMaintCancel)
 	bizR(g, http.MethodGet, "/storm/events", "告警风暴抑制流水列表", h.t43IotStormEvents)
-	bizR(g, http.MethodPost, "/storm/ingest", "告警风暴抑制引擎接入", h.t43IotStormIngest)
+	bizR(g, http.MethodPost, "/storm/ingest", "告警风暴抑制引擎接入", needEdit, h.t43IotStormIngest)
 	bizR(g, http.MethodGet, "/offline/tasks", "持续离线设备任务列表", h.t43IotOfflineList)
-	bizR(g, http.MethodPost, "/offline/scan", "扫描持续离线设备", h.t43IotOfflineScan)
-	bizR(g, http.MethodPost, "/offline/:id/to-wo", "离线设备自动派发维修工单", h.t43IotOfflineToWO)
-	bizR(g, http.MethodPost, "/calibrate", "初始化IoT网关与抑制演示数据", h.t43IotCalibrate)
+	bizR(g, http.MethodPost, "/offline/scan", "扫描持续离线设备", needEdit, h.t43IotOfflineScan)
+	bizR(g, http.MethodPost, "/offline/:id/to-wo", "离线设备自动派发维修工单", needEdit, h.t43IotOfflineToWO)
+	bizR(g, http.MethodPost, "/calibrate", "初始化IoT网关与抑制演示数据", needEdit, h.t43IotCalibrate)
 }
 
 // ---------------------------------------------------------------- 基础辅助函数

@@ -364,25 +364,27 @@ func (h *H) registerT44AssessRural(a *gin.RouterGroup) {
 		_ = PolishT44AssessRuralDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t44-assess", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t44-assess", h.bizAudit(), h.bizLoad(), bizMenuGuard("assess"))
+	needWrite := bizNeedAny("assess.contract.edit", "assess.score", "finance.edit")
+	needApprove := bizNeedAny("assess.score", "finance.approve")
 
 	// 1. 外委运维合同自动取证扣款闭环
 	bizR(g, "GET", "/contracts", "查询外委合同试算清单", h.t44AssessContracts)
 	bizR(g, "GET", "/deductions", "查询外委合同扣款结算单列表", h.t44AssessDeductionList)
-	bizR(g, "POST", "/deductions/calculate", "外委合同自动取证扣款测算", h.t44AssessDeductionCalculate)
-	bizR(g, "POST", "/deductions/:id/appeal", "外委合同扣款申诉调减", h.t44AssessDeductionAppeal)
-	bizR(g, "POST", "/deductions/:id/submit", "外委合同扣款提交审批", h.t44AssessDeductionSubmit)
-	bizR(g, "POST", "/deductions/:id/approve", "外委合同扣款异人审批", h.t44AssessDeductionApprove)
-	bizR(g, "POST", "/deductions/:id/pay", "外委合同扣款付款锁账", h.t44AssessDeductionPay)
+	bizR(g, "POST", "/deductions/calculate", "外委合同自动取证扣款测算", needWrite, h.t44AssessDeductionCalculate)
+	bizR(g, "POST", "/deductions/:id/appeal", "外委合同扣款申诉调减", needWrite, h.t44AssessDeductionAppeal)
+	bizR(g, "POST", "/deductions/:id/submit", "外委合同扣款提交审批", needWrite, h.t44AssessDeductionSubmit)
+	bizR(g, "POST", "/deductions/:id/approve", "外委合同扣款异人审批", needApprove, h.t44AssessDeductionApprove)
+	bizR(g, "POST", "/deductions/:id/pay", "外委合同扣款付款锁账", needApprove, h.t44AssessDeductionPay)
 
 	// 2. 农村供排“三率”台账与补贴核销闭环
 	bizR(g, "GET", "/rural/facilities", "查询农村供排管护站台账", h.t44AssessFacilityList)
-	bizR(g, "POST", "/rural/facilities", "新增农村供排管护站台账", h.t44AssessFacilitySave)
-	bizR(g, "PUT", "/rural/facilities/:id", "更新农村供排管护站三率与台账", h.t44AssessFacilitySave)
+	bizR(g, "POST", "/rural/facilities", "新增农村供排管护站台账", needWrite, h.t44AssessFacilitySave)
+	bizR(g, "PUT", "/rural/facilities/:id", "更新农村供排管护站三率与台账", needWrite, h.t44AssessFacilitySave)
 	bizR(g, "GET", "/rural/subsidies", "查询农村管护补贴核销单", h.t44AssessSubsidyList)
-	bizR(g, "POST", "/rural/subsidies/calculate", "测算农村管护三率补贴核销单", h.t44AssessSubsidyCalculate)
-	bizR(g, "POST", "/rural/subsidies/:id/verify", "农村管护补贴现场核验验收", h.t44AssessSubsidyVerify)
-	bizR(g, "POST", "/rural/subsidies/:id/issue", "农村管护补贴发放核销", h.t44AssessSubsidyIssue)
+	bizR(g, "POST", "/rural/subsidies/calculate", "测算农村管护三率补贴核销单", needWrite, h.t44AssessSubsidyCalculate)
+	bizR(g, "POST", "/rural/subsidies/:id/verify", "农村管护补贴现场核验验收", needApprove, h.t44AssessSubsidyVerify)
+	bizR(g, "POST", "/rural/subsidies/:id/issue", "农村管护补贴发放核销", needApprove, h.t44AssessSubsidyIssue)
 }
 
 // ---------------------------------------------------------------- 外委运维合同取证扣款实现

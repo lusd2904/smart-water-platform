@@ -222,14 +222,14 @@ func TestT43AiRagChunkingAndSearchRanking(t *testing.T) {
 
 func TestT43AiProposalAndApprovalGates(t *testing.T) {
 	db, h := t43AiTestDB(t)
-	org := model.Org{Base: model.Base{ID: 1}, Path: "/1/", Code: "O1", Name: "水务集团", Type: "plant"}
+	org := model.Org{Base: model.Base{ID: 1}, Path: "/1/", Code: "O1", Name: "水务集团", Type: "group"}
 	db.Create(&org)
 	db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "城东污水厂", ShortName: "城东厂"})
 	db.Create(&model.User{Base: model.Base{ID: 1}, Username: "li", Name: "李明", OrgID: 1})
 	db.Create(&model.User{Base: model.Base{ID: 2}, Username: "wang", Name: "王工", OrgID: 1})
 
-	rLi := t43AiTestRouter(h, 1, "plant_mgr", "/1/", org, []uint{1})
-	rWang := t43AiTestRouter(h, 2, "plant_mgr", "/1/", org, []uint{1})
+	rLi := t43AiTestRouter(h, 1, "group_mgr", "/1/", org, []uint{1})
+	rWang := t43AiTestRouter(h, 2, "group_mgr", "/1/", org, []uint{1})
 
 	// 准备 1 篇知识切片
 	wDoc := t43AiTestReq(rLi, http.MethodPost, "/api/biz/t43-ai/rag/docs", map[string]any{
@@ -418,7 +418,7 @@ func TestT43AiProposalAndApprovalGates(t *testing.T) {
 
 func TestT43AiPlantPermissionScope(t *testing.T) {
 	db, h := t43AiTestDB(t)
-	org1 := model.Org{Base: model.Base{ID: 1}, Path: "/1/2/", Code: "P1", Name: "一厂", Type: "plant"}
+	org1 := model.Org{Base: model.Base{ID: 1}, Path: "/1/2/", Code: "P1", Name: "一厂", Type: "group"}
 	org2 := model.Org{Base: model.Base{ID: 2}, Path: "/1/3/", Code: "P2", Name: "二厂", Type: "plant"}
 	db.Create(&org1)
 	db.Create(&org2)
@@ -438,7 +438,7 @@ func TestT43AiPlantPermissionScope(t *testing.T) {
 		ProposedBy:   "AI助手",
 	})
 
-	rP1 := t43AiTestRouter(h, 10, "plant_mgr", "/1/2/", org1, []uint{1})
+	rP1 := t43AiTestRouter(h, 10, "group_mgr", "/1/2/", org1, []uint{1})
 
 	// 跨厂新建 -> 403
 	wCreateP2 := t43AiTestReq(rP1, http.MethodPost, "/api/biz/t43-ai/proposals", map[string]any{

@@ -311,8 +311,8 @@ func t44HubSortItems(items []t44HubItem) {
 
 // ---------------------------------------------------------------- 包内可复用聚合函数
 
-// t44HubCollectTodos 汇聚 T41–T43 全部 10 类专业业务待办，返回标准化待办条目及 5 大业务域计数。
-// 供后续主线接入 ext_biz.go 的 bizWorkHome 复用；对每张表均前置 HasTable 守卫，缺表静默跳过。
+// t44HubCollectTodos 汇聚 T41–T45 全部专业业务待办，返回标准化待办条目及 5 大业务域计数。
+// 供 ext_biz.go 的 bizWorkHome 复用；对每张表均前置 HasTable 守卫，缺表静默跳过。
 func (h *H) t44HubCollectTodos(sc *mw.Scope, menus map[string]bool, names map[uint]string, now time.Time) ([]bizWorkItem, map[string]int64) {
 	rich, domainCounts := h.t44HubCollectRich(sc, menus, names, now, false)
 	out := make([]bizWorkItem, 0, len(rich))
@@ -320,6 +320,29 @@ func (h *H) t44HubCollectTodos(sc *mw.Scope, menus map[string]bool, names map[ui
 		out = append(out, it.bizWorkItem)
 	}
 	return out, domainCounts
+}
+
+// t44HubAggregateDomainCounts 统一聚合基础待办与 T41-T45 专业待办的 5 大业务域计数。
+func t44HubAggregateDomainCounts(t44Items, baseItems []t44HubItem) map[string]int64 {
+	dc := t44HubEmptyDomainCounts()
+	for _, it := range t44Items {
+		if _, ok := dc[it.Domain]; ok {
+			dc[it.Domain]++
+		}
+	}
+	for _, it := range baseItems {
+		if _, ok := dc[it.Domain]; ok {
+			dc[it.Domain]++
+		}
+	}
+	return dc
+}
+
+// t44HubCountAllDomains 为 bizWorkHome 与 t44HubSummary 提供完全同源的 5 大域计数。
+func (h *H) t44HubCountAllDomains(b *bizCtx, sc *mw.Scope, names map[uint]string, now time.Time, singlePlant bool) map[string]int64 {
+	t44Items, _ := h.t44HubCollectRich(sc, b.menus, names, now, singlePlant)
+	baseItems := h.t44HubCollectBaseTodos(b, sc, names, now)
+	return t44HubAggregateDomainCounts(t44Items, baseItems)
 }
 
 func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uint]string, now time.Time, singlePlant bool) ([]t44HubItem, map[string]int64) {
@@ -371,7 +394,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "样本复核签发",
 						Level:   lv,
 						Time:    t44HubPickTime(r.SampledAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/report/lims",
+						Link:    fmt.Sprintf("/biz/report/lims?id=%d", r.ID),
 						Overdue: overdue,
 					},
 					Domain:  t44HubDomainWaterQuality,
@@ -408,7 +431,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "门禁审批/关票",
 						Level:   1,
 						Time:    t44HubPickTime(r.ApprovedAt, r.LastGasAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/safety/hse-permits",
+						Link:    fmt.Sprintf("/biz/safety/hse-permits?id=%d", r.ID),
 						Overdue: overdue,
 					},
 					Domain:        t44HubDomainSafetyRedline,
@@ -439,7 +462,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action: "接班确认",
 						Level:  2,
 						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:   "/biz/report/handover",
+						Link:   fmt.Sprintf("/biz/report/handover?id=%d", r.ID),
 					},
 					Domain:  t44HubDomainWaterQuality,
 					Module:  "生产电子交接班",
@@ -481,7 +504,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  action,
 						Level:   lv,
 						Time:    t44HubPickTime(r.InAt, r.OutAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/material/sludge",
+						Link:    fmt.Sprintf("/biz/material/sludge?id=%d", r.ID),
 						Overdue: unapprovedDiff,
 					},
 					Domain:        t44HubDomainWaterQuality,
@@ -516,7 +539,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 					Action: "签收执行调度",
 					Level:  lv,
 					Time:   t44HubPickTime(r.IssuedAt, r.UpdatedAt, r.CreatedAt),
-					Link:   "/biz/hydro/flood",
+					Link:   fmt.Sprintf("/biz/hydro/flood?id=%d", r.ID),
 				},
 				Domain:  t44HubDomainSafetyRedline,
 				Module:  "防洪调度令",
@@ -548,7 +571,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 					Action:  "立即叫应闭环",
 					Level:   1,
 					Time:    t44HubPickTime(r.IssuedAt, r.UpdatedAt, r.CreatedAt),
-					Link:    "/biz/hydro/flood",
+					Link:    fmt.Sprintf("/biz/hydro/flood?id=%d", r.ID),
 					Overdue: r.IsTimeout || deadlineOver,
 				},
 				Domain:        t44HubDomainSafetyRedline,
@@ -580,7 +603,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "复水核验关阀",
 						Level:   1,
 						Time:    t44HubPickTime(r.TestedAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/order/supply-dma",
+						Link:    fmt.Sprintf("/biz/order/supply-dma?id=%d", r.ID),
 						Overdue: overdue,
 					},
 					Domain:        t44HubDomainSupplyDrain,
@@ -611,7 +634,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action: "抄表异常复核",
 						Level:  2,
 						Time:   t44HubPickTime(r.RecordedAt, r.UpdatedAt, r.CreatedAt),
-						Link:   "/biz/public/supply-cis",
+						Link:   fmt.Sprintf("/biz/public/supply-cis?id=%d", r.ID),
 					},
 					Domain:  t44HubDomainSupplyDrain,
 					Module:  "供水营业 CIS",
@@ -646,7 +669,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "热线督办结案",
 						Level:   lv,
 						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/public/supply-cis",
+						Link:    fmt.Sprintf("/biz/public/supply-cis?id=%d", r.ID),
 						Overdue: isLowScore,
 					},
 					Domain:  t44HubDomainSupplyDrain,
@@ -685,7 +708,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  action,
 						Level:   lv,
 						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/equip/overhaul",
+						Link:    fmt.Sprintf("/biz/equip/overhaul?id=%d", r.ID),
 						Overdue: overBudget,
 					},
 					Domain:  t44HubDomainAssetFinance,
@@ -713,7 +736,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "特检复检解锁",
 						Level:   1,
 						Time:    t44HubPickTime(r.TriggeredAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/equip/overhaul",
+						Link:    fmt.Sprintf("/biz/equip/overhaul?id=%d", r.ID),
 						Overdue: true,
 					},
 					Domain:        t44HubDomainAssetFinance,
@@ -745,7 +768,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "质量整改解锁",
 						Level:   1,
 						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/data/lineage-lock",
+						Link:    fmt.Sprintf("/biz/data/lineage-lock?id=%d", r.ID),
 						Overdue: true,
 					},
 					Domain:        t44HubDomainDataAI,
@@ -776,7 +799,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action: "AI审签处置",
 						Level:  2,
 						Time:   t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:   "/biz/config/ai-collab",
+						Link:   fmt.Sprintf("/biz/config/ai-collab?id=%d", r.ID),
 					},
 					Domain:  t44HubDomainDataAI,
 					Module:  "AI 人机审签协同",
@@ -817,7 +840,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  actLabel,
 						Level:   1,
 						Time:    t44HubPickTime(r.TriggeredAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/safety/protect?tab=sos",
+						Link:    fmt.Sprintf("/biz/safety/protect?tab=sos&id=%d", r.ID),
 						Overdue: r.Status == "open",
 					},
 					Domain:        t44HubDomainSafetyRedline,
@@ -853,7 +876,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "点检/报修",
 						Level:   1,
 						Time:    t44HubPickTime(r.LastInspectAt, r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/safety/protect?tab=fire",
+						Link:    fmt.Sprintf("/biz/safety/protect?tab=fire&id=%d", r.ID),
 						Overdue: r.Status == "overdue",
 					},
 					Domain:        t44HubDomainSafetyRedline,
@@ -901,7 +924,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action: "凭证审签",
 						Level:  lvl,
 						Time:   t44HubPickTime(r.EndAt, r.UpdatedAt, r.CreatedAt),
-						Link:   "/biz/report/env-permit?tab=marks",
+						Link:   fmt.Sprintf("/biz/report/env-permit?tab=marks&id=%d", r.ID),
 					},
 					Domain:        t44HubDomainWaterQuality,
 					Module:        "在线异常法定标记",
@@ -945,7 +968,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 						Action:  "督察销号",
 						Level:   lvl,
 						Time:    t44HubPickTime(r.UpdatedAt, r.CreatedAt),
-						Link:    "/biz/report/env-permit?tab=inspections",
+						Link:    fmt.Sprintf("/biz/report/env-permit?tab=inspections&id=%d", r.ID),
 						Overdue: isMajor,
 					},
 					Domain:        t44HubDomainWaterQuality,
@@ -1110,6 +1133,40 @@ func (h *H) t44HubCollectBaseTodos(b *bizCtx, sc *mw.Scope, names map[uint]strin
 		}
 	}
 
+	// 5. 待完成周期任务 biz_tasks（只读查询，按传入 sc.PlantIDs 严格过滤）
+	if b.menus["order"] && (b.admin() || b.can("task.done")) && h.DB.Migrator().HasTable(&BizTask{}) {
+		q := h.DB.Model(&BizTask{}).Where("plant_id IN ? AND status = ?", sc.PlantIDs, "todo")
+		if b.self() {
+			q = q.Where("(assignee = ? OR assignee = '')", b.User.Name)
+		}
+		var ts []BizTask
+		q.Order("due_at").Limit(40).Find(&ts)
+		for _, t := range ts {
+			pname := t44HubPlantLabel(names, t.PlantID)
+			overdue := t.DueAt.Before(now)
+			items = append(items, t44HubItem{
+				bizWorkItem: bizWorkItem{
+					Kind:    "task",
+					ID:      t.ID,
+					Title:   t.Title,
+					Sub:     fmt.Sprintf("%s · %s", pname, t.Kind),
+					Status:  "待完成",
+					Action:  "完成任务",
+					Level:   2,
+					Time:    t.DueAt,
+					Link:    fmt.Sprintf("/biz/order/tasks?id=%d", t.ID),
+					Overdue: overdue,
+				},
+				Domain:     t44HubDomainSupplyDrain,
+				DomainName: t44HubDomainNames[t44HubDomainSupplyDrain],
+				Module:     "周期任务中心",
+				PlantID:    t.PlantID,
+				PlantName:  pname,
+				Urgent:     overdue,
+			})
+		}
+	}
+
 	return items
 }
 
@@ -1163,19 +1220,16 @@ func (h *H) t44HubSummary(c *gin.Context) {
 	allItems = append(allItems, t44Items...)
 	allItems = append(allItems, baseItems...)
 
-	// 2. 基于当前可见全集统计 5 大业务域分布、红线列表、厂站热力排行
-	domainCounts := t44HubEmptyDomainCounts()
+	// 2. 基于当前可见全集统计 5 大业务域分布、红线列表、厂站热力排行（与 bizWorkHome 同源）
+	domainCounts := t44HubAggregateDomainCounts(t44Items, baseItems)
 	domainRedlines := t44HubEmptyDomainCounts()
 	plantRankMap := map[uint]*t44HubPlantRank{}
 	redlineItems := make([]t44HubRedlineItem, 0, 16)
 	involvedPlants := map[uint]bool{}
 
 	for _, it := range allItems {
-		if _, exists := domainCounts[it.Domain]; exists {
-			domainCounts[it.Domain]++
-			if it.IsRedline {
-				domainRedlines[it.Domain]++
-			}
+		if _, exists := domainRedlines[it.Domain]; exists && it.IsRedline {
+			domainRedlines[it.Domain]++
 		}
 		if it.PlantID > 0 {
 			involvedPlants[it.PlantID] = true

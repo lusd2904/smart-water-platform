@@ -193,30 +193,32 @@ func (h *H) registerT41HydroOps(a *gin.RouterGroup) {
 	if a == nil {
 		return
 	}
-	g := a.Group("/biz/t41-hydro", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t41-hydro", h.bizAudit(), h.bizLoad(), bizMenuGuard("hydro"))
+	needApprove := bizNeedAny("order.dispatch.edit", "safety.levee.close")
+	needExec := bizNeedAny("order.dispatch.exec", "order.dispatch.edit")
 
 	bizR(g, http.MethodGet, "/overview", "水利四预与水库矩阵总览", h.t41HydroOverview)
 
 	bizR(g, http.MethodGet, "/reservoirs", "水库矩阵台账列表", h.t41HydroReservoirList)
-	bizR(g, http.MethodPost, "/reservoirs", "新增水库矩阵档案", h.t41HydroReservoirCreate)
-	bizR(g, http.MethodPut, "/reservoirs/:id", "更新水库矩阵与安全鉴定", h.t41HydroReservoirUpdate)
+	bizR(g, http.MethodPost, "/reservoirs", "新增水库矩阵档案", needApprove, h.t41HydroReservoirCreate)
+	bizR(g, http.MethodPut, "/reservoirs/:id", "更新水库矩阵与安全鉴定", needApprove, h.t41HydroReservoirUpdate)
 
 	bizR(g, http.MethodGet, "/dispatches", "防洪调度令列表", h.t41HydroDispatchList)
-	bizR(g, http.MethodPost, "/dispatches", "新建防洪调度令", h.t41HydroDispatchCreate)
-	bizR(g, http.MethodPut, "/dispatches/:id/transition", "推进防洪调度令状态", h.t41HydroDispatchTransition)
-	bizR(g, http.MethodPut, "/dispatches/:id/measure", "填报防洪调度实测与三个一偏差", h.t41HydroDispatchMeasure)
+	bizR(g, http.MethodPost, "/dispatches", "新建防洪调度令", needApprove, h.t41HydroDispatchCreate)
+	bizR(g, http.MethodPut, "/dispatches/:id/transition", "推进防洪调度令状态", needExec, h.t41HydroDispatchTransition)
+	bizR(g, http.MethodPut, "/dispatches/:id/measure", "填报防洪调度实测与三个一偏差", needExec, h.t41HydroDispatchMeasure)
 
 	bizR(g, http.MethodGet, "/mountain-alerts", "山洪叫应闭环台账", h.t41HydroMountainAlertList)
-	bizR(g, http.MethodPost, "/mountain-alerts", "发布山洪叫应单", h.t41HydroMountainAlertCreate)
-	bizR(g, http.MethodPut, "/mountain-alerts/:id/transition", "推进山洪叫应闭环状态", h.t41HydroMountainAlertTransition)
+	bizR(g, http.MethodPost, "/mountain-alerts", "发布山洪叫应单", needApprove, h.t41HydroMountainAlertCreate)
+	bizR(g, http.MethodPut, "/mountain-alerts/:id/transition", "推进山洪叫应闭环状态", needExec, h.t41HydroMountainAlertTransition)
 
 	bizR(g, http.MethodGet, "/siluans", "河湖四乱销号台账", h.t41HydroSiluanList)
-	bizR(g, http.MethodPost, "/siluans", "登记河湖四乱问题", h.t41HydroSiluanCreate)
-	bizR(g, http.MethodPut, "/siluans/:id/transition", "推进河湖四乱整改销号", h.t41HydroSiluanTransition)
+	bizR(g, http.MethodPost, "/siluans", "登记河湖四乱问题", needApprove, h.t41HydroSiluanCreate)
+	bizR(g, http.MethodPut, "/siluans/:id/transition", "推进河湖四乱整改销号", needApprove, h.t41HydroSiluanTransition)
 
 	bizR(g, http.MethodGet, "/irrigations", "灌区配水计量台账", h.t41HydroIrrigationList)
-	bizR(g, http.MethodPost, "/irrigations", "新增灌区配水计划", h.t41HydroIrrigationCreate)
-	bizR(g, http.MethodPut, "/irrigations/:id", "更新灌区配水与计量", h.t41HydroIrrigationUpdate)
+	bizR(g, http.MethodPost, "/irrigations", "新增灌区配水计划", needApprove, h.t41HydroIrrigationCreate)
+	bizR(g, http.MethodPut, "/irrigations/:id", "更新灌区配水与计量", needApprove, h.t41HydroIrrigationUpdate)
 }
 
 func t41HydroScopePath(b *bizCtx) string {

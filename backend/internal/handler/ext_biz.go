@@ -140,11 +140,19 @@ var bizButtons = []bizBtnDef{
 	{"data.quality.fix", "数据质量问题整改/闭环", "data", ""},
 	{"data.share.approve", "数据共享申请审批", "data", "region"},
 	{"iot.bind.edit", "物联映射与阈值维护", "iot", ""},
+	// T47 RBAC 补齐（已有库由 bizMigrateT47Buttons 按默认矩阵追加，严禁授 operator）
+	{"project.edit", "工程立项/变更/转固维护", "project", ""},
+	{"finance.edit", "业财结算/双碳核算/绿电核销", "finance", ""},
+	{"finance.approve", "双碳签发/外委扣款终审/结算核准", "finance", "region"},
+	{"report.env.approve", "排污许可审核归档/LIMS签发", "report", ""},
 }
 
 // T22-2 新增按钮码：已有库的 biz_role_perms 行由 bizMigrateT22_2 按默认矩阵一次性追加
 var bizButtonsT22_2 = []string{"equip.spare.txn", "equip.inspect.edit", "equip.inspect.towo", "safety.hazard.handle", "safety.hazard.accept",
 	"safety.permit.approve", "safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "safety.levee.close", "assess.staff.edit"}
+
+// T47 新增按钮码：已有库的 biz_role_perms 行由 bizMigrateT47Buttons 按默认矩阵一次性追加（绝不授 operator）
+var bizButtonsT47 = []string{"project.edit", "finance.edit", "finance.approve", "report.env.approve"}
 
 var bizScopes = []bizMenuDef{{"subtree", "本组织及下级"}, {"self", "仅本人经办"}}
 
@@ -162,7 +170,8 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"safety.hazard.accept", "safety.levee.close", "assess.staff.edit",
 		"order.dispatch.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
 		"data.quality.fix", "data.share.approve", "iot.bind.edit",
-		"safety.levee.report"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
+		"safety.levee.report",
+		"project.edit", "finance.edit", "finance.approve", "report.env.approve"}, "subtree"}, // T22-5：原水利堤防页集团/区域可上报（hazReport = lv >= 厂站），迁移后保留
 	"plant_mgr": {[]string{"work", "report", "order", "equip", "safety", "archive", "hydro", "material", "assess", "public", "project", "finance", "data", "iot", "config"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.daily.approve", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.review", "order.comment", "task.template.edit", "task.done",
@@ -171,7 +180,8 @@ var bizDefaultPerms = map[string]bizPermDef{
 		"safety.chemical.edit", "safety.levee.report", "safety.levee.handle", "assess.staff.edit",
 		"report.rural.edit", "report.fault.edit", "order.leak.handle", "order.leak.verify", "order.dispatch.edit", "order.dispatch.exec",
 		"archive.household.edit", "public.appeal.handle", "public.appeal.visit", "public.disclose.edit", "public.openday.edit",
-		"data.quality.fix", "iot.bind.edit"}, "subtree"},
+		"data.quality.fix", "iot.bind.edit",
+		"project.edit", "finance.edit", "report.env.approve"}, "subtree"},
 	"operator": {[]string{"work", "report", "order", "equip", "safety", "hydro", "material"}, []string{
 		"report.lab.edit", "report.daily.edit", "report.inspect.edit", "report.inspect.towo",
 		"order.create", "order.handle", "order.comment", "task.done", "material.txn",
@@ -343,6 +353,24 @@ func bizMenuGuard(menu string) gin.HandlerFunc {
 	}
 }
 
+// bizMenuGuardAny 拥有任一指定菜单或全部菜单权限即放行，否则返回 HTTP 403。
+func bizMenuGuardAny(menus ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		b := bizGet(c)
+		if b.admin() || b.menus["*"] {
+			c.Next()
+			return
+		}
+		for _, m := range menus {
+			if b.menus[m] {
+				c.Next()
+				return
+			}
+		}
+		resp.Fail(c, http.StatusForbidden, "无菜单权限："+strings.Join(menus, "/"))
+	}
+}
+
 func bizNeed(btn string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !bizGet(c).can(btn) {
@@ -356,6 +384,35 @@ func bizNeed(btn string) gin.HandlerFunc {
 			return
 		}
 		c.Next()
+	}
+}
+
+// bizNeedAny 拥有任一指定按钮权限（或管理员）即放行，否则返回 HTTP 403。
+func bizNeedAny(btns ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		b := bizGet(c)
+		if b.admin() {
+			c.Next()
+			return
+		}
+		for _, btn := range btns {
+			if b.can(btn) {
+				c.Next()
+				return
+			}
+		}
+		names := make([]string, 0, len(btns))
+		for _, btn := range btns {
+			name := btn
+			for _, def := range bizButtons {
+				if def.Code == btn {
+					name = def.Name
+					break
+				}
+			}
+			names = append(names, name)
+		}
+		resp.Fail(c, http.StatusForbidden, "无操作权限："+strings.Join(names, "/"))
 	}
 }
 
@@ -597,6 +654,11 @@ func (h *H) bizRegister(a *gin.RouterGroup) {
 	} else if ok {
 		fmt.Println("biz migrate: t41 hydro/project/finance menus applied")
 	}
+	if ok, err := h.bizMigrateT47Buttons(); err != nil {
+		fmt.Println("biz migrate t47 buttons:", err)
+	} else if ok {
+		fmt.Println("biz migrate: t47 rbac buttons applied")
+	}
 }
 
 // bizMigrateT22_2 已有库一次性追加 T22-2 新按钮码：每个角色行只追加默认矩阵里有、该行还没有的 bizButtonsT22_2，
@@ -612,6 +674,14 @@ func (h *H) bizMigrateT22_2() (bool, error) {
 func (h *H) bizMigrateT22_5() (bool, error) {
 	return h.migrateOnce("t22_5_levee_report", func(tx *gorm.DB) error {
 		return bizAppendDefaultButtons(tx, []string{"safety.levee.report"})
+	})
+}
+
+// bizMigrateT47Buttons 已有库一次性追加 T47 新增的 4 个 RBAC 按钮码：
+// project.edit / finance.edit / finance.approve / report.env.approve，严格按默认矩阵追加（绝不授 operator）。
+func (h *H) bizMigrateT47Buttons() (bool, error) {
+	return h.migrateOnce("t47_rbac_buttons", func(tx *gorm.DB) error {
+		return bizAppendDefaultButtons(tx, bizButtonsT47)
 	})
 }
 
@@ -837,8 +907,13 @@ func (h *H) bizWorkHome(c *gin.Context) {
 				Time: t.DueAt, Link: "/biz/order/tasks", Overdue: t.DueAt.Before(now)})
 		}
 	}
-	hubTodos, domainCounts := h.t44HubCollectTodos(sc, b.menus, names, now)
-	todo = append(todo, hubTodos...)
+	t44Rich, _ := h.t44HubCollectRich(sc, b.menus, names, now, false)
+	for _, it := range t44Rich {
+		todo = append(todo, it.bizWorkItem)
+	}
+	// domainCounts 与 /api/biz/t44-hub/summary 完全同源（基础待办 + T41-T45 专业待办）
+	baseHubItems := h.t44HubCollectBaseTodos(b, sc, names, now)
+	domainCounts := t44HubAggregateDomainCounts(t44Rich, baseHubItems)
 
 	// 已办
 	var logs []BizWoLog

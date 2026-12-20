@@ -365,54 +365,69 @@ func (h *H) registerT45SafetyDoc(a *gin.RouterGroup) {
 
 	g := a.Group("/biz/t45-safety-doc", h.bizAudit(), h.bizLoad())
 
-	// 汇总驾驶舱
-	bizR(g, "GET", "/overview", "安全防护与移交档案总览", h.t45SafDocOverview)
+	// 汇总驾驶舱（按 safety / archive 权限放行并裁剪返回段）
+	bizR(g, "GET", "/overview", "安全防护与移交档案总览", bizMenuGuardAny("safety", "archive"), h.t45SafDocOverview)
+
+	// 安全防护子组（safety 菜单）
+	gs := g.Group("", bizMenuGuard("safety"))
+	needSafWrite := bizNeedAny("safety.hazard.handle", "safety.hazard.accept")
+	needSafApprove := bizNeedAny("safety.hazard.accept", "safety.permit.approve")
 
 	// 1. 安全培训与在线考核
-	bizR(g, "GET", "/trainings", "查询安全培训考核台账", h.t45SafDocTrainingList)
-	bizR(g, "POST", "/trainings", "新建安全培训考核记录", h.t45SafDocTrainingCreate)
-	bizR(g, "POST", "/trainings/:id/score", "录入安全培训考核成绩", h.t45SafDocTrainingScore)
+	bizR(gs, "GET", "/trainings", "查询安全培训考核台账", h.t45SafDocTrainingList)
+	bizR(gs, "POST", "/trainings", "新建安全培训考核记录", needSafApprove, h.t45SafDocTrainingCreate)
+	bizR(gs, "POST", "/trainings/:id/score", "录入安全培训考核成绩", needSafApprove, h.t45SafDocTrainingScore)
 
 	// 2. 消防设施与月度点检
-	bizR(g, "GET", "/fire-facilities", "查询消防设施点检台账", h.t45SafDocFireList)
-	bizR(g, "POST", "/fire-facilities", "新增消防设施台账", h.t45SafDocFireCreate)
-	bizR(g, "POST", "/fire-facilities/:id/inspect", "消防设施点检与一键报修", h.t45SafDocFireInspect)
+	bizR(gs, "GET", "/fire-facilities", "查询消防设施点检台账", h.t45SafDocFireList)
+	bizR(gs, "POST", "/fire-facilities", "新增消防设施台账", needSafApprove, h.t45SafDocFireCreate)
+	bizR(gs, "POST", "/fire-facilities/:id/inspect", "消防设施点检与一键报修", needSafWrite, h.t45SafDocFireInspect)
 
 	// 3. 电子围栏与人员定位 SOS
-	bizR(g, "GET", "/sos-events", "查询电子围栏与SOS告警", h.t45SafDocSosList)
-	bizR(g, "POST", "/sos-events", "登记电子围栏与SOS告警", h.t45SafDocSosCreate)
-	bizR(g, "POST", "/sos-events/:id/ack", "确认响应电子围栏与SOS告警", h.t45SafDocSosAck)
-	bizR(g, "POST", "/sos-events/:id/close", "闭环处置电子围栏与SOS告警", h.t45SafDocSosClose)
+	bizR(gs, "GET", "/sos-events", "查询电子围栏与SOS告警", h.t45SafDocSosList)
+	bizR(gs, "POST", "/sos-events", "登记电子围栏与SOS告警", needSafWrite, h.t45SafDocSosCreate)
+	bizR(gs, "POST", "/sos-events/:id/ack", "确认响应电子围栏与SOS告警", needSafWrite, h.t45SafDocSosAck)
+	bizR(gs, "POST", "/sos-events/:id/close", "闭环处置电子围栏与SOS告警", needSafApprove, h.t45SafDocSosClose)
+
+	// 档案移交子组（archive 菜单，operator 403）
+	ga := g.Group("", bizMenuGuard("archive"))
+	needArchWrite := bizNeedAny("archive.household.edit", "config.edit")
 
 	// 4. 工艺规程与竣工图纸版本库
-	bizR(g, "GET", "/tech-docs", "查询技术文档版本库", h.t45SafDocDocList)
-	bizR(g, "POST", "/tech-docs", "新建技术文档草稿", h.t45SafDocDocCreate)
-	bizR(g, "PUT", "/tech-docs/:id", "更新技术文档草稿", h.t45SafDocDocUpdate)
-	bizR(g, "POST", "/tech-docs/:id/publish", "发布技术文档并替代旧版", h.t45SafDocDocPublish)
-	bizR(g, "POST", "/tech-docs/:id/fork", "派生技术文档新版本草稿", h.t45SafDocDocFork)
+	bizR(ga, "GET", "/tech-docs", "查询技术文档版本库", h.t45SafDocDocList)
+	bizR(ga, "POST", "/tech-docs", "新建技术文档草稿", needArchWrite, h.t45SafDocDocCreate)
+	bizR(ga, "PUT", "/tech-docs/:id", "更新技术文档草稿", needArchWrite, h.t45SafDocDocUpdate)
+	bizR(ga, "POST", "/tech-docs/:id/publish", "发布技术文档并替代旧版", needArchWrite, h.t45SafDocDocPublish)
+	bizR(ga, "POST", "/tech-docs/:id/fork", "派生技术文档新版本草稿", needArchWrite, h.t45SafDocDocFork)
 
 	// 5. 工程数字化移交四项齐套验收归档
-	bizR(g, "GET", "/handovers", "查询工程数字化移交清单", h.t45SafDocHandoverList)
-	bizR(g, "POST", "/handovers", "新建工程数字化移交清单", h.t45SafDocHandoverCreate)
-	bizR(g, "PUT", "/handovers/:id", "编辑工程数字化移交清单", h.t45SafDocHandoverUpdate)
-	bizR(g, "POST", "/handovers/:id/submit", "提交工程数字化移交验收", h.t45SafDocHandoverSubmit)
-	bizR(g, "POST", "/handovers/:id/archive", "终验归档工程数字化移交", h.t45SafDocHandoverArchive)
+	bizR(ga, "GET", "/handovers", "查询工程数字化移交清单", h.t45SafDocHandoverList)
+	bizR(ga, "POST", "/handovers", "新建工程数字化移交清单", needArchWrite, h.t45SafDocHandoverCreate)
+	bizR(ga, "PUT", "/handovers/:id", "编辑工程数字化移交清单", needArchWrite, h.t45SafDocHandoverUpdate)
+	bizR(ga, "POST", "/handovers/:id/submit", "提交工程数字化移交验收", needArchWrite, h.t45SafDocHandoverSubmit)
+	bizR(ga, "POST", "/handovers/:id/archive", "终验归档工程数字化移交", needArchWrite, h.t45SafDocHandoverArchive)
 }
 
 // ---------------------------------------------------------------- 总览统计
 
 func (h *H) t45SafDocOverview(c *gin.Context) {
 	sc := mw.Get(c)
-	out := gin.H{
-		"training": gin.H{"total": 0, "passed": 0, "failed": 0, "scheduled": 0, "passRatePct": nil},
-		"fire":     gin.H{"total": 0, "normal": 0, "overdue": 0, "fault": 0},
-		"sos":      gin.H{"total": 0, "open": 0, "acked": 0, "unclosed": 0, "closed": 0},
-		"docs":     gin.H{"total": 0, "draft": 0, "published": 0, "superseded": 0},
-		"handover": gin.H{"total": 0, "preparing": 0, "submitted": 0, "archived": 0},
-		"charts": gin.H{
-			"trainingByCategory": []gin.H{},
-			"docsByCategory":     []gin.H{},
-		},
+	b := bizGet(c)
+	canSafety := b.admin() || b.menus["safety"]
+	canArchive := b.admin() || b.menus["archive"]
+
+	charts := gin.H{}
+	out := gin.H{"charts": charts}
+	if canSafety {
+		out["training"] = gin.H{"total": 0, "passed": 0, "failed": 0, "scheduled": 0, "passRatePct": nil}
+		out["fire"] = gin.H{"total": 0, "normal": 0, "overdue": 0, "fault": 0}
+		out["sos"] = gin.H{"total": 0, "open": 0, "acked": 0, "unclosed": 0, "closed": 0}
+		charts["trainingByCategory"] = []gin.H{}
+	}
+	if canArchive {
+		out["docs"] = gin.H{"total": 0, "draft": 0, "published": 0, "superseded": 0}
+		out["handover"] = gin.H{"total": 0, "preparing": 0, "submitted": 0, "archived": 0}
+		charts["docsByCategory"] = []gin.H{}
 	}
 	if len(sc.PlantIDs) == 0 {
 		resp.OK(c, out)
@@ -429,144 +444,147 @@ func (h *H) t45SafDocOverview(c *gin.Context) {
 		plantIDs = []uint{uint(v)}
 	}
 
-	// 1. 培训统计
-	var trainings []T45SafetyTraining
-	h.DB.Where("plant_id IN ?", plantIDs).Find(&trainings)
-	var tPassed, tFailed, tSched int
-	catStat := map[string]*struct{ passed, failed, scheduled int }{}
-	for _, r := range trainings {
-		if _, ok := catStat[r.Category]; !ok {
-			catStat[r.Category] = &struct{ passed, failed, scheduled int }{}
+	if canSafety {
+		// 1. 培训统计
+		var trainings []T45SafetyTraining
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&trainings)
+		var tPassed, tFailed, tSched int
+		catStat := map[string]*struct{ passed, failed, scheduled int }{}
+		for _, r := range trainings {
+			if _, ok := catStat[r.Category]; !ok {
+				catStat[r.Category] = &struct{ passed, failed, scheduled int }{}
+			}
+			switch r.Status {
+			case "passed":
+				tPassed++
+				catStat[r.Category].passed++
+			case "failed":
+				tFailed++
+				catStat[r.Category].failed++
+			default:
+				tSched++
+				catStat[r.Category].scheduled++
+			}
 		}
-		switch r.Status {
-		case "passed":
-			tPassed++
-			catStat[r.Category].passed++
-		case "failed":
-			tFailed++
-			catStat[r.Category].failed++
-		default:
-			tSched++
-			catStat[r.Category].scheduled++
+		var passRate any
+		if tPassed+tFailed > 0 {
+			passRate = t45SafDocRound2(float64(tPassed) * 100.0 / float64(tPassed+tFailed))
 		}
-	}
-	var passRate any
-	if tPassed+tFailed > 0 {
-		passRate = t45SafDocRound2(float64(tPassed) * 100.0 / float64(tPassed+tFailed))
-	}
-	trainCats := make([]gin.H, 0, len(catStat))
-	for _, cat := range []string{"有限空间", "危化品", "防汛应急", "电气安全", "新员工三级"} {
-		if s, ok := catStat[cat]; ok {
-			trainCats = append(trainCats, gin.H{"category": cat, "passed": s.passed, "failed": s.failed, "scheduled": s.scheduled})
+		trainCats := make([]gin.H, 0, len(catStat))
+		for _, cat := range []string{"有限空间", "危化品", "防汛应急", "电气安全", "新员工三级"} {
+			if s, ok := catStat[cat]; ok {
+				trainCats = append(trainCats, gin.H{"category": cat, "passed": s.passed, "failed": s.failed, "scheduled": s.scheduled})
+			}
 		}
-	}
 
-	// 2. 消防统计
-	var fires []T45FireFacility
-	h.DB.Where("plant_id IN ?", plantIDs).Find(&fires)
-	var fNormal, fOverdue, fFault int
-	for _, r := range fires {
-		switch r.Status {
-		case "normal":
-			fNormal++
-		case "overdue":
-			fOverdue++
-		case "fault":
-			fFault++
+		// 2. 消防统计
+		var fires []T45FireFacility
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&fires)
+		var fNormal, fOverdue, fFault int
+		for _, r := range fires {
+			switch r.Status {
+			case "normal":
+				fNormal++
+			case "overdue":
+				fOverdue++
+			case "fault":
+				fFault++
+			}
 		}
-	}
 
-	// 3. 围栏 SOS 统计
-	var events []T45FenceSosEvent
-	h.DB.Where("plant_id IN ?", plantIDs).Find(&events)
-	var sOpen, sAcked, sClosed int
-	for _, r := range events {
-		switch r.Status {
-		case "open":
-			sOpen++
-		case "acked":
-			sAcked++
-		case "closed":
-			sClosed++
+		// 3. 围栏 SOS 统计
+		var events []T45FenceSosEvent
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&events)
+		var sOpen, sAcked, sClosed int
+		for _, r := range events {
+			switch r.Status {
+			case "open":
+				sOpen++
+			case "acked":
+				sAcked++
+			case "closed":
+				sClosed++
+			}
 		}
-	}
 
-	// 4. 技术文档统计
-	var docs []T45TechDoc
-	h.DB.Where("plant_id IN ?", plantIDs).Find(&docs)
-	var dDraft, dPub, dSup int
-	docCatMap := map[string]int{}
-	for _, r := range docs {
-		docCatMap[r.Category]++
-		switch r.Status {
-		case "draft":
-			dDraft++
-		case "published":
-			dPub++
-		case "superseded":
-			dSup++
-		}
-	}
-	docCats := make([]gin.H, 0, len(docCatMap))
-	for _, cat := range []string{"工艺规程", "设备手册", "竣工图纸", "应急预案", "安全制度"} {
-		if cnt, ok := docCatMap[cat]; ok {
-			docCats = append(docCats, gin.H{"category": cat, "count": cnt})
-		}
-	}
-
-	// 5. 数字化移交统计
-	var handovers []T45DigitalHandover
-	h.DB.Where("plant_id IN ?", plantIDs).Find(&handovers)
-	var hPrep, hSub, hArch int
-	for _, r := range handovers {
-		switch r.Status {
-		case "preparing":
-			hPrep++
-		case "submitted":
-			hSub++
-		case "archived":
-			hArch++
-		}
-	}
-
-	resp.OK(c, gin.H{
-		"training": gin.H{
+		out["training"] = gin.H{
 			"total":       len(trainings),
 			"passed":      tPassed,
 			"failed":      tFailed,
 			"scheduled":   tSched,
 			"passRatePct": passRate,
-		},
-		"fire": gin.H{
+		}
+		out["fire"] = gin.H{
 			"total":   len(fires),
 			"normal":  fNormal,
 			"overdue": fOverdue,
 			"fault":   fFault,
-		},
-		"sos": gin.H{
+		}
+		out["sos"] = gin.H{
 			"total":    len(events),
 			"open":     sOpen,
 			"acked":    sAcked,
 			"unclosed": sOpen + sAcked,
 			"closed":   sClosed,
-		},
-		"docs": gin.H{
+		}
+		charts["trainingByCategory"] = trainCats
+	}
+
+	if canArchive {
+		// 4. 技术文档统计
+		var docs []T45TechDoc
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&docs)
+		var dDraft, dPub, dSup int
+		docCatMap := map[string]int{}
+		for _, r := range docs {
+			docCatMap[r.Category]++
+			switch r.Status {
+			case "draft":
+				dDraft++
+			case "published":
+				dPub++
+			case "superseded":
+				dSup++
+			}
+		}
+		docCats := make([]gin.H, 0, len(docCatMap))
+		for _, cat := range []string{"工艺规程", "设备手册", "竣工图纸", "应急预案", "安全制度"} {
+			if cnt, ok := docCatMap[cat]; ok {
+				docCats = append(docCats, gin.H{"category": cat, "count": cnt})
+			}
+		}
+
+		// 5. 数字化移交统计
+		var handovers []T45DigitalHandover
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&handovers)
+		var hPrep, hSub, hArch int
+		for _, r := range handovers {
+			switch r.Status {
+			case "preparing":
+				hPrep++
+			case "submitted":
+				hSub++
+			case "archived":
+				hArch++
+			}
+		}
+
+		out["docs"] = gin.H{
 			"total":      len(docs),
 			"draft":      dDraft,
 			"published":  dPub,
 			"superseded": dSup,
-		},
-		"handover": gin.H{
+		}
+		out["handover"] = gin.H{
 			"total":     len(handovers),
 			"preparing": hPrep,
 			"submitted": hSub,
 			"archived":  hArch,
-		},
-		"charts": gin.H{
-			"trainingByCategory": trainCats,
-			"docsByCategory":     docCats,
-		},
-	})
+		}
+		charts["docsByCategory"] = docCats
+	}
+
+	resp.OK(c, out)
 }
 
 // ---------------------------------------------------------------- 1. 安全培训与考核准入

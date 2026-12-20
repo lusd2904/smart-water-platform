@@ -302,7 +302,7 @@ func (h *H) registerT45MobileOps(a *gin.RouterGroup) {
 		_ = PolishT45MobileDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t45-mobile", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t45-mobile", h.bizAudit(), h.bizLoad(), bizMenuGuard("work"))
 
 	bizR(g, http.MethodGet, "/summary", "移动端外勤工作台汇总", h.t45MobileSummary)
 	bizR(g, http.MethodGet, "/checkins", "查询移动巡检打卡记录", h.t45MobileCheckinList)

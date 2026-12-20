@@ -122,13 +122,14 @@ func (h *H) registerT42PipeGis(a *gin.RouterGroup) {
 	if h != nil && h.DB != nil {
 		_ = h.DB.AutoMigrate(&T42PipeGisBatch{}, &T42PipeGisProfile{})
 	}
-	g := a.Group("/biz/t42-pipe-gis", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t42-pipe-gis", h.bizAudit(), h.bizLoad(), bizMenuGuard("archive"))
+	needWrite := bizNeedAny("archive.household.edit", "data.quality.fix")
 	bizR(g, "GET", "/batches", "GIS质检批次台账", h.t42PipeBatches)
-	bizR(g, "POST", "/inspect-csv", "外部GIS CSV质检与防污染校验", h.t42PipeInspectCSV)
+	bizR(g, "POST", "/inspect-csv", "外部GIS CSV质检与防污染校验", needWrite, h.t42PipeInspectCSV)
 	bizR(g, "GET", "/profiles", "现网管道GIS工程画像台账", h.t42PipeProfiles)
-	bizR(g, "PUT", "/profiles/:id", "维护管道GIS工程画像", h.t42PipeProfileUpdate)
-	bizR(g, "POST", "/profiles/:id/to-wo", "高风险管道一键派发改造工单", h.t42PipeProfileToWO)
-	bizR(g, "POST", "/calibrate", "执行现网管道工程画像校准", h.t42PipeCalibrate)
+	bizR(g, "PUT", "/profiles/:id", "维护管道GIS工程画像", needWrite, h.t42PipeProfileUpdate)
+	bizR(g, "POST", "/profiles/:id/to-wo", "高风险管道一键派发改造工单", needWrite, h.t42PipeProfileToWO)
+	bizR(g, "POST", "/calibrate", "执行现网管道工程画像校准", needWrite, h.t42PipeCalibrate)
 }
 
 // ---------------------------------------------------------------- 基础辅助

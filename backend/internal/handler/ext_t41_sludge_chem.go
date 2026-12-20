@@ -209,33 +209,35 @@ func (h *H) registerT41SludgeChem(a *gin.RouterGroup) {
 		_ = PolishT41SludgeChemDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t41-sludge-chem", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t41-sludge-chem", h.bizAudit(), h.bizLoad(), bizMenuGuard("material"))
+	needWrite := bizNeedAny("material.txn", "material.purchase.approve")
+	needApprove := bizNeedAny("material.purchase.approve", "material.item.edit")
 
 	// 污泥五联单
 	bizR(g, "GET", "/sludge-manifests", "污泥五联单列表", h.t41SludgeList)
-	bizR(g, "POST", "/sludge-manifests", "新建污泥五联单", h.t41SludgeCreate)
-	bizR(g, "PUT", "/sludge-manifests/:id", "更新污泥五联单", h.t41SludgeUpdate)
-	bizR(g, "POST", "/sludge-manifests/:id/dispatch", "污泥五联单发运放行", h.t41SludgeDispatch)
-	bizR(g, "POST", "/sludge-manifests/:id/receive", "污泥五联单签收回执", h.t41SludgeReceive)
-	bizR(g, "POST", "/sludge-manifests/:id/diff-approve", "污泥五联单偏差复核审批", h.t41SludgeDiffApprove)
-	bizR(g, "POST", "/sludge-manifests/:id/verify", "污泥五联单核销确认", h.t41SludgeVerify)
-	bizR(g, "POST", "/sludge-manifests/:id/archive", "污泥五联单归档闭环", h.t41SludgeArchive)
+	bizR(g, "POST", "/sludge-manifests", "新建污泥五联单", needWrite, h.t41SludgeCreate)
+	bizR(g, "PUT", "/sludge-manifests/:id", "更新污泥五联单", needWrite, h.t41SludgeUpdate)
+	bizR(g, "POST", "/sludge-manifests/:id/dispatch", "污泥五联单发运放行", needWrite, h.t41SludgeDispatch)
+	bizR(g, "POST", "/sludge-manifests/:id/receive", "污泥五联单签收回执", needWrite, h.t41SludgeReceive)
+	bizR(g, "POST", "/sludge-manifests/:id/diff-approve", "污泥五联单偏差复核审批", needApprove, h.t41SludgeDiffApprove)
+	bizR(g, "POST", "/sludge-manifests/:id/verify", "污泥五联单核销确认", needApprove, h.t41SludgeVerify)
+	bizR(g, "POST", "/sludge-manifests/:id/archive", "污泥五联单归档闭环", needApprove, h.t41SludgeArchive)
 
 	// 药剂有效含量折纯与四维对账
 	bizR(g, "GET", "/chem-reconciles", "药剂四维对账列表", h.t41ChemReconcileList)
-	bizR(g, "POST", "/chem-reconciles", "新建药剂四维对账", h.t41ChemReconcileCreate)
-	bizR(g, "PUT", "/chem-reconciles/:id", "更新药剂四维对账", h.t41ChemReconcileUpdate)
-	bizR(g, "POST", "/chem-reconciles/:id/confirm", "确认核销药剂对账", h.t41ChemReconcileConfirm)
+	bizR(g, "POST", "/chem-reconciles", "新建药剂四维对账", needWrite, h.t41ChemReconcileCreate)
+	bizR(g, "PUT", "/chem-reconciles/:id", "更新药剂四维对账", needWrite, h.t41ChemReconcileUpdate)
+	bizR(g, "POST", "/chem-reconciles/:id/confirm", "确认核销药剂对账", needApprove, h.t41ChemReconcileConfirm)
 
 	// 危化品双人双锁领用
 	bizR(g, "GET", "/dual-locks", "危化品双人双锁列表", h.t41DualLockList)
-	bizR(g, "POST", "/dual-locks", "发起危化品双人双锁领用", h.t41DualLockCreate)
-	bizR(g, "POST", "/dual-locks/:id/co-lock", "危化品双人双锁复核放行", h.t41DualLockCoLock)
+	bizR(g, "POST", "/dual-locks", "发起危化品双人双锁领用", needWrite, h.t41DualLockCreate)
+	bizR(g, "POST", "/dual-locks/:id/co-lock", "危化品双人双锁复核放行", needApprove, h.t41DualLockCoLock)
 
 	// 工单领料扣库与自动补货联动
 	bizR(g, "GET", "/wo-picks", "工单领料扣库明细", h.t41WoPickList)
 	bizR(g, "GET", "/wo-picks/options", "工单领料可选工单与物资", h.t41WoPickOptions)
-	bizR(g, "POST", "/wo-picks", "工单领料扣库并自动补货", h.t41WoPickCreate)
+	bizR(g, "POST", "/wo-picks", "工单领料扣库并自动补货", needWrite, h.t41WoPickCreate)
 }
 
 // ---------------------------------------------------------------- 工具函数
