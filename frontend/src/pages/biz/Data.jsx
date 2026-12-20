@@ -44,6 +44,25 @@ const ANOMALY_RULE_FILTERS = [...ANOMALY_RULES, '其他']
 const ANOMALY_TAG_COLOR = { 缺测: 'red', 超量程: 'orange', 跳变: 'purple', 死数: 'blue', 其他: 'gray' }
 const JOB_KINDS = ['采集', '清洗', '计算', '同步', '上报', '备份']
 const AGG = { sum: '求和', avg: '平均', max: '最大', min: '最小' }
+// 物理数仓表清单（9 张数仓物理表 + 1 张 ELT 流水表，与后端 dataplatform.GetTableCounts 一致）
+const WH_TABLES = [
+  ['DWD', 'dwd_wq_hour', '水质小时明细'],
+  ['DWD', 'dwd_energy_hour', '能耗小时明细'],
+  ['DWD', 'dwd_alarm_event', '告警事件明细'],
+  ['DWS', 'dws_wq_day', '水质日汇总'],
+  ['DWS', 'dws_energy_day', '能耗日汇总'],
+  ['DWS', 'dws_ops_day', '运营日汇总'],
+  ['ADS', 'ads_cockpit_kpi', '驾驶舱宽表'],
+  ['ADS', 'ads_gov_report', '监管上报宽表'],
+  ['ADS', 'ads_assess_score', '考核评分宽表'],
+  ['流水', 'dp_elt_runs', 'ELT 执行流水'],
+]
+const ELT_ST = {
+  success: ['成功', 'green'],
+  failed: ['失败', 'red'],
+  running: ['运行中', 'blue'],
+  skipped_lock: ['锁跳过', 'orange'],
+}
 
 const csvVal = v => (v == null || v === '' ? '--' : v)
 const numVal = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
@@ -478,8 +497,33 @@ function Quality() {
   const srcSt = useLoad(() => loadPagedData('/integration/sources').catch(() => ({ list: [], total: 0 })), [])
   const pick = p => { setPage(1); setQs(p) }
   const [run, busy] = useAct()
+  const [execBusy, setExecBusy] = useState(false)
+  const [execRes, setExecRes] = useState(null)
   const d = ov.data
   const dimValue = name => d?.dims?.find(x => x.k === name)?.v
+
+  const runQualityRules = async () => {
+    if (!canFix || execBusy) return
+    setExecBusy(true)
+    try {
+      const res = await biz.post('/data/quality/execute', {})
+      const rulesEvaluated = Number(res?.rulesEvaluated ?? 0)
+      const issuesFound = Number(res?.issuesFound ?? 0)
+      setExecRes({
+        rulesEvaluated,
+        issuesFound,
+        plantAvg: res?.plantAvg ?? null,
+        at: new Date().toISOString(),
+      })
+      toast.ok(`SQL 质量规则执行完成：评估 ${rulesEvaluated} 条规则，发现 ${issuesFound} 个问题`)
+      ov.reload()
+      list.reload()
+    } catch (e) {
+      toast.err(e?.message || '实时执行 SQL 质量规则失败')
+    } finally {
+      setExecBusy(false)
+    }
+  }
 
   const ruleById = useMemo(() => new Map((d?.rules || []).map(r => [r.id, r])), [d?.rules])
   const plantSourceMap = useMemo(() => summarizePlantSources(srcSt.data?.list), [srcSt.data?.list])
@@ -556,6 +600,28 @@ function Quality() {
     <Btn sm={sm} kind={sm ? 'link' : 'ok'} disabled={busy} onClick={e => { e.stopPropagation(); act(r, 'closed') }}>闭环</Btn></span>
 
   return <>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12, padding: '8px 12px', border: '1px solid #e5eaf0', borderRadius: 8, background: '#fafcff' }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: '#1f2d3d' }}>SQL 质量规则引擎</span>
+        {execRes ? (
+          <Tag c={execRes.issuesFound > 0 ? 'orange' : 'green'} dot>
+            本次实时执行：评估 {fmtN(execRes.rulesEvaluated, 0)} 条规则 · 发现 {fmtN(execRes.issuesFound, 0)} 个问题
+            {execRes.plantAvg != null ? ` · 厂站均分 ${fmtN(execRes.plantAvg, 1)}` : ''} · {fmtT(execRes.at, true)}
+          </Tag>
+        ) : (
+          <span className="biz-muted" style={{ fontSize: 12 }}>支持按需实时执行 SQL 质量规则并刷新统计与问题清单</span>
+        )}
+      </div>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        {canFix ? (
+          <Btn sm kind="pri" icon="play" loading={execBusy} disabled={execBusy} onClick={runQualityRules}>
+            实时执行 SQL 质量规则
+          </Btn>
+        ) : (
+          <span className="biz-muted" style={{ fontSize: 12 }}>需质量整改权限（只读）</span>
+        )}
+      </div>
+    </div>
     {!d ? <Loading st={ov} /> : <>
       <div className="biz-stats">
         <S k="数据鲜度" v={fmtN(d.kpi.freshness ?? d.kpi.timeliness ?? dimValue('及时性') ?? d.kpi.score, 1)} unit="%" color={scoreColor(d.kpi.freshness ?? d.kpi.timeliness ?? dimValue('及时性') ?? d.kpi.score)} />
@@ -835,18 +901,122 @@ function Share() {
 
 // ================================================================ 数据运维
 function Ops() {
+  const { can } = useBiz()
+  const canFix = can('data.quality.fix')
   const [qs, setQs] = useQS()
   const status = qs('status'), kind = qs('kind')
   const [page, setPage] = useState(1)
   const [sel, setSel] = useState(null)
+  const [eltBusy, setEltBusy] = useState(false)
   const ov = useLoad(() => get('/ops/overview'), [])
   const list = useLoad(() => get('/ops/jobs', { status, kind, page, size: 10 }), [status, kind, page])
+  const eltSt = useLoad(() => biz.get('/data/elt/status').catch(() => null), [])
+  const migSt = useLoad(() => biz.get('/data/schema/migrations').catch(() => null), [])
+  const rtSt = useLoad(() => biz.get('/data/runtime/health').catch(() => null), [])
   const pick = p => { setPage(1); setQs(p) }
   const d = ov.data
   const iotIdle = d?.iotEnabled === false
   const p5o = useLoad(() => p5('/ops'), [])
 
+  const elt = eltSt.data
+  const lr = elt?.latestRun || null
+  const wh = elt?.warehouseTables || {}
+  const mig = migSt.data
+  const rt = rtSt.data
+
+  const triggerElt = async () => {
+    if (!canFix || eltBusy) return
+    setEltBusy(true)
+    try {
+      const res = await biz.post('/data/elt/run', { lookbackDays: 35 })
+      const stLabel = ELT_ST[res?.status]?.[0] || res?.status || '完成'
+      toast.ok(`真实 ELT 汇算${stLabel}：DWD ${fmtN(res?.dwdRows ?? 0, 0)} · DWS ${fmtN(res?.dwsRows ?? 0, 0)} · ADS ${fmtN(res?.adsRows ?? 0, 0)} · 耗时 ${fmtN(res?.durationMs ?? 0, 0)} ms`)
+      eltSt.reload()
+      ov.reload()
+    } catch (e) {
+      toast.err(e?.message || '触发真实 ELT 汇算失败')
+    } finally {
+      setEltBusy(false)
+    }
+  }
+
   return <>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12, padding: '8px 12px', border: '1px solid #e5eaf0', borderRadius: 8, background: '#fafcff', fontSize: 12 }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <span style={{ fontWeight: 600, color: '#1f2d3d' }}>运行态诊断</span>
+        <span>Go <code style={NUM_STYLE}>{rt?.goVersion || '--'}</code></span>
+        <span>Goroutine <b style={NUM_STYLE}>{rt?.goroutines != null ? fmtN(rt.goroutines, 0) : '--'}</b></span>
+        <span>内存 <b style={NUM_STYLE}>{rt?.allocMB != null ? fmtN(rt.allocMB, 1) : '--'} / {rt?.sysMB != null ? fmtN(rt.sysMB, 1) : '--'}</b> MB</span>
+        <span>DB 连接池 <b style={NUM_STYLE}>{rt?.db?.inUse != null ? fmtN(rt.db.inUse, 0) : '--'} / {rt?.db?.openConns != null ? fmtN(rt.db.openConns, 0) : '--'}</b></span>
+        <span>缓存 <Tag c={rt?.cacheMode ? 'blue' : 'gray'}>{rt?.cacheMode || '待接入'}</Tag></span>
+        <span>模式版本 <code style={NUM_STYLE}>{rt?.schemaVersion || mig?.latestVersion || '--'}</code></span>
+      </div>
+      <Btn sm icon="refresh" onClick={rtSt.reload}>刷新诊断</Btn>
+    </div>
+
+    <Card title="真实数仓 ELT 汇算与物理数仓表监控" style={{ marginBottom: 16 }} ext={<>
+      <Btn sm icon="refresh" onClick={eltSt.reload}>刷新状态</Btn>
+      {canFix ? (
+        <Btn sm kind="pri" icon="play" loading={eltBusy} disabled={eltBusy} onClick={triggerElt}>
+          立即触发真实 ELT 汇算
+        </Btn>
+      ) : (
+        <span className="biz-muted" style={{ fontSize: 12 }}>仅授权角色可触发 ELT</span>
+      )}
+    </>}>
+      {!elt ? (
+        <div className="biz-muted" style={{ fontSize: 13 }}>暂未获取到 ELT 运行状态（后端接口未就绪或当前不可达）</div>
+      ) : <>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12, padding: '8px 12px', borderRadius: 6, background: '#f8fafc', border: '1px solid #eef2f6', fontSize: 12 }}>
+          <span>调度周期：<b style={NUM_STYLE}>{elt.intervalMin != null ? `${elt.intervalMin} 分钟` : '--'}</b></span>
+          <span title={elt.lockKey || ''}>分布式锁：<Tag c={elt.locked ? 'orange' : 'green'} dot>{elt.locked ? '运行中（已加锁）' : '空闲'}</Tag></span>
+          {lr ? <>
+            <span>最近流水：<code style={NUM_STYLE}>{lr.runId || '--'}</code></span>
+            <span>{stTag(ELT_ST, lr.status)}</span>
+            <span>触发：<b>{lr.triggerMode || lr.trigger || '--'}</b></span>
+            <span>耗时：<b style={NUM_STYLE}>{lr.durationMs != null ? `${fmtN(lr.durationMs, 0)} ms` : '--'}</b></span>
+            <span>DWD/DWS/ADS：<b style={NUM_STYLE}>{fmtN(lr.dwdRows ?? 0, 0)} / {fmtN(lr.dwsRows ?? 0, 0)} / {fmtN(lr.adsRows ?? 0, 0)}</b></span>
+            <span>规则/问题：<b style={NUM_STYLE}>{fmtN(lr.rulesEvaluated ?? 0, 0)} / {fmtN(lr.issuesFound ?? 0, 0)}</b></span>
+            <span className="biz-muted">开始于 {fmtT(lr.startedAt, true)}</span>
+          </> : <span className="biz-muted">尚无 ELT 执行流水记录</span>}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
+          {WH_TABLES.map(([layer, tbl, label]) => (
+            <div key={tbl} style={{ border: '1px solid #e5eaf0', borderRadius: 6, padding: '8px 10px', background: '#fff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ display: 'inline-block', padding: '0 6px', lineHeight: '18px', borderRadius: 4, fontSize: 11, color: '#fff', background: LAYER_COLOR[layer] || '#64748b' }}>{layer}</span>
+                <b style={{ ...NUM_STYLE, fontSize: 15, color: '#102a4c' }}>{wh[tbl] != null ? fmtN(wh[tbl], 0) : '--'}</b>
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>{label}</div>
+              <div className="biz-muted" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tbl}><code>{tbl}</code></div>
+            </div>
+          ))}
+        </div>
+      </>}
+    </Card>
+
+    <Card flush title="版本化 SQL 迁移台账（sw_schema_migrations）" style={{ marginBottom: 16 }} ext={<>
+      {mig && <>
+        <Tag c="blue">{mig.dialect || '--'}</Tag>
+        <span className="biz-muted" style={{ fontSize: 12 }}>
+          最新 <code style={NUM_STYLE}>{mig.latestVersion || '--'}</code> · 已应用 <b style={{ ...NUM_STYLE, color: GREEN }}>{fmtN(mig.appliedCount ?? 0, 0)}</b> · 待应用 <b style={{ ...NUM_STYLE, color: (mig.pendingCount || 0) > 0 ? ORANGE : '#64748b' }}>{fmtN(mig.pendingCount ?? 0, 0)}</b>
+        </span>
+      </>}
+      <Btn sm icon="refresh" onClick={migSt.reload}>刷新台账</Btn>
+    </>}>
+      {!mig ? (
+        <Empty text="暂未获取到版本化 SQL 迁移台账" />
+      ) : (
+        <Table rows={mig.items || []} rowKey="version" maxH={260} empty="暂无 SQL 迁移记录" columns={[
+          { k: 'version', t: '版本号', r: r => <code style={NUM_STYLE}>{r.version || '--'}</code> },
+          { k: 'name', t: '名称', r: r => r.name || '--' },
+          { k: 'checksumOk', t: '校验和状态', r: r => !r.applied ? <Tag c="orange">待应用</Tag> : r.checksumOk !== false ? <Tag c="green" title={r.checksum || ''}>通过</Tag> : <Tag c="red" title={r.checksum || ''}>异常</Tag> },
+          { k: 'durationMs', t: '耗时(ms)', num: true, r: r => <span style={NUM_STYLE}>{r.applied ? fmtN(r.durationMs ?? 0, 0) : '--'}</span> },
+          { k: 'appliedAt', t: '应用时间', r: r => <span style={NUM_STYLE}>{r.appliedAt ? fmtT(r.appliedAt, true) : '--'}</span> },
+        ]} />
+      )}
+    </Card>
+
     {!d ? <Loading st={ov} /> : <>
       {iotIdle && <div style={{ margin: '0 0 12px', padding: '8px 12px', border: '1px solid rgba(56,189,248,.25)', borderRadius: 6, background: 'rgba(56,189,248,.07)', color: '#58718a', fontSize: 13 }}>{d.iotModeNote || '当前为轻量演示模式（未启用 iot 实时链路），在线率展示待机状态，非设备故障'}</div>}
       {p5o.data && <Card title="多中心监管上报任务与回执" ext={<span className="biz-muted">成功 {p5o.data.stats.success} · 失败 {p5o.data.stats.failed} · 迟报 {p5o.data.stats.late} · {p5o.data.caliber}</span>}><Table rows={p5o.data.items || []} maxH={260} rowKey={r => r.plantId + '-' + r.center + '-' + r.name + '-' + r.at} empty="当前范围暂无演示上报任务" columns={[{ k: 'center', t: '监管中心' }, { k: 'name', t: '任务' }, { k: 'plantName', t: '厂站' }, { k: 'period', t: '周期' }, { k: 'at', t: '时间', r: r => ts(r.at) }, { k: 'status', t: '结果', r: r => r.status === 'success' ? '成功' : '失败' }, { k: 'delay', t: '迟报', r: r => r.delay ? '是' : '否' }]} /><div className="biz-muted">{p5o.data.note || '演示口径，非考核'} · 不会真实调用外部监管中心。</div></Card>}

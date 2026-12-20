@@ -12,6 +12,7 @@ import './f4.css'
 const TABLE_MAX = 376
 const CHART_H = 260
 const DEMO_FALLBACK = '三个率来自设备最后上报和小时统计，演示口径，非考核。'
+const PLATFORM_PROTOCOLS = ['HJ 212-2017', 'SL 651-2014', 'Modbus', 'MQTT', 'HTTP']
 const CATEGORY_DIAG = [
   { name: '原水', aliases: ['原水', 'raw', 'source'], to: '/supply/source?view=raw' },
   { name: '供水', aliases: ['供水', 'supply'], to: '/supply/overview' },
@@ -99,7 +100,12 @@ export default function Overview() {
   const [win, setWin] = useState('day')
   const [exporting, setExporting] = useState(false)
   const ov = useLoad(() => http.get('/iot/overview', { params: win === '24h' ? { top: 24, window: '24h' } : { top: 24 } }), [win])
+  const platSt = useLoad(() => http.get('/iot/platform/status').catch(() => null), [])
   const d = ov.data
+  const plat = platSt.data
+  const platRust = !!(plat?.connected && String(plat?.mode || '').toLowerCase() !== 'embedded-go')
+  const platHealthy = plat ? (plat.connected ? (plat.healthy !== false && plat.status !== 'error' && plat.status !== 'down') : !plat.error) : false
+  const platProtocols = Array.isArray(plat?.protocols) && plat.protocols.length ? plat.protocols : PLATFORM_PROTOCOLS
   const iotIdle = d?.iotEnabled === false
   const offline = d?.offlineTop || []
 
@@ -203,6 +209,26 @@ export default function Overview() {
       <Select value={win} onChange={setWin} aria-label="统计窗口" options={[{ v: 'day', n: '今日自然日' }, { v: '24h', n: '近 24 小时' }]} />
       <Btn sm icon="file" loading={exporting} disabled={!d} onClick={exportOverviewCsv}>导出 CSV</Btn>
       <Btn sm icon="refresh" onClick={ov.reload}>刷新</Btn>
+    </div>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, margin: '0 0 12px', padding: '8px 12px', border: '1px solid var(--biz-line, #dbe4ee)', borderRadius: 8, background: '#fafcff', fontSize: 12 }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <strong style={{ color: '#1f2d3d' }}>物联网接入平台引擎</strong>
+        {platRust ? <Tag c="green" dot>独立 Rust sw-iot-server</Tag> : <Tag c="blue" dot>Go 内置引擎</Tag>}
+        {!plat ? (
+          <Tag c="gray">状态待获取</Tag>
+        ) : platHealthy ? (
+          <Tag c="green">{platRust ? '已连通 · 健康' : '运行正常'}</Tag>
+        ) : (
+          <Tag c="orange">{plat.error ? '已降级至内置模式' : '需检查'}</Tag>
+        )}
+        <span className="biz-muted">
+          {plat?.note || (!plat ? '接入平台状态接口暂不可达，已按内置 Go 物联网模式展示' : (platRust ? '独立物联网接入服务已连接' : '当前运行内置 Go 物联网模式'))}
+        </span>
+      </div>
+      <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        <span className="biz-muted">支持协议：</span>
+        {platProtocols.map(p => <Tag key={p} c="gray">{p}</Tag>)}
+      </div>
     </div>
     {!d ? <Loading st={ov} /> : <>
       {iotIdle && <div className="iot-mode-note" style={{ margin: '0 0 12px', padding: '8px 12px', border: '1px solid rgba(56,189,248,.25)', borderRadius: 6, background: 'rgba(56,189,248,.07)', color: '#58718a', fontSize: 13 }}>{d.iotModeNote || '当前为轻量演示模式（未启用 iot 实时链路），在线率展示待机状态，非设备故障'}</div>}
