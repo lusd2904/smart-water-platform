@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/dataplatform"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -601,10 +602,13 @@ func (h *H) dataQualityOverview(c *gin.Context) {
 	}
 	st := byStatus.list(false)
 	closed := st[2].N
+	eltLatest, _ := dataplatform.LatestRun(h.DB)
 	resp.OK(c, gin.H{
 		"kpi": gin.H{"score": score, "delta": dataRound(score-prev, 1), "rules": len(rules), "issues": len(is),
 			"open": st[0].N, "fixing": st[1].N, "closed": closed, "fixRate": dataRate(closed, int64(len(is))), "day": latest},
 		"dims": dims, "trend": trend, "plants": plants, "rules": rr, "issueDims": byDimIssue.list(false),
+		"eltLatest":       eltLatest,
+		"warehouseTables": dataplatform.GetTableCounts(h.DB),
 	})
 }
 
@@ -976,6 +980,9 @@ func (h *H) dataOpsOverview(c *gin.Context) {
 		"jobKinds": jobKind.list(false), "jobs": recent, "backups": backups,
 		"caliber": iotDataCaliber,
 	}
+	eltLatest, _ := dataplatform.LatestRun(h.DB)
+	out["eltLatest"] = eltLatest
+	out["warehouseTables"] = dataplatform.GetTableCounts(h.DB)
 	iotModeFields(out)
 	resp.OK(c, out)
 }

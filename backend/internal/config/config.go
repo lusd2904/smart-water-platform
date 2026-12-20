@@ -32,6 +32,7 @@ type Config struct {
 	AIRatePerHour    int
 	MaxBodyMB        int
 	TileCacheMaxMB   int
+	DPELTIntervalMin int
 	IotPlatformURL   string
 	IotInternalToken string
 }
@@ -119,6 +120,7 @@ func Load() Config {
 		AIRatePerHour:    envInt("SW_AI_RATE_PER_HOUR", 300, false),
 		MaxBodyMB:        envInt("SW_MAX_BODY_MB", 10, false),
 		TileCacheMaxMB:   envInt("SW_TILE_CACHE_MAX_MB", 256, false),
+		DPELTIntervalMin: envInt("SW_DP_ELT_INTERVAL_MIN", 15, true),
 		IotPlatformURL:   strings.TrimRight(strings.TrimSpace(env("SW_IOT_PLATFORM_URL", "")), "/"),
 		IotInternalToken: strings.TrimSpace(env("SW_IOT_INTERNAL_TOKEN", "")),
 	}

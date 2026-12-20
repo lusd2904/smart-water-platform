@@ -114,6 +114,17 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": status, "ready": ready, "cache": cacheStore.Mode()}})
 	})
 	h.Register(r)
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	var polishDone chan struct{}
+	handler.RegisterShutdown(func() {
+		bgCancel()
+		if polishDone != nil {
+			select {
+			case <-polishDone:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
 	if cfg.SeedDemo {
 		// 同步校准演示角色账号，确保 HTTP 监听就绪瞬间即可正常登录
 		if err := handler.PolishDemoRoleAccounts(g); err != nil {
@@ -122,21 +133,14 @@ func main() {
 		if syncDemoPolish {
 			runPostRegisterDemoPolish(context.Background(), g, &demoPolishReady)
 		} else {
-			polishCtx, polishCancel := context.WithCancel(context.Background())
-			polishDone := make(chan struct{})
-			handler.RegisterShutdown(func() {
-				polishCancel()
-				select {
-				case <-polishDone:
-				case <-time.After(5 * time.Second):
-				}
-			})
+			polishDone = make(chan struct{})
 			go func() {
 				defer close(polishDone)
-				runPostRegisterDemoPolish(polishCtx, g, &demoPolishReady)
+				runPostRegisterDemoPolish(bgCtx, g, &demoPolishReady)
 			}()
 		}
 	}
+	handler.StartDataPlatformScheduler(bgCtx, g, cacheStore, cfg.DPELTIntervalMin)
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
 		r.Static("/assets", dir+"/assets")
