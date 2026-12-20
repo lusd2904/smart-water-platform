@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -219,14 +220,6 @@ func t41GroupCode(prefix string) string {
 	return fmt.Sprintf("%s%s%03d", prefix, time.Now().Format("060102150405"), n)
 }
 
-func t41GroupRound(v float64, n int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(n))
-	return math.Round(v*p) / p
-}
-
 func t41Clip(s string, n int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= n {
@@ -282,7 +275,7 @@ func t41Ratio(num, den float64) (float64, bool) {
 	if den <= 0 || math.IsNaN(num) || math.IsInf(num, 0) {
 		return 0, false
 	}
-	return t41GroupRound(num/den, 4), true
+	return httputil.Round(num/den, 4), true
 }
 
 // t41Light 超过 90% 黄灯，超过 100% 红灯，其余绿灯。
@@ -300,7 +293,7 @@ func t41Pct(num, den int) *float64 {
 	if den <= 0 {
 		return nil
 	}
-	v := t41GroupRound(float64(num)/float64(den)*100, 2)
+	v := httputil.Round(float64(num)/float64(den)*100, 2)
 	return &v
 }
 
@@ -312,7 +305,7 @@ func t41Avg(vals []float64) *float64 {
 	for _, v := range vals {
 		sum += v
 	}
-	v := t41GroupRound(sum/float64(len(vals)), 4)
+	v := httputil.Round(sum/float64(len(vals)), 4)
 	return &v
 }
 
@@ -324,7 +317,7 @@ func t41PowerScore(unit float64) float64 {
 	if unit >= 0.80 {
 		return 40
 	}
-	return t41GroupRound(100-(unit-0.30)/0.50*60, 2)
+	return httputil.Round(100-(unit-0.30)/0.50*60, 2)
 }
 
 func t41Month(s string) (string, bool) {
@@ -505,8 +498,8 @@ func (h *H) t41Projects(c *gin.Context) {
 		"list": rows,
 		"stats": gin.H{
 			"total": len(rows), "green": green, "yellow": yellow, "red": red,
-			"budgetWan": t41GroupRound(budget, 4), "contractWan": t41GroupRound(contract, 4),
-			"changeAccumWan": t41GroupRound(accum, 4), "paidWan": t41GroupRound(paid, 4),
+			"budgetWan": httputil.Round(budget, 4), "contractWan": httputil.Round(contract, 4),
+			"changeAccumWan": httputil.Round(accum, 4), "paidWan": httputil.Round(paid, 4),
 		},
 	})
 }
@@ -737,7 +730,7 @@ func (h *H) t41ProjectTransfer(c *gin.Context) {
 			if unitVal <= 0 {
 				unitVal = math.Max(10, p.BudgetWan/float64(len(created)))
 			}
-			unitVal = t41GroupRound(unitVal, 2)
+			unitVal = httputil.Round(unitVal, 2)
 			commDate := bizNow().Format("2006-01-02")
 			custodian := t41GroupActor(c)
 			for i, dev := range created {
@@ -865,7 +858,7 @@ func (h *H) t41ChangeCreate(c *gin.Context) {
 	ref := t41Clip(in.GroupApproveRef, 128)
 	ch := T41ProjectChange{
 		ProjectID: p.ID, ChangeCode: t41GroupCode("BG"), Reason: t41Clip(in.Reason, 512),
-		AmountWan: t41GroupRound(in.AmountWan, 4), GroupApproved: in.GroupApproved && ref != "",
+		AmountWan: httputil.Round(in.AmountWan, 4), GroupApproved: in.GroupApproved && ref != "",
 		GroupApproveRef: ref, Status: "pending", Applicant: t41Clip(in.Applicant, 64),
 	}
 	if ch.Applicant == "" {
@@ -945,7 +938,7 @@ func (h *H) t41ChangeApprove(c *gin.Context) {
 	if approver == "" {
 		approver = t41GroupActor(c)
 	}
-	accum := t41GroupRound(p.ChangeAccumWan+ch.AmountWan, 4)
+	accum := httputil.Round(p.ChangeAccumWan+ch.AmountWan, 4)
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var cur T41ProjectChange
 		if err := tx.First(&cur, ch.ID).Error; err != nil {
@@ -1066,9 +1059,9 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 	var ratio float64
 	switch {
 	case in.PayRatioPct != nil:
-		ratio = t41GroupRound(*in.PayRatioPct, 2)
+		ratio = httputil.Round(*in.PayRatioPct, 2)
 	case p.ContractWan > 0:
-		ratio = t41GroupRound(in.PayAmountWan/p.ContractWan*100, 2)
+		ratio = httputil.Round(in.PayAmountWan/p.ContractWan*100, 2)
 	default:
 		resp.Fail(c, http.StatusBadRequest, "合同金额为 0 时必须填写支付比例")
 		return
@@ -1083,7 +1076,7 @@ func (h *H) t41PaymentCreate(c *gin.Context) {
 	}
 	row := T41ProjectPayment{
 		ProjectID: p.ID, PayCode: t41GroupCode("ZF"), Milestone: t41Clip(in.Milestone, 128),
-		PayAmountWan: t41GroupRound(in.PayAmountWan, 4), PayRatioPct: ratio, PayDate: payDate,
+		PayAmountWan: httputil.Round(in.PayAmountWan, 4), PayRatioPct: ratio, PayDate: payDate,
 		Status: "pending", Handler: t41Clip(in.Handler, 64),
 	}
 	if row.Handler == "" {
@@ -1142,7 +1135,7 @@ func (h *H) t41PaymentUpdate(c *gin.Context) {
 		if err := tx.Model(&row).Updates(map[string]any{"status": "paid", "handler": handler, "pay_date": payDate}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&T41WaterProject{}).Where("id = ?", p.ID).Update("paid_wan", t41GroupRound(p.PaidWan+row.PayAmountWan, 4)).Error
+		return tx.Model(&T41WaterProject{}).Where("id = ?", p.ID).Update("paid_wan", httputil.Round(p.PaidWan+row.PayAmountWan, 4)).Error
 	})
 	if err != nil {
 		if errors.Is(err, errT41Already) {
@@ -1172,7 +1165,7 @@ func t41SettleFee(volumeWanT, price, factor, penaltyYuan float64) float64 {
 	if netWan < 0 {
 		netWan = 0
 	}
-	return t41GroupRound(netWan, 2)
+	return httputil.Round(netWan, 2)
 }
 
 func t41DaysInMonth(month string) int {
@@ -1193,14 +1186,14 @@ func t41ResolvePlantVolume(db *gorm.DB, p model.Plant, month string, loadFactor 
 			Select("inflow_total").
 			Where("plant_id = ? AND month = ?", p.ID, month).
 			Limit(1).Scan(&row).Error; err == nil && row.InflowTotal != nil && *row.InflowTotal > 0 {
-			return t41GroupRound(*row.InflowTotal/10000.0, 2)
+			return httputil.Round(*row.InflowTotal/10000.0, 2)
 		}
 	}
 	capWan := p.Capacity
 	if capWan <= 0 {
 		capWan = 10.0
 	}
-	return t41GroupRound(capWan*float64(t41DaysInMonth(month))*loadFactor, 2)
+	return httputil.Round(capWan*float64(t41DaysInMonth(month))*loadFactor, 2)
 }
 
 // t41CalcPowerBillByCap 按厂站设计规模体现吨水电耗与峰谷平结构差异（大厂规模效应明显、谷电占比更高）。
@@ -1217,17 +1210,17 @@ func t41CalcPowerBillByCap(capWan, volWan float64) (peak, flat, valley, totKwh, 
 	default:
 		unitRate, peakRatio, flatRatio = 0.36, 0.34, 0.41
 	}
-	totKwh = t41GroupRound(volWan*10000.0*unitRate, 0)
+	totKwh = httputil.Round(volWan*10000.0*unitRate, 0)
 	peak = math.Round(totKwh * peakRatio)
 	flat = math.Round(totKwh * flatRatio)
 	valley = totKwh - peak - flat
-	pFee = t41GroupRound(peak*1.08, 2)
-	fFee = t41GroupRound(flat*0.72, 2)
-	vFee = t41GroupRound(valley*0.38, 2)
-	totFee = t41GroupRound(pFee+fFee+vFee, 2)
+	pFee = httputil.Round(peak*1.08, 2)
+	fFee = httputil.Round(flat*0.72, 2)
+	vFee = httputil.Round(valley*0.38, 2)
+	totFee = httputil.Round(pFee+fFee+vFee, 2)
 	if volWan > 0 {
-		unitKwh = t41GroupRound(totKwh/(volWan*10000.0), 3)
-		unitCost = t41GroupRound(totFee/(volWan*10000.0), 3)
+		unitKwh = httputil.Round(totKwh/(volWan*10000.0), 3)
+		unitCost = httputil.Round(totFee/(volWan*10000.0), 3)
 	}
 	return
 }
@@ -1278,8 +1271,8 @@ func (h *H) t41SettlementCreate(c *gin.Context) {
 	}
 	row := T41FinanceSettlement{
 		SettleCode: t41GroupCode("SF"), PlantID: in.PlantID, PeriodMonth: month,
-		VolumeWanT: t41GroupRound(in.VolumeWanT, 4), BasePriceYuan: t41GroupRound(in.BasePriceYuan, 4),
-		QualityFactor: t41GroupRound(in.QualityFactor, 4), PenaltyYuan: t41GroupRound(in.PenaltyYuan, 2),
+		VolumeWanT: httputil.Round(in.VolumeWanT, 4), BasePriceYuan: httputil.Round(in.BasePriceYuan, 4),
+		QualityFactor: httputil.Round(in.QualityFactor, 4), PenaltyYuan: httputil.Round(in.PenaltyYuan, 2),
 		TotalFeeWan: t41SettleFee(in.VolumeWanT, in.BasePriceYuan, in.QualityFactor, in.PenaltyYuan),
 		Status:      "draft", Creator: t41GroupActor(c),
 	}
@@ -1387,16 +1380,16 @@ func (h *H) t41PowerBillCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "处理水量必须大于 0，否则吨水电耗缺测，拒绝按 0 入库")
 		return
 	}
-	totalKwh := t41GroupRound(in.PeakKwh+in.FlatKwh+in.ValleyKwh, 4)
-	totalFee := t41GroupRound(in.PeakFeeYuan+in.FlatFeeYuan+in.ValleyFeeYuan, 2)
+	totalKwh := httputil.Round(in.PeakKwh+in.FlatKwh+in.ValleyKwh, 4)
+	totalFee := httputil.Round(in.PeakFeeYuan+in.FlatFeeYuan+in.ValleyFeeYuan, 2)
 	tons := in.WaterVolumeWanT * 10000
 	row := T41FinancePowerBill{
 		PlantID: in.PlantID, PeriodMonth: month,
-		PeakKwh: t41GroupRound(in.PeakKwh, 4), FlatKwh: t41GroupRound(in.FlatKwh, 4), ValleyKwh: t41GroupRound(in.ValleyKwh, 4),
+		PeakKwh: httputil.Round(in.PeakKwh, 4), FlatKwh: httputil.Round(in.FlatKwh, 4), ValleyKwh: httputil.Round(in.ValleyKwh, 4),
 		TotalKwh:    totalKwh,
-		PeakFeeYuan: t41GroupRound(in.PeakFeeYuan, 2), FlatFeeYuan: t41GroupRound(in.FlatFeeYuan, 2), ValleyFeeYuan: t41GroupRound(in.ValleyFeeYuan, 2),
-		TotalFeeYuan: totalFee, WaterVolumeWanT: t41GroupRound(in.WaterVolumeWanT, 4),
-		UnitKwhPerT: t41GroupRound(totalKwh/tons, 4), UnitCostYuanPerT: t41GroupRound(totalFee/tons, 4),
+		PeakFeeYuan: httputil.Round(in.PeakFeeYuan, 2), FlatFeeYuan: httputil.Round(in.FlatFeeYuan, 2), ValleyFeeYuan: httputil.Round(in.ValleyFeeYuan, 2),
+		TotalFeeYuan: totalFee, WaterVolumeWanT: httputil.Round(in.WaterVolumeWanT, 4),
+		UnitKwhPerT: httputil.Round(totalKwh/tons, 4), UnitCostYuanPerT: httputil.Round(totalFee/tons, 4),
 		Status: "draft",
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
@@ -1560,7 +1553,7 @@ func (h *H) t41AssessPlant(pid uint, name string, limits map[string]float64, has
 	}
 	var score *float64
 	if weight > 0 {
-		v := t41GroupRound(sum/weight, 2)
+		v := httputil.Round(sum/weight, 2)
 		score = &v
 	}
 	return gin.H{

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -194,11 +195,6 @@ var t29b4Seq uint32
 func t29b4Code(prefix string) string {
 	n := atomic.AddUint32(&t29b4Seq, 1) % 1000
 	return fmt.Sprintf("%s%s%03d", prefix, bizNow().Format("0601021504"), n)
-}
-
-func t29b4Round(v float64, n int) float64 {
-	p := math.Pow(10, float64(n))
-	return math.Round(v*p) / p
 }
 
 func t29b4FloatPtr(v float64) *float64 { return &v }
@@ -542,11 +538,11 @@ func (h *H) t29b4AggregateMonth(pid uint, month string) t29b4MonthlyAgg {
 				latest = d.UpdatedAt
 			}
 		}
-		agg.InflowTotal = t29b4FloatPtr(t29b4Round(inflow, 1))
-		agg.PowerTotal = t29b4FloatPtr(t29b4Round(power, 1))
-		agg.PacTotal = t29b4FloatPtr(t29b4Round(pac, 1))
-		agg.CarbonTotal = t29b4FloatPtr(t29b4Round(carbon, 1))
-		agg.SludgeTotal = t29b4FloatPtr(t29b4Round(sludge, 2))
+		agg.InflowTotal = t29b4FloatPtr(httputil.Round(inflow, 1))
+		agg.PowerTotal = t29b4FloatPtr(httputil.Round(power, 1))
+		agg.PacTotal = t29b4FloatPtr(httputil.Round(pac, 1))
+		agg.CarbonTotal = t29b4FloatPtr(httputil.Round(carbon, 1))
+		agg.SludgeTotal = t29b4FloatPtr(httputil.Round(sludge, 2))
 	}
 
 	// 化验达标率（合并污水与供水有标准限值的实测化验项）
@@ -575,7 +571,7 @@ func (h *H) t29b4AggregateMonth(pid uint, month string) t29b4MonthlyAgg {
 	}
 	agg.LabSampleCount = checked
 	if checked > 0 {
-		agg.WaterPassRate = t29b4FloatPtr(t29b4Round(float64(passed)/float64(checked)*100, 1))
+		agg.WaterPassRate = t29b4FloatPtr(httputil.Round(float64(passed)/float64(checked)*100, 1))
 		agg.WaterPassSource = "measured"
 	}
 
@@ -955,7 +951,7 @@ func (h *H) t29b4InspectPlans(c *gin.Context) {
 			"name": p.Name, "kind": p.Kind, "route": p.Route, "cycle": p.Cycle,
 			"points": p.Points, "items": p.Items, "parsedItems": parsed,
 			"team": p.Team, "owner": p.Owner, "status": p.Status, "lastAt": p.LastAt, "nextAt": p.NextAt,
-			"count14": tot, "missed14": a["missed"], "abnormal14": a["abnormal"], "rate14": t29b4Round(rate, 1),
+			"count14": tot, "missed14": a["missed"], "abnormal14": a["abnormal"], "rate14": httputil.Round(rate, 1),
 		})
 	}
 	resp.OK(c, out)
@@ -1957,7 +1953,7 @@ func (h *H) t29b4DeviceAvailability(c *gin.Context) {
 	availSource := "missing"
 	if total > 0 {
 		intact := total - faultN
-		availPct = t29b4FloatPtr(t29b4Round(float64(intact)/float64(total)*100, 1))
+		availPct = t29b4FloatPtr(httputil.Round(float64(intact)/float64(total)*100, 1))
 		availSource = "measured"
 	}
 
@@ -1970,7 +1966,7 @@ func (h *H) t29b4DeviceAvailability(c *gin.Context) {
 	var mtbfHours *float64
 	mtbfSource := "missing"
 	if repairCount > 0 && runSum.Sum > 0 {
-		mtbfHours = t29b4FloatPtr(t29b4Round(runSum.Sum/float64(repairCount), 1))
+		mtbfHours = t29b4FloatPtr(httputil.Round(runSum.Sum/float64(repairCount), 1))
 		mtbfSource = "measured"
 	}
 
@@ -1987,7 +1983,7 @@ func (h *H) t29b4DeviceAvailability(c *gin.Context) {
 	var mttrHours *float64
 	mttrSource := "missing"
 	if mttrCnt > 0 {
-		mttrHours = t29b4FloatPtr(t29b4Round(mttrSum/float64(mttrCnt), 2))
+		mttrHours = t29b4FloatPtr(httputil.Round(mttrSum/float64(mttrCnt), 2))
 		mttrSource = "measured"
 	}
 

@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -377,13 +378,6 @@ var (
 )
 
 // ---------------------------------------------------------------- 工具函数
-
-func t48SupRurRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
 
 func t48SupRurClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
@@ -804,7 +798,7 @@ func t49SupRurBuildGb5749Categories(reportType, samplePoint string, allPass bool
 }
 
 func t49SupRurCalcCt(disinfectCl, contactTankMin, baffleFactor, waterTempC, postTurb float64) (ctVal, ctReq float64, ctPass bool) {
-	ctVal = t48SupRurRound2(disinfectCl * contactTankMin * baffleFactor)
+	ctVal = httputil.Round2(disinfectCl * contactTankMin * baffleFactor)
 	if waterTempC < 10 {
 		ctReq = 15.0
 	} else {
@@ -1036,11 +1030,11 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var avgSelfUse any
 	if sumRaw > 0 {
-		avgSelfUse = t48SupRurRound2((sumRaw - totalTreated) / sumRaw * 100)
+		avgSelfUse = httputil.Round2((sumRaw - totalTreated) / sumRaw * 100)
 	}
 	var plantQualPct any
 	if len(logs) > 0 {
-		plantQualPct = t48SupRurRound2(float64(passLogs) / float64(len(logs)) * 100)
+		plantQualPct = httputil.Round2(float64(passLogs) / float64(len(logs)) * 100)
 	}
 	wwNames := make([]string, 0, len(wwMap))
 	for k := range wwMap {
@@ -1052,12 +1046,12 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 		a := wwMap[k]
 		var su any
 		if a.Raw > 0 {
-			su = t48SupRurRound2((a.Raw - a.Treated) / a.Raw * 100)
+			su = httputil.Round2((a.Raw - a.Treated) / a.Raw * 100)
 		}
 		plantLogSeries = append(plantLogSeries, gin.H{
 			"name":           a.Name,
-			"treatedWanM3":   t48SupRurRound2(a.Treated),
-			"rawWaterWanM3":  t48SupRurRound2(a.Raw),
+			"treatedWanM3":   httputil.Round2(a.Treated),
+			"rawWaterWanM3":  httputil.Round2(a.Raw),
 			"selfUseRatePct": su,
 		})
 	}
@@ -1085,7 +1079,7 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var quotaPct any
 	if totalQuota > 0 {
-		quotaPct = t48SupRurRound2(totalUsed / totalQuota * 100)
+		quotaPct = httputil.Round2(totalUsed / totalQuota * 100)
 	}
 
 	// GB 5749 统计
@@ -1101,7 +1095,7 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var gbPassPct any
 	if sumItems > 0 {
-		gbPassPct = t48SupRurRound2(float64(sumPassed) / float64(sumItems) * 100)
+		gbPassPct = httputil.Round2(float64(sumPassed) / float64(sumItems) * 100)
 	}
 
 	// 农村站点统计
@@ -1142,7 +1136,7 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var ruralOnlinePct any
 	if len(stations) > 0 {
-		ruralOnlinePct = t48SupRurRound2(float64(onlineCnt) / float64(len(stations)) * 100)
+		ruralOnlinePct = httputil.Round2(float64(onlineCnt) / float64(len(stations)) * 100)
 	}
 	townNames := make([]string, 0, len(townMap))
 	for k := range townMap {
@@ -1183,10 +1177,10 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var avgMeterPct, avgFeePct any
 	if totalHH > 0 {
-		avgMeterPct = t48SupRurRound2(float64(meteredHH) / float64(totalHH) * 100)
+		avgMeterPct = httputil.Round2(float64(meteredHH) / float64(totalHH) * 100)
 	}
 	if totalRecv > 0 {
-		avgFeePct = t48SupRurRound2(totalColl / totalRecv * 100)
+		avgFeePct = httputil.Round2(totalColl / totalRecv * 100)
 	}
 	sort.Slice(villageSeries, func(i, j int) bool {
 		vi, _ := villageSeries[i]["collectionRatePct"].(float64)
@@ -1241,12 +1235,12 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 		da := dayMap[k]
 		var su any
 		if da.Raw > 0 {
-			su = t48SupRurRound2((da.Raw - da.Treated) / da.Raw * 100)
+			su = httputil.Round2((da.Raw - da.Treated) / da.Raw * 100)
 		}
 		plantDailyTrend = append(plantDailyTrend, gin.H{
 			"date":           da.Date,
-			"treatedWanM3":   t48SupRurRound2(da.Treated),
-			"rawWaterWanM3":  t48SupRurRound2(da.Raw),
+			"treatedWanM3":   httputil.Round2(da.Treated),
+			"rawWaterWanM3":  httputil.Round2(da.Raw),
 			"selfUseRatePct": su,
 		})
 	}
@@ -1294,10 +1288,10 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	var ctPassPct, avgCt, avgPumpEff, avgRunH any
 	if len(filters) > 0 {
 		n := float64(len(filters))
-		ctPassPct = t48SupRurRound2(float64(ctPassCnt) / n * 100)
-		avgCt = t48SupRurRound2(sumCt / n)
-		avgPumpEff = t48SupRurRound2(sumPumpEff / n)
-		avgRunH = t48SupRurRound2(sumRunH / n)
+		ctPassPct = httputil.Round2(float64(ctPassCnt) / n * 100)
+		avgCt = httputil.Round2(sumCt / n)
+		avgPumpEff = httputil.Round2(sumPumpEff / n)
+		avgRunH = httputil.Round2(sumRunH / n)
 	}
 	ctKeys := make([]string, 0, len(ctMap))
 	for k := range ctMap {
@@ -1309,9 +1303,9 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 		ca := ctMap[k]
 		filterSeries = append(filterSeries, gin.H{
 			"name":       ca.Label,
-			"avgCtValue": t48SupRurRound2(ca.CtSum / float64(ca.Cnt)),
-			"ctRequired": t48SupRurRound2(ca.ReqMax),
-			"pumpEffPct": t48SupRurRound2(ca.EffSum / float64(ca.Cnt)),
+			"avgCtValue": httputil.Round2(ca.CtSum / float64(ca.Cnt)),
+			"ctRequired": httputil.Round2(ca.ReqMax),
+			"pumpEffPct": httputil.Round2(ca.EffSum / float64(ca.Cnt)),
 		})
 	}
 
@@ -1333,7 +1327,7 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 	var patrolPassPct any
 	if len(patrols) > 0 {
-		patrolPassPct = t48SupRurRound2(float64(patrolPassCnt) / float64(len(patrols)) * 100)
+		patrolPassPct = httputil.Round2(float64(patrolPassCnt) / float64(len(patrols)) * 100)
 	}
 	type mFeeAgg struct {
 		Recv float64
@@ -1366,12 +1360,12 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	for _, m := range months {
 		var feeRate any
 		if fa, ok := monthFeeMap[m]; ok && fa.Recv > 0 {
-			feeRate = t48SupRurRound2(fa.Coll / fa.Recv * 100)
+			feeRate = httputil.Round2(fa.Coll / fa.Recv * 100)
 		}
 		pCnt := monthPatrolMap[m]
 		var pRate any
 		if pCnt > 0 {
-			pRate = t48SupRurRound2(float64(monthPatrolPassMap[m]) / float64(pCnt) * 100)
+			pRate = httputil.Round2(float64(monthPatrolPassMap[m]) / float64(pCnt) * 100)
 		}
 		ruralRecentTrend = append(ruralRecentTrend, gin.H{
 			"month":             m,
@@ -1382,7 +1376,7 @@ func (h *H) t48SupRurOverview(c *gin.Context) {
 	}
 
 	resp.OK(c, gin.H{
-		"totalTreatedWanM3":    t48SupRurRound2(totalTreated),
+		"totalTreatedWanM3":    httputil.Round2(totalTreated),
 		"avgSelfUseRatePct":    avgSelfUse,
 		"plantQualityPassPct":  plantQualPct,
 		"plantLogCount":        len(logs),
@@ -1525,7 +1519,7 @@ func (h *H) t48SupRurPlantLogCreate(c *gin.Context) {
 	if opName == "" {
 		opName = t48SupRurActor(c)
 	}
-	selfUse := t48SupRurRound2((in.RawWaterWanM3 - in.TreatedWanM3) / in.RawWaterWanM3 * 100)
+	selfUse := httputil.Round2((in.RawWaterWanM3 - in.TreatedWanM3) / in.RawWaterWanM3 * 100)
 	pass := t48SupRurQualityPass(in.OutTurbidityNtu, in.OutResidualCl, in.PipeEndCl)
 
 	rec := T48SupplyPlantLog{
@@ -1533,18 +1527,18 @@ func (h *H) t48SupRurPlantLogCreate(c *gin.Context) {
 		PlantID:           in.PlantID,
 		WaterworksName:    wwName,
 		LogDate:           logDate,
-		DesignCapWanM3D:   t48SupRurRound2(in.DesignCapWanM3D),
-		RawWaterWanM3:     t48SupRurRound2(in.RawWaterWanM3),
-		TreatedWanM3:      t48SupRurRound2(in.TreatedWanM3),
+		DesignCapWanM3D:   httputil.Round2(in.DesignCapWanM3D),
+		RawWaterWanM3:     httputil.Round2(in.RawWaterWanM3),
+		TreatedWanM3:      httputil.Round2(in.TreatedWanM3),
 		SelfUseRatePct:    selfUse,
-		RawTurbidityNtu:   t48SupRurRound2(in.RawTurbidityNtu),
-		OutTurbidityNtu:   t48SupRurRound2(in.OutTurbidityNtu),
-		OutResidualCl:     t48SupRurRound2(in.OutResidualCl),
-		PipeEndCl:         t48SupRurRound2(in.PipeEndCl),
-		OutPressureMpa:    t48SupRurRound2(in.OutPressureMpa),
-		PowerKwhKm3:       t48SupRurRound2(in.PowerKwhKm3),
-		PacDosageMgL:      t48SupRurRound2(in.PacDosageMgL),
-		ChlorineDosageMgL: t48SupRurRound2(in.ChlorineDosageMgL),
+		RawTurbidityNtu:   httputil.Round2(in.RawTurbidityNtu),
+		OutTurbidityNtu:   httputil.Round2(in.OutTurbidityNtu),
+		OutResidualCl:     httputil.Round2(in.OutResidualCl),
+		PipeEndCl:         httputil.Round2(in.PipeEndCl),
+		OutPressureMpa:    httputil.Round2(in.OutPressureMpa),
+		PowerKwhKm3:       httputil.Round2(in.PowerKwhKm3),
+		PacDosageMgL:      httputil.Round2(in.PacDosageMgL),
+		ChlorineDosageMgL: httputil.Round2(in.ChlorineDosageMgL),
 		QualityPass:       pass,
 		Status:            "draft",
 		OperatorName:      opName,
@@ -1709,7 +1703,7 @@ func (h *H) t48SupRurPermitCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "取水许可证有效期止必须晚于有效期起")
 		return
 	}
-	usagePct := t48SupRurRound2(in.UsedYtdWanM3 / in.AnnualQuotaWanM3 * 100)
+	usagePct := httputil.Round2(in.UsedYtdWanM3 / in.AnnualQuotaWanM3 * 100)
 	status := t48SupRurCalcPermitStatus(eStr, usagePct, bizNow())
 	org := t48SupRurClip(in.ApprovingOrg, 128)
 	if org == "" {
@@ -1723,10 +1717,10 @@ func (h *H) t48SupRurPermitCreate(c *gin.Context) {
 		SourceName:        srcName,
 		SourceType:        st,
 		WaterQualityGrade: grade,
-		AnnualQuotaWanM3:  t48SupRurRound2(in.AnnualQuotaWanM3),
-		UsedYtdWanM3:      t48SupRurRound2(in.UsedYtdWanM3),
+		AnnualQuotaWanM3:  httputil.Round2(in.AnnualQuotaWanM3),
+		UsedYtdWanM3:      httputil.Round2(in.UsedYtdWanM3),
 		UsagePct:          usagePct,
-		TaxRateYuanM3:     t48SupRurRound2(in.TaxRateYuanM3),
+		TaxRateYuanM3:     httputil.Round2(in.TaxRateYuanM3),
 		ValidFrom:         sStr,
 		ValidUntil:        eStr,
 		ApprovingOrg:      org,
@@ -1768,8 +1762,8 @@ func (h *H) t48SupRurPermitRecordIntake(c *gin.Context) {
 		if !bizHasPlant(sc, updated.PlantID) {
 			return fmt.Errorf("FORBIDDEN")
 		}
-		newUsed := t48SupRurRound2(updated.UsedYtdWanM3 + in.DeltaWanM3)
-		newPct := t48SupRurRound2(newUsed / updated.AnnualQuotaWanM3 * 100)
+		newUsed := httputil.Round2(updated.UsedYtdWanM3 + in.DeltaWanM3)
+		newPct := httputil.Round2(newUsed / updated.AnnualQuotaWanM3 * 100)
 		note := strings.TrimSpace(in.Note)
 		if newPct > 100 && note == "" {
 			return fmt.Errorf("BAD_OVER_QUOTA")
@@ -1945,7 +1939,7 @@ func (h *H) t48SupRurReportCreate(c *gin.Context) {
 	if tester == "" {
 		tester = t48SupRurActor(c)
 	}
-	passRate := t48SupRurRound2(float64(in.PassedItems) / float64(in.TotalItems) * 100)
+	passRate := httputil.Round2(float64(in.PassedItems) / float64(in.TotalItems) * 100)
 
 	rec := T48Gb5749FullReport{
 		ReportCode:      code,
@@ -2196,7 +2190,7 @@ func (h *H) t48SupRurStationCreate(c *gin.Context) {
 		VillageName:       t48SupRurClip(in.VillageName, 64),
 		StationName:       t48SupRurClip(in.StationName, 128),
 		StationCategory:   cat,
-		DesignCapM3D:      t48SupRurRound2(in.DesignCapM3D),
+		DesignCapM3D:      httputil.Round2(in.DesignCapM3D),
 		ProcessType:       t48SupRurClip(in.ProcessType, 128),
 		HouseholdsCovered: in.HouseholdsCovered,
 		PopulationCovered: in.PopulationCovered,
@@ -2260,7 +2254,7 @@ func (h *H) t48SupRurStationUpdate(c *gin.Context) {
 		rec.StationCategory = v
 	}
 	if in.DesignCapM3D > 0 && t48SupRurFinite(in.DesignCapM3D) {
-		rec.DesignCapM3D = t48SupRurRound2(in.DesignCapM3D)
+		rec.DesignCapM3D = httputil.Round2(in.DesignCapM3D)
 	}
 	if v := strings.TrimSpace(in.ProcessType); v != "" {
 		rec.ProcessType = t48SupRurClip(v, 128)
@@ -2406,10 +2400,10 @@ func (h *H) t48SupRurFeeCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "水费收缴编号已存在："+code)
 		return
 	}
-	meterRate := t48SupRurRound2(float64(in.MeteredHouseholds) / float64(in.TotalHouseholds) * 100)
+	meterRate := httputil.Round2(float64(in.MeteredHouseholds) / float64(in.TotalHouseholds) * 100)
 	collRate := 0.0
 	if in.ReceivableYuan > 0 {
-		collRate = t48SupRurRound2(in.CollectedYuan / in.ReceivableYuan * 100)
+		collRate = httputil.Round2(in.CollectedYuan / in.ReceivableYuan * 100)
 	}
 	status := "collecting"
 	if in.ReceivableYuan > 0 && in.CollectedYuan >= in.ReceivableYuan {
@@ -2430,10 +2424,10 @@ func (h *H) t48SupRurFeeCreate(c *gin.Context) {
 		TotalHouseholds:   in.TotalHouseholds,
 		MeteredHouseholds: in.MeteredHouseholds,
 		MeterRatePct:      meterRate,
-		ReceivableYuan:    t48SupRurRound2(in.ReceivableYuan),
-		CollectedYuan:     t48SupRurRound2(in.CollectedYuan),
+		ReceivableYuan:    httputil.Round2(in.ReceivableYuan),
+		CollectedYuan:     httputil.Round2(in.CollectedYuan),
 		CollectionRatePct: collRate,
-		SubsidyYuan:       t48SupRurRound2(in.SubsidyYuan),
+		SubsidyYuan:       httputil.Round2(in.SubsidyYuan),
 		CollectorName:     collector,
 		Status:            status,
 		Note:              t48SupRurClip(in.Note, 512),
@@ -2473,13 +2467,13 @@ func (h *H) t48SupRurFeeRecordCollect(c *gin.Context) {
 		if !bizHasPlant(sc, updated.PlantID) {
 			return fmt.Errorf("FORBIDDEN")
 		}
-		newColl := t48SupRurRound2(updated.CollectedYuan + in.DeltaYuan)
+		newColl := httputil.Round2(updated.CollectedYuan + in.DeltaYuan)
 		if newColl > updated.ReceivableYuan {
 			return fmt.Errorf("OVER_RECEIVABLE")
 		}
 		updated.CollectedYuan = newColl
 		if updated.ReceivableYuan > 0 {
-			updated.CollectionRatePct = t48SupRurRound2(newColl / updated.ReceivableYuan * 100)
+			updated.CollectionRatePct = httputil.Round2(newColl / updated.ReceivableYuan * 100)
 		}
 		if updated.ReceivableYuan > 0 && newColl >= updated.ReceivableYuan {
 			updated.Status = "verified"
@@ -2651,7 +2645,7 @@ func (h *H) t48SupRurStopCreate(c *gin.Context) {
 		ReasonDetail:      detail,
 		PlannedStartDate:  sStr,
 		PlannedEndDate:    eStr,
-		MinInflowM3D:      t48SupRurRound2(in.MinInflowM3D),
+		MinInflowM3D:      httputil.Round2(in.MinInflowM3D),
 		EnvBackupMeasures: backup,
 		ApplicantName:     applicant,
 		Status:            "submitted",
@@ -2918,10 +2912,10 @@ func (h *H) t49SupRurPlantLogDetail(c *gin.Context) {
 		t48SupRurFillReport(&reports[i], pnames)
 	}
 
-	selfUseWanM3 := t48SupRurRound2(rec.RawWaterWanM3 - rec.TreatedWanM3)
+	selfUseWanM3 := httputil.Round2(rec.RawWaterWanM3 - rec.TreatedWanM3)
 	loadRatePct := 0.0
 	if rec.DesignCapWanM3D > 0 {
-		loadRatePct = t48SupRurRound2(rec.TreatedWanM3 / rec.DesignCapWanM3D * 100)
+		loadRatePct = httputil.Round2(rec.TreatedWanM3 / rec.DesignCapWanM3D * 100)
 	}
 
 	resp.OK(c, gin.H{
@@ -3077,21 +3071,21 @@ func (h *H) t49SupRurFilterCreate(c *gin.Context) {
 		WaterworksName:    wwName,
 		RecordDate:        recDate,
 		FilterGroup:       fg,
-		FilterRunHours:    t48SupRurRound2(in.FilterRunHours),
-		PreTurbidityNtu:   t48SupRurRound2(in.PreTurbidityNtu),
-		PostTurbidityNtu:  t48SupRurRound2(in.PostTurbidityNtu),
-		HeadLossM:         t48SupRurRound2(in.HeadLossM),
-		BackwashMinutes:   t48SupRurRound2(in.BackwashMinutes),
-		InitialDrainMin:   t48SupRurRound2(in.InitialDrainMin),
-		ContactTankMin:    t48SupRurRound2(in.ContactTankMin),
-		BaffleFactor:      t48SupRurRound2(in.BaffleFactor),
-		DisinfectClMgL:    t48SupRurRound2(in.DisinfectClMgL),
-		WaterTempC:        t48SupRurRound2(in.WaterTempC),
+		FilterRunHours:    httputil.Round2(in.FilterRunHours),
+		PreTurbidityNtu:   httputil.Round2(in.PreTurbidityNtu),
+		PostTurbidityNtu:  httputil.Round2(in.PostTurbidityNtu),
+		HeadLossM:         httputil.Round2(in.HeadLossM),
+		BackwashMinutes:   httputil.Round2(in.BackwashMinutes),
+		InitialDrainMin:   httputil.Round2(in.InitialDrainMin),
+		ContactTankMin:    httputil.Round2(in.ContactTankMin),
+		BaffleFactor:      httputil.Round2(in.BaffleFactor),
+		DisinfectClMgL:    httputil.Round2(in.DisinfectClMgL),
+		WaterTempC:        httputil.Round2(in.WaterTempC),
 		CtValue:           ctVal,
 		CtRequired:        ctReq,
 		CtPass:            ctPass,
-		PumpEffPct:        t48SupRurRound2(in.PumpEffPct),
-		ClearTankLevelPct: t48SupRurRound2(in.ClearTankLevelPct),
+		PumpEffPct:        httputil.Round2(in.PumpEffPct),
+		ClearTankLevelPct: httputil.Round2(in.ClearTankLevelPct),
 		OperatorName:      opName,
 		Status:            status,
 		Note:              note,
@@ -3139,13 +3133,13 @@ func (h *H) t49SupRurFilterRectify(c *gin.Context) {
 		return
 	}
 	if in.PostTurbidityNtu != nil && t48SupRurFinite(*in.PostTurbidityNtu) && *in.PostTurbidityNtu >= 0 {
-		rec.PostTurbidityNtu = t48SupRurRound2(*in.PostTurbidityNtu)
+		rec.PostTurbidityNtu = httputil.Round2(*in.PostTurbidityNtu)
 	}
 	if in.DisinfectClMgL != nil && t48SupRurFinite(*in.DisinfectClMgL) && *in.DisinfectClMgL >= 0 {
-		rec.DisinfectClMgL = t48SupRurRound2(*in.DisinfectClMgL)
+		rec.DisinfectClMgL = httputil.Round2(*in.DisinfectClMgL)
 	}
 	if in.HeadLossM != nil && t48SupRurFinite(*in.HeadLossM) && *in.HeadLossM >= 0 {
-		rec.HeadLossM = t48SupRurRound2(*in.HeadLossM)
+		rec.HeadLossM = httputil.Round2(*in.HeadLossM)
 	}
 	rec.CtValue, rec.CtRequired, rec.CtPass = t49SupRurCalcCt(rec.DisinfectClMgL, rec.ContactTankMin, rec.BaffleFactor, rec.WaterTempC, rec.PostTurbidityNtu)
 	rec.Status = "rectified"
@@ -3276,7 +3270,7 @@ func (h *H) t49SupRurStationDetail(c *gin.Context) {
 	}
 	var patrolPassRate any
 	if len(patrols) > 0 {
-		patrolPassRate = t48SupRurRound2(float64(patrolPassCnt) / float64(len(patrols)) * 100)
+		patrolPassRate = httputil.Round2(float64(patrolPassCnt) / float64(len(patrols)) * 100)
 	}
 
 	resp.OK(c, gin.H{
@@ -3443,15 +3437,15 @@ func (h *H) t49SupRurPatrolCreate(c *gin.Context) {
 		StationName:     prof.StationName,
 		PatrolDate:      pDate,
 		PatrolType:      pt,
-		PowerMeterKwh:   t48SupRurRound2(in.PowerMeterKwh),
-		FlowMeterM3:     t48SupRurRound2(in.FlowMeterM3),
+		PowerMeterKwh:   httputil.Round2(in.PowerMeterKwh),
+		FlowMeterM3:     httputil.Round2(in.FlowMeterM3),
 		BlowerPumpOk:    blowerOk,
 		FenceOdorOk:     fenceOk,
 		TailwaterDest:   tailwater,
-		InCodMgL:        t48SupRurRound2(in.InCodMgL),
-		OutCodMgL:       t48SupRurRound2(in.OutCodMgL),
-		OutNh3nMgL:      t48SupRurRound2(in.OutNh3nMgL),
-		OutTurbidityNtu: t48SupRurRound2(in.OutTurbidityNtu),
+		InCodMgL:        httputil.Round2(in.InCodMgL),
+		OutCodMgL:       httputil.Round2(in.OutCodMgL),
+		OutNh3nMgL:      httputil.Round2(in.OutNh3nMgL),
+		OutTurbidityNtu: httputil.Round2(in.OutTurbidityNtu),
 		PassFlag:        passFlag,
 		PhotoVoucher:    t48SupRurClip(in.PhotoVoucher, 64),
 		InspectorName:   inspector,

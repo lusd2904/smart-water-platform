@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -171,13 +172,6 @@ var (
 		"安全制度": true,
 	}
 )
-
-func t45SafDocRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
 
 func t45SafDocClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
@@ -470,7 +464,7 @@ func (h *H) t45SafDocOverview(c *gin.Context) {
 		}
 		var passRate any
 		if tPassed+tFailed > 0 {
-			passRate = t45SafDocRound2(float64(tPassed) * 100.0 / float64(tPassed+tFailed))
+			passRate = httputil.Round2(float64(tPassed) * 100.0 / float64(tPassed+tFailed))
 		}
 		trainCats := make([]gin.H, 0, len(catStat))
 		for _, cat := range []string{"有限空间", "危化品", "防汛应急", "电气安全", "新员工三级"} {
@@ -684,7 +678,7 @@ func (h *H) t45SafDocTrainingCreate(c *gin.Context) {
 		TeamName:    t45SafDocClip(in.TeamName, 64),
 		TrainDate:   trainDate,
 		ExamScore:   0,
-		PassLine:    t45SafDocRound2(passLine),
+		PassLine:    httputil.Round2(passLine),
 		Status:      "scheduled",
 		Examiner:    examiner,
 	}
@@ -749,8 +743,8 @@ func (h *H) t45SafDocTrainingScore(c *gin.Context) {
 		return
 	}
 
-	row.ExamScore = t45SafDocRound2(score)
-	row.PassLine = t45SafDocRound2(passLine)
+	row.ExamScore = httputil.Round2(score)
+	row.PassLine = httputil.Round2(passLine)
 	if ex := t45SafDocClip(in.Examiner, 64); ex != "" {
 		row.Examiner = ex
 	} else if strings.TrimSpace(row.Examiner) == "" {

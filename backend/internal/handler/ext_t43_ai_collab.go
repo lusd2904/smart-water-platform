@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -225,11 +226,6 @@ func t43AiNextCode(prefix string) string {
 func t43AiWoCode(proposalID uint) string {
 	n := t43AiSeq.Add(1)
 	return fmt.Sprintf("T43W%s%03d%02d", bizNow().Format("060102150405"), proposalID%1000, n%100)
-}
-
-func t43AiRound(v float64, digits int) float64 {
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
 }
 
 func t43AiTruncRunes(s string, maxRunes int) string {
@@ -704,7 +700,7 @@ func t43AiSearchChunks(chunks []T43AiRagChunk, query string, topK int) []T43AiSe
 			DocTitle:     pc.chunk.DocTitle,
 			Category:     pc.chunk.Category,
 			SeqNo:        pc.chunk.SeqNo,
-			Score:        t43AiRound(score, 3),
+			Score:        httputil.Round(score, 3),
 			TokenCount:   pc.dl,
 			Content:      pc.chunk.Content,
 			MatchedTerms: matched,
@@ -942,7 +938,7 @@ func (h *H) t43AiOverview(c *gin.Context) {
 	decided := approvedCnt + executedCnt + rejectedCnt
 	adoptionRate := 0.0
 	if decided > 0 {
-		adoptionRate = t43AiRound(float64(approvedCnt+executedCnt)*100.0/float64(decided), 1)
+		adoptionRate = httputil.Round(float64(approvedCnt+executedCnt)*100.0/float64(decided), 1)
 	}
 	type domainDistItem struct {
 		Domain   string `json:"domain"`
@@ -1486,7 +1482,7 @@ func (h *H) t43AiProposalCreate(c *gin.Context) {
 		ActionPlan:        plan,
 		SafetyConstraints: t43AiTruncRunes(strings.TrimSpace(in.SafetyConstraints), 500),
 		EvidenceJson:      evidenceJSON,
-		ConfidencePct:     t43AiRound(conf, 1),
+		ConfidencePct:     httputil.Round(conf, 1),
 		Status:            "draft",
 		ProposedBy:        t43AiTruncRunes(proposer, 60),
 	}
@@ -1586,7 +1582,7 @@ func (h *H) t43AiProposalUpdate(c *gin.Context) {
 		if conf > 100 {
 			conf = 100
 		}
-		row.ConfidencePct = t43AiRound(conf, 1)
+		row.ConfidencePct = httputil.Round(conf, 1)
 	}
 
 	if in.HasEvidencePatch || in.EvidenceChunkIds != nil || len(in.Evidences) > 0 {
@@ -2212,7 +2208,7 @@ func PolishT43AiCollabDemoData(db *gorm.DB) error {
 						DocTitle:  ch.DocTitle,
 						Category:  ch.Category,
 						Snippet:   t43AiTruncRunes(ch.Content, 140),
-						Score:     t43AiRound(4.8-float64(len(refs))*0.4, 2),
+						Score:     httputil.Round(4.8-float64(len(refs))*0.4, 2),
 					})
 				}
 			}

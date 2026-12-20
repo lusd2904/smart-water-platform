@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -161,14 +162,6 @@ func t42PipeTrunc(s string, maxRunes int) string {
 		return string(r)
 	}
 	return string(r[:maxRunes])
-}
-
-func t42PipeRound(v float64, digits int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
 }
 
 func t42PipeNextCode(prefix string) string {
@@ -384,7 +377,7 @@ func t42PipeDistItems(m map[string]int, total int) []t42PipeDistItem {
 	for k, v := range m {
 		pct := 0.0
 		if total > 0 {
-			pct = t42PipeRound(float64(v)*100/float64(total), 2)
+			pct = httputil.Round(float64(v)*100/float64(total), 2)
 		}
 		items = append(items, t42PipeDistItem{Name: k, Count: v, Pct: pct})
 	}
@@ -512,10 +505,10 @@ func t42PipeInspectCSVData(sourceName, csvContent, creator string) (*t42PipeCsvS
 	if !hasCoords {
 		lonMin, lonMax, latMin, latMax = 0, 0, 0, 0
 	} else {
-		lonMin = t42PipeRound(lonMin, 6)
-		lonMax = t42PipeRound(lonMax, 6)
-		latMin = t42PipeRound(latMin, 6)
-		latMax = t42PipeRound(latMax, 6)
+		lonMin = httputil.Round(lonMin, 6)
+		lonMax = httputil.Round(lonMax, 6)
+		latMin = httputil.Round(latMin, 6)
+		latMax = httputil.Round(latMax, 6)
 	}
 
 	inSuzhou := hasCoords &&
@@ -532,7 +525,7 @@ func t42PipeInspectCSVData(sourceName, csvContent, creator string) (*t42PipeCsvS
 
 	softDelPct := 0.0
 	if totalRows > 0 {
-		softDelPct = t42PipeRound(float64(deletedRows)*100/float64(totalRows), 2)
+		softDelPct = httputil.Round(float64(deletedRows)*100/float64(totalRows), 2)
 	}
 
 	batch := T42PipeGisBatch{
@@ -541,15 +534,15 @@ func t42PipeInspectCSVData(sourceName, csvContent, creator string) (*t42PipeCsvS
 		TotalRows:        totalRows,
 		DeletedRows:      deletedRows,
 		ActiveRows:       activeRows,
-		TotalLengthKm:    t42PipeRound(totalLenM/1000.0, 3),
+		TotalLengthKm:    httputil.Round(totalLenM/1000.0, 3),
 		UniqueNodeCount:  len(nodes),
 		DnDistJson:       string(dnJSON),
 		MaterialDistJson: string(matJSON),
 		LayWayDistJson:   string(layJSON),
-		MedianLengthM:    t42PipeRound(t42PipeQuantile(lengthsM, 0.50), 2),
-		P90LengthM:       t42PipeRound(t42PipeQuantile(lengthsM, 0.90), 2),
-		DepthP50M:        t42PipeRound(t42PipeQuantile(depthsM, 0.50), 2),
-		DepthP90M:        t42PipeRound(t42PipeQuantile(depthsM, 0.90), 2),
+		MedianLengthM:    httputil.Round(t42PipeQuantile(lengthsM, 0.50), 2),
+		P90LengthM:       httputil.Round(t42PipeQuantile(lengthsM, 0.90), 2),
+		DepthP50M:        httputil.Round(t42PipeQuantile(depthsM, 0.50), 2),
+		DepthP90M:        httputil.Round(t42PipeQuantile(depthsM, 0.90), 2),
 		LonMin:           lonMin,
 		LonMax:           lonMax,
 		LatMin:           latMin,
@@ -762,7 +755,7 @@ func (h *H) t42PipeProfiles(c *gin.Context) {
 	}
 	avgDepth := 0.0
 	if len(allRows) > 0 {
-		avgDepth = t42PipeRound(depthSum/float64(len(allRows)), 2)
+		avgDepth = httputil.Round(depthSum/float64(len(allRows)), 2)
 	}
 
 	resp.OK(c, gin.H{
@@ -820,7 +813,7 @@ func (h *H) t42PipeProfileUpdate(c *gin.Context) {
 			t42PipeErr(c, http.StatusBadRequest, "有效埋深须在 (0, 15] 米范围内")
 			return
 		}
-		rec.BurialDepthM = t42PipeRound(*in.BurialDepthM, 2)
+		rec.BurialDepthM = httputil.Round(*in.BurialDepthM, 2)
 	}
 	rec.IsOldPipe, rec.HealthRiskScore, _ = t42PipeCalcProfileRisk(rec.Diameter, rec.Material, rec.BuiltYear, rec.BurialDepthM, rec.PressZone, rec.Diameter >= 400)
 	if adv := strings.TrimSpace(in.RenovateAdvice); adv != "" {
@@ -976,12 +969,12 @@ func t42PipeSuggestLayWay(diameter int, isTrunk bool, idx int) string {
 
 func t42PipeSuggestDepth(material string, diameter int, layWay string, idx int) float64 {
 	if strings.Contains(strings.ToUpper(material), "PE") {
-		return t42PipeRound(0.60+float64(idx%4)*0.08, 2)
+		return httputil.Round(0.60+float64(idx%4)*0.08, 2)
 	}
 	if diameter >= 600 || layWay == "顶管" {
-		return t42PipeRound(1.15+float64(idx%5)*0.12, 2)
+		return httputil.Round(1.15+float64(idx%5)*0.12, 2)
 	}
-	return t42PipeRound(0.72+float64(idx%5)*0.14, 2)
+	return httputil.Round(0.72+float64(idx%5)*0.14, 2)
 }
 
 func t42PipeCalcProfileRisk(diameter int, material string, builtYear int, depthM float64, pressZone string, isTrunk bool) (bool, float64, string) {
@@ -1047,7 +1040,7 @@ func t42PipeCalcProfileRisk(diameter int, material string, builtYear int, depthM
 	if score < 10 {
 		score = 10
 	}
-	score = t42PipeRound(score, 1)
+	score = httputil.Round(score, 1)
 
 	advice := "工程状态良好，维持常规压力监测与周期巡检"
 	if score >= 75 {

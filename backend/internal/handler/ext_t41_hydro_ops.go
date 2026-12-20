@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/httputil"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -158,11 +159,6 @@ var (
 	t41MountainNext   = map[string]string{"issued": "acked", "acked": "evacuated", "evacuated": "closed"}
 	t41SiluanNext     = map[string]string{"registered": "rectifying", "rectifying": "verified", "verified": "closed"}
 )
-
-func t41HydroRound(v float64, n int) float64 {
-	p := math.Pow(10, float64(n))
-	return math.Round(v*p) / p
-}
 
 func t41PtrFloat(v float64) *float64 {
 	x := v
@@ -404,8 +400,8 @@ func (h *H) t41HydroOverview(c *gin.Context) {
 	nRes := float64(len(reservoirs))
 	var avgMatrix4, avgDef3 *float64
 	if nRes > 0 {
-		avgMatrix4 = t41PtrFloat(t41HydroRound((sum4Full+sum4Sys+sum4Pred+sum4Ctrl)/(4*nRes), 1))
-		avgDef3 = t41PtrFloat(t41HydroRound(sumDef3/nRes, 1))
+		avgMatrix4 = t41PtrFloat(httputil.Round((sum4Full+sum4Sys+sum4Pred+sum4Ctrl)/(4*nRes), 1))
+		avgDef3 = t41PtrFloat(httputil.Round(sumDef3/nRes, 1))
 	}
 
 	resp.OK(c, gin.H{
@@ -423,8 +419,8 @@ func (h *H) t41HydroOverview(c *gin.Context) {
 		"siluanTotal":        len(siluans),
 		"siluanOpen":         openSiluan,
 		"irrigationTotal":    len(irrigations),
-		"irrigationQuota":    t41HydroRound(totalQuota, 2),
-		"irrigationMetered":  t41HydroRound(totalMetered, 2),
+		"irrigationQuota":    httputil.Round(totalQuota, 2),
+		"irrigationMetered":  httputil.Round(totalMetered, 2),
 		"canManage":          b.admin() || (b.sc.Role != "operator" && b.Label != "banzu"),
 		"canRegionManage":    b.admin() || b.levelOK("region") || b.Label == "jituan" || b.Label == "quyu",
 		"roleLabel":          b.Label,
@@ -829,17 +825,17 @@ func t41ApplyDispatchDeviation(order *T41HydroDispatchOrder, actualFlow, actualS
 	if actualFlow != nil {
 		v := *actualFlow
 		order.ActualFlowM3s = t41PtrFloat(v)
-		order.DevFlowM3s = t41PtrFloat(t41HydroRound(v-order.TargetFlowM3s, 3))
+		order.DevFlowM3s = t41PtrFloat(httputil.Round(v-order.TargetFlowM3s, 3))
 	}
 	if actualStorage != nil {
 		v := *actualStorage
 		order.ActualStorageWanM3 = t41PtrFloat(v)
-		order.DevStorageM3 = t41PtrFloat(t41HydroRound((v-order.TargetStorageWanM3)*10000.0, 2))
+		order.DevStorageM3 = t41PtrFloat(httputil.Round((v-order.TargetStorageWanM3)*10000.0, 2))
 	}
 	if actualLevel != nil {
 		v := *actualLevel
 		order.ActualLevelM = t41PtrFloat(v)
-		order.DevLevelCm = t41PtrFloat(t41HydroRound((v-order.TargetLevelM)*100.0, 2))
+		order.DevLevelCm = t41PtrFloat(httputil.Round((v-order.TargetLevelM)*100.0, 2))
 	}
 }
 
@@ -1363,7 +1359,7 @@ func (h *H) t41HydroIrrigationCreate(c *gin.Context) {
 	}
 	eff := req.EfficiencyPct
 	if eff <= 0 && req.AllocatedWanM3 > 0 && req.MeteredWanM3 > 0 {
-		eff = t41HydroRound(math.Min(100, (req.MeteredWanM3/req.AllocatedWanM3)*100), 1)
+		eff = httputil.Round(math.Min(100, (req.MeteredWanM3/req.AllocatedWanM3)*100), 1)
 	}
 	row := T41HydroIrrigation{
 		OrgPath:        t41HydroScopePath(b),
@@ -1422,7 +1418,7 @@ func (h *H) t41HydroIrrigationUpdate(c *gin.Context) {
 	if req.EfficiencyPct != nil {
 		row.EfficiencyPct = *req.EfficiencyPct
 	} else if row.AllocatedWanM3 > 0 && row.MeteredWanM3 >= 0 {
-		row.EfficiencyPct = t41HydroRound(math.Min(100, (row.MeteredWanM3/row.AllocatedWanM3)*100), 1)
+		row.EfficiencyPct = httputil.Round(math.Min(100, (row.MeteredWanM3/row.AllocatedWanM3)*100), 1)
 	}
 	if st := strings.TrimSpace(req.Status); st != "" {
 		if !t41IrrigStatuses[st] {

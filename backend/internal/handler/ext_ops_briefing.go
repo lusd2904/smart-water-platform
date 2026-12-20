@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 
@@ -70,16 +71,11 @@ func init() {
 	})
 }
 
-func opsBriefRound(v float64, n int) float64 {
-	p := math.Pow10(n)
-	return math.Round(v*p) / p
-}
-
 func opsBriefVal(v float64, n int) *float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
 	}
-	r := opsBriefRound(v, n)
+	r := httputil.Round(v, n)
 	return &r
 }
 
@@ -473,7 +469,7 @@ func (h *H) opsHealthMetrics(c *gin.Context) {
 		"uptimeSec":    int64(time.Since(opsBriefingStartedAt).Seconds()),
 		"goVersion":    runtime.Version(),
 		"numGoroutine": runtime.NumGoroutine(),
-		"memAllocMB":   opsBriefRound(float64(ms.Alloc)/1024/1024, 2),
+		"memAllocMB":   httputil.Round(float64(ms.Alloc)/1024/1024, 2),
 		"numGC":        ms.NumGC,
 		"dbDriver":     nil,
 		"dbStats":      nil,

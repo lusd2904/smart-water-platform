@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -197,13 +198,6 @@ type t44AssessContractOption struct {
 	MonthlyBaseFeeYuan float64 `json:"monthlyBaseFeeYuan"`
 }
 
-func t44AssessRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
 func t44AssessClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= maxRunes {
@@ -288,7 +282,7 @@ func t44AssessDefaultMonthlyBase(ct BizContract) float64 {
 		return 50000
 	}
 	months := t44AssessContractMonths(ct)
-	return t44AssessRound2(ct.Amount * 10000.0 / float64(months))
+	return httputil.Round2(ct.Amount * 10000.0 / float64(months))
 }
 
 // t44AssessTierDeduction 根据累计扣分与月度基数按三档阶梯计算扣款额（封顶不超过月度基数）
@@ -306,10 +300,10 @@ func t44AssessTierDeduction(points, baseYuan float64) (raw float64, capped float
 	default:
 		rate = 10*0.005 + 15*0.008 + (points-25)*0.012
 	}
-	raw = t44AssessRound2(baseYuan * rate)
+	raw = httputil.Round2(baseYuan * rate)
 	capped = raw
 	if capped > baseYuan {
-		capped = t44AssessRound2(baseYuan)
+		capped = httputil.Round2(baseYuan)
 	}
 	return raw, capped
 }
@@ -498,9 +492,9 @@ func (h *H) t44AssessDeductionList(c *gin.Context) {
 			"total":          total,
 			"pendingCount":   pendingCnt,
 			"paidCount":      paidCnt,
-			"totalDeduct":    t44AssessRound2(sumDeduct),
-			"totalAdjust":    t44AssessRound2(sumAdjust),
-			"totalPayable":   t44AssessRound2(sumPayable),
+			"totalDeduct":    httputil.Round2(sumDeduct),
+			"totalAdjust":    httputil.Round2(sumAdjust),
+			"totalPayable":   httputil.Round2(sumPayable),
 		},
 	})
 }
@@ -554,7 +548,7 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	limsItem.Points = t44AssessRound2(float64(limsItem.Count) * limsItem.UnitPoints)
+	limsItem.Points = httputil.Round2(float64(limsItem.Count) * limsItem.UnitPoints)
 	items = append(items, limsItem)
 
 	// 2. t42_eam_special_locks 活跃/发生过特检锁票（每例扣 5 分）
@@ -584,7 +578,7 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	specItem.Points = t44AssessRound2(float64(specItem.Count) * specItem.UnitPoints)
+	specItem.Points = httputil.Round2(float64(specItem.Count) * specItem.UnitPoints)
 	items = append(items, specItem)
 
 	// 3. t43_data_quality_locks 当月数据质量锁（每例扣 4 分）
@@ -605,7 +599,7 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	qlItem.Points = t44AssessRound2(float64(qlItem.Count) * qlItem.UnitPoints)
+	qlItem.Points = httputil.Round2(float64(qlItem.Count) * qlItem.UnitPoints)
 	items = append(items, qlItem)
 
 	// 4. t42_hotline_tickets 低分二次督办投诉（每例扣 2 分）
@@ -633,7 +627,7 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	hotItem.Points = t44AssessRound2(float64(hotItem.Count) * hotItem.UnitPoints)
+	hotItem.Points = httputil.Round2(float64(hotItem.Count) * hotItem.UnitPoints)
 	items = append(items, hotItem)
 
 	// 5. work_orders 超期未闭环工单（每单扣 2 分）
@@ -663,7 +657,7 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	woItem.Points = t44AssessRound2(float64(woItem.Count) * woItem.UnitPoints)
+	woItem.Points = httputil.Round2(float64(woItem.Count) * woItem.UnitPoints)
 	items = append(items, woItem)
 
 	// 6. t41_ops_handovers 待接班超时未确认（每班扣 1 分）
@@ -689,18 +683,18 @@ func (h *H) t44AssessCollectEvidence(plantID uint, month string, mStart, mEnd ti
 			}
 		}
 	}
-	hoItem.Points = t44AssessRound2(float64(hoItem.Count) * hoItem.UnitPoints)
+	hoItem.Points = httputil.Round2(float64(hoItem.Count) * hoItem.UnitPoints)
 	items = append(items, hoItem)
 
 	totalPts := 0.0
 	for _, it := range items {
 		totalPts += it.Points
 	}
-	totalPts = t44AssessRound2(totalPts)
+	totalPts = httputil.Round2(totalPts)
 	rawDeduct, cappedDeduct := t44AssessTierDeduction(totalPts, baseYuan)
 	if totalPts > 0 {
 		for i := range items {
-			items[i].DeductYuan = t44AssessRound2(cappedDeduct * (items[i].Points / totalPts))
+			items[i].DeductYuan = httputil.Round2(cappedDeduct * (items[i].Points / totalPts))
 		}
 	}
 
@@ -762,11 +756,11 @@ func (h *H) t44AssessDeductionCalculate(c *gin.Context) {
 	if baseYuan == 0 {
 		baseYuan = t44AssessDefaultMonthlyBase(ct)
 	}
-	baseYuan = t44AssessRound2(baseYuan)
+	baseYuan = httputil.Round2(baseYuan)
 
 	ev := h.t44AssessCollectEvidence(ct.PlantID, month, mStart, mEnd, baseYuan)
 	evBytes, _ := json.Marshal(ev)
-	payable := t44AssessRound2(math.Max(0, baseYuan-ev.CappedDeduction))
+	payable := httputil.Round2(math.Max(0, baseYuan-ev.CappedDeduction))
 
 	if existing.ID > 0 {
 		existing.ContractName = ct.Name
@@ -864,7 +858,7 @@ func (h *H) t44AssessDeductionAppeal(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "申诉调减金额不能为负数")
 		return
 	}
-	adj := t44AssessRound2(in.AppealAdjustYuan)
+	adj := httputil.Round2(in.AppealAdjustYuan)
 	if adj > rec.DeductionYuan {
 		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("申诉调减金额（%.2f 元）不能超过应扣款金额（%.2f 元）", adj, rec.DeductionYuan))
 		return
@@ -876,7 +870,7 @@ func (h *H) t44AssessDeductionAppeal(c *gin.Context) {
 		return
 	}
 
-	payable := t44AssessRound2(math.Max(0, rec.MonthlyBaseFeeYuan-rec.DeductionYuan+adj))
+	payable := httputil.Round2(math.Max(0, rec.MonthlyBaseFeeYuan-rec.DeductionYuan+adj))
 	if err := h.DB.Model(&T44ContractDeduction{}).Where("id = ? AND status IN ?", rec.ID, []string{"draft", "submitted"}).Updates(map[string]any{
 		"appeal_note":        note,
 		"appeal_adjust_yuan": adj,
@@ -1057,9 +1051,9 @@ func (h *H) t44AssessFacilityList(c *gin.Context) {
 	total := int64(len(allRows))
 	var avgRun, avgQual, avgInsp float64
 	if total > 0 {
-		avgRun = t44AssessRound2(sumRun / float64(total))
-		avgQual = t44AssessRound2(sumQual / float64(total))
-		avgInsp = t44AssessRound2(sumInsp / float64(total))
+		avgRun = httputil.Round2(sumRun / float64(total))
+		avgQual = httputil.Round2(sumQual / float64(total))
+		avgInsp = httputil.Round2(sumInsp / float64(total))
 	}
 
 	page, size := bizPageArgs(c)
@@ -1175,11 +1169,11 @@ func (h *H) t44AssessFacilitySave(c *gin.Context) {
 	rec.ScaleType = in.ScaleType
 	rec.KeeperName = t44AssessClip(in.KeeperName, 64)
 	rec.KeeperPhone = t44AssessClip(in.KeeperPhone, 32)
-	rec.RunRatePct = t44AssessRound2(in.RunRatePct)
-	rec.QualityPassPct = t44AssessRound2(in.QualityPassPct)
-	rec.InspectCoverPct = t44AssessRound2(in.InspectCoverPct)
-	rec.FeeCollectRatePct = t44AssessRound2(in.FeeCollectRatePct)
-	rec.MonthlySubsidyBaseYuan = t44AssessRound2(in.MonthlySubsidyBaseYuan)
+	rec.RunRatePct = httputil.Round2(in.RunRatePct)
+	rec.QualityPassPct = httputil.Round2(in.QualityPassPct)
+	rec.InspectCoverPct = httputil.Round2(in.InspectCoverPct)
+	rec.FeeCollectRatePct = httputil.Round2(in.FeeCollectRatePct)
+	rec.MonthlySubsidyBaseYuan = httputil.Round2(in.MonthlySubsidyBaseYuan)
 	rec.Status = t44AssessFacilityStatus(rec.RunRatePct, rec.QualityPassPct, rec.InspectCoverPct, strings.TrimSpace(in.Status))
 
 	if rec.ID == 0 {
@@ -1315,8 +1309,8 @@ func (h *H) t44AssessSubsidyList(c *gin.Context) {
 			"total":        total,
 			"penaltyCount": penaltyCnt,
 			"issuedCount":  issuedCnt,
-			"totalBase":    t44AssessRound2(sumBase),
-			"totalPay":     t44AssessRound2(sumPay),
+			"totalBase":    httputil.Round2(sumBase),
+			"totalPay":     httputil.Round2(sumPay),
 		},
 	})
 }
@@ -1355,7 +1349,7 @@ func (h *H) t44AssessSubsidyCalculate(c *gin.Context) {
 
 	unclosed := h.t44AssessCountUnclosedRuralFaults(fac.PlantID)
 	penaltyPct := t44AssessRuralPenaltyRatio(fac.RunRatePct, fac.QualityPassPct, fac.InspectCoverPct, unclosed)
-	finalPay := t44AssessRound2(fac.MonthlySubsidyBaseYuan * (100.0 - penaltyPct) / 100.0)
+	finalPay := httputil.Round2(fac.MonthlySubsidyBaseYuan * (100.0 - penaltyPct) / 100.0)
 	facName := fmt.Sprintf("%s · %s", fac.TownName, fac.VillageName)
 
 	if existing.ID > 0 {
@@ -1555,12 +1549,12 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				CappedDeduction:    capped,
 				CalculatedAt:       now.Format("2006-01-02 15:04:05"),
 				Items: []t44AssessEvidenceItem{
-					{Key: "lims_samples", Name: "LIMS 超标/异常样本", TableName: "t41_lims_samples", UnitPoints: 3, Count: limsCnt, Points: float64(limsCnt * 3), DeductYuan: t44AssessRound2(capped * float64(limsCnt*3) / math.Max(1, pts))},
-					{Key: "special_locks", Name: "特种设备超期锁票", TableName: "t42_eam_special_locks", UnitPoints: 5, Count: specCnt, Points: float64(specCnt * 5), DeductYuan: t44AssessRound2(capped * float64(specCnt*5) / math.Max(1, pts))},
-					{Key: "quality_locks", Name: "月度数据质量反向锁", TableName: "t43_data_quality_locks", UnitPoints: 4, Count: qlCnt, Points: float64(qlCnt * 4), DeductYuan: t44AssessRound2(capped * float64(qlCnt*4) / math.Max(1, pts))},
-					{Key: "hotline_supervise", Name: "热线低分二次督办投诉", TableName: "t42_hotline_tickets", UnitPoints: 2, Count: hotCnt, Points: float64(hotCnt * 2), DeductYuan: t44AssessRound2(capped * float64(hotCnt*2) / math.Max(1, pts))},
-					{Key: "overdue_workorders", Name: "超期未闭环运维工单", TableName: "work_orders", UnitPoints: 2, Count: woCnt, Points: float64(woCnt * 2), DeductYuan: t44AssessRound2(capped * float64(woCnt*2) / math.Max(1, pts))},
-					{Key: "handover_timeout", Name: "交接班超时未确认", TableName: "t41_ops_handovers", UnitPoints: 1, Count: hoCnt, Points: float64(hoCnt), DeductYuan: t44AssessRound2(capped * float64(hoCnt) / math.Max(1, pts))},
+					{Key: "lims_samples", Name: "LIMS 超标/异常样本", TableName: "t41_lims_samples", UnitPoints: 3, Count: limsCnt, Points: float64(limsCnt * 3), DeductYuan: httputil.Round2(capped * float64(limsCnt*3) / math.Max(1, pts))},
+					{Key: "special_locks", Name: "特种设备超期锁票", TableName: "t42_eam_special_locks", UnitPoints: 5, Count: specCnt, Points: float64(specCnt * 5), DeductYuan: httputil.Round2(capped * float64(specCnt*5) / math.Max(1, pts))},
+					{Key: "quality_locks", Name: "月度数据质量反向锁", TableName: "t43_data_quality_locks", UnitPoints: 4, Count: qlCnt, Points: float64(qlCnt * 4), DeductYuan: httputil.Round2(capped * float64(qlCnt*4) / math.Max(1, pts))},
+					{Key: "hotline_supervise", Name: "热线低分二次督办投诉", TableName: "t42_hotline_tickets", UnitPoints: 2, Count: hotCnt, Points: float64(hotCnt * 2), DeductYuan: httputil.Round2(capped * float64(hotCnt*2) / math.Max(1, pts))},
+					{Key: "overdue_workorders", Name: "超期未闭环运维工单", TableName: "work_orders", UnitPoints: 2, Count: woCnt, Points: float64(woCnt * 2), DeductYuan: httputil.Round2(capped * float64(woCnt*2) / math.Max(1, pts))},
+					{Key: "handover_timeout", Name: "交接班超时未确认", TableName: "t41_ops_handovers", UnitPoints: 1, Count: hoCnt, Points: float64(hoCnt), DeductYuan: httputil.Round2(capped * float64(hoCnt) / math.Max(1, pts))},
 				},
 			}
 			b, _ := json.Marshal(ev)
@@ -1595,7 +1589,7 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				AutoEvidenceJson:   ev0,
 				TotalDeductPoints:  12,
 				DeductionYuan:      ded0,
-				PayableYuan:        t44AssessRound2(math.Max(0, base0-ded0)),
+				PayableYuan:        httputil.Round2(math.Max(0, base0-ded0)),
 				Status:             "draft",
 			},
 			{
@@ -1610,8 +1604,8 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				TotalDeductPoints:  8,
 				DeductionYuan:      ded1,
 				AppealNote:         "仪表比对超差系原水浊度突增所致，申请调减 30%",
-				AppealAdjustYuan:   t44AssessRound2(ded1 * 0.30),
-				PayableYuan:        t44AssessRound2(math.Max(0, base1-ded1+t44AssessRound2(ded1*0.30))),
+				AppealAdjustYuan:   httputil.Round2(ded1 * 0.30),
+				PayableYuan:        httputil.Round2(math.Max(0, base1-ded1+httputil.Round2(ded1*0.30))),
 				Status:             "submitted",
 				SubmittedBy:        "区域运维专员",
 			},
@@ -1627,9 +1621,9 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				TotalDeductPoints:  6,
 				DeductionYuan:      ded2,
 				AppealNote:         "数据质量锁已于次日补齐校验并解锁，申请减免 60%",
-				AppealAdjustYuan:   t44AssessRound2(ded2 * 0.60),
+				AppealAdjustYuan:   httputil.Round2(ded2 * 0.60),
 				ApprovalDocNo:      "JT-WW-2026-088",
-				PayableYuan:        t44AssessRound2(math.Max(0, base2-ded2+t44AssessRound2(ded2*0.60))),
+				PayableYuan:        httputil.Round2(math.Max(0, base2-ded2+httputil.Round2(ded2*0.60))),
 				Status:             "paid",
 				SubmittedBy:        "区域运维专员",
 				ApprovedBy:         "集团考核主任",
@@ -1748,7 +1742,7 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				UnclosedFaultCount: 1,
 				BaseYuan:           f4.MonthlySubsidyBaseYuan,
 				PenaltyRatioPct:    30,
-				FinalPayYuan:       t44AssessRound2(f4.MonthlySubsidyBaseYuan * 0.70),
+				FinalPayYuan:       httputil.Round2(f4.MonthlySubsidyBaseYuan * 0.70),
 				Verified:           false,
 				Status:             "draft",
 			},
@@ -1765,7 +1759,7 @@ func PolishT44AssessRuralDemoData(db *gorm.DB) error {
 				UnclosedFaultCount: 0,
 				BaseYuan:           f2.MonthlySubsidyBaseYuan,
 				PenaltyRatioPct:    5,
-				FinalPayYuan:       t44AssessRound2(f2.MonthlySubsidyBaseYuan * 0.95),
+				FinalPayYuan:       httputil.Round2(f2.MonthlySubsidyBaseYuan * 0.95),
 				Verified:           true,
 				VerifiedBy:         "区农水专管员",
 				Status:             "verified",

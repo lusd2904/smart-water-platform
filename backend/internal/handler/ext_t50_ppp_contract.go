@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -272,20 +273,6 @@ var (
 
 // ---------------------------------------------------------------- 工具函数
 
-func t50PppConRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t50PppConRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
-}
-
 func t50PppConFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
@@ -361,14 +348,14 @@ func t50PppConCalcRemainingYears(handbackDate, projStatus string) float64 {
 	if diff <= 0 {
 		return 0
 	}
-	return t50PppConRound2(diff)
+	return httputil.Round2(diff)
 }
 
 func t50PppConEnrichConcession(row *T50PppConcession, pMap map[uint]string) {
 	row.PlantName = pMap[row.PlantID]
 	row.RemainingYears = t50PppConCalcRemainingYears(row.HandbackDate, row.ProjStatus)
 	if row.TargetReserveWan > 0 {
-		row.ReserveRatioPct = t50PppConRound2(row.HandbackReserveWan / row.TargetReserveWan * 100.0)
+		row.ReserveRatioPct = httputil.Round2(row.HandbackReserveWan / row.TargetReserveWan * 100.0)
 	}
 	if row.AdjustCycleYears > 0 && t50PppConValidDate(row.LastAdjustDate) {
 		if dt, err := time.ParseInLocation("2006-01-02", row.LastAdjustDate, bizLoc); err == nil {
@@ -396,45 +383,45 @@ func t50PppConPerfRule(kpiScore float64) (float64, string) {
 
 func t50PppConCalcTakeOrPay(row *T50PppTakeOrPay, con *T50PppConcession, days int) {
 	row.DaysInMonth = days
-	row.GuaranteedVolWan = t50PppConRound2(con.DesignCapWanM3D * float64(days) * con.GuaranteedRatioPct / 100.0)
+	row.GuaranteedVolWan = httputil.Round2(con.DesignCapWanM3D * float64(days) * con.GuaranteedRatioPct / 100.0)
 	if row.ActualVolWan < 0 {
 		row.ActualVolWan = 0
 	}
-	row.ActualVolWan = t50PppConRound2(row.ActualVolWan)
+	row.ActualVolWan = httputil.Round2(row.ActualVolWan)
 	if row.ActualVolWan < row.GuaranteedVolWan {
-		row.ShortfallVolWan = t50PppConRound2(row.GuaranteedVolWan - row.ActualVolWan)
+		row.ShortfallVolWan = httputil.Round2(row.GuaranteedVolWan - row.ActualVolWan)
 		row.ExcessVolWan = 0
 	} else {
 		row.ShortfallVolWan = 0
-		row.ExcessVolWan = t50PppConRound2(row.ActualVolWan - row.GuaranteedVolWan)
+		row.ExcessVolWan = httputil.Round2(row.ActualVolWan - row.GuaranteedVolWan)
 	}
-	row.BasePriceYuan = t50PppConRound4(con.BaseUnitPrice)
-	row.ExcessPriceYuan = t50PppConRound4(row.BasePriceYuan * con.ExcessDiscountRatio)
-	row.GuaranteedFeeWan = t50PppConRound2(row.GuaranteedVolWan * row.BasePriceYuan)
-	row.ExcessFeeWan = t50PppConRound2(row.ExcessVolWan * row.ExcessPriceYuan)
+	row.BasePriceYuan = httputil.Round4(con.BaseUnitPrice)
+	row.ExcessPriceYuan = httputil.Round4(row.BasePriceYuan * con.ExcessDiscountRatio)
+	row.GuaranteedFeeWan = httputil.Round2(row.GuaranteedVolWan * row.BasePriceYuan)
+	row.ExcessFeeWan = httputil.Round2(row.ExcessVolWan * row.ExcessPriceYuan)
 	factor, tierLabel := t50PppConPerfRule(row.KpiScore)
 	row.PerfFactor = factor
 	row.PerfTierLabel = tierLabel
-	row.PayableFeeWan = t50PppConRound2((row.GuaranteedFeeWan + row.ExcessFeeWan) * factor)
+	row.PayableFeeWan = httputil.Round2((row.GuaranteedFeeWan + row.ExcessFeeWan) * factor)
 }
 
 func t50PppConCalcContract(row *T50GroupContract) {
-	row.OriginalAmtWan = t50PppConRound2(row.OriginalAmtWan)
-	row.ChangeAmtWan = t50PppConRound2(row.ChangeAmtWan)
-	row.CurrentAmtWan = t50PppConRound2(row.OriginalAmtWan + row.ChangeAmtWan)
+	row.OriginalAmtWan = httputil.Round2(row.OriginalAmtWan)
+	row.ChangeAmtWan = httputil.Round2(row.ChangeAmtWan)
+	row.CurrentAmtWan = httputil.Round2(row.OriginalAmtWan + row.ChangeAmtWan)
 	if row.OriginalAmtWan > 0 {
-		row.ChangeRatioPct = t50PppConRound2(row.ChangeAmtWan / row.OriginalAmtWan * 100.0)
+		row.ChangeRatioPct = httputil.Round2(row.ChangeAmtWan / row.OriginalAmtWan * 100.0)
 	} else {
 		row.ChangeRatioPct = 0
 	}
-	row.PaidOrRecWan = t50PppConRound2(row.PaidOrRecWan)
+	row.PaidOrRecWan = httputil.Round2(row.PaidOrRecWan)
 	if row.CurrentAmtWan > 0 {
-		row.ExecPct = t50PppConRound2(row.PaidOrRecWan / row.CurrentAmtWan * 100.0)
+		row.ExecPct = httputil.Round2(row.PaidOrRecWan / row.CurrentAmtWan * 100.0)
 	} else {
 		row.ExecPct = 0
 	}
-	row.RetentionWan = t50PppConRound2(row.CurrentAmtWan * row.RetentionRatePct / 100.0)
-	row.UnpaidWan = t50PppConRound2(math.Max(0, row.CurrentAmtWan-row.PaidOrRecWan))
+	row.RetentionWan = httputil.Round2(row.CurrentAmtWan * row.RetentionRatePct / 100.0)
+	row.UnpaidWan = httputil.Round2(math.Max(0, row.CurrentAmtWan-row.PaidOrRecWan))
 	row.ChangeWarn = row.ChangeRatioPct > 10.0
 	if t50PppConValidDate(row.ExpireDate) {
 		if ex, err := time.ParseInLocation("2006-01-02", row.ExpireDate, bizLoc); err == nil {
@@ -518,7 +505,7 @@ func t50PppConCheckWeights(wPower, wChem, wLabor, wCpi, wFixed float64) (float64
 		}
 		sum += item.v
 	}
-	sum = t50PppConRound4(sum)
+	sum = httputil.Round4(sum)
 	if math.Abs(sum-1.0) > 0.005 {
 		return sum, fmt.Errorf("五项联动因子权重之和必须等于 1.00（容差 ±0.005），当前合计为 %.4f", sum)
 	}
@@ -684,11 +671,11 @@ func (h *H) t50PppConOverview(c *gin.Context) {
 	}
 	avgRemainingYears := 0.0
 	if len(cons) > 0 {
-		avgRemainingYears = t50PppConRound2(remSum / float64(len(cons)))
+		avgRemainingYears = httputil.Round2(remSum / float64(len(cons)))
 	}
 	reserveRatioPct := 0.0
 	if targetReserveSum > 0 {
-		reserveRatioPct = t50PppConRound2(reserveSum / targetReserveSum * 100.0)
+		reserveRatioPct = httputil.Round2(reserveSum / targetReserveSum * 100.0)
 	}
 
 	var pendingAdjusts int
@@ -780,20 +767,20 @@ func (h *H) t50PppConOverview(c *gin.Context) {
 		ca := catMap[k]
 		incPct := 0.0
 		if ca.incomeAmt > 0 {
-			incPct = t50PppConRound2(ca.incomeExec / ca.incomeAmt * 100.0)
+			incPct = httputil.Round2(ca.incomeExec / ca.incomeAmt * 100.0)
 		}
 		expPct := 0.0
 		if ca.expenseAmt > 0 {
-			expPct = t50PppConRound2(ca.expenseExec / ca.expenseAmt * 100.0)
+			expPct = httputil.Round2(ca.expenseExec / ca.expenseAmt * 100.0)
 		}
 		contractByCategory = append(contractByCategory, gin.H{
 			"category":      k,
 			"label":         t50PppConCatLabels[k],
-			"incomeAmtWan":  t50PppConRound2(ca.incomeAmt),
-			"incomeExecWan": t50PppConRound2(ca.incomeExec),
+			"incomeAmtWan":  httputil.Round2(ca.incomeAmt),
+			"incomeExecWan": httputil.Round2(ca.incomeExec),
 			"incomeExecPct": incPct,
-			"expenseAmtWan": t50PppConRound2(ca.expenseAmt),
-			"expensePaid":   t50PppConRound2(ca.expenseExec),
+			"expenseAmtWan": httputil.Round2(ca.expenseAmt),
+			"expensePaid":   httputil.Round2(ca.expenseExec),
 			"expensePct":    expPct,
 		})
 	}
@@ -840,8 +827,8 @@ func (h *H) t50PppConOverview(c *gin.Context) {
 			"contractName": ct.ContractName,
 			"direction":    ct.Direction,
 			"currentAmt":   ct.CurrentAmtWan,
-			"planAmtWan":   t50PppConRound2(mPlanMap[ct.ID]),
-			"actualAmtWan": t50PppConRound2(mPaidMap[ct.ID]),
+			"planAmtWan":   httputil.Round2(mPlanMap[ct.ID]),
+			"actualAmtWan": httputil.Round2(mPaidMap[ct.ID]),
 		})
 	}
 
@@ -853,31 +840,31 @@ func (h *H) t50PppConOverview(c *gin.Context) {
 			"handbackPrepCount":  handbackPrepCount,
 			"adjustDueCount":     adjustDueCount,
 			"pendingAdjusts":     pendingAdjusts,
-			"totalInvestWan":     t50PppConRound2(totalInvestWan),
+			"totalInvestWan":     httputil.Round2(totalInvestWan),
 			"avgRemainingYears":  avgRemainingYears,
-			"handbackReserveWan": t50PppConRound2(reserveSum),
-			"targetReserveWan":   t50PppConRound2(targetReserveSum),
+			"handbackReserveWan": httputil.Round2(reserveSum),
+			"targetReserveWan":   httputil.Round2(targetReserveSum),
 			"reserveRatioPct":    reserveRatioPct,
-			"shortfallVolWan":    t50PppConRound2(shortfallVolWan),
-			"shortfallFeeEstWan": t50PppConRound2(shortfallFeeEstWan),
-			"totalPayableWan":    t50PppConRound2(totalPayableWan),
+			"shortfallVolWan":    httputil.Round2(shortfallVolWan),
+			"shortfallFeeEstWan": httputil.Round2(shortfallFeeEstWan),
+			"totalPayableWan":    httputil.Round2(totalPayableWan),
 			"settleCount":        len(settles),
 		},
 		"contracts": gin.H{
 			"contractCount":           len(contracts),
-			"incomeTotalWan":          t50PppConRound2(incomeTotalWan),
-			"incomeRecWan":            t50PppConRound2(incomeRecWan),
-			"expenseTotalWan":         t50PppConRound2(expenseTotalWan),
-			"expensePaidWan":          t50PppConRound2(expensePaidWan),
-			"retentionTotalWan":       t50PppConRound2(retentionTotalWan),
+			"incomeTotalWan":          httputil.Round2(incomeTotalWan),
+			"incomeRecWan":            httputil.Round2(incomeRecWan),
+			"expenseTotalWan":         httputil.Round2(expenseTotalWan),
+			"expensePaidWan":          httputil.Round2(expensePaidWan),
+			"retentionTotalWan":       httputil.Round2(retentionTotalWan),
 			"changeWarnCount":         changeWarnCount,
 			"expiringSoonCount":       expiringSoonCount,
 			"milestoneTotalCount":     len(milestones),
 			"pendingMilestoneCount":   pendingMilestoneCount,
 			"submittedMilestoneCount": submittedMilestoneCount,
 			"paidMilestoneCount":      paidMilestoneCount,
-			"pendingMilestoneAmtWan":  t50PppConRound2(pendingMilestoneAmtWan),
-			"paidMilestoneAmtWan":     t50PppConRound2(paidMilestoneAmtWan),
+			"pendingMilestoneAmtWan":  httputil.Round2(pendingMilestoneAmtWan),
+			"paidMilestoneAmtWan":     httputil.Round2(paidMilestoneAmtWan),
 		},
 		"charts": gin.H{
 			"volCompare":          volCompare,
@@ -953,7 +940,7 @@ func (h *H) t50PppConGetConcessionDetail(c *gin.Context) {
 	for i := range adjusts {
 		adjusts[i].PlantName = pMap[adjusts[i].PlantID]
 		adjusts[i].TriggerThreshold = con.TriggerThresholdPct
-		adjusts[i].AnnualImpactWan = t50PppConRound2((adjusts[i].ProposedPriceYuan - adjusts[i].OldPriceYuan) * annualGuaranteedVol)
+		adjusts[i].AnnualImpactWan = httputil.Round2((adjusts[i].ProposedPriceYuan - adjusts[i].OldPriceYuan) * annualGuaranteedVol)
 	}
 
 	var settles []T50PppTakeOrPay
@@ -978,9 +965,9 @@ func (h *H) t50PppConGetConcessionDetail(c *gin.Context) {
 		"stats": gin.H{
 			"adjustCount":       len(adjusts),
 			"settleCount":       len(settles),
-			"totalShortfallWan": t50PppConRound2(totalShortfallWan),
-			"totalExcessWan":    t50PppConRound2(totalExcessWan),
-			"totalPayableWan":   t50PppConRound2(totalPayableWan),
+			"totalShortfallWan": httputil.Round2(totalShortfallWan),
+			"totalExcessWan":    httputil.Round2(totalExcessWan),
+			"totalPayableWan":   httputil.Round2(totalPayableWan),
 		},
 	})
 }
@@ -1112,20 +1099,20 @@ func (h *H) t50PppConCreateConcession(c *gin.Context) {
 		ProjectName:         name,
 		ModeType:            mode,
 		GrantorGov:          gov,
-		TotalInvestWan:      t50PppConRound2(req.TotalInvestWan),
+		TotalInvestWan:      httputil.Round2(req.TotalInvestWan),
 		ConcessionYears:     req.ConcessionYears,
 		StartDate:           strings.TrimSpace(req.StartDate),
 		HandbackDate:        strings.TrimSpace(req.HandbackDate),
 		RemainingYears:      t50PppConCalcRemainingYears(req.HandbackDate, status),
-		DesignCapWanM3D:     t50PppConRound2(req.DesignCapWanM3D),
-		GuaranteedRatioPct:  t50PppConRound2(req.GuaranteedRatioPct),
-		BaseUnitPrice:       t50PppConRound4(req.BaseUnitPrice),
-		ExcessDiscountRatio: t50PppConRound4(excessRatio),
+		DesignCapWanM3D:     httputil.Round2(req.DesignCapWanM3D),
+		GuaranteedRatioPct:  httputil.Round2(req.GuaranteedRatioPct),
+		BaseUnitPrice:       httputil.Round4(req.BaseUnitPrice),
+		ExcessDiscountRatio: httputil.Round4(excessRatio),
 		LastAdjustDate:      lastAdj,
 		AdjustCycleYears:    cycle,
-		TriggerThresholdPct: t50PppConRound2(threshold),
-		HandbackReserveWan:  t50PppConRound2(req.HandbackReserveWan),
-		TargetReserveWan:    t50PppConRound2(req.TargetReserveWan),
+		TriggerThresholdPct: httputil.Round2(threshold),
+		HandbackReserveWan:  httputil.Round2(req.HandbackReserveWan),
+		TargetReserveWan:    httputil.Round2(req.TargetReserveWan),
 		ProjStatus:          status,
 		Note:                t50PppConClip(req.Note, 512),
 	}
@@ -1181,7 +1168,7 @@ func (h *H) t50PppConListPriceAdjusts(c *gin.Context) {
 		if con, ok2 := conMap[all[i].ConcessionID]; ok2 {
 			all[i].TriggerThreshold = con.TriggerThresholdPct
 			annualVol := con.DesignCapWanM3D * 365.0 * con.GuaranteedRatioPct / 100.0
-			all[i].AnnualImpactWan = t50PppConRound2((all[i].ProposedPriceYuan - all[i].OldPriceYuan) * annualVol)
+			all[i].AnnualImpactWan = httputil.Round2((all[i].ProposedPriceYuan - all[i].OldPriceYuan) * annualVol)
 		}
 	}
 	resp.OK(c, gin.H{
@@ -1270,21 +1257,21 @@ func (h *H) t50PppConSimulatePriceAdjust(c *gin.Context) {
 		}
 	}
 
-	composite := t50PppConRound4(
+	composite := httputil.Round4(
 		wp*req.DeltaPowerPct +
 			wc*req.DeltaChemPct +
 			wl*req.DeltaLaborPct +
 			wcpi*req.DeltaCpiPct,
 	)
-	oldPrice := t50PppConRound4(con.BaseUnitPrice)
-	proposedPrice := t50PppConRound4(oldPrice * (1.0 + composite/100.0))
+	oldPrice := httputil.Round4(con.BaseUnitPrice)
+	proposedPrice := httputil.Round4(oldPrice * (1.0 + composite/100.0))
 	if proposedPrice <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "测算新单价必须大于 0，请检查各因子变动幅度")
 		return
 	}
 	triggerMet := composite >= con.TriggerThresholdPct-1e-9
-	annualGuaranteedVol := t50PppConRound2(con.DesignCapWanM3D * 365.0 * con.GuaranteedRatioPct / 100.0)
-	annualImpactWan := t50PppConRound2((proposedPrice - oldPrice) * annualGuaranteedVol)
+	annualGuaranteedVol := httputil.Round2(con.DesignCapWanM3D * 365.0 * con.GuaranteedRatioPct / 100.0)
+	annualImpactWan := httputil.Round2((proposedPrice - oldPrice) * annualGuaranteedVol)
 	formulaText := fmt.Sprintf(
 		"综合成本指数 = %.2f×(%.2f%%) + %.2f×(%.2f%%) + %.2f×(%.2f%%) + %.2f×(%.2f%%) = %.4f%%；建议新单价 = %.4f × (1 + %.4f%%) = %.4f 元/m³",
 		wp, req.DeltaPowerPct, wc, req.DeltaChemPct, wl, req.DeltaLaborPct, wcpi, req.DeltaCpiPct, composite,
@@ -1299,15 +1286,15 @@ func (h *H) t50PppConSimulatePriceAdjust(c *gin.Context) {
 			"projectName":         con.ProjectName,
 			"oldPriceYuan":        oldPrice,
 			"weightSum":           weightSum,
-			"weightPower":         t50PppConRound4(wp),
-			"weightChem":          t50PppConRound4(wc),
-			"weightLabor":         t50PppConRound4(wl),
-			"weightCpi":           t50PppConRound4(wcpi),
-			"weightFixed":         t50PppConRound4(wf),
-			"deltaPowerPct":       t50PppConRound2(req.DeltaPowerPct),
-			"deltaChemPct":        t50PppConRound2(req.DeltaChemPct),
-			"deltaLaborPct":       t50PppConRound2(req.DeltaLaborPct),
-			"deltaCpiPct":         t50PppConRound2(req.DeltaCpiPct),
+			"weightPower":         httputil.Round4(wp),
+			"weightChem":          httputil.Round4(wc),
+			"weightLabor":         httputil.Round4(wl),
+			"weightCpi":           httputil.Round4(wcpi),
+			"weightFixed":         httputil.Round4(wf),
+			"deltaPowerPct":       httputil.Round2(req.DeltaPowerPct),
+			"deltaChemPct":        httputil.Round2(req.DeltaChemPct),
+			"deltaLaborPct":       httputil.Round2(req.DeltaLaborPct),
+			"deltaCpiPct":         httputil.Round2(req.DeltaCpiPct),
 			"compositeIndexPct":   composite,
 			"proposedPriceYuan":   proposedPrice,
 			"triggerThresholdPct": con.TriggerThresholdPct,
@@ -1352,15 +1339,15 @@ func (h *H) t50PppConSimulatePriceAdjust(c *gin.Context) {
 		ProjectCode:       con.ProjectCode,
 		ProjectName:       con.ProjectName,
 		OldPriceYuan:      oldPrice,
-		WeightPower:       t50PppConRound4(wp),
-		WeightChem:        t50PppConRound4(wc),
-		WeightLabor:       t50PppConRound4(wl),
-		WeightCpi:         t50PppConRound4(wcpi),
-		WeightFixed:       t50PppConRound4(wf),
-		DeltaPowerPct:     t50PppConRound2(req.DeltaPowerPct),
-		DeltaChemPct:      t50PppConRound2(req.DeltaChemPct),
-		DeltaLaborPct:     t50PppConRound2(req.DeltaLaborPct),
-		DeltaCpiPct:       t50PppConRound2(req.DeltaCpiPct),
+		WeightPower:       httputil.Round4(wp),
+		WeightChem:        httputil.Round4(wc),
+		WeightLabor:       httputil.Round4(wl),
+		WeightCpi:         httputil.Round4(wcpi),
+		WeightFixed:       httputil.Round4(wf),
+		DeltaPowerPct:     httputil.Round2(req.DeltaPowerPct),
+		DeltaChemPct:      httputil.Round2(req.DeltaChemPct),
+		DeltaLaborPct:     httputil.Round2(req.DeltaLaborPct),
+		DeltaCpiPct:       httputil.Round2(req.DeltaCpiPct),
 		CompositeIndexPct: composite,
 		ProposedPriceYuan: proposedPrice,
 		TriggerMet:        triggerMet,
@@ -1542,7 +1529,7 @@ func (h *H) t50PppConApprovePriceAdjust(c *gin.Context) {
 			}
 
 			adj.AdjustStage = "approved"
-			adj.ApprovedPriceYuan = t50PppConRound4(approvedPrice)
+			adj.ApprovedPriceYuan = httputil.Round4(approvedPrice)
 			adj.HearingRefNo = hearingRef
 			adj.ApproverName = actor
 			adj.EffectiveDate = effDate
@@ -1693,7 +1680,7 @@ func (h *H) t50PppConCalcTakeOrPayHandler(c *gin.Context) {
 		ProjectCode:  con.ProjectCode,
 		PeriodMonth:  strings.TrimSpace(req.PeriodMonth),
 		ActualVolWan: req.ActualVolWan,
-		KpiScore:     t50PppConRound2(req.KpiScore),
+		KpiScore:     httputil.Round2(req.KpiScore),
 		SettleStatus: "draft",
 		Note:         t50PppConClip(req.Note, 512),
 	}
@@ -1794,9 +1781,9 @@ func (h *H) t50PppConConfirmTakeOrPay(c *gin.Context) {
 						CustomerType:    "gov_ppp",
 						ContractNo:      t50PppConClip(row.ProjectCode, 64),
 						Period:          t50PppConClip(row.PeriodMonth, 7),
-						ReceivableWan:   t50PppConRound2(row.PayableFeeWan),
+						ReceivableWan:   httputil.Round2(row.PayableFeeWan),
 						CollectedWan:    0,
-						OutstandingWan:  t50PppConRound2(row.PayableFeeWan),
+						OutstandingWan:  httputil.Round2(row.PayableFeeWan),
 						AgingBucket:     "0-30",
 						OverdueDays:     0,
 						DunningStatus:   "normal",
@@ -1947,10 +1934,10 @@ func (h *H) t50PppConGetContractDetail(c *gin.Context) {
 		"contract":   ct,
 		"milestones": milestones,
 		"summary": gin.H{
-			"totalPlanWan":      t50PppConRound2(totalPlanWan),
-			"totalPaidWan":      t50PppConRound2(totalPaidWan),
-			"totalSubmittedWan": t50PppConRound2(totalSubmittedWan),
-			"remainingCapWan":   t50PppConRound2(math.Max(0, ct.CurrentAmtWan-ct.PaidOrRecWan)),
+			"totalPlanWan":      httputil.Round2(totalPlanWan),
+			"totalPaidWan":      httputil.Round2(totalPaidWan),
+			"totalSubmittedWan": httputil.Round2(totalSubmittedWan),
+			"remainingCapWan":   httputil.Round2(math.Max(0, ct.CurrentAmtWan-ct.PaidOrRecWan)),
 			"planOverrunWarn":   totalPlanWan > ct.CurrentAmtWan+0.01,
 			"changeWarn":        ct.ChangeWarn,
 		},
@@ -2036,13 +2023,13 @@ func (h *H) t50PppConCreateContract(c *gin.Context) {
 		Direction:        dir,
 		Category:         cat,
 		CounterpartyName: cp,
-		OriginalAmtWan:   t50PppConRound2(req.OriginalAmtWan),
+		OriginalAmtWan:   httputil.Round2(req.OriginalAmtWan),
 		ChangeAmtWan:     0,
-		CurrentAmtWan:    t50PppConRound2(req.OriginalAmtWan),
+		CurrentAmtWan:    httputil.Round2(req.OriginalAmtWan),
 		ChangeRatioPct:   0,
 		PaidOrRecWan:     0,
 		ExecPct:          0,
-		RetentionRatePct: t50PppConRound2(req.RetentionRatePct),
+		RetentionRatePct: httputil.Round2(req.RetentionRatePct),
 		SignDate:         strings.TrimSpace(req.SignDate),
 		ExpireDate:       strings.TrimSpace(req.ExpireDate),
 		LegalReviewer:    t50PppConClip(req.LegalReviewer, 64),
@@ -2107,8 +2094,8 @@ func (h *H) t50PppConChangeContract(c *gin.Context) {
 			return fmt.Errorf("%s", errMsg)
 		}
 
-		newChange := t50PppConRound2(ct.ChangeAmtWan + req.DeltaAmtWan)
-		newCurrent := t50PppConRound2(ct.OriginalAmtWan + newChange)
+		newChange := httputil.Round2(ct.ChangeAmtWan + req.DeltaAmtWan)
+		newCurrent := httputil.Round2(ct.OriginalAmtWan + newChange)
 		if newCurrent < ct.PaidOrRecWan-0.0001 {
 			httpErr = http.StatusBadRequest
 			errMsg = fmt.Sprintf("核减后现行合同总额(%.2f万)不得低于累计已付/已收(%.2f万)", newCurrent, ct.PaidOrRecWan)
@@ -2116,7 +2103,7 @@ func (h *H) t50PppConChangeContract(c *gin.Context) {
 		}
 		newRatio := 0.0
 		if ct.OriginalAmtWan > 0 {
-			newRatio = t50PppConRound2(newChange / ct.OriginalAmtWan * 100.0)
+			newRatio = httputil.Round2(newChange / ct.OriginalAmtWan * 100.0)
 		}
 
 		legalOp := strings.TrimSpace(req.LegalOpinion)
@@ -2201,14 +2188,14 @@ func (h *H) t50PppConCreateMilestone(c *gin.Context) {
 	planAmt := req.PlanAmtWan
 	ratio := req.RatioPct
 	if planAmt <= 0 && ratio > 0 {
-		planAmt = t50PppConRound2(ct.CurrentAmtWan * ratio / 100.0)
+		planAmt = httputil.Round2(ct.CurrentAmtWan * ratio / 100.0)
 	}
 	if !t50PppConFinite(planAmt) || planAmt <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "计划付款/收款金额必须大于 0")
 		return
 	}
 	if ratio <= 0 && ct.CurrentAmtWan > 0 {
-		ratio = t50PppConRound2(planAmt / ct.CurrentAmtWan * 100.0)
+		ratio = httputil.Round2(planAmt / ct.CurrentAmtWan * 100.0)
 	}
 	if ratio < 0 || ratio > 100 {
 		resp.Fail(c, http.StatusBadRequest, "节点比例须在 0~100% 之间")
@@ -2229,8 +2216,8 @@ func (h *H) t50PppConCreateMilestone(c *gin.Context) {
 		ContractNo:    ct.ContractNo,
 		SeqNo:         seqNo,
 		NodeName:      nodeName,
-		RatioPct:      t50PppConRound2(ratio),
-		PlanAmtWan:    t50PppConRound2(planAmt),
+		RatioPct:      httputil.Round2(ratio),
+		PlanAmtWan:    httputil.Round2(planAmt),
 		DueDate:       strings.TrimSpace(req.DueDate),
 		NodeStatus:    "pending",
 		Note:          t50PppConClip(req.Note, 512),
@@ -2342,7 +2329,7 @@ func (h *H) t50PppConPayMilestone(c *gin.Context) {
 				applicant = actor
 			}
 			m.NodeStatus = "submitted"
-			m.ActualAmtWan = t50PppConRound2(amt)
+			m.ActualAmtWan = httputil.Round2(amt)
 			m.InvoiceNo = inv
 			m.ApplicantName = applicant
 			m.Note = t50PppConAppendNote(m.Note, req.Note, 512)
@@ -2424,7 +2411,7 @@ func (h *H) t50PppConPayMilestone(c *gin.Context) {
 			}
 
 			m.NodeStatus = "paid"
-			m.ActualAmtWan = t50PppConRound2(amt)
+			m.ActualAmtWan = httputil.Round2(amt)
 			m.InvoiceNo = inv
 			if v := t50PppConClip(req.PaymentVoucher, 80); v != "" {
 				m.PaymentVoucher = v
@@ -2442,7 +2429,7 @@ func (h *H) t50PppConPayMilestone(c *gin.Context) {
 			}
 
 			// 原子累加合同主表已付/已收与执行进度
-			ct.PaidOrRecWan = t50PppConRound2(ct.PaidOrRecWan + m.ActualAmtWan)
+			ct.PaidOrRecWan = httputil.Round2(ct.PaidOrRecWan + m.ActualAmtWan)
 			t50PppConCalcContract(&ct)
 			if err := tx.Model(&T50GroupContract{}).Where("id = ?", ct.ID).Updates(map[string]any{
 				"paid_or_rec_wan": ct.PaidOrRecWan,
@@ -2505,7 +2492,7 @@ func (h *H) t50PppConPayMilestone(c *gin.Context) {
 					if err := tx.Create(&txn).Error; err != nil {
 						return err
 					}
-					bud.ExecutedWan = t50PppConRound2(bud.ExecutedWan + m.ActualAmtWan)
+					bud.ExecutedWan = httputil.Round2(bud.ExecutedWan + m.ActualAmtWan)
 					t48BudSafCalcBudget(&bud)
 					if err := tx.Model(&T48AnnualBudget{}).Where("id = ?", bud.ID).Updates(map[string]any{
 						"executed_wan":  bud.ExecutedWan,
@@ -2699,12 +2686,12 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 		}
 		for _, a := range adjSeeds {
 			con := conByCode[a.projCode]
-			comp := t50PppConRound4(a.wP*a.dP + a.wC*a.dC + a.wL*a.dL + a.wI*a.dI)
+			comp := httputil.Round4(a.wP*a.dP + a.wC*a.dC + a.wL*a.dL + a.wI*a.dI)
 			oldP := con.BaseUnitPrice
 			if a.stage == "approved" {
-				oldP = t50PppConRound4(a.approvedPrice / (1 + comp/100.0))
+				oldP = httputil.Round4(a.approvedPrice / (1 + comp/100.0))
 			}
-			propP := t50PppConRound4(oldP * (1 + comp/100.0))
+			propP := httputil.Round4(oldP * (1 + comp/100.0))
 			row := T50PppPriceAdjust{
 				AdjustCode: a.code, PlantID: con.PlantID, ConcessionID: con.ID,
 				ProjectCode: con.ProjectCode, ProjectName: con.ProjectName,
@@ -2898,7 +2885,7 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 		}
 		for _, ms := range msSeeds {
 			ct := ctByNo[ms.ctNo]
-			planAmt := t50PppConRound2(ct.CurrentAmtWan * ms.ratio / 100.0)
+			planAmt := httputil.Round2(ct.CurrentAmtWan * ms.ratio / 100.0)
 			row := T50ContractMilestone{
 				MilestoneCode: ms.code, PlantID: ct.PlantID, ContractID: ct.ID,
 				ContractNo: ct.ContractNo, SeqNo: ms.seq, NodeName: ms.name,

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"swplatform/internal/dataplatform"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -354,20 +355,6 @@ var (
 
 // ---------------------------------------------------------------- 工具函数
 
-func t48BudSafRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t48BudSafRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
-}
-
 func t48BudSafFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
@@ -492,7 +479,7 @@ func t48BudSafCalcBudget(row *T48AnnualBudget) {
 		return
 	}
 	rate := (row.ExecutedWan + row.CommittedWan) / row.AnnualBudgetWan * 100.0
-	row.ExecRatePct = t48BudSafRound2(rate)
+	row.ExecRatePct = httputil.Round2(rate)
 	switch {
 	case row.ExecRatePct > 100:
 		row.AlertLevel = "red"
@@ -506,14 +493,14 @@ func t48BudSafCalcBudget(row *T48AnnualBudget) {
 func t48BudSafCalcUnitCost(row *T48UnitWaterCost) {
 	total := row.PowerCostWan + row.ChemCostWan + row.LaborCostWan +
 		row.MaintCostWan + row.SludgeOrRawCostWan + row.DeprecAdminCostWan
-	row.TotalCostWan = t48BudSafRound2(total)
+	row.TotalCostWan = httputil.Round2(total)
 	if row.VolumeWanM3 > 0 {
-		row.UnitCostYuan = t48BudSafRound4(row.TotalCostWan / row.VolumeWanM3)
+		row.UnitCostYuan = httputil.Round4(row.TotalCostWan / row.VolumeWanM3)
 	} else {
 		row.UnitCostYuan = 0
 	}
 	if row.BenchmarkYuan > 0 {
-		row.VariancePct = t48BudSafRound2((row.UnitCostYuan - row.BenchmarkYuan) / row.BenchmarkYuan * 100.0)
+		row.VariancePct = httputil.Round2((row.UnitCostYuan - row.BenchmarkYuan) / row.BenchmarkYuan * 100.0)
 	} else {
 		row.VariancePct = 0
 	}
@@ -535,9 +522,9 @@ func t48BudSafAgingRule(overdueDays int) (string, float64) {
 }
 
 func t48BudSafCalcAr(row *T48ArAgingLedger) {
-	out := t48BudSafRound2(row.ReceivableWan - row.CollectedWan)
+	out := httputil.Round2(row.ReceivableWan - row.CollectedWan)
 	if out <= 0.005 {
-		row.CollectedWan = t48BudSafRound2(row.ReceivableWan)
+		row.CollectedWan = httputil.Round2(row.ReceivableWan)
 		row.OutstandingWan = 0
 		row.OverdueDays = 0
 		row.AgingBucket = "0-30"
@@ -553,7 +540,7 @@ func t48BudSafCalcAr(row *T48ArAgingLedger) {
 	bucket, rate := t48BudSafAgingRule(row.OverdueDays)
 	row.AgingBucket = bucket
 	row.BadDebtRatePct = rate
-	row.BadDebtProvisionWan = t48BudSafRound2(row.OutstandingWan * rate / 100.0)
+	row.BadDebtProvisionWan = httputil.Round2(row.OutstandingWan * rate / 100.0)
 	if row.DunningStatus == "" || row.DunningStatus == "settled" {
 		row.DunningStatus = "normal"
 	}
@@ -773,7 +760,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 						"execRatePct": r.ExecRatePct,
 						"alertLevel":  r.AlertLevel,
 						"budgetWan":   r.AnnualBudgetWan,
-						"usedWan":     t48BudSafRound2(r.ExecutedWan + r.CommittedWan),
+						"usedWan":     httputil.Round2(r.ExecutedWan + r.CommittedWan),
 					})
 				}
 			}
@@ -835,17 +822,17 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 							"period":        r.Period,
 							"unitCostYuan":  r.UnitCostYuan,
 							"benchmarkYuan": r.BenchmarkYuan,
-							"power":         t48BudSafRound4(r.PowerCostWan / math.Max(r.VolumeWanM3, 1e-6)),
-							"chem":          t48BudSafRound4(r.ChemCostWan / math.Max(r.VolumeWanM3, 1e-6)),
-							"labor":         t48BudSafRound4(r.LaborCostWan / math.Max(r.VolumeWanM3, 1e-6)),
-							"maint":         t48BudSafRound4(r.MaintCostWan / math.Max(r.VolumeWanM3, 1e-6)),
-							"sludgeOrRaw":   t48BudSafRound4(r.SludgeOrRawCostWan / math.Max(r.VolumeWanM3, 1e-6)),
-							"deprecAdmin":   t48BudSafRound4(r.DeprecAdminCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"power":         httputil.Round4(r.PowerCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"chem":          httputil.Round4(r.ChemCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"labor":         httputil.Round4(r.LaborCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"maint":         httputil.Round4(r.MaintCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"sludgeOrRaw":   httputil.Round4(r.SludgeOrRawCostWan / math.Max(r.VolumeWanM3, 1e-6)),
+							"deprecAdmin":   httputil.Round4(r.DeprecAdminCostWan / math.Max(r.VolumeWanM3, 1e-6)),
 						})
 					}
 				}
 				if volSum > 0 {
-					avgUnitCost = t48BudSafRound4(costSum / volSum)
+					avgUnitCost = httputil.Round4(costSum / volSum)
 				}
 				pKeys := make([]string, 0, len(periodAgg))
 				for k := range periodAgg {
@@ -859,31 +846,31 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 					pa := periodAgg[pk]
 					var bmAvg float64
 					if pa.count > 0 {
-						bmAvg = t48BudSafRound4(pa.bmSum / float64(pa.count))
+						bmAvg = httputil.Round4(pa.bmSum / float64(pa.count))
 					}
 					unitCostTrend = append(unitCostTrend, gin.H{
 						"period":        pk,
-						"volumeWanM3":   t48BudSafRound2(pa.vol),
-						"totalCostWan":  t48BudSafRound2(pa.total),
-						"unitCostYuan":  t48BudSafRound4(pa.total / math.Max(pa.vol, 1e-6)),
+						"volumeWanM3":   httputil.Round2(pa.vol),
+						"totalCostWan":  httputil.Round2(pa.total),
+						"unitCostYuan":  httputil.Round4(pa.total / math.Max(pa.vol, 1e-6)),
 						"benchmarkYuan": bmAvg,
-						"power":         t48BudSafRound4(pa.pow / math.Max(pa.vol, 1e-6)),
-						"chem":          t48BudSafRound4(pa.chem / math.Max(pa.vol, 1e-6)),
-						"labor":         t48BudSafRound4(pa.lab / math.Max(pa.vol, 1e-6)),
-						"maint":         t48BudSafRound4(pa.mnt / math.Max(pa.vol, 1e-6)),
-						"sludgeOrRaw":   t48BudSafRound4(pa.slu / math.Max(pa.vol, 1e-6)),
-						"deprecAdmin":   t48BudSafRound4(pa.dep / math.Max(pa.vol, 1e-6)),
+						"power":         httputil.Round4(pa.pow / math.Max(pa.vol, 1e-6)),
+						"chem":          httputil.Round4(pa.chem / math.Max(pa.vol, 1e-6)),
+						"labor":         httputil.Round4(pa.lab / math.Max(pa.vol, 1e-6)),
+						"maint":         httputil.Round4(pa.mnt / math.Max(pa.vol, 1e-6)),
+						"sludgeOrRaw":   httputil.Round4(pa.slu / math.Max(pa.vol, 1e-6)),
+						"deprecAdmin":   httputil.Round4(pa.dep / math.Max(pa.vol, 1e-6)),
 					})
 				}
 				out["unitCostBreakdown"] = gin.H{
 					"period":      latestPeriod,
-					"volumeWanM3": t48BudSafRound2(volSum),
-					"power":       t48BudSafRound4(powSum / math.Max(volSum, 1e-6)),
-					"chem":        t48BudSafRound4(chemSum / math.Max(volSum, 1e-6)),
-					"labor":       t48BudSafRound4(labSum / math.Max(volSum, 1e-6)),
-					"maint":       t48BudSafRound4(mntSum / math.Max(volSum, 1e-6)),
-					"sludgeOrRaw": t48BudSafRound4(sluSum / math.Max(volSum, 1e-6)),
-					"deprecAdmin": t48BudSafRound4(depSum / math.Max(volSum, 1e-6)),
+					"volumeWanM3": httputil.Round2(volSum),
+					"power":       httputil.Round4(powSum / math.Max(volSum, 1e-6)),
+					"chem":        httputil.Round4(chemSum / math.Max(volSum, 1e-6)),
+					"labor":       httputil.Round4(labSum / math.Max(volSum, 1e-6)),
+					"maint":       httputil.Round4(mntSum / math.Max(volSum, 1e-6)),
+					"sludgeOrRaw": httputil.Round4(sluSum / math.Max(volSum, 1e-6)),
+					"deprecAdmin": httputil.Round4(depSum / math.Max(volSum, 1e-6)),
 				}
 			}
 
@@ -911,20 +898,20 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			ag := agingMap[bk]
 			agingChart = append(agingChart, gin.H{
 				"bucket":         bk,
-				"outstandingWan": t48BudSafRound2(ag.outstanding),
-				"provisionWan":   t48BudSafRound2(ag.provision),
+				"outstandingWan": httputil.Round2(ag.outstanding),
+				"provisionWan":   httputil.Round2(ag.provision),
 				"count":          ag.count,
 			})
 		}
 
 		var execRate any
 		if budgetTotal > 0 {
-			execRate = t48BudSafRound2((executedTotal + committedTotal) / budgetTotal * 100.0)
+			execRate = httputil.Round2((executedTotal + committedTotal) / budgetTotal * 100.0)
 		}
 		out["budget"] = gin.H{
-			"totalWan":     t48BudSafRound2(budgetTotal),
-			"executedWan":  t48BudSafRound2(executedTotal),
-			"committedWan": t48BudSafRound2(committedTotal),
+			"totalWan":     httputil.Round2(budgetTotal),
+			"executedWan":  httputil.Round2(executedTotal),
+			"committedWan": httputil.Round2(committedTotal),
 			"execRatePct":  execRate,
 			"greenCount":   greenCnt,
 			"yellowCount":  yellowCnt,
@@ -940,11 +927,11 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		}
 		out["unitCostTrend"] = unitCostTrend
 		out["ar"] = gin.H{
-			"receivableWan":       t48BudSafRound2(arTotal),
-			"collectedWan":        t48BudSafRound2(arCollected),
-			"outstandingWan":      t48BudSafRound2(arOutstanding),
-			"overdueWan":          t48BudSafRound2(arOverdue),
-			"badDebtProvisionWan": t48BudSafRound2(badDebtTotal),
+			"receivableWan":       httputil.Round2(arTotal),
+			"collectedWan":        httputil.Round2(arCollected),
+			"outstandingWan":      httputil.Round2(arOutstanding),
+			"overdueWan":          httputil.Round2(arOverdue),
+			"badDebtProvisionWan": httputil.Round2(badDebtTotal),
 		}
 		charts["budgetExec"] = budgetChart
 		charts["unitCostBench"] = unitCostChart
@@ -1021,13 +1008,13 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		}
 		var avgDrillScore, drillCloseRate, issueCloseRate any
 		if scoredCnt > 0 {
-			avgDrillScore = t48BudSafRound2(scoreSum / float64(scoredCnt))
+			avgDrillScore = httputil.Round2(scoreSum / float64(scoredCnt))
 		}
 		if drillTotal > 0 {
-			drillCloseRate = t48BudSafRound2(float64(drillImproved) / float64(drillTotal) * 100.0)
+			drillCloseRate = httputil.Round2(float64(drillImproved) / float64(drillTotal) * 100.0)
 		}
 		if issueTotal > 0 {
-			issueCloseRate = t48BudSafRound2(float64(issueVerified) / float64(issueTotal) * 100.0)
+			issueCloseRate = httputil.Round2(float64(issueVerified) / float64(issueTotal) * 100.0)
 		}
 
 		scenarios := make([]gin.H, 0, len(scenarioStats))
@@ -1040,7 +1027,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			st := scenarioStats[k]
 			var avg any
 			if st.scored > 0 {
-				avg = t48BudSafRound2(st.scoreSum / float64(st.scored))
+				avg = httputil.Round2(st.scoreSum / float64(st.scored))
 			}
 			scenarios = append(scenarios, gin.H{
 				"scenario": k,
@@ -1132,11 +1119,11 @@ func (h *H) t48BudSafLoadAdsCostSummary(ctx context.Context, plantIDs []uint) (s
 	return "ads", gin.H{
 		"statDay":         statDay,
 		"plantCount":      len(rows),
-		"totalInflow":     t48BudSafRound2(totalInflow),
-		"totalPower":      t48BudSafRound2(totalPower),
-		"avgKwhPerKt":     t48BudSafRound2(avgKwhPerKt),
-		"avgUnitCostRef":  t48BudSafRound4(unitCostSum / n),
-		"avgQualityScore": t48BudSafRound2(qualitySum / n),
+		"totalInflow":     httputil.Round2(totalInflow),
+		"totalPower":      httputil.Round2(totalPower),
+		"avgKwhPerKt":     httputil.Round2(avgKwhPerKt),
+		"avgUnitCostRef":  httputil.Round4(unitCostSum / n),
+		"avgQualityScore": httputil.Round2(qualitySum / n),
 	}
 }
 
@@ -1246,9 +1233,9 @@ func (h *H) t48BudSafBudgetCreate(c *gin.Context) {
 		BudgetYear:      yr,
 		CostCenter:      strings.TrimSpace(in.CostCenter),
 		Category:        strings.TrimSpace(in.Category),
-		AnnualBudgetWan: t48BudSafRound2(in.AnnualBudgetWan),
-		ExecutedWan:     t48BudSafRound2(in.ExecutedWan),
-		CommittedWan:    t48BudSafRound2(in.CommittedWan),
+		AnnualBudgetWan: httputil.Round2(in.AnnualBudgetWan),
+		ExecutedWan:     httputil.Round2(in.ExecutedWan),
+		CommittedWan:    httputil.Round2(in.CommittedWan),
 		OwnerName:       owner,
 		Status:          "active",
 		Note:            note,
@@ -1321,21 +1308,21 @@ func (h *H) t48BudSafBudgetUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "年度预算金额须大于 0")
 			return
 		}
-		row.AnnualBudgetWan = t48BudSafRound2(*in.AnnualBudgetWan)
+		row.AnnualBudgetWan = httputil.Round2(*in.AnnualBudgetWan)
 	}
 	if in.ExecutedWan != nil {
 		if !t48BudSafFinite(*in.ExecutedWan) || *in.ExecutedWan < 0 {
 			resp.Fail(c, http.StatusBadRequest, "已执行金额不得为负数")
 			return
 		}
-		row.ExecutedWan = t48BudSafRound2(*in.ExecutedWan)
+		row.ExecutedWan = httputil.Round2(*in.ExecutedWan)
 	}
 	if in.CommittedWan != nil {
 		if !t48BudSafFinite(*in.CommittedWan) || *in.CommittedWan < 0 {
 			resp.Fail(c, http.StatusBadRequest, "已承诺金额不得为负数")
 			return
 		}
-		row.CommittedWan = t48BudSafRound2(*in.CommittedWan)
+		row.CommittedWan = httputil.Round2(*in.CommittedWan)
 	}
 	if in.OwnerName != nil {
 		row.OwnerName = t48BudSafClip(*in.OwnerName, 64)
@@ -1404,12 +1391,12 @@ func (h *H) t48BudSafBudgetExpense(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "新增实际发生额或承诺额至少填写一项非零值")
 		return
 	}
-	newCommitted := t48BudSafRound2(row.CommittedWan + in.CommittedDeltaWan)
+	newCommitted := httputil.Round2(row.CommittedWan + in.CommittedDeltaWan)
 	if newCommitted < 0 {
 		resp.Fail(c, http.StatusBadRequest, "扣减后已承诺金额不得小于 0")
 		return
 	}
-	newExecuted := t48BudSafRound2(row.ExecutedWan + in.ExecutedDeltaWan)
+	newExecuted := httputil.Round2(row.ExecutedWan + in.ExecutedDeltaWan)
 
 	prevNote := row.Note
 	row.ExecutedWan = newExecuted
@@ -1551,14 +1538,14 @@ func (h *H) t48BudSafUnitCostCreate(c *gin.Context) {
 		PlantID:            in.PlantID,
 		Period:             period,
 		PlantType:          pt,
-		VolumeWanM3:        t48BudSafRound2(in.VolumeWanM3),
-		PowerCostWan:       t48BudSafRound2(in.PowerCostWan),
-		ChemCostWan:        t48BudSafRound2(in.ChemCostWan),
-		LaborCostWan:       t48BudSafRound2(in.LaborCostWan),
-		MaintCostWan:       t48BudSafRound2(in.MaintCostWan),
-		SludgeOrRawCostWan: t48BudSafRound2(in.SludgeOrRawCostWan),
-		DeprecAdminCostWan: t48BudSafRound2(in.DeprecAdminCostWan),
-		BenchmarkYuan:      t48BudSafRound4(in.BenchmarkYuan),
+		VolumeWanM3:        httputil.Round2(in.VolumeWanM3),
+		PowerCostWan:       httputil.Round2(in.PowerCostWan),
+		ChemCostWan:        httputil.Round2(in.ChemCostWan),
+		LaborCostWan:       httputil.Round2(in.LaborCostWan),
+		MaintCostWan:       httputil.Round2(in.MaintCostWan),
+		SludgeOrRawCostWan: httputil.Round2(in.SludgeOrRawCostWan),
+		DeprecAdminCostWan: httputil.Round2(in.DeprecAdminCostWan),
+		BenchmarkYuan:      httputil.Round4(in.BenchmarkYuan),
 		Status:             "draft",
 		Note:               t48BudSafClip(in.Note, 512),
 	}
@@ -1607,28 +1594,28 @@ func (h *H) t48BudSafUnitCostUpdate(c *gin.Context) {
 		return
 	}
 	if in.VolumeWanM3 != nil {
-		row.VolumeWanM3 = t48BudSafRound2(*in.VolumeWanM3)
+		row.VolumeWanM3 = httputil.Round2(*in.VolumeWanM3)
 	}
 	if in.PowerCostWan != nil {
-		row.PowerCostWan = t48BudSafRound2(*in.PowerCostWan)
+		row.PowerCostWan = httputil.Round2(*in.PowerCostWan)
 	}
 	if in.ChemCostWan != nil {
-		row.ChemCostWan = t48BudSafRound2(*in.ChemCostWan)
+		row.ChemCostWan = httputil.Round2(*in.ChemCostWan)
 	}
 	if in.LaborCostWan != nil {
-		row.LaborCostWan = t48BudSafRound2(*in.LaborCostWan)
+		row.LaborCostWan = httputil.Round2(*in.LaborCostWan)
 	}
 	if in.MaintCostWan != nil {
-		row.MaintCostWan = t48BudSafRound2(*in.MaintCostWan)
+		row.MaintCostWan = httputil.Round2(*in.MaintCostWan)
 	}
 	if in.SludgeOrRawCostWan != nil {
-		row.SludgeOrRawCostWan = t48BudSafRound2(*in.SludgeOrRawCostWan)
+		row.SludgeOrRawCostWan = httputil.Round2(*in.SludgeOrRawCostWan)
 	}
 	if in.DeprecAdminCostWan != nil {
-		row.DeprecAdminCostWan = t48BudSafRound2(*in.DeprecAdminCostWan)
+		row.DeprecAdminCostWan = httputil.Round2(*in.DeprecAdminCostWan)
 	}
 	if in.BenchmarkYuan != nil {
-		row.BenchmarkYuan = t48BudSafRound4(*in.BenchmarkYuan)
+		row.BenchmarkYuan = httputil.Round4(*in.BenchmarkYuan)
 	}
 	if in.Note != nil {
 		row.Note = t48BudSafClip(*in.Note, 512)
@@ -1793,8 +1780,8 @@ func (h *H) t48BudSafArCreate(c *gin.Context) {
 		CustomerType:  ct,
 		ContractNo:    t48BudSafClip(in.ContractNo, 64),
 		Period:        period,
-		ReceivableWan: t48BudSafRound2(in.ReceivableWan),
-		CollectedWan:  t48BudSafRound2(in.CollectedWan),
+		ReceivableWan: httputil.Round2(in.ReceivableWan),
+		CollectedWan:  httputil.Round2(in.CollectedWan),
 		OverdueDays:   in.OverdueDays,
 		DunningStatus: "normal",
 		OwnerName:     owner,
@@ -1857,7 +1844,7 @@ func (h *H) t48BudSafArCollect(c *gin.Context) {
 	if note == "" {
 		note = fmt.Sprintf("登记回款 %.2f 万元", in.AmountWan)
 	}
-	row.CollectedWan = t48BudSafRound2(row.CollectedWan + in.AmountWan)
+	row.CollectedWan = httputil.Round2(row.CollectedWan + in.AmountWan)
 	t48BudSafCalcAr(&row)
 	now := bizNow()
 	row.LastDunningAt = &now
@@ -1870,7 +1857,7 @@ func (h *H) t48BudSafArCollect(c *gin.Context) {
 		ActionType:    "collect",
 		ActionDate:    actDate,
 		ContactPerson: t48BudSafClip(in.ContactPerson, 64),
-		AmountWan:     t48BudSafRound2(in.AmountWan),
+		AmountWan:     httputil.Round2(in.AmountWan),
 		VoucherNo:     t48BudSafClip(in.VoucherNo, 64),
 		OperatorName:  t48BudSafActor(c),
 		ResultNote:    note,
@@ -2516,7 +2503,7 @@ func (h *H) t48BudSafDrillCreate(c *gin.Context) {
 		CommanderName:    commander,
 		ParticipantCount: in.ParticipantCount,
 		Stage:            "planned",
-		ResponseMinutes:  t48BudSafRound2(in.ResponseMinutes),
+		ResponseMinutes:  httputil.Round2(in.ResponseMinutes),
 		StatusLabel:      t48BudSafDrillLabels["planned"],
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
@@ -2579,7 +2566,7 @@ func (h *H) t48BudSafDrillAdvance(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "响应耗时不得为负数")
 			return
 		}
-		row.ResponseMinutes = t48BudSafRound2(*in.ResponseMinutes)
+		row.ResponseMinutes = httputil.Round2(*in.ResponseMinutes)
 	}
 
 	switch nextStage {
@@ -2602,7 +2589,7 @@ func (h *H) t48BudSafDrillAdvance(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "进入评估阶段必须填写暴露问题清单 issuesFound")
 			return
 		}
-		row.Score = t48BudSafRound2(*in.Score)
+		row.Score = httputil.Round2(*in.Score)
 		row.IssuesFound = issues
 		ev := t48BudSafClip(in.EvaluatorName, 64)
 		if ev == "" {
@@ -2673,7 +2660,7 @@ func (h *H) t49BudSafBudgetDetail(c *gin.Context) {
 			}
 		}
 	}
-	remaining := t48BudSafRound2(row.AnnualBudgetWan - row.ExecutedWan - row.CommittedWan)
+	remaining := httputil.Round2(row.AnnualBudgetWan - row.ExecutedWan - row.CommittedWan)
 	resp.OK(c, gin.H{
 		"budget":       row,
 		"txns":         txns,
@@ -2681,10 +2668,10 @@ func (h *H) t49BudSafBudgetDetail(c *gin.Context) {
 		"summary": gin.H{
 			"totalTxns":       len(txns),
 			"pendingCount":    pendingCnt,
-			"approvedExpense": t48BudSafRound2(approvedExp),
-			"approvedCommit":  t48BudSafRound2(approvedCom),
-			"approvedAdd":     t48BudSafRound2(approvedAdd),
-			"approvedCut":     t48BudSafRound2(approvedCut),
+			"approvedExpense": httputil.Round2(approvedExp),
+			"approvedCommit":  httputil.Round2(approvedCom),
+			"approvedAdd":     httputil.Round2(approvedAdd),
+			"approvedCut":     httputil.Round2(approvedCut),
 		},
 	})
 }
@@ -2804,7 +2791,7 @@ func (h *H) t49BudSafBudgetTxnCreate(c *gin.Context) {
 		BudgetID:      budget.ID,
 		BudgetCode:    budget.BudgetCode,
 		TxnType:       tt,
-		AmountWan:     t48BudSafRound2(in.AmountWan),
+		AmountWan:     httputil.Round2(in.AmountWan),
 		RefDocNo:      t48BudSafClip(in.RefDocNo, 64),
 		Summary:       summary,
 		ApplicantName: applicant,
@@ -2870,13 +2857,13 @@ func (h *H) t49BudSafBudgetTxnApprove(c *gin.Context) {
 		}
 		switch txn.TxnType {
 		case "expense":
-			budget.ExecutedWan = t48BudSafRound2(budget.ExecutedWan + txn.AmountWan)
+			budget.ExecutedWan = httputil.Round2(budget.ExecutedWan + txn.AmountWan)
 		case "commit":
-			budget.CommittedWan = t48BudSafRound2(budget.CommittedWan + txn.AmountWan)
+			budget.CommittedWan = httputil.Round2(budget.CommittedWan + txn.AmountWan)
 		case "adjust_add":
-			budget.AnnualBudgetWan = t48BudSafRound2(budget.AnnualBudgetWan + txn.AmountWan)
+			budget.AnnualBudgetWan = httputil.Round2(budget.AnnualBudgetWan + txn.AmountWan)
 		case "adjust_cut":
-			next := t48BudSafRound2(budget.AnnualBudgetWan - txn.AmountWan)
+			next := httputil.Round2(budget.AnnualBudgetWan - txn.AmountWan)
 			if next <= 0 {
 				bizErr = fmt.Sprintf("核减金额 %.2f 万元将导致年度预算降至 %.2f 万元（须大于 0）", txn.AmountWan, next)
 				return fmt.Errorf("budget cut invalid")
@@ -2992,12 +2979,12 @@ func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
 			"unitCostYuan":  r.UnitCostYuan,
 			"benchmarkYuan": r.BenchmarkYuan,
 			"variancePct":   r.VariancePct,
-			"power":         t48BudSafRound4(r.PowerCostWan / v),
-			"chem":          t48BudSafRound4(r.ChemCostWan / v),
-			"labor":         t48BudSafRound4(r.LaborCostWan / v),
-			"maint":         t48BudSafRound4(r.MaintCostWan / v),
-			"sludgeOrRaw":   t48BudSafRound4(r.SludgeOrRawCostWan / v),
-			"deprecAdmin":   t48BudSafRound4(r.DeprecAdminCostWan / v),
+			"power":         httputil.Round4(r.PowerCostWan / v),
+			"chem":          httputil.Round4(r.ChemCostWan / v),
+			"labor":         httputil.Round4(r.LaborCostWan / v),
+			"maint":         httputil.Round4(r.MaintCostWan / v),
+			"sludgeOrRaw":   httputil.Round4(r.SludgeOrRawCostWan / v),
+			"deprecAdmin":   httputil.Round4(r.DeprecAdminCostWan / v),
 		})
 	}
 
@@ -3011,7 +2998,7 @@ func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
 	}
 	peerAvg := row.UnitCostYuan
 	if peerVol > 0 {
-		peerAvg = t48BudSafRound4(peerCost / peerVol)
+		peerAvg = httputil.Round4(peerCost / peerVol)
 	}
 	vol := math.Max(row.VolumeWanM3, 1e-6)
 	tot := math.Max(row.TotalCostWan, 1e-6)
@@ -3020,8 +3007,8 @@ func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
 			"key":       key,
 			"label":     label,
 			"amountWan": amt,
-			"unitYuan":  t48BudSafRound4(amt / vol),
-			"sharePct":  t48BudSafRound2(amt / tot * 100.0),
+			"unitYuan":  httputil.Round4(amt / vol),
+			"sharePct":  httputil.Round2(amt / tot * 100.0),
 		}
 	}
 	sludgeLabel := "污泥处置费"
@@ -3036,8 +3023,8 @@ func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
 		dimItem("sludgeOrRaw", sludgeLabel, row.SludgeOrRawCostWan),
 		dimItem("deprecAdmin", "折旧及管理费", row.DeprecAdminCostWan),
 	}
-	unitDiffBench := t48BudSafRound4(row.UnitCostYuan - row.BenchmarkYuan)
-	annualizedImpact := t48BudSafRound2((row.BenchmarkYuan - row.UnitCostYuan) * row.VolumeWanM3 * 12.0)
+	unitDiffBench := httputil.Round4(row.UnitCostYuan - row.BenchmarkYuan)
+	annualizedImpact := httputil.Round2((row.BenchmarkYuan - row.UnitCostYuan) * row.VolumeWanM3 * 12.0)
 
 	resp.OK(c, gin.H{
 		"unitCost":    row,
@@ -3047,7 +3034,7 @@ func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
 			"benchmarkYuan":       row.BenchmarkYuan,
 			"unitVsBenchmarkYuan": unitDiffBench,
 			"peerAvgUnitYuan":     peerAvg,
-			"unitVsPeerYuan":      t48BudSafRound4(row.UnitCostYuan - peerAvg),
+			"unitVsPeerYuan":      httputil.Round4(row.UnitCostYuan - peerAvg),
 			"annualizedImpactWan": annualizedImpact,
 		},
 	})
@@ -3092,7 +3079,7 @@ func (h *H) t49BudSafArDetail(c *gin.Context) {
 			"totalLogs":    len(logs),
 			"dunningCount": dunningCount,
 			"collectCount": collectCount,
-			"collectedSum": t48BudSafRound2(collectSum),
+			"collectedSum": httputil.Round2(collectSum),
 		},
 		"badDebtFormula": fmt.Sprintf("未收余额 %.2f 万 × 账龄档 %s 天对应计提率 %.0f%% = 坏账准备 %.2f 万",
 			row.OutstandingWan, row.AgingBucket, row.BadDebtRatePct, row.BadDebtProvisionWan),
@@ -3317,7 +3304,7 @@ func (h *H) t49BudSafDrillDetail(c *gin.Context) {
 	}
 	var closeRate any
 	if len(issues) > 0 {
-		closeRate = t48BudSafRound2(float64(verCnt) / float64(len(issues)) * 100.0)
+		closeRate = httputil.Round2(float64(verCnt) / float64(len(issues)) * 100.0)
 	}
 	resp.OK(c, gin.H{
 		"drill":  row,

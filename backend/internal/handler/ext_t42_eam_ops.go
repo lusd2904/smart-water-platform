@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"swplatform/internal/httputil"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -170,13 +171,6 @@ func (e t42EamErr) Error() string { return e.Msg }
 func t42EamCode(prefix string) string {
 	n := atomic.AddUint32(&t42EamSeq, 1) % 1000
 	return fmt.Sprintf("%s%s%03d", prefix, time.Now().Format("060102150405"), n)
-}
-
-func t42EamRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
 }
 
 func t42EamClip(s string, maxLen int) string {
@@ -542,7 +536,7 @@ func t42EamDecorateOverhaul(row *T42EamOverhaul, names map[uint]string) {
 	row.PlantName = names[row.PlantID]
 	row.StatusName = t42EamOverhaulStatusName[row.Status]
 	if row.BudgetYuan > 0 && (row.FinalAccountYuan > 0 || row.Status == "accepted" || row.Status == "settled") {
-		v := t42EamRound2((row.FinalAccountYuan - row.BudgetYuan) / row.BudgetYuan * 100)
+		v := httputil.Round2((row.FinalAccountYuan - row.BudgetYuan) / row.BudgetYuan * 100)
 		row.VariancePct = &v
 	}
 }
@@ -622,8 +616,8 @@ func (h *H) t42EamOverhaulList(c *gin.Context) {
 			"settled":         settledN,
 			"executing":       executingN,
 			"overBudgetCount": overBudgetN,
-			"totalBudgetYuan": t42EamRound2(totalBudget),
-			"totalFinalYuan":  t42EamRound2(totalFinal),
+			"totalBudgetYuan": httputil.Round2(totalBudget),
+			"totalFinalYuan":  httputil.Round2(totalFinal),
 		},
 	})
 }
@@ -678,7 +672,7 @@ func (h *H) t42EamOverhaulCreate(c *gin.Context) {
 		Title:       t42EamClip(title, 255),
 		EquipName:   t42EamClip(in.EquipName, 128),
 		VendorName:  t42EamClip(in.VendorName, 128),
-		BudgetYuan:  t42EamRound2(in.BudgetYuan),
+		BudgetYuan:  httputil.Round2(in.BudgetYuan),
 		Status:      "draft",
 		WorkOrderID: in.WorkOrderID,
 		Creator:     t42EamClip(t42EamActor(c), 64),
@@ -777,14 +771,14 @@ func (h *H) t42EamOverhaulUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "预算金额不能为负数")
 			return
 		}
-		row.BudgetYuan = t42EamRound2(*in.BudgetYuan)
+		row.BudgetYuan = httputil.Round2(*in.BudgetYuan)
 	}
 	if in.FinalAccountYuan != nil {
 		if *in.FinalAccountYuan < 0 {
 			resp.Fail(c, http.StatusBadRequest, "决算金额不能为负数")
 			return
 		}
-		row.FinalAccountYuan = t42EamRound2(*in.FinalAccountYuan)
+		row.FinalAccountYuan = httputil.Round2(*in.FinalAccountYuan)
 	}
 	if in.OverApproveRef != nil {
 		row.OverApproveRef = t42EamClip(*in.OverApproveRef, 128)
@@ -824,7 +818,7 @@ func (h *H) t42EamOverhaulBudget(c *gin.Context) {
 		return
 	}
 	if in.BudgetYuan != nil {
-		row.BudgetYuan = t42EamRound2(*in.BudgetYuan)
+		row.BudgetYuan = httputil.Round2(*in.BudgetYuan)
 	}
 	if row.BudgetYuan <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "预算金额必须大于 0")
@@ -948,7 +942,7 @@ func (h *H) t42EamOverhaulAccept(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "决算金额不能为负数")
 			return
 		}
-		row.FinalAccountYuan = t42EamRound2(*in.FinalAccountYuan)
+		row.FinalAccountYuan = httputil.Round2(*in.FinalAccountYuan)
 	}
 	row.Status = "accepted"
 	if err := h.DB.Save(&row).Error; err != nil {
@@ -993,7 +987,7 @@ func (h *H) t42EamOverhaulOverBudgetApprove(c *gin.Context) {
 }
 
 func t42EamOverBudgetErr(budgetYuan, finalYuan float64, approved bool) string {
-	limit := t42EamRound2(budgetYuan * t42EamOverBudgetTolerance)
+	limit := httputil.Round2(budgetYuan * t42EamOverBudgetTolerance)
 	if finalYuan > budgetYuan*t42EamOverBudgetTolerance+1e-6 && !approved {
 		return fmt.Sprintf("决算超预算硬门禁拦截：决算金额 %.2f 元超过预算 %.2f 元的 10%%（上限 %.2f 元），且未取得超概审批放行", finalYuan, budgetYuan, limit)
 	}
@@ -1026,7 +1020,7 @@ func (h *H) t42EamOverhaulSettle(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "决算金额不能为负数")
 			return
 		}
-		finalAmt = t42EamRound2(*in.FinalAccountYuan)
+		finalAmt = httputil.Round2(*in.FinalAccountYuan)
 	}
 	overApproved := row.OverBudgetApproved
 	overRef := row.OverApproveRef
@@ -1068,7 +1062,7 @@ func t42EamNormalizeAbcClass(raw string) (string, bool) {
 func t42EamDecorateAbc(row *T42EamSpareAbc, names map[uint]string) {
 	row.PlantName = names[row.PlantID]
 	row.StatusName = t42EamAbcStatusName[row.Status]
-	row.DiffValueYuan = t42EamRound2(row.DiffQty * row.UnitCostYuan)
+	row.DiffValueYuan = httputil.Round2(row.DiffQty * row.UnitCostYuan)
 }
 
 func (h *H) t42EamMaterialOptions(c *gin.Context) {
@@ -1172,9 +1166,9 @@ func (h *H) t42EamAbcList(c *gin.Context) {
 			"abcClass":       cls,
 			"count":          a.Count,
 			"applied":        a.Applied,
-			"bookValueYuan":  t42EamRound2(a.BookVal),
-			"actualValueYuan": t42EamRound2(a.ActualVal),
-			"diffValueYuan":  t42EamRound2(a.DiffVal),
+			"bookValueYuan":  httputil.Round2(a.BookVal),
+			"actualValueYuan": httputil.Round2(a.ActualVal),
+			"diffValueYuan":  httputil.Round2(a.DiffVal),
 		})
 	}
 
@@ -1196,7 +1190,7 @@ func (h *H) t42EamAbcList(c *gin.Context) {
 			"classA":        aggMap["A类(核心关键)"].Count,
 			"classB":        aggMap["B类(常规消耗)"].Count,
 			"classC":        aggMap["C类(低值易耗)"].Count,
-			"totalDiffYuan": t42EamRound2(totalDiffVal),
+			"totalDiffYuan": httputil.Round2(totalDiffVal),
 		},
 	})
 }
@@ -1247,13 +1241,13 @@ func (h *H) t42EamAbcCreate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "实盘数量不能为负数")
 			return
 		}
-		actualQty = t42EamRound2(*in.ActualQty)
-		diffQty = t42EamRound2(actualQty - mat.Stock)
+		actualQty = httputil.Round2(*in.ActualQty)
+		diffQty = httputil.Round2(actualQty - mat.Stock)
 		status = "counted"
 	}
 	unitCost := mat.Price
 	if in.UnitCostYuan != nil && *in.UnitCostYuan >= 0 {
-		unitCost = t42EamRound2(*in.UnitCostYuan)
+		unitCost = httputil.Round2(*in.UnitCostYuan)
 	}
 	counter := strings.TrimSpace(in.Counter)
 	if counter == "" {
@@ -1270,7 +1264,7 @@ func (h *H) t42EamAbcCreate(c *gin.Context) {
 		MaterialCode: t42EamClip(mat.Code, 64),
 		MaterialName: t42EamClip(mat.Name, 128),
 		AbcClass:     cls,
-		BookQty:      t42EamRound2(mat.Stock),
+		BookQty:      httputil.Round2(mat.Stock),
 		ActualQty:    actualQty,
 		DiffQty:      diffQty,
 		UnitCostYuan: unitCost,
@@ -1335,12 +1329,12 @@ func (h *H) t42EamAbcUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "实盘数量不能为负数")
 			return
 		}
-		row.ActualQty = t42EamRound2(*in.ActualQty)
-		row.DiffQty = t42EamRound2(row.ActualQty - row.BookQty)
+		row.ActualQty = httputil.Round2(*in.ActualQty)
+		row.DiffQty = httputil.Round2(row.ActualQty - row.BookQty)
 		row.Status = "counted"
 	}
 	if in.UnitCostYuan != nil && *in.UnitCostYuan >= 0 {
-		row.UnitCostYuan = t42EamRound2(*in.UnitCostYuan)
+		row.UnitCostYuan = httputil.Round2(*in.UnitCostYuan)
 	}
 	if in.Reason != nil {
 		row.Reason = t42EamClip(*in.Reason, 500)
@@ -1384,8 +1378,8 @@ func (h *H) t42EamAbcCount(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "实盘数量不能为负数")
 		return
 	}
-	row.ActualQty = t42EamRound2(*in.ActualQty)
-	row.DiffQty = t42EamRound2(row.ActualQty - row.BookQty)
+	row.ActualQty = httputil.Round2(*in.ActualQty)
+	row.DiffQty = httputil.Round2(row.ActualQty - row.BookQty)
 	if r := strings.TrimSpace(in.Reason); r != "" {
 		row.Reason = t42EamClip(r, 500)
 	}
@@ -1440,7 +1434,7 @@ func (h *H) t42EamAbcApply(c *gin.Context) {
 			return t42EamErr{Code: http.StatusBadRequest, Msg: "该 ABC 盘点单已完成过账调库，禁止重复过账"}
 		}
 		if in.ActualQty != nil {
-			rec.ActualQty = t42EamRound2(*in.ActualQty)
+			rec.ActualQty = httputil.Round2(*in.ActualQty)
 		}
 		if rec.ActualQty < 0 {
 			return t42EamErr{Code: http.StatusBadRequest, Msg: "实盘数量不能为负数，禁止过账调库"}
@@ -1463,7 +1457,7 @@ func (h *H) t42EamAbcApply(c *gin.Context) {
 			return t42EamErr{Code: http.StatusBadRequest, Msg: "盘点单与物资所属厂站不一致"}
 		}
 
-		diff := t42EamRound2(rec.ActualQty - rec.BookQty)
+		diff := httputil.Round2(rec.ActualQty - rec.BookQty)
 		kind := "in"
 		qty := diff
 		if diff < 0 {
@@ -1507,8 +1501,8 @@ func (h *H) t42EamAbcApply(c *gin.Context) {
 			Kind:       kind,
 			Qty:        qty,
 			Price:      price,
-			Amount:     t42EamRound2(qty * price),
-			After:      t42EamRound2(afterM.Stock),
+			Amount:     httputil.Round2(qty * price),
+			After:      httputil.Round2(afterM.Stock),
 			Purpose:    t42EamClip(purpose, 255),
 			OperatorID: b.User.ID,
 			Operator:   actor,
@@ -1618,7 +1612,7 @@ func PolishT42EamDemoData(db *gorm.DB) error {
 			},
 			{
 				CountCode: "ABC-T42-DEMO-B", PlantID: pB, MaterialID: idB, MaterialCode: codeB, MaterialName: nameB,
-				AbcClass: "B类(常规消耗)", BookQty: stockB, ActualQty: math.Max(0, stockB-1), DiffQty: t42EamRound2(math.Max(0, stockB-1) - stockB), UnitCostYuan: priceB,
+				AbcClass: "B类(常规消耗)", BookQty: stockB, ActualQty: math.Max(0, stockB-1), DiffQty: httputil.Round2(math.Max(0, stockB-1) - stockB), UnitCostYuan: priceB,
 				Reason: "季度常规盘点发现应急领用未及时核销", Status: "counted", Counter: "库管员",
 			},
 			{

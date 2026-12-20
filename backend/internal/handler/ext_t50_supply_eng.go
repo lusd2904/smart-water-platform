@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -333,11 +334,6 @@ func t50SupEngNextCode(prefix string) string {
 	return fmt.Sprintf("%s-%s-%04d", prefix, bizNow().Format("20060102150405"), n)
 }
 
-func t50SupEngRound(v float64, digits int) float64 {
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
-}
-
 func t50SupEngID(c *gin.Context) (uint, bool) {
 	v, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || v == 0 {
@@ -455,7 +451,7 @@ func t50SupEngCalcEnergySave(dayMpa, nightMpa float64) float64 {
 	if pct > 38 {
 		pct = 38
 	}
-	return t50SupEngRound(pct, 2)
+	return httputil.Round(pct, 2)
 }
 
 func t50SupEngFillInstall(r *T50InstallProject, pnames map[uint]string) {
@@ -564,8 +560,8 @@ func t50SupEngOrificeLeak(dnMm int, pressureMpa, hours float64) (float64, float6
 	effArea := pipeArea * ratio
 	headM := pressureMpa * 102.0
 	qM3S := t50SupEngOrificeCd * effArea * math.Sqrt(2.0*t50SupEngGravityAccel*headM)
-	qM3H := t50SupEngRound(qM3S*3600.0, 2)
-	total := t50SupEngRound(qM3H*hours, 2)
+	qM3H := httputil.Round(qM3S*3600.0, 2)
+	total := httputil.Round(qM3H*hours, 2)
 	return qM3H, total
 }
 
@@ -763,7 +759,7 @@ func (h *H) t50SupEngOverview(c *gin.Context) {
 	}
 	slaRate := 100.0
 	if validForSla > 0 {
-		slaRate = t50SupEngRound(float64(onTimeInstalls)*100.0/float64(validForSla), 1)
+		slaRate = httputil.Round(float64(onTimeInstalls)*100.0/float64(validForSla), 1)
 	}
 	stageSeries := make([]map[string]any, 0, len(t50SupEngStageOrder)+1)
 	for _, st := range t50SupEngStageOrder {
@@ -802,7 +798,7 @@ func (h *H) t50SupEngOverview(c *gin.Context) {
 		st := typeStat[k]
 		rate := 100.0
 		if st.Total > 0 {
-			rate = t50SupEngRound(float64(st.OnTime)*100.0/float64(st.Total), 1)
+			rate = httputil.Round(float64(st.OnTime)*100.0/float64(st.Total), 1)
 		}
 		slaByType = append(slaByType, map[string]any{
 			"type":     k,
@@ -842,7 +838,7 @@ func (h *H) t50SupEngOverview(c *gin.Context) {
 	}
 	avgEnergySave := 0.0
 	if len(rooms) > 0 {
-		avgEnergySave = t50SupEngRound(energySum/float64(len(rooms)), 2)
+		avgEnergySave = httputil.Round(energySum/float64(len(rooms)), 2)
 	}
 	sort.Slice(roomSeries, func(i, j int) bool {
 		return roomSeries[i]["daysRemaining"].(int) < roomSeries[j]["daysRemaining"].(int)
@@ -879,7 +875,7 @@ func (h *H) t50SupEngOverview(c *gin.Context) {
 	}
 	valveGoodRate := 100.0
 	if len(valves) > 0 {
-		valveGoodRate = t50SupEngRound(float64(goodValveCnt)*100.0/float64(len(valves)), 1)
+		valveGoodRate = httputil.Round(float64(goodValveCnt)*100.0/float64(len(valves)), 1)
 	}
 	zoneCodes := make([]string, 0, len(zoneSet))
 	for z := range zoneSet {
@@ -942,7 +938,7 @@ func (h *H) t50SupEngOverview(c *gin.Context) {
 		"zoneCodes":          zoneCodes,
 		"simTotal":           len(sims),
 		"simExpandedCount":   expandedSimCnt,
-		"simTotalEstLossM3":  t50SupEngRound(totalEstLoss, 1),
+		"simTotalEstLossM3":  httputil.Round(totalEstLoss, 1),
 		"simTotalTankers":    totalTankers,
 		"simSeries":          simSeries,
 	})
@@ -1106,13 +1102,13 @@ func (h *H) t50SupEngInstallCreate(c *gin.Context) {
 		ProjectName:       strings.TrimSpace(req.ProjectName),
 		ProjectType:       req.ProjectType,
 		SlaWorkdays:       sla,
-		ElapsedDays:       t50SupEngRound(elapsed, 1),
+		ElapsedDays:       httputil.Round(elapsed, 1),
 		SlaStatus:         t50SupEngCalcSlaStatus(sla, elapsed, "accepted"),
 		DesignDn:          req.DesignDn,
-		DailyDemandM3:     t50SupEngRound(req.DailyDemandM3, 1),
+		DailyDemandM3:     httputil.Round(req.DailyDemandM3, 1),
 		SurveyCoord:       strings.TrimSpace(req.SurveyCoord),
 		RedlineOutsideFee: 0,
-		InsideBudgetWan:   t50SupEngRound(math.Max(0, req.InsideBudgetWan), 2),
+		InsideBudgetWan:   httputil.Round(math.Max(0, req.InsideBudgetWan), 2),
 		Stage:             "accepted",
 		Note:              strings.TrimSpace(req.Note),
 	}
@@ -1217,7 +1213,7 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 			row.ApproverName = approver
 			row.RedlineOutsideFee = 0
 			if req.InsideBudgetWan > 0 {
-				row.InsideBudgetWan = t50SupEngRound(req.InsideBudgetWan, 2)
+				row.InsideBudgetWan = httputil.Round(req.InsideBudgetWan, 2)
 			}
 			row.QuotedAt = &now
 			row.Stage = "quoted"
@@ -1250,9 +1246,9 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 				resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("消毒浸泡时长 %.1f h 未达标（须 ≥ %.0f 小时），严禁通过验收", req.DisinfectHours, t50SupEngDisinfectHoursMin))
 				return fmt.Errorf("disinfect_hours")
 			}
-			row.PressureTestMpa = t50SupEngRound(req.PressureTestMpa, 2)
-			row.DisinfectClMgL = t50SupEngRound(req.DisinfectClMgL, 1)
-			row.DisinfectHours = t50SupEngRound(req.DisinfectHours, 1)
+			row.PressureTestMpa = httputil.Round(req.PressureTestMpa, 2)
+			row.DisinfectClMgL = httputil.Round(req.DisinfectClMgL, 1)
+			row.DisinfectHours = httputil.Round(req.DisinfectHours, 1)
 			row.TestedAt = &now
 			row.Stage = "tested"
 		case "connect":
@@ -1399,7 +1395,7 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 			return fmt.Errorf("action")
 		}
 		if req.ElapsedDays != nil && *req.ElapsedDays >= 0 {
-			row.ElapsedDays = t50SupEngRound(*req.ElapsedDays, 1)
+			row.ElapsedDays = httputil.Round(*req.ElapsedDays, 1)
 		}
 		if strings.TrimSpace(req.Note) != "" {
 			row.Note = strings.TrimSpace(req.Note)
@@ -1551,7 +1547,7 @@ func (h *H) t50SupEngSecRoomCreate(c *gin.Context) {
 	}
 	nightP := req.NightPressureMpa
 	if nightP <= 0 || nightP > dayP {
-		nightP = t50SupEngRound(math.Max(0.28, dayP-0.07), 2)
+		nightP = httputil.Round(math.Max(0.28, dayP-0.07), 2)
 	}
 	lastDate := strings.TrimSpace(req.LastCleanDate)
 	dueDate := ""
@@ -1579,10 +1575,10 @@ func (h *H) t50SupEngSecRoomCreate(c *gin.Context) {
 		SupplyZones:       strings.TrimSpace(req.SupplyZones),
 		PumpUnitSpec:      strings.TrimSpace(req.PumpUnitSpec),
 		TankCount:         req.TankCount,
-		TankVolM3:         t50SupEngRound(req.TankVolM3, 1),
-		HandoverFundWan:   t50SupEngRound(req.HandoverFundWan, 2),
-		TargetPressureMpa: t50SupEngRound(dayP, 2),
-		NightPressureMpa:  t50SupEngRound(nightP, 2),
+		TankVolM3:         httputil.Round(req.TankVolM3, 1),
+		HandoverFundWan:   httputil.Round(req.HandoverFundWan, 2),
+		TargetPressureMpa: httputil.Round(dayP, 2),
+		NightPressureMpa:  httputil.Round(nightP, 2),
 		EnergySavePct:     t50SupEngCalcEnergySave(dayP, nightP),
 		SecurityJson:      string(secBytes),
 		LastCleanDate:     lastDate,
@@ -1694,10 +1690,10 @@ func (h *H) t50SupEngSecRoomClean(c *gin.Context) {
 			CleanDate:         cleanDate,
 			DrainConfirmed:    req.DrainConfirmed,
 			ScrubConfirmed:    req.ScrubConfirmed,
-			SoakClMgL:         t50SupEngRound(req.SoakClMgL, 1),
+			SoakClMgL:         httputil.Round(req.SoakClMgL, 1),
 			SoakMinutes:       req.SoakMinutes,
-			RinseTurbidityNtu: t50SupEngRound(req.RinseTurbidityNtu, 2),
-			RinseClMgL:        t50SupEngRound(req.RinseClMgL, 2),
+			RinseTurbidityNtu: httputil.Round(req.RinseTurbidityNtu, 2),
+			RinseClMgL:        httputil.Round(req.RinseClMgL, 2),
 			ColiformPass:      req.ColiformPass,
 			LabReportNo:       strings.TrimSpace(req.LabReportNo),
 			CleanStatus:       status,
@@ -1835,7 +1831,7 @@ func (h *H) t50SupEngValveCreate(c *gin.Context) {
 	if code == "" {
 		code = t50SupEngNextCode(fmt.Sprintf("V-DN%d", req.PipeDn))
 	}
-	openPct := t50SupEngRound(float64(req.CurrentTurns)*100.0/float64(req.FullTurns), 1)
+	openPct := httputil.Round(float64(req.CurrentTurns)*100.0/float64(req.FullTurns), 1)
 	row := T50PipeValve{
 		ValveCode:        code,
 		PlantID:          req.PlantID,
@@ -1847,7 +1843,7 @@ func (h *H) t50SupEngValveCreate(c *gin.Context) {
 		FullTurns:        req.FullTurns,
 		CurrentTurns:     req.CurrentTurns,
 		OpenPct:          openPct,
-		BuriedDepthM:     t50SupEngRound(req.BuriedDepthM, 2),
+		BuriedDepthM:     httputil.Round(req.BuriedDepthM, 2),
 		WellCondition:    cond,
 		LastExerciseDate: bizNow().Format("2006-01-02"),
 		UpstreamNode:     strings.TrimSpace(req.UpstreamNode),
@@ -1911,7 +1907,7 @@ func (h *H) t50SupEngValveExercise(c *gin.Context) {
 		exDate = norm
 	}
 	row.CurrentTurns = turns
-	row.OpenPct = t50SupEngRound(float64(turns)*100.0/float64(row.FullTurns), 1)
+	row.OpenPct = httputil.Round(float64(turns)*100.0/float64(row.FullTurns), 1)
 	row.WellCondition = cond
 	row.LastExerciseDate = exDate
 	if strings.TrimSpace(req.Note) != "" {
@@ -2112,8 +2108,8 @@ func (h *H) t50SupEngBurstSimRun(c *gin.Context) {
 		ZoneCode:           zone,
 		BurstLocation:      loc,
 		BurstPipeDn:        req.BurstPipeDn,
-		WorkPressureMpa:    t50SupEngRound(req.WorkPressureMpa, 2),
-		BurstHours:         t50SupEngRound(req.BurstHours, 1),
+		WorkPressureMpa:    httputil.Round(req.WorkPressureMpa, 2),
+		BurstHours:         httputil.Round(req.BurstHours, 1),
 		EstLeakRateM3H:     leakRate,
 		EstTotalLossM3:     totalLoss,
 		PrimaryValvesJson:  string(pj),

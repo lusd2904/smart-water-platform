@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -251,11 +252,6 @@ func t29b3EmptyScopeList(c *gin.Context, extra ...gin.H) {
 		}
 	}
 	resp.OK(c, res)
-}
-
-func t29b3Round(v float64, n int) float64 {
-	p := math.Pow(10, float64(n))
-	return math.Round(v*p) / p
 }
 
 // t29b3BackfillBindings 当关联表为空时，将已有厂站/设备/泵站/排口/分区的初始分类与 3D/GIS 关联键一次性落库
@@ -569,10 +565,10 @@ func (h *H) t29b3DeviceAvailability(c *gin.Context) {
 		}
 	}
 
-	availPct := t29b3Round(float64(overall.Intact)*100/float64(overall.Total), 2)
+	availPct := httputil.Round(float64(overall.Intact)*100/float64(overall.Total), 2)
 	var critPct any
 	if overall.CritTotal > 0 {
-		critPct = t29b3Round(float64(overall.CritIntact)*100/float64(overall.CritTotal), 2)
+		critPct = httputil.Round(float64(overall.CritIntact)*100/float64(overall.CritTotal), 2)
 	}
 
 	var repairCount int64
@@ -584,7 +580,7 @@ func (h *H) t29b3DeviceAvailability(c *gin.Context) {
 	var mtbfHours any
 	var mtbfSource = "missing"
 	if repairCount > 0 && overall.RunHoursSum > 0 {
-		mtbfHours = t29b3Round(overall.RunHoursSum/float64(repairCount), 1)
+		mtbfHours = httputil.Round(overall.RunHoursSum/float64(repairCount), 1)
 		mtbfSource = "estimated"
 	}
 
@@ -597,14 +593,14 @@ func (h *H) t29b3DeviceAvailability(c *gin.Context) {
 		byFac = append(byFac, gin.H{
 			"facilityType": f.Code, "facilityName": f.Name,
 			"total": a.Total, "intact": a.Intact, "fault": a.Fault, "maintain": a.Maintain,
-			"availabilityPct": t29b3Round(float64(a.Intact)*100/float64(a.Total), 2),
+			"availabilityPct": httputil.Round(float64(a.Intact)*100/float64(a.Total), 2),
 		})
 	}
 	if a := facAgg["unclassified"]; a != nil {
 		byFac = append(byFac, gin.H{
 			"facilityType": "", "facilityName": "未分类",
 			"total": a.Total, "intact": a.Intact, "fault": a.Fault, "maintain": a.Maintain,
-			"availabilityPct": t29b3Round(float64(a.Intact)*100/float64(a.Total), 2),
+			"availabilityPct": httputil.Round(float64(a.Intact)*100/float64(a.Total), 2),
 		})
 	}
 
@@ -618,7 +614,7 @@ func (h *H) t29b3DeviceAvailability(c *gin.Context) {
 		byPlant = append(byPlant, gin.H{
 			"plantId": pid, "plantName": pNames[pid],
 			"total": a.Total, "intact": a.Intact, "fault": a.Fault, "maintain": a.Maintain,
-			"availabilityPct": t29b3Round(float64(a.Intact)*100/float64(a.Total), 2),
+			"availabilityPct": httputil.Round(float64(a.Intact)*100/float64(a.Total), 2),
 		})
 	}
 
@@ -631,8 +627,8 @@ func (h *H) t29b3DeviceAvailability(c *gin.Context) {
 		"mtbfHours":   mtbfHours, "mtbfSource": mtbfSource,
 		"mttrHours": nil, "mttrSource": "missing", "mttrNote": "maint_records 未采集停机恢复耗时，暂缺测",
 		"bound3d": overall.Bound3D, "boundGis": overall.BoundGIS,
-		"bound3dPct":  t29b3Round(float64(overall.Bound3D)*100/float64(total), 1),
-		"boundGisPct": t29b3Round(float64(overall.BoundGIS)*100/float64(total), 1),
+		"bound3dPct":  httputil.Round(float64(overall.Bound3D)*100/float64(total), 1),
+		"boundGisPct": httputil.Round(float64(overall.BoundGIS)*100/float64(total), 1),
 		"source":      "measured", "isDemo": false, "asOf": asOf,
 		"byFacility": byFac, "byPlant": byPlant,
 	})

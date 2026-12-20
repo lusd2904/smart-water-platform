@@ -7,11 +7,11 @@ package handler
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"sync"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 
@@ -600,20 +600,20 @@ func t51McCalibrateUnitWaterCosts(db *gorm.DB, wwtpSet map[uint]bool, bywID, xjI
 		}
 
 		if pl, ok := plantByID[pid]; ok && pl.Capacity > 0 && row.VolumeWanM3 > pl.Capacity*30.0*1.05 {
-			newVol := t51McRound(pl.Capacity*28.0, 2)
+			newVol := httputil.Round(pl.Capacity*28.0, 2)
 			if newVol > 0 {
 				ratio := newVol / row.VolumeWanM3
-				power := t51McRound(row.PowerCostWan*ratio, 2)
-				chem := t51McRound(row.ChemCostWan*ratio, 2)
-				labor := t51McRound(row.LaborCostWan*ratio, 2)
-				maint := t51McRound(row.MaintCostWan*ratio, 2)
-				sludgeOrRaw := t51McRound(row.SludgeOrRawCostWan*ratio, 2)
-				deprec := t51McRound(row.DeprecAdminCostWan*ratio, 2)
-				total := t51McRound(power+chem+labor+maint+sludgeOrRaw+deprec, 2)
-				unit := t51McRound(total/newVol, 3)
+				power := httputil.Round(row.PowerCostWan*ratio, 2)
+				chem := httputil.Round(row.ChemCostWan*ratio, 2)
+				labor := httputil.Round(row.LaborCostWan*ratio, 2)
+				maint := httputil.Round(row.MaintCostWan*ratio, 2)
+				sludgeOrRaw := httputil.Round(row.SludgeOrRawCostWan*ratio, 2)
+				deprec := httputil.Round(row.DeprecAdminCostWan*ratio, 2)
+				total := httputil.Round(power+chem+labor+maint+sludgeOrRaw+deprec, 2)
+				unit := httputil.Round(total/newVol, 3)
 				varPct := row.VariancePct
 				if row.BenchmarkYuan > 0 {
-					varPct = t51McRound((unit-row.BenchmarkYuan)/row.BenchmarkYuan*100.0, 2)
+					varPct = httputil.Round((unit-row.BenchmarkYuan)/row.BenchmarkYuan*100.0, 2)
 				}
 				updates["volume_wan_m3"] = newVol
 				updates["power_cost_wan"] = power
@@ -662,13 +662,13 @@ func t51McCalibrateGovReportPackages(db *gorm.DB, plantByID map[uint]model.Plant
 
 		changed := false
 		if hasPlant && pl.Capacity > 0 && pkg.WaterVolWanM3 > pl.Capacity*maxFactor {
-			newVol := t51McRound(pl.Capacity*targetFactor, 2)
+			newVol := httputil.Round(pl.Capacity*targetFactor, 2)
 			ratio := newVol / pkg.WaterVolWanM3
 			pkg.WaterVolWanM3 = newVol
-			pkg.CodReducedT = t51McRound(pkg.CodReducedT*ratio, 2)
-			pkg.DrySludgeT = t51McRound(pkg.DrySludgeT*ratio, 2)
+			pkg.CodReducedT = httputil.Round(pkg.CodReducedT*ratio, 2)
+			pkg.DrySludgeT = httputil.Round(pkg.DrySludgeT*ratio, 2)
 			if pkg.CodReducedT > 0 {
-				pkg.SludgeRatioKgPerKgCod = t51McRound(pkg.DrySludgeT/pkg.CodReducedT, 4)
+				pkg.SludgeRatioKgPerKgCod = httputil.Round(pkg.DrySludgeT/pkg.CodReducedT, 4)
 			}
 			changed = true
 		}
@@ -744,15 +744,15 @@ func t51McHealAcceptedPkg(db *gorm.DB, pkg *T50GovReportPackage, checks []t50Gov
 		monthlyInflow := t51McLookupMonthlyInflowWanM3(db, pkg.PlantID, pkg.PeriodLabel)
 		if monthlyInflow > 0 && (pl.Capacity <= 0 || monthlyInflow <= pl.Capacity*maxFactor) && pkg.WaterVolWanM3 > 0 {
 			ratio := monthlyInflow / pkg.WaterVolWanM3
-			pkg.WaterVolWanM3 = t51McRound(monthlyInflow, 2)
-			pkg.CodReducedT = t51McRound(pkg.CodReducedT*ratio, 2)
-			pkg.DrySludgeT = t51McRound(pkg.DrySludgeT*ratio, 2)
+			pkg.WaterVolWanM3 = httputil.Round(monthlyInflow, 2)
+			pkg.CodReducedT = httputil.Round(pkg.CodReducedT*ratio, 2)
+			pkg.DrySludgeT = httputil.Round(pkg.DrySludgeT*ratio, 2)
 		}
 	}
 
 	if pkg.WaterVolWanM3 <= 0 {
 		if pl.Capacity > 0 {
-			pkg.WaterVolWanM3 = t51McRound(pl.Capacity*28.0, 2)
+			pkg.WaterVolWanM3 = httputil.Round(pl.Capacity*28.0, 2)
 		} else {
 			pkg.WaterVolWanM3 = 100.0
 		}
@@ -763,14 +763,14 @@ func t51McHealAcceptedPkg(db *gorm.DB, pkg *T50GovReportPackage, checks []t50Gov
 		codConc = pkg.CodReducedT * 100.0 / pkg.WaterVolWanM3
 	}
 	if pkg.CodReducedT <= 0 || codConc < 40 || codConc > 650 {
-		pkg.CodReducedT = t51McRound(pkg.WaterVolWanM3*2.2, 2) // 折算 220 mg/L
+		pkg.CodReducedT = httputil.Round(pkg.WaterVolWanM3*2.2, 2) // 折算 220 mg/L
 	}
 	if pkg.CodReducedT > 0 {
 		ratio := pkg.DrySludgeT / pkg.CodReducedT
 		if ratio < 0.45 || ratio > 1.35 {
-			pkg.DrySludgeT = t51McRound(pkg.CodReducedT*0.85, 2)
+			pkg.DrySludgeT = httputil.Round(pkg.CodReducedT*0.85, 2)
 		}
-		pkg.SludgeRatioKgPerKgCod = t51McRound(pkg.DrySludgeT/pkg.CodReducedT, 4)
+		pkg.SludgeRatioKgPerKgCod = httputil.Round(pkg.DrySludgeT/pkg.CodReducedT, 4)
 	}
 	if pkg.PowerKwhM3 < 0.15 || pkg.PowerKwhM3 > 0.85 {
 		pkg.PowerKwhM3 = 0.32
@@ -995,14 +995,6 @@ func t51McResolveUniqueCode(db *gorm.DB, table, col string, id uint, oldVal stri
 }
 
 // ---------- 辅助函数 ----------
-
-func t51McRound(v float64, decimals int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(decimals))
-	return math.Round(v*p) / p
-}
 
 func t51McToUint(v any) uint {
 	switch x := v.(type) {

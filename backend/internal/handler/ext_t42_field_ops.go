@@ -14,13 +14,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -198,11 +198,6 @@ func t42FieldActor(c *gin.Context) string {
 func t42FieldNextCode(prefix string) string {
 	n := t42FieldSeq.Add(1)
 	return fmt.Sprintf("%s-%s-%04d", prefix, bizNow().Format("20060102150405"), n%10000)
-}
-
-func t42FieldRound(v float64, digits int) float64 {
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
 }
 
 func t42FieldPtrTime(t time.Time) *time.Time {
@@ -467,8 +462,8 @@ func (h *H) t42FieldOverview(c *gin.Context) {
 
 	resp.OK(c, gin.H{
 		"patrolTotal":       len(patrols),
-		"patrolDistanceKm":  t42FieldRound(totalDist, 2),
-		"patrolDesiltM3":    t42FieldRound(totalDesilt, 2),
+		"patrolDistanceKm":  httputil.Round(totalDist, 2),
+		"patrolDesiltM3":    httputil.Round(totalDesilt, 2),
 		"patrolDefectTotal": defectTotal,
 		"patrolDispatched":  dispatchedCnt,
 		"assetTypes":        len(assets),
@@ -621,8 +616,8 @@ func (h *H) t42FieldPatrolCreate(c *gin.Context) {
 		VehiclePlate: strings.TrimSpace(req.VehiclePlate),
 		ZoneName:     zone,
 		TrackJson:    track,
-		DistanceKm:   t42FieldRound(req.DistanceKm, 2),
-		DesiltM3:     t42FieldRound(req.DesiltM3, 2),
+		DistanceKm:   httputil.Round(req.DistanceKm, 2),
+		DesiltM3:     httputil.Round(req.DesiltM3, 2),
 		DefectFound:  req.DefectFound,
 		Summary:      strings.TrimSpace(req.Summary),
 		Status:       st,
@@ -685,14 +680,14 @@ func (h *H) t42FieldPatrolUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "巡检里程不能为负数")
 			return
 		}
-		row.DistanceKm = t42FieldRound(*req.DistanceKm, 2)
+		row.DistanceKm = httputil.Round(*req.DistanceKm, 2)
 	}
 	if req.DesiltM3 != nil {
 		if *req.DesiltM3 < 0 {
 			resp.Fail(c, http.StatusBadRequest, "清淤方量不能为负数")
 			return
 		}
-		row.DesiltM3 = t42FieldRound(*req.DesiltM3, 2)
+		row.DesiltM3 = httputil.Round(*req.DesiltM3, 2)
 	}
 	if req.DefectFound != nil {
 		if *req.DefectFound < 0 {
@@ -1376,7 +1371,7 @@ func (h *H) t42FieldReviewGenerate(c *gin.Context) {
 	}
 	closedRate := 0.0
 	if woTotal64 > 0 {
-		closedRate = t42FieldRound(float64(woDone64)*100.0/float64(woTotal64), 1)
+		closedRate = httputil.Round(float64(woDone64)*100.0/float64(woTotal64), 1)
 	}
 
 	// 3. 聚合告警数（alarms）
@@ -1450,7 +1445,7 @@ func (h *H) t42FieldReviewGenerate(c *gin.Context) {
 		pumpDispatchCnt64, dispatchedQty,
 		hydroOrderCnt64, mtnAlertCnt64,
 		alarmTotal64, woTotal64, closedRate, woDone64,
-		patrolCnt64, t42FieldRound(patrolDesiltSum, 1),
+		patrolCnt64, httputil.Round(patrolDesiltSum, 1),
 	)
 
 	var adviceList []string
@@ -1484,7 +1479,7 @@ func (h *H) t42FieldReviewGenerate(c *gin.Context) {
 		EventName:        eventName,
 		WindowStart:      winStart,
 		WindowEnd:        winEnd,
-		MaxRainMm:        t42FieldRound(req.MaxRainMm, 1),
+		MaxRainMm:        httputil.Round(req.MaxRainMm, 1),
 		PumpDispatchCnt:  int(pumpDispatchCnt64),
 		HydroOrderCnt:    int(hydroOrderCnt64),
 		MountainAlertCnt: int(mtnAlertCnt64),
@@ -1542,7 +1537,7 @@ func (h *H) t42FieldReviewUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "最大降雨量不能为负数")
 			return
 		}
-		row.MaxRainMm = t42FieldRound(*req.MaxRainMm, 1)
+		row.MaxRainMm = httputil.Round(*req.MaxRainMm, 1)
 	}
 	if req.LessonsSummary != nil {
 		row.LessonsSummary = strings.TrimSpace(*req.LessonsSummary)

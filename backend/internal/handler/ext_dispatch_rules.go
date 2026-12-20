@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -186,7 +187,7 @@ func t29d1CanEdit(c *gin.Context) bool {
 }
 
 func t29d1CodeNum(v float64, unit, code string) t29d1Num {
-	v = t29d1Round(v)
+	v = httputil.Round4(v)
 	return t29d1Num{Value: &v, Unit: unit, Source: "seed", IsDemo: true, Origin: "catalog", Code: code}
 }
 
@@ -251,8 +252,6 @@ func t29d1CatalogDoc() t29d1Catalog {
 	}
 }
 
-func t29d1Round(v float64) float64 { return math.Round(v*10000) / 10000 }
-
 func t29d1Same(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
 func t29d1ReadNum(raw json.RawMessage) (*float64, error) {
@@ -286,7 +285,7 @@ func t29d1Norm(raw json.RawMessage, unit, code string, catalog *float64, now tim
 	if v == nil {
 		return t29d1MissingNum(unit, code), nil
 	}
-	rounded := t29d1Round(*v)
+	rounded := httputil.Round4(*v)
 	if catalog != nil && t29d1Same(rounded, *catalog) {
 		return t29d1CodeNum(rounded, unit, code), nil
 	}

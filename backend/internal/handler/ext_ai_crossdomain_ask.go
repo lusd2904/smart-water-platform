@@ -9,6 +9,7 @@ import (
 
 	"swplatform/internal/ai"
 	"swplatform/internal/dsl"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 
@@ -193,11 +194,6 @@ func (h *H) aiCrossResp(title, answer string, res *dsl.Result, conf float64, fol
 		out["advice"] = advice
 	}
 	return out
-}
-
-func aiCrossRound(v float64, n int) float64 {
-	p := math.Pow10(n)
-	return math.Round(v*p) / p
 }
 
 // =====================================================================
@@ -405,13 +401,13 @@ func (h *H) aiAskEffluentCompliance(sc *mw.Scope, msg string) gin.H {
 		}
 		rate := 0.0
 		if len(slots) > 0 {
-			rate = aiCrossRound(float64(good)/float64(len(slots))*100, 1)
+			rate = httputil.Round(float64(good)/float64(len(slots))*100, 1)
 		}
 		name := names[pid]
 		if name == "" {
 			name = fmt.Sprintf("厂站#%d", pid)
 		}
-		rows = append(rows, plantRow{id: pid, name: name, rate: rate, inflow: aiCrossRound(inf, 1), slots: len(slots), good: good})
+		rows = append(rows, plantRow{id: pid, name: name, rate: rate, inflow: httputil.Round(inf, 1), slots: len(slots), good: good})
 		totalInflow += inf
 		totalSlots += len(slots)
 		totalGood += good
@@ -428,7 +424,7 @@ func (h *H) aiAskEffluentCompliance(sc *mw.Scope, msg string) gin.H {
 
 	overallRate := 0.0
 	if totalSlots > 0 {
-		overallRate = aiCrossRound(float64(totalGood)/float64(totalSlots)*100, 1)
+		overallRate = httputil.Round(float64(totalGood)/float64(totalSlots)*100, 1)
 	}
 
 	var details []string
@@ -512,11 +508,11 @@ func (h *H) aiAskInflowYoY(sc *mw.Scope, msg string) gin.H {
 		{Key: "dim", Name: "范围"},
 		{Key: "inflow", Name: "本月处理水量", Unit: "m³"},
 	}
-	row := map[string]any{"dim": h.aiCrossScopeLabel(sc), "inflow": aiCrossRound(curSum, 1)}
+	row := map[string]any{"dim": h.aiCrossScopeLabel(sc), "inflow": httputil.Round(curSum, 1)}
 	metrics := []string{"inflow"}
 
 	if yoyN > 0 && yoySum > 0 {
-		yoyPct := aiCrossRound((curSum-yoySum)/yoySum*100, 2)
+		yoyPct := httputil.Round((curSum-yoySum)/yoySum*100, 2)
 		fmt.Fprintf(&sb, "去年同期为 %s m³，同比变化 %+.2f%%。", ai.FmtNum(yoySum), yoyPct)
 		cols = append(cols, dsl.Column{Key: "yoy_pct", Name: "同比增长率", Unit: "%"})
 		row["yoy_pct"] = yoyPct
@@ -524,7 +520,7 @@ func (h *H) aiAskInflowYoY(sc *mw.Scope, msg string) gin.H {
 	} else {
 		sb.WriteString("去年同期暂无实测记录（缺测），无法计算同比。")
 		if momN > 0 && momSum > 0 {
-			momPct := aiCrossRound((curSum-momSum)/momSum*100, 2)
+			momPct := httputil.Round((curSum-momSum)/momSum*100, 2)
 			fmt.Fprintf(&sb, "上月全月累计为 %s m³（环比参考 %+.2f%%，非同比口径）。", ai.FmtNum(momSum), momPct)
 		}
 	}
@@ -658,8 +654,8 @@ func (h *H) aiAskFaultDevices(sc *mw.Scope, msg string) gin.H {
 		dslRows = append(dslRows, map[string]any{
 			"dim":       pn + "·" + d.Name,
 			"plantId":   d.PlantID,
-			"health":    aiCrossRound(d.Health, 1),
-			"run_hours": aiCrossRound(d.RunHours, 1),
+			"health":    httputil.Round(d.Health, 1),
+			"run_hours": httputil.Round(d.RunHours, 1),
 		})
 	}
 	answer := fmt.Sprintf("%s当前共有 %d 台故障设备（总台账 %d 台）：%s。",
@@ -758,17 +754,17 @@ func (h *H) aiAskSupplyOverview(sc *mw.Scope, msg string) gin.H {
 	}
 
 	cols := []dsl.Column{{Key: "dim", Name: "范围"}, {Key: "supply_wan_m3", Name: "供水量", Unit: "万m³"}}
-	rowMap := map[string]any{"dim": scopeName, "supply_wan_m3": aiCrossRound(supplySum, 2)}
+	rowMap := map[string]any{"dim": scopeName, "supply_wan_m3": httputil.Round(supplySum, 2)}
 	metrics := []string{"supply_wan_m3"}
 
 	pressText := "管网压力合格率缺测"
 	var pressRate *float64
 	if pTot > 0 {
-		v := aiCrossRound(float64(pOk)/float64(pTot)*100, 1)
+		v := httputil.Round(float64(pOk)/float64(pTot)*100, 1)
 		pressRate = &v
 		pressText = fmt.Sprintf("管网压力合格率 %.1f%%（%d/%d 点次合格）", v, pOk, pTot)
 	} else if pressFromDmaTot > 0 {
-		v := aiCrossRound(float64(pressFromDmaOK)/float64(pressFromDmaTot)*100, 1)
+		v := httputil.Round(float64(pressFromDmaOK)/float64(pressFromDmaTot)*100, 1)
 		pressRate = &v
 		pressText = fmt.Sprintf("DMA 测点压力合格率 %.1f%%（%d/%d 分区达标）", v, pressFromDmaOK, pressFromDmaTot)
 	}
@@ -780,10 +776,10 @@ func (h *H) aiAskSupplyOverview(sc *mw.Scope, msg string) gin.H {
 
 	nrwText := ""
 	if supplySum > 0 && salesSum > 0 {
-		nrw := aiCrossRound((supplySum-salesSum)/supplySum*100, 2)
+		nrw := httputil.Round((supplySum-salesSum)/supplySum*100, 2)
 		nrwText = fmt.Sprintf("，综合产销差率 %.2f%%", nrw)
 	}
-	answer := fmt.Sprintf("%s%s供水量为 %.2f 万m³，%s%s。", scopeName, dateNote, aiCrossRound(supplySum, 2), pressText, nrwText)
+	answer := fmt.Sprintf("%s%s供水量为 %.2f 万m³，%s%s。", scopeName, dateNote, httputil.Round(supplySum, 2), pressText, nrwText)
 
 	res := &dsl.Result{
 		Query: dsl.Query{
@@ -847,7 +843,7 @@ func (h *H) aiAskSupplyLeak(sc *mw.Scope, msg string) gin.H {
 		}
 		if sup > 0 {
 			dailySupply = sup
-			v := aiCrossRound((sup-sal)/sup*100, 2)
+			v := httputil.Round((sup-sal)/sup*100, 2)
 			dailyNRW = &v
 		}
 	}
@@ -855,7 +851,7 @@ func (h *H) aiAskSupplyLeak(sc *mw.Scope, msg string) gin.H {
 	if len(dmaMeters) == 0 {
 		if dailyNRW != nil {
 			answer := fmt.Sprintf("%s%s综合产销差（NRW）为 %.2f%%（供水量 %.2f 万m³）；但 DMA 分区修正台账（sup_dma_daily_meters）缺测，无法核算 CJJ 92 修正漏损率（RBL）及夜间最小流量（MNF），不以产销差替代漏损率。",
-				scopeName, usedNote, *dailyNRW, aiCrossRound(dailySupply, 2))
+				scopeName, usedNote, *dailyNRW, httputil.Round(dailySupply, 2))
 			res := &dsl.Result{
 				Query: dsl.Query{
 					Metrics:   []string{"nrw_pct"},
@@ -950,17 +946,17 @@ func (h *H) aiAskSupplyLeak(sc *mw.Scope, msg string) gin.H {
 	})
 
 	nDma := float64(len(list))
-	avgRWL := aiCrossRound(rwlTot/nDma, 2)
-	avgNRW := aiCrossRound(nrwTot/nDma, 2)
+	avgRWL := httputil.Round(rwlTot/nDma, 2)
+	avgNRW := httputil.Round(nrwTot/nDma, 2)
 	if dailyNRW != nil {
 		avgNRW = *dailyNRW
 	}
-	avgMNF := aiCrossRound(mnfTot/nDma, 2)
-	avgNetLeak := aiCrossRound(netLeakTot/nDma, 2)
+	avgMNF := httputil.Round(mnfTot/nDma, 2)
+	avgNetLeak := httputil.Round(netLeakTot/nDma, 2)
 
 	var sb strings.Builder
 	if rblCnt > 0 {
-		avgRBL := aiCrossRound(rblTot/float64(rblCnt), 2)
+		avgRBL := httputil.Round(rblTot/float64(rblCnt), 2)
 		grade := "一级（≤10%）"
 		if avgRBL > 12 {
 			grade = "未达标（>12%）"
@@ -989,10 +985,10 @@ func (h *H) aiAskSupplyLeak(sc *mw.Scope, msg string) gin.H {
 
 	dslRows := make([]map[string]any, 0, len(list))
 	for _, a := range list {
-		rblVal := aiCrossRound(a.rblSum/float64(a.n), 2)
-		nrwVal := aiCrossRound(a.nrwSum/float64(a.n), 2)
-		mnfVal := aiCrossRound(a.mnfSum/float64(a.n), 2)
-		netVal := aiCrossRound(a.netLeakSum/float64(a.n), 2)
+		rblVal := httputil.Round(a.rblSum/float64(a.n), 2)
+		nrwVal := httputil.Round(a.nrwSum/float64(a.n), 2)
+		mnfVal := httputil.Round(a.mnfSum/float64(a.n), 2)
+		netVal := httputil.Round(a.netLeakSum/float64(a.n), 2)
 		dslRows = append(dslRows, map[string]any{
 			"dim":          a.name,
 			"rbl_pct":      rblVal,
@@ -1110,7 +1106,7 @@ func (h *H) aiAskSupplyQuality(sc *mw.Scope, msg string) gin.H {
 		if i < 5 {
 			descs = append(descs, fmt.Sprintf("%s（%s）", e.name, strings.Join(e.issues, "，")))
 		}
-		dslRows = append(dslRows, map[string]any{"dim": e.name, "exceed_items": float64(len(e.issues)), "value": aiCrossRound(e.val, 3)})
+		dslRows = append(dslRows, map[string]any{"dim": e.name, "exceed_items": float64(len(e.issues)), "value": httputil.Round(e.val, 3)})
 	}
 	res := &dsl.Result{
 		Query:   dsl.Query{Metrics: []string{"exceed_items"}, PlantIDs: sc.PlantIDs, GroupBy: "plant", TimeRange: dsl.TimeRange{Preset: "today"}, Chart: "rank", Title: "水质超标监测点"},
@@ -1257,7 +1253,7 @@ func (h *H) aiAskDrainageWaterlog(sc *mw.Scope, msg string) gin.H {
 					wlTexts = append(wlTexts, fmt.Sprintf("%s（%.1f cm%s）", p.Name, r.Depth, tag))
 				}
 				if r.Depth > 0 || len(dslRows) < 10 {
-					dslRows = append(dslRows, map[string]any{"dim": p.Name, "depth_cm": aiCrossRound(r.Depth, 1)})
+					dslRows = append(dslRows, map[string]any{"dim": p.Name, "depth_cm": httputil.Round(r.Depth, 1)})
 				}
 			}
 		}
@@ -1274,7 +1270,7 @@ func (h *H) aiAskDrainageWaterlog(sc *mw.Scope, msg string) gin.H {
 					lvTexts = append(lvTexts, fmt.Sprintf("%s（%.2f / 警戒 %.2f %s）", mp.Name, mp.Last, mp.Limit, mp.Unit))
 				}
 				if !wantWaterlog {
-					dslRows = append(dslRows, map[string]any{"dim": mp.Name, "level": aiCrossRound(mp.Last, 2), "limit": aiCrossRound(mp.Limit, 2)})
+					dslRows = append(dslRows, map[string]any{"dim": mp.Name, "level": httputil.Round(mp.Last, 2), "limit": httputil.Round(mp.Limit, 2)})
 				}
 			}
 		}
@@ -1384,11 +1380,11 @@ func (h *H) aiAskDrainagePump(sc *mw.Scope, msg string) gin.H {
 	dslRows := make([]map[string]any, 0, len(stations))
 	var topRun []string
 	for _, st := range stations {
-		rh := aiCrossRound(runHoursByStation[st.ID], 1)
+		rh := httputil.Round(runHoursByStation[st.ID], 1)
 		dslRows = append(dslRows, map[string]any{
 			"dim":       st.Name,
 			"run_hours": rh,
-			"level":     aiCrossRound(st.Level, 2),
+			"level":     httputil.Round(st.Level, 2),
 		})
 	}
 	sort.SliceStable(dslRows, func(i, j int) bool {
@@ -1529,7 +1525,7 @@ func (h *H) aiAskDrainageOutfall(sc *mw.Scope, msg string) gin.H {
 		parts = append(parts, fmt.Sprintf("共有排口 %d 个（旱天有水 %d 个，已销号 %d 个）", len(outs), dryCnt, closedCnt))
 	}
 	if mpOk+mpFail > 0 {
-		rate := aiCrossRound(float64(mpOk)/float64(mpOk+mpFail)*100, 1)
+		rate := httputil.Round(float64(mpOk)/float64(mpOk+mpFail)*100, 1)
 		parts = append(parts, fmt.Sprintf("在线水质监测点达标率 %.1f%%（%d/%d 达标）", rate, mpOk, mpOk+mpFail))
 	} else {
 		parts = append(parts, "排口在线水质传感器暂未接入实测（缺测）")
@@ -1674,9 +1670,9 @@ func (h *H) aiAskHydroOverLimit(sc *mw.Scope, msg string) gin.H {
 		}
 		dslRows = append(dslRows, map[string]any{
 			"dim":     o.name,
-			"over_m":  aiCrossRound(o.over, 2),
-			"level_m": aiCrossRound(o.level, 2),
-			"limit_m": aiCrossRound(o.limit, 2),
+			"over_m":  httputil.Round(o.over, 2),
+			"level_m": httputil.Round(o.level, 2),
+			"limit_m": httputil.Round(o.limit, 2),
 		})
 	}
 	answer := fmt.Sprintf("%s当前共有 %d 处水位超汛限/超警戒（其中超汛限水库 %d 座、超警戒堤防 %d 段）：%s。",
@@ -1740,14 +1736,14 @@ func (h *H) aiAskHydroRain(sc *mw.Scope, msg string) gin.H {
 		for _, v := range obsStSum {
 			obsArea24 += v
 		}
-		obsArea24 = aiCrossRound(obsArea24/float64(len(obsStSum)), 1)
+		obsArea24 = httputil.Round(obsArea24/float64(len(obsStSum)), 1)
 	}
 	fcArea24 := 0.0
 	if len(fcStSum) > 0 {
 		for _, v := range fcStSum {
 			fcArea24 += v
 		}
-		fcArea24 = aiCrossRound(fcArea24/float64(len(fcStSum)), 1)
+		fcArea24 = httputil.Round(fcArea24/float64(len(fcStSum)), 1)
 	}
 
 	var times []time.Time
@@ -1772,7 +1768,7 @@ func (h *H) aiAskHydroRain(sc *mw.Scope, msg string) gin.H {
 		for _, v := range vals {
 			sum += v
 		}
-		avg := aiCrossRound(sum/math.Max(1, float64(len(vals))), 2)
+		avg := httputil.Round(sum/math.Max(1, float64(len(vals))), 2)
 		if isFc && avg > peakFcMM {
 			peakFcMM = avg
 			peakFcTime = t.In(aiCST).Format("01-02 15:04")
@@ -1848,7 +1844,7 @@ func (h *H) aiAskHydroProjectLevee(sc *mw.Scope, msg string) gin.H {
 			progSum := 0.0
 			for _, cp := range cps {
 				progSum += cp.Progress
-				dslRows = append(dslRows, map[string]any{"dim": cp.Name, "progress_pct": aiCrossRound(cp.Progress, 1), "budget_wan": aiCrossRound(cp.Budget, 1)})
+				dslRows = append(dslRows, map[string]any{"dim": cp.Name, "progress_pct": httputil.Round(cp.Progress, 1), "budget_wan": httputil.Round(cp.Budget, 1)})
 			}
 			parts = append(parts, fmt.Sprintf("在建工程 %d 项，平均进度 %.1f%%", len(cps), progSum/float64(len(cps))))
 		}
@@ -1861,14 +1857,14 @@ func (h *H) aiAskHydroProjectLevee(sc *mw.Scope, msg string) gin.H {
 				if len(cps) == 0 {
 					rate := 0.0
 					if hp.InspectPlan > 0 {
-						rate = aiCrossRound(float64(hp.InspectDone)/float64(hp.InspectPlan)*100, 1)
+						rate = httputil.Round(float64(hp.InspectDone)/float64(hp.InspectPlan)*100, 1)
 					}
 					dslRows = append(dslRows, map[string]any{"dim": hp.Name, "progress_pct": rate, "defects": float64(hp.Defects)})
 				}
 			}
 			rate := 0.0
 			if plan > 0 {
-				rate = aiCrossRound(float64(done)/float64(plan)*100, 1)
+				rate = httputil.Round(float64(done)/float64(plan)*100, 1)
 			}
 			parts = append(parts, fmt.Sprintf("水利工程台账 %d 座，本月巡检完成率 %.1f%%（%d/%d），未消缺陷 %d 项", len(hps), rate, done, plan, defects))
 		}
@@ -2030,14 +2026,14 @@ func (h *H) aiAskVisionFalseRate(sc *mw.Scope, msg string) gin.H {
 			[]string{"当前视觉识别告警有哪些"}, nil)
 	}
 
-	overallRate := aiCrossRound(float64(totFalse)/float64(reviewed)*100, 1)
+	overallRate := httputil.Round(float64(totFalse)/float64(reviewed)*100, 1)
 	dslRows := make([]map[string]any, 0, len(byAlgo))
 	for _, st := range byAlgo {
 		rev := st.confirmed + st.fals
 		if rev == 0 {
 			continue
 		}
-		fr := aiCrossRound(float64(st.fals)/float64(rev)*100, 1)
+		fr := httputil.Round(float64(st.fals)/float64(rev)*100, 1)
 		dslRows = append(dslRows, map[string]any{"dim": st.name, "false_rate": fr, "reviewed": float64(rev)})
 	}
 	sort.SliceStable(dslRows, func(i, j int) bool {
@@ -2174,16 +2170,16 @@ func (h *H) aiAskEnergyAdopt(sc *mw.Scope, msg string) gin.H {
 			}
 		}
 	}
-	rate := aiCrossRound(float64(adopted)/float64(total)*100, 1)
+	rate := httputil.Round(float64(adopted)/float64(total)*100, 1)
 	avgSav := 0.0
 	if savCnt > 0 {
-		avgSav = aiCrossRound(savingSum/float64(savCnt), 1)
+		avgSav = httputil.Round(savingSum/float64(savCnt), 1)
 	}
 
 	var parts []string
 	dslRows := make([]map[string]any, 0, len(byLoop))
 	for _, ls := range byLoop {
-		lr := aiCrossRound(float64(ls.adopt)/float64(ls.total)*100, 1)
+		lr := httputil.Round(float64(ls.adopt)/float64(ls.total)*100, 1)
 		parts = append(parts, fmt.Sprintf("%s %.1f%%（%d/%d）", ls.name, lr, ls.adopt, ls.total))
 		dslRows = append(dslRows, map[string]any{"dim": ls.name, "adopt_rate": lr, "total_count": float64(ls.total)})
 	}
@@ -2267,7 +2263,7 @@ func (h *H) aiAskPredictTrend(sc *mw.Scope, msg string) gin.H {
 		}
 		dslRows = append(dslRows, map[string]any{
 			"dim":  pt.T.In(aiCST).Format("2006-01-02 15:00"),
-			target: aiCrossRound(pt.Yhat, 3),
+			target: httputil.Round(pt.Yhat, 3),
 		})
 	}
 	avg := sum / float64(len(bestFC.Points))

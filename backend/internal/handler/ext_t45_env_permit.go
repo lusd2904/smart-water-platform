@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -201,20 +202,6 @@ type t45EnvQuotaBar struct {
 	TnPct       float64 `json:"tnPct"`
 	TpPct       float64 `json:"tpPct"`
 	QuotaUsePct float64 `json:"quotaUsePct"`
-}
-
-func t45EnvRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t45EnvRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
 }
 
 func t45EnvClip(s string, maxRunes int) string {
@@ -476,7 +463,7 @@ func t45EnvQuotaPct(actual, annualLimit, factor float64) float64 {
 	if annualLimit <= 0 || factor <= 0 {
 		return 0
 	}
-	return t45EnvRound2(actual / (annualLimit * factor) * 100)
+	return httputil.Round2(actual / (annualLimit * factor) * 100)
 }
 
 func t45EnvPeriodFactor(pt string) float64 {
@@ -671,7 +658,7 @@ func (h *H) t45EnvOverview(c *gin.Context) {
 			"type":  mt,
 			"name":  t45EnvMarkTypeName[mt],
 			"count": markTypeCount[mt],
-			"hours": t45EnvRound2(markTypeHours[mt]),
+			"hours": httputil.Round2(markTypeHours[mt]),
 		})
 	}
 
@@ -830,16 +817,16 @@ func (h *H) t45EnvPermitCreate(c *gin.Context) {
 		StandardName:    in.StandardName,
 		ValidFrom:       in.ValidFrom,
 		ValidTo:         in.ValidTo,
-		AnnualCodLimitT: t45EnvRound2(in.AnnualCodLimitT),
-		AnnualNh3LimitT: t45EnvRound2(in.AnnualNh3LimitT),
-		AnnualTnLimitT:  t45EnvRound2(in.AnnualTnLimitT),
-		AnnualTpLimitT:  t45EnvRound2(in.AnnualTpLimitT),
-		CodDailyLimit:   t45EnvRound2(in.CodDailyLimit),
-		CodInstantLimit: t45EnvRound2(in.CodInstantLimit),
-		Nh3DailyLimit:   t45EnvRound2(in.Nh3DailyLimit),
-		Nh3InstantLimit: t45EnvRound2(in.Nh3InstantLimit),
-		TnDailyLimit:    t45EnvRound2(in.TnDailyLimit),
-		TpDailyLimit:    t45EnvRound2(in.TpDailyLimit),
+		AnnualCodLimitT: httputil.Round2(in.AnnualCodLimitT),
+		AnnualNh3LimitT: httputil.Round2(in.AnnualNh3LimitT),
+		AnnualTnLimitT:  httputil.Round2(in.AnnualTnLimitT),
+		AnnualTpLimitT:  httputil.Round2(in.AnnualTpLimitT),
+		CodDailyLimit:   httputil.Round2(in.CodDailyLimit),
+		CodInstantLimit: httputil.Round2(in.CodInstantLimit),
+		Nh3DailyLimit:   httputil.Round2(in.Nh3DailyLimit),
+		Nh3InstantLimit: httputil.Round2(in.Nh3InstantLimit),
+		TnDailyLimit:    httputil.Round2(in.TnDailyLimit),
+		TpDailyLimit:    httputil.Round2(in.TpDailyLimit),
 		SelfMonitorPlan: in.SelfMonitorPlan,
 		Status:          in.Status,
 	}
@@ -897,16 +884,16 @@ func (h *H) t45EnvPermitUpdate(c *gin.Context) {
 	existing.StandardName = in.StandardName
 	existing.ValidFrom = in.ValidFrom
 	existing.ValidTo = in.ValidTo
-	existing.AnnualCodLimitT = t45EnvRound2(in.AnnualCodLimitT)
-	existing.AnnualNh3LimitT = t45EnvRound2(in.AnnualNh3LimitT)
-	existing.AnnualTnLimitT = t45EnvRound2(in.AnnualTnLimitT)
-	existing.AnnualTpLimitT = t45EnvRound2(in.AnnualTpLimitT)
-	existing.CodDailyLimit = t45EnvRound2(in.CodDailyLimit)
-	existing.CodInstantLimit = t45EnvRound2(in.CodInstantLimit)
-	existing.Nh3DailyLimit = t45EnvRound2(in.Nh3DailyLimit)
-	existing.Nh3InstantLimit = t45EnvRound2(in.Nh3InstantLimit)
-	existing.TnDailyLimit = t45EnvRound2(in.TnDailyLimit)
-	existing.TpDailyLimit = t45EnvRound2(in.TpDailyLimit)
+	existing.AnnualCodLimitT = httputil.Round2(in.AnnualCodLimitT)
+	existing.AnnualNh3LimitT = httputil.Round2(in.AnnualNh3LimitT)
+	existing.AnnualTnLimitT = httputil.Round2(in.AnnualTnLimitT)
+	existing.AnnualTpLimitT = httputil.Round2(in.AnnualTpLimitT)
+	existing.CodDailyLimit = httputil.Round2(in.CodDailyLimit)
+	existing.CodInstantLimit = httputil.Round2(in.CodInstantLimit)
+	existing.Nh3DailyLimit = httputil.Round2(in.Nh3DailyLimit)
+	existing.Nh3InstantLimit = httputil.Round2(in.Nh3InstantLimit)
+	existing.TnDailyLimit = httputil.Round2(in.TnDailyLimit)
+	existing.TpDailyLimit = httputil.Round2(in.TpDailyLimit)
 	existing.SelfMonitorPlan = in.SelfMonitorPlan
 	existing.Status = in.Status
 	if err := h.DB.Save(&existing).Error; err != nil {
@@ -990,7 +977,7 @@ func (h *H) t45EnvMarkList(c *gin.Context) {
 			"approvedCount":   approvedCnt,
 			"rejectedCount":   rejectedCnt,
 			"dualReviewCount": dualCnt,
-			"totalHours":      t45EnvRound2(totalHours),
+			"totalHours":      httputil.Round2(totalHours),
 		},
 	})
 }
@@ -1058,10 +1045,10 @@ func (h *H) t45EnvMarkCreate(c *gin.Context) {
 	}
 
 	now := bizNow()
-	durationH := t45EnvRound2(endAt.Sub(startAt).Hours())
+	durationH := httputil.Round2(endAt.Sub(startAt).Hours())
 	delayH := 0.0
 	if now.After(endAt) {
-		delayH = t45EnvRound2(now.Sub(endAt).Hours())
+		delayH = httputil.Round2(now.Sub(endAt).Hours())
 	}
 
 	// 计算该厂当月累计标记时长（不含已驳回单）
@@ -1242,7 +1229,7 @@ func (h *H) t45EnvAggregatePeriod(plantID uint, permit T45EnvPermit, periodType,
 	}
 
 	totalM3 := m3FromMonthly + m3FromDaily
-	inflowWanM3 = t45EnvRound4(totalM3 / 10000.0)
+	inflowWanM3 = httputil.Round4(totalM3 / 10000.0)
 
 	// 2. 聚合出水浓度（mg/L）：优先 BizLabRecord，缺失指标回退 T41LimsSample + T41LimsWorksheet
 	concSum := map[string]float64{}
@@ -1331,16 +1318,16 @@ func (h *H) t45EnvAggregatePeriod(plantID uint, permit T45EnvPermit, periodType,
 
 	if totalM3 > 0 {
 		if hasCod {
-			codT = t45EnvRound4(codAvg * totalM3 / 1e6)
+			codT = httputil.Round4(codAvg * totalM3 / 1e6)
 		}
 		if hasNh3 {
-			nh3T = t45EnvRound4(nh3Avg * totalM3 / 1e6)
+			nh3T = httputil.Round4(nh3Avg * totalM3 / 1e6)
 		}
 		if hasTn {
-			tnT = t45EnvRound4(tnAvg * totalM3 / 1e6)
+			tnT = httputil.Round4(tnAvg * totalM3 / 1e6)
 		}
 		if hasTp {
-			tpT = t45EnvRound4(tpAvg * totalM3 / 1e6)
+			tpT = httputil.Round4(tpAvg * totalM3 / 1e6)
 		}
 	}
 
@@ -1359,7 +1346,7 @@ func (h *H) t45EnvAggregatePeriod(plantID uint, permit T45EnvPermit, periodType,
 		for _, m := range marks {
 			markHours += m.DurationHours
 		}
-		markHours = t45EnvRound2(markHours)
+		markHours = httputil.Round2(markHours)
 	}
 
 	// 5. 生成合规说明摘要（缺测如实标注）
@@ -1929,10 +1916,10 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		if tx.Migrator().HasTable(&T29b4MonthlyReport{}) {
 			var mr T29b4MonthlyReport
 			if err := tx.Where("plant_id = ? AND month = ?", pl.ID, monthStr).Limit(1).Find(&mr).Error; err == nil && mr.ID != 0 && mr.InflowTotal != nil && *mr.InflowTotal > 0 {
-				return t45EnvRound2(*mr.InflowTotal / 10000.0)
+				return httputil.Round2(*mr.InflowTotal / 10000.0)
 			}
 		}
-		return t45EnvRound2(t45EnvPlantCap(pl) * float64(t45EnvElapsedDays(monthStr)) * loadFactor)
+		return httputil.Round2(t45EnvPlantCap(pl) * float64(t45EnvElapsedDays(monthStr)) * loadFactor)
 	}
 	t45EnvResolvePeriodInflow := func(tx *gorm.DB, pl model.Plant, periodType, periodLabel string, loadFactor float64) float64 {
 		if periodType == "monthly" {
@@ -1940,7 +1927,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		}
 		_, _, months, _, _, _, ok := t45EnvParsePeriod(periodType, periodLabel)
 		if !ok || len(months) == 0 {
-			return t45EnvRound2(t45EnvPlantCap(pl) * 30 * loadFactor)
+			return httputil.Round2(t45EnvPlantCap(pl) * 30 * loadFactor)
 		}
 		sum := 0.0
 		for _, m := range months {
@@ -1952,7 +1939,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		if sum <= 0 {
 			sum = t45EnvPlantCap(pl) * float64(t45EnvElapsedDays(curMonth)) * loadFactor
 		}
-		return t45EnvRound2(sum)
+		return httputil.Round2(sum)
 	}
 
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -2152,10 +2139,10 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		buildRpt := func(code string, permit T45EnvPermit, pl model.Plant, ptype, plabel string, loadFactor, codMg, nh3Mg, tnMg, tpMg float64, markCnt int, markHrs float64, status, sub, rev string, arch *time.Time, summaryFmt string) T45EnvExecReport {
 			inflow := t45EnvResolvePeriodInflow(tx, pl, ptype, plabel, loadFactor)
 			// 万 m³ × mg/L / 100 = t
-			actCod := t45EnvRound2(inflow * codMg / 100.0)
-			actNh3 := t45EnvRound2(inflow * nh3Mg / 100.0)
-			actTn := t45EnvRound2(inflow * tnMg / 100.0)
-			actTp := t45EnvRound2(inflow * tpMg / 100.0)
+			actCod := httputil.Round2(inflow * codMg / 100.0)
+			actNh3 := httputil.Round2(inflow * nh3Mg / 100.0)
+			actTn := httputil.Round2(inflow * tnMg / 100.0)
+			actTp := httputil.Round2(inflow * tpMg / 100.0)
 			pct := t45EnvQuotaPct(actCod, permit.AnnualCodLimitT, t45EnvPeriodFactor(ptype))
 			return T45EnvExecReport{
 				ReportCode:        code,

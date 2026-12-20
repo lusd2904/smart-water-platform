@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -1313,14 +1314,6 @@ var (
 	t45MobSecCleanCycleDays = 180
 )
 
-func t45MobRound(v float64, digits int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
-}
-
 func t45MobNextCode(prefix string) string {
 	n := atomic.AddUint32(&t45MobileSeq, 1) % 10000
 	return fmt.Sprintf("%s-%s-%04d", prefix, bizNow().Format("20060102150405"), n)
@@ -1478,10 +1471,10 @@ func (h *H) t45MobSecCleanCreate(c *gin.Context) {
 			CleanDate:         cleanDate,
 			DrainConfirmed:    req.DrainConfirmed,
 			ScrubConfirmed:    req.ScrubConfirmed,
-			SoakClMgL:         t45MobRound(req.SoakClMgL, 1),
+			SoakClMgL:         httputil.Round(req.SoakClMgL, 1),
 			SoakMinutes:       req.SoakMinutes,
-			RinseTurbidityNtu: t45MobRound(req.RinseTurbidityNtu, 2),
-			RinseClMgL:        t45MobRound(req.RinseClMgL, 2),
+			RinseTurbidityNtu: httputil.Round(req.RinseTurbidityNtu, 2),
+			RinseClMgL:        httputil.Round(req.RinseClMgL, 2),
 			ColiformPass:      req.ColiformPass,
 			LabReportNo:       t45MobileClip(req.LabReportNo, 64),
 			CleanStatus:       status,
@@ -1572,7 +1565,7 @@ func (h *H) t45MobValveExercise(c *gin.Context) {
 	_, exDate := t45MobParseDateOrToday(req.ExerciseDate)
 	openPct := 0.0
 	if row.FullTurns > 0 {
-		openPct = t45MobRound(float64(turns)*100.0/float64(row.FullTurns), 1)
+		openPct = httputil.Round(float64(turns)*100.0/float64(row.FullTurns), 1)
 	}
 
 	noteText := t45MobileClip(req.Note, 400)
@@ -1670,7 +1663,7 @@ func (h *H) t45MobTpCheckin(c *gin.Context) {
 	}
 	settlement := site.SettlementMm
 	if req.SettlementMm != nil {
-		settlement = t45MobRound(*req.SettlementMm, 2)
+		settlement = httputil.Round(*req.SettlementMm, 2)
 	}
 	overLimit := settlement > 20.0
 	finding := t45MobileClip(req.FindingNote, 512)
@@ -1774,7 +1767,7 @@ func (h *H) t45MobDamReading(c *gin.Context) {
 		return
 	}
 
-	measured := t45MobRound(*req.MeasuredValue, 2)
+	measured := httputil.Round(*req.MeasuredValue, 2)
 	sampleTime := t45MobileClip(req.SampleTime, 32)
 	if sampleTime == "" {
 		sampleTime = bizNow().Format("2006-01-02 15:04")
@@ -1799,7 +1792,7 @@ func (h *H) t45MobDamReading(c *gin.Context) {
 		} else if u > 1.5 {
 			u = 1.5
 		}
-		uplift = t45MobRound(u, 4)
+		uplift = httputil.Round(u, 4)
 	}
 	overFlood := req.FloodLimitLevelM > 0 && req.ReservoirLevelM > req.FloodLimitLevelM
 
@@ -1817,7 +1810,7 @@ func (h *H) t45MobDamReading(c *gin.Context) {
 		var prev T50DamReading
 		deltaPrev := 0.0
 		if tx.Where("point_id = ?", pt.ID).Order("sample_time desc, id desc").Limit(1).Find(&prev); prev.ID > 0 {
-			deltaPrev = t45MobRound(measured-prev.MeasuredValue, 2)
+			deltaPrev = httputil.Round(measured-prev.MeasuredValue, 2)
 		}
 		reading = T50DamReading{
 			ReadingCode:      t45MobNextCode("MRD"),
@@ -1825,8 +1818,8 @@ func (h *H) t45MobDamReading(c *gin.Context) {
 			PointID:          pt.ID,
 			PointCode:        pt.PointCode,
 			SampleTime:       sampleTime,
-			ReservoirLevelM:  t45MobRound(req.ReservoirLevelM, 2),
-			FloodLimitLevelM: t45MobRound(req.FloodLimitLevelM, 2),
+			ReservoirLevelM:  httputil.Round(req.ReservoirLevelM, 2),
+			FloodLimitLevelM: httputil.Round(req.FloodLimitLevelM, 2),
 			MeasuredValue:    measured,
 			UpliftCoeff:      uplift,
 			DeltaPrev:        deltaPrev,

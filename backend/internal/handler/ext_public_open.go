@@ -9,7 +9,6 @@ package handler
 //   - 提交类接口按 IP 内存限流（每分钟 5 次）并设全局上限，查询类接口按 IP 每分钟 20 次，超限返回 429。
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"math"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"swplatform/internal/domain/publicopen"
 	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
@@ -33,9 +33,9 @@ const (
 )
 
 func (h *H) pubRegisterOpen(p *gin.RouterGroup) {
-	submit := pubRateLimit(newPubLimiter(pubSubmitPerMin, time.Minute), newPubLimiter(pubGlobalPerMin, time.Minute), "提交过于频繁，请稍后再试")
-	query := pubRateLimit(newPubLimiter(pubQueryPerMin, time.Minute), nil, "查询过于频繁，请稍后再试")
-	body := pubBodyLimit(pubBodyMax)
+	submit := publicopen.RateLimitMiddleware(publicopen.NewSlidingLimiter(pubSubmitPerMin, time.Minute), publicopen.NewSlidingLimiter(pubGlobalPerMin, time.Minute), "提交过于频繁，请稍后再试")
+	query := publicopen.RateLimitMiddleware(publicopen.NewSlidingLimiter(pubQueryPerMin, time.Minute), nil, "查询过于频繁，请稍后再试")
+	body := publicopen.BodyLimitMiddleware(pubBodyMax)
 	p.GET("/meta", h.pubOpenMeta)
 	p.GET("/overview", h.pubOpenOverview)
 	p.GET("/quality", h.pubOpenQuality)
@@ -56,65 +56,20 @@ func (h *H) pubRegisterOpen(p *gin.RouterGroup) {
 
 // ---------- 限流 / 请求体 / 缓存 ----------
 
-// pubLimiter 滑动窗口内存限流（单实例部署足够；多实例需换成共享存储）
-type pubLimiter struct {
-	mu    sync.Mutex
-	n     int
-	win   time.Duration
-	m     map[string][]time.Time
-	sweep time.Time
-}
+// pubLimiter / newPubLimiter / pubRateLimit / pubBodyLimit 为同包历史文件（ext_public_boards.go、
+// ext_t44_open_progress.go）保留薄转发包装，实际实现已下沉至 internal/domain/publicopen。
+type pubLimiter = publicopen.SlidingLimiter
 
 func newPubLimiter(n int, win time.Duration) *pubLimiter {
-	return &pubLimiter{n: n, win: win, m: map[string][]time.Time{}}
-}
-
-func (l *pubLimiter) allow(key string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now.Sub(l.sweep) > l.win {
-		for k, ts := range l.m {
-			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= l.win {
-				delete(l.m, k)
-			}
-		}
-		l.sweep = now
-	}
-	ts := l.m[key]
-	i := 0
-	for i < len(ts) && now.Sub(ts[i]) >= l.win {
-		i++
-	}
-	ts = ts[i:]
-	if len(ts) >= l.n {
-		l.m[key] = ts
-		return false
-	}
-	l.m[key] = append(ts, now)
-	return true
+	return publicopen.NewSlidingLimiter(n, win)
 }
 
 func pubRateLimit(perIP, global *pubLimiter, msg string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		now := time.Now()
-		if !perIP.allow(c.ClientIP(), now) || (global != nil && !global.allow("*", now)) {
-			c.Header("Retry-After", strconv.Itoa(int(perIP.win.Seconds())))
-			resp.Fail(c, http.StatusTooManyRequests, msg)
-			return
-		}
-		c.Next()
-	}
+	return publicopen.RateLimitMiddleware(perIP, global, msg)
 }
 
 func pubBodyLimit(n int64) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if c.Request.ContentLength > n {
-			resp.Fail(c, http.StatusRequestEntityTooLarge, "请求内容过长")
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)
-		c.Next()
-	}
+	return publicopen.BodyLimitMiddleware(n)
 }
 
 // pubCached 公众端只读数据缓存：TTL 到期或公开配置/发布/撤回（pubQualityVer 变化）后重新计算
@@ -147,12 +102,9 @@ func pubCached(key string, ttl time.Duration, f func() any) any {
 	return v
 }
 
-// pubPhone4OK 常量时间比较手机号后 4 位
+// pubPhone4OK 薄转发至 publicopen.MatchPhoneLast4，供同包历史文件复用。
 func pubPhone4OK(phone, last4 string) bool {
-	if len(phone) < 4 || !pubPhone4Re.MatchString(last4) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(phone[len(phone)-4:]), []byte(last4)) == 1
+	return publicopen.MatchPhoneLast4(phone, last4)
 }
 
 // pubQueryArgs 校验编号（指定前缀）与手机号后 4 位格式
@@ -440,7 +392,7 @@ func (h *H) pubOpenBookQuery(c *gin.Context) {
 	}
 	var b PubBooking
 	h.DB.Where("code = ?", code).Limit(1).Find(&b)
-	if b.ID == 0 || !pubPhone4OK(b.Phone, last4) {
+	if b.ID == 0 || !publicopen.MatchPhoneLast4(b.Phone, last4) {
 		resp.Fail(c, http.StatusNotFound, pubNotFoundMsg)
 		return
 	}
@@ -508,7 +460,7 @@ func (h *H) pubOpenComplainQuery(c *gin.Context) {
 	}
 	var a PubAppeal
 	h.DB.Where("code = ?", code).Limit(1).Find(&a)
-	if a.ID == 0 || !pubPhone4OK(a.Phone, last4) {
+	if a.ID == 0 || !publicopen.MatchPhoneLast4(a.Phone, last4) {
 		resp.Fail(c, http.StatusNotFound, pubNotFoundMsg)
 		return
 	}

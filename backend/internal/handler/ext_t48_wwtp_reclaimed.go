@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -347,20 +348,6 @@ var (
 
 // ---------------------------------------------------------------- 辅助函数（全部 t48Wwtp 前缀）
 
-func t48WwtpRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t48WwtpRound3(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*1000) / 1000
-}
-
 func t48WwtpClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= maxRunes {
@@ -472,7 +459,7 @@ func t48WwtpEvalPlan(p *T48WwtpProdPlan) {
 		days = 30
 	}
 	if p.DesignCapWanM3D > 0 && p.ActualVolumeWanM3 > 0 {
-		p.LoadRatePct = t48WwtpRound2(p.ActualVolumeWanM3 / (p.DesignCapWanM3D * float64(days)) * 100)
+		p.LoadRatePct = httputil.Round2(p.ActualVolumeWanM3 / (p.DesignCapWanM3D * float64(days)) * 100)
 	} else {
 		p.LoadRatePct = 0
 	}
@@ -512,7 +499,7 @@ func t48WwtpEvalHj355(factor, calType string, stdVal, anaVal float64) (relErrPct
 		}
 	}
 
-	absErr = t48WwtpRound3(anaVal - stdVal)
+	absErr = httputil.Round3(anaVal - stdVal)
 	if calType == "actual_sample_compare" {
 		cycleDays = 30
 	} else {
@@ -525,11 +512,11 @@ func t48WwtpEvalHj355(factor, calType string, stdVal, anaVal float64) (relErrPct
 		tolNote = "HJ 355-2019：pH 绝对误差 ≤ ±0.5 pH"
 		qualified = math.Abs(absErr) <= 0.5
 	case "FLOW":
-		relErrPct = t48WwtpRound2((anaVal - stdVal) / stdVal * 100)
+		relErrPct = httputil.Round2((anaVal - stdVal) / stdVal * 100)
 		tolNote = "HJ 355-2019：流量相对误差 ≤ ±5%"
 		qualified = math.Abs(relErrPct) <= 5.0
 	default:
-		relErrPct = t48WwtpRound2((anaVal - stdVal) / stdVal * 100)
+		relErrPct = httputil.Round2((anaVal - stdVal) / stdVal * 100)
 		if calType == "actual_sample_compare" {
 			// 实际水样比对：低浓度允许按绝对误差判定，常规浓度 ≤ ±15%
 			lowAbsPass := false
@@ -565,19 +552,19 @@ func t48WwtpEvalSupplyMetrics(log *T48ReclaimedSupplyLog) {
 		return
 	}
 	if log.WwtpTreatedWanM3 > 0 {
-		log.ReuseRatePct = t48WwtpRound2((log.SuppliedWanM3 + log.SelfUsedWanM3) / log.WwtpTreatedWanM3 * 100)
+		log.ReuseRatePct = httputil.Round2((log.SuppliedWanM3 + log.SelfUsedWanM3) / log.WwtpTreatedWanM3 * 100)
 	} else {
 		log.ReuseRatePct = 0
 	}
 	log.QualityPass = t48WwtpEvalReclaimedQuality(log.TurbidityNtu, log.ResidualChlorine, log.Bod5MgL, log.Nh3nMgL)
 	// 万m³ × 元/m³ = 万元
-	log.RevenueWan = t48WwtpRound2(log.SuppliedWanM3 * log.UnitPriceYuan)
+	log.RevenueWan = httputil.Round2(log.SuppliedWanM3 * log.UnitPriceYuan)
 	savedUnit := t48WwtpFreshWaterRefPrice - log.UnitPriceYuan
 	if savedUnit < 0 {
 		savedUnit = 0
 	}
 	// 外供替代非居民自来水价差效益 + 厂内自用替代自来水效益
-	log.FreshWaterSavedWan = t48WwtpRound2(log.SuppliedWanM3*savedUnit + log.SelfUsedWanM3*t48WwtpFreshWaterRefPrice)
+	log.FreshWaterSavedWan = httputil.Round2(log.SuppliedWanM3*savedUnit + log.SelfUsedWanM3*t48WwtpFreshWaterRefPrice)
 }
 
 func t48WwtpFillPlan(p *T48WwtpProdPlan, pnames map[uint]string) {
@@ -656,13 +643,13 @@ func t48WwtpEvalBioDiag(d *T49WwtpBioDiagnostic) string {
 	}
 
 	// 1. 污泥体积指数 SVI = SV30(%) × 10000 / MLSS(mg/L)（单位 mL/g）
-	d.SviMlG = t48WwtpRound2(d.Sv30Pct * 10000.0 / d.MlssMgL)
+	d.SviMlG = httputil.Round2(d.Sv30Pct * 10000.0 / d.MlssMgL)
 	// 2. 食微比 F:M = (Q × BOD5) / (V好氧 × MLSS × MLVSS/MLSS)
-	d.FmRatio = t48WwtpRound3((d.InflowM3D * d.InBod5MgL) / (d.AerobicVolM3 * d.MlssMgL * d.MlvssRatio))
+	d.FmRatio = httputil.Round3((d.InflowM3D * d.InBod5MgL) / (d.AerobicVolM3 * d.MlssMgL * d.MlvssRatio))
 	// 3. 进水碳氮比 C/N = BOD5 / TN
-	d.CnRatio = t48WwtpRound2(d.InBod5MgL / d.InTnMgL)
+	d.CnRatio = httputil.Round2(d.InBod5MgL / d.InTnMgL)
 	// 4. 精确曝气气水比 Air/Water = 风量 / 进水量
-	d.AirWaterRatio = t48WwtpRound2(d.AirFlowNm3D / d.InflowM3D)
+	d.AirWaterRatio = httputil.Round2(d.AirFlowNm3D / d.InflowM3D)
 
 	// 5. 理论精准碳源（固态乙酸钠当量，0.78 kgCOD/kg）需求估算：
 	//    需去除总氮 deltaTN = max(0, InTN - OutTN)，反硝化需 COD = 4.5 × deltaTN，
@@ -679,9 +666,9 @@ func t48WwtpEvalBioDiag(d *T49WwtpBioDiagnostic) string {
 	if deficitCod < 0 {
 		deficitCod = 0
 	}
-	d.TheoryCarbonKgD = t48WwtpRound2(d.InflowM3D * deficitCod / 1000.0 / 0.78 * tempFactor)
+	d.TheoryCarbonKgD = httputil.Round2(d.InflowM3D * deficitCod / 1000.0 / 0.78 * tempFactor)
 	if d.ActualCarbonKgD > 0 {
-		d.CarbonSavePct = t48WwtpRound2((d.ActualCarbonKgD - d.TheoryCarbonKgD) / d.ActualCarbonKgD * 100.0)
+		d.CarbonSavePct = httputil.Round2((d.ActualCarbonKgD - d.TheoryCarbonKgD) / d.ActualCarbonKgD * 100.0)
 	} else {
 		d.CarbonSavePct = 0
 	}
@@ -695,7 +682,7 @@ func t48WwtpEvalBioDiag(d *T49WwtpBioDiagnostic) string {
 	alMol := d.ActualPacKgD * (2.0 * 0.10 * 1000.0 / 101.96)
 	pMol := d.InflowM3D * chemPMgL / 30.97
 	if pMol > 0 {
-		d.AlPMolarRatio = t48WwtpRound2(alMol / pMol)
+		d.AlPMolarRatio = httputil.Round2(alMol / pMol)
 	} else {
 		d.AlPMolarRatio = 0
 	}
@@ -765,8 +752,8 @@ func t48WwtpEvalHj355Qc(q *T49Hj355QcDetail) {
 	if q == nil {
 		return
 	}
-	q.ZeroDriftPct = t48WwtpRound2(q.ZeroDriftPct)
-	q.SpanDriftPct = t48WwtpRound2(q.SpanDriftPct)
+	q.ZeroDriftPct = httputil.Round2(q.ZeroDriftPct)
+	q.SpanDriftPct = httputil.Round2(q.SpanDriftPct)
 	q.DriftPass = math.Abs(q.ZeroDriftPct) <= 5.0 && math.Abs(q.SpanDriftPct) <= 10.0
 }
 
@@ -1038,17 +1025,17 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	}
 	var planCompletionPct any
 	if planVolSum > 0 && actVolSum > 0 {
-		planCompletionPct = t48WwtpRound2(actVolSum / planVolSum * 100)
+		planCompletionPct = httputil.Round2(actVolSum / planVolSum * 100)
 	}
 	var avgPower, avgCarbon, avgPac any
 	if pwrCnt > 0 {
-		avgPower = t48WwtpRound3(pwrSum / float64(pwrCnt))
+		avgPower = httputil.Round3(pwrSum / float64(pwrCnt))
 	}
 	if carbCnt > 0 {
-		avgCarbon = t48WwtpRound2(carbSum / float64(carbCnt))
+		avgCarbon = httputil.Round2(carbSum / float64(carbCnt))
 	}
 	if pacCnt > 0 {
-		avgPac = t48WwtpRound2(pacSum / float64(pacCnt))
+		avgPac = httputil.Round2(pacSum / float64(pacCnt))
 	}
 
 	// 2. 工艺变更统计
@@ -1110,21 +1097,21 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	}
 	var hjPassRate any
 	if len(cals) > 0 {
-		hjPassRate = t48WwtpRound2(float64(hjPassCnt) / float64(len(cals)) * 100)
+		hjPassRate = httputil.Round2(float64(hjPassCnt) / float64(len(cals)) * 100)
 	}
 	factorOrder := []string{"COD", "NH3N", "TN", "TP", "pH", "FLOW"}
 	hjFactorSeries := make([]gin.H, 0, len(factorOrder))
 	for _, fc := range factorOrder {
 		if ag, ok := fMap[fc]; ok {
-			rate := t48WwtpRound2(float64(ag.Pass) / float64(ag.Total) * 100)
+			rate := httputil.Round2(float64(ag.Pass) / float64(ag.Total) * 100)
 			hjFactorSeries = append(hjFactorSeries, gin.H{
 				"factorCode":  fc,
 				"factorName":  t48WwtpFactorName[fc],
 				"total":       ag.Total,
 				"qualified":   ag.Pass,
 				"passRatePct": rate,
-				"maxRelErr":   t48WwtpRound2(ag.MaxRelE),
-				"maxAbsErr":   t48WwtpRound3(ag.MaxAbsE),
+				"maxRelErr":   httputil.Round2(ag.MaxRelE),
+				"maxAbsErr":   httputil.Round3(ag.MaxAbsE),
 			})
 		}
 	}
@@ -1178,7 +1165,7 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	}
 	var reuseRatePct any
 	if treatedSum > 0 {
-		reuseRatePct = t48WwtpRound2((suppliedSum + selfUsedSum) / treatedSum * 100)
+		reuseRatePct = httputil.Round2((suppliedSum + selfUsedSum) / treatedSum * 100)
 	}
 	recPlantSeries := make([]gin.H, 0, len(pRecMap))
 	pKeys := make([]uint, 0, len(pRecMap))
@@ -1190,20 +1177,20 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		pa := pRecMap[pid]
 		rr := 0.0
 		if pa.Treated > 0 {
-			rr = t48WwtpRound2((pa.Supplied + pa.SelfUsed) / pa.Treated * 100)
+			rr = httputil.Round2((pa.Supplied + pa.SelfUsed) / pa.Treated * 100)
 		}
 		recPlantSeries = append(recPlantSeries, gin.H{
 			"plantId":      pid,
 			"plantName":    pnames[pid],
-			"suppliedWan":  t48WwtpRound2(pa.Supplied),
-			"selfUsedWan":  t48WwtpRound2(pa.SelfUsed),
+			"suppliedWan":  httputil.Round2(pa.Supplied),
+			"selfUsedWan":  httputil.Round2(pa.SelfUsed),
 			"reuseRatePct": rr,
 		})
 	}
 	usageSeries := []gin.H{
-		{"usage": "industrial_cooling", "name": t48WwtpUsageName["industrial_cooling"], "revenueWan": t48WwtpRound2(usageRevMap["industrial_cooling"]), "volumeWan": t48WwtpRound2(usageVolMap["industrial_cooling"])},
-		{"usage": "municipal_misc", "name": t48WwtpUsageName["municipal_misc"], "revenueWan": t48WwtpRound2(usageRevMap["municipal_misc"]), "volumeWan": t48WwtpRound2(usageVolMap["municipal_misc"])},
-		{"usage": "landscape_env", "name": t48WwtpUsageName["landscape_env"], "revenueWan": t48WwtpRound2(usageRevMap["landscape_env"]), "volumeWan": t48WwtpRound2(usageVolMap["landscape_env"])},
+		{"usage": "industrial_cooling", "name": t48WwtpUsageName["industrial_cooling"], "revenueWan": httputil.Round2(usageRevMap["industrial_cooling"]), "volumeWan": httputil.Round2(usageVolMap["industrial_cooling"])},
+		{"usage": "municipal_misc", "name": t48WwtpUsageName["municipal_misc"], "revenueWan": httputil.Round2(usageRevMap["municipal_misc"]), "volumeWan": httputil.Round2(usageVolMap["municipal_misc"])},
+		{"usage": "landscape_env", "name": t48WwtpUsageName["landscape_env"], "revenueWan": httputil.Round2(usageRevMap["landscape_env"]), "volumeWan": httputil.Round2(usageVolMap["landscape_env"])},
 	}
 
 	// 5. 近 3 个月再生水回用率与收入趋势
@@ -1239,13 +1226,13 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		ma := mRecMap[k]
 		rr := 0.0
 		if ma.Treated > 0 {
-			rr = t48WwtpRound2((ma.Supplied + ma.SelfUsed) / ma.Treated * 100)
+			rr = httputil.Round2((ma.Supplied + ma.SelfUsed) / ma.Treated * 100)
 		}
 		recMonthTrend = append(recMonthTrend, gin.H{
 			"period":       ma.Period,
-			"suppliedWan":  t48WwtpRound2(ma.Supplied),
-			"selfUsedWan":  t48WwtpRound2(ma.SelfUsed),
-			"revenueWan":   t48WwtpRound2(ma.Revenue),
+			"suppliedWan":  httputil.Round2(ma.Supplied),
+			"selfUsedWan":  httputil.Round2(ma.SelfUsed),
+			"revenueWan":   httputil.Round2(ma.Revenue),
 			"reuseRatePct": rr,
 		})
 	}
@@ -1281,8 +1268,8 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		ba.Cnt++
 	}
 	if len(bioDiags) > 0 {
-		avgSvi = t48WwtpRound2(sviSum / float64(len(bioDiags)))
-		avgAirWater = t48WwtpRound2(airSum / float64(len(bioDiags)))
+		avgSvi = httputil.Round2(sviSum / float64(len(bioDiags)))
+		avgAirWater = httputil.Round2(airSum / float64(len(bioDiags)))
 	}
 	bpKeys := make([]uint, 0, len(bpMap))
 	for pid := range bpMap {
@@ -1295,10 +1282,10 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		bioTrendSeries = append(bioTrendSeries, gin.H{
 			"plantId":       pid,
 			"plantName":     pnames[pid],
-			"sviMlG":        t48WwtpRound2(ba.Svi / float64(ba.Cnt)),
-			"airWaterRatio": t48WwtpRound2(ba.Air / float64(ba.Cnt)),
-			"cnRatio":       t48WwtpRound2(ba.Cn / float64(ba.Cnt)),
-			"alPMolarRatio": t48WwtpRound2(ba.AlP / float64(ba.Cnt)),
+			"sviMlG":        httputil.Round2(ba.Svi / float64(ba.Cnt)),
+			"airWaterRatio": httputil.Round2(ba.Air / float64(ba.Cnt)),
+			"cnRatio":       httputil.Round2(ba.Cn / float64(ba.Cnt)),
+			"alPMolarRatio": httputil.Round2(ba.AlP / float64(ba.Cnt)),
 		})
 	}
 
@@ -1315,7 +1302,7 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	}
 	var qcPassRate any
 	if len(qcRows) > 0 {
-		qcPassRate = t48WwtpRound2(float64(qcPassCnt) / float64(len(qcRows)) * 100)
+		qcPassRate = httputil.Round2(float64(qcPassCnt) / float64(len(qcRows)) * 100)
 	}
 
 	resp.OK(c, gin.H{
@@ -1335,12 +1322,12 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		"hj355QcCount":         len(qcRows),
 		"hj355QcPassRatePct":   qcPassRate,
 		"reclaimedLogCount":    len(logs),
-		"reclaimedProducedWan": t48WwtpRound2(producedSum),
-		"reclaimedSuppliedWan": t48WwtpRound2(suppliedSum),
-		"reclaimedSelfUsedWan": t48WwtpRound2(selfUsedSum),
+		"reclaimedProducedWan": httputil.Round2(producedSum),
+		"reclaimedSuppliedWan": httputil.Round2(suppliedSum),
+		"reclaimedSelfUsedWan": httputil.Round2(selfUsedSum),
 		"reuseRatePct":         reuseRatePct,
-		"reclaimedRevenueWan":  t48WwtpRound2(revSum),
-		"freshWaterSavedWan":   t48WwtpRound2(savedSum),
+		"reclaimedRevenueWan":  httputil.Round2(revSum),
+		"freshWaterSavedWan":   httputil.Round2(savedSum),
 		"powerCompareSeries":   powerSeries,
 		"hj355FactorSeries":    hjFactorSeries,
 		"reclaimedPlantSeries": recPlantSeries,
@@ -1463,17 +1450,17 @@ func (h *H) t48WwtpPlanCreate(c *gin.Context) {
 		PlanCode:                t48WwtpClip(code, 48),
 		PlantID:                 in.PlantID,
 		Period:                  period,
-		DesignCapWanM3D:         t48WwtpRound2(designCap),
-		PlanVolumeWanM3:         t48WwtpRound2(in.PlanVolumeWanM3),
-		ActualVolumeWanM3:       t48WwtpRound2(in.ActualVolumeWanM3),
-		PlanPowerKwhM3:          t48WwtpRound3(in.PlanPowerKwhM3),
-		ActualPowerKwhM3:        t48WwtpRound3(in.ActualPowerKwhM3),
-		PlanCarbonGM3:           t48WwtpRound2(in.PlanCarbonGM3),
-		ActualCarbonGM3:         t48WwtpRound2(in.ActualCarbonGM3),
-		PlanPacGM3:              t48WwtpRound2(in.PlanPacGM3),
-		ActualPacGM3:            t48WwtpRound2(in.ActualPacGM3),
-		TargetSludgeMoisturePct: t48WwtpRound2(targetMoisture),
-		ActualSludgeMoisturePct: t48WwtpRound2(in.ActualSludgeMoisturePct),
+		DesignCapWanM3D:         httputil.Round2(designCap),
+		PlanVolumeWanM3:         httputil.Round2(in.PlanVolumeWanM3),
+		ActualVolumeWanM3:       httputil.Round2(in.ActualVolumeWanM3),
+		PlanPowerKwhM3:          httputil.Round3(in.PlanPowerKwhM3),
+		ActualPowerKwhM3:        httputil.Round3(in.ActualPowerKwhM3),
+		PlanCarbonGM3:           httputil.Round2(in.PlanCarbonGM3),
+		ActualCarbonGM3:         httputil.Round2(in.ActualCarbonGM3),
+		PlanPacGM3:              httputil.Round2(in.PlanPacGM3),
+		ActualPacGM3:            httputil.Round2(in.ActualPacGM3),
+		TargetSludgeMoisturePct: httputil.Round2(targetMoisture),
+		ActualSludgeMoisturePct: httputil.Round2(in.ActualSludgeMoisturePct),
 		Status:                  "draft",
 		Note:                    t48WwtpClip(in.Note, 512),
 	}
@@ -1559,11 +1546,11 @@ func (h *H) t48WwtpPlanReportActual(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "业务门禁：实际单耗与出泥含水率不能为负数")
 		return
 	}
-	rec.ActualVolumeWanM3 = t48WwtpRound2(in.ActualVolumeWanM3)
-	rec.ActualPowerKwhM3 = t48WwtpRound3(in.ActualPowerKwhM3)
-	rec.ActualCarbonGM3 = t48WwtpRound2(in.ActualCarbonGM3)
-	rec.ActualPacGM3 = t48WwtpRound2(in.ActualPacGM3)
-	rec.ActualSludgeMoisturePct = t48WwtpRound2(in.ActualSludgeMoisturePct)
+	rec.ActualVolumeWanM3 = httputil.Round2(in.ActualVolumeWanM3)
+	rec.ActualPowerKwhM3 = httputil.Round3(in.ActualPowerKwhM3)
+	rec.ActualCarbonGM3 = httputil.Round2(in.ActualCarbonGM3)
+	rec.ActualPacGM3 = httputil.Round2(in.ActualPacGM3)
+	rec.ActualSludgeMoisturePct = httputil.Round2(in.ActualSludgeMoisturePct)
 	if n := strings.TrimSpace(in.Note); n != "" {
 		rec.Note = t48WwtpClip(n, 512)
 	}
@@ -2036,7 +2023,7 @@ func (h *H) t48WwtpBioDiagPrefill(c *gin.Context) {
 				if mr.DailyCount > 0 {
 					days = float64(mr.DailyCount)
 				}
-				inflowM3d = t48WwtpRound2(*mr.InflowTotal / days)
+				inflowM3d = httputil.Round2(*mr.InflowTotal / days)
 				inflowSrc = "derived"
 				inflowNote = fmt.Sprintf("由运行月报 %s 总进水量 %.2f m³ ÷ %.0f 天折算", mr.Month, *mr.InflowTotal, days)
 			}
@@ -2068,35 +2055,35 @@ func (h *H) t48WwtpBioDiagPrefill(c *gin.Context) {
 				}
 				switch {
 				case code == "inflow" || code == "inflow_m3d" || strings.Contains(code, "inflow"):
-					inflowM3d = t48WwtpRound2(*r.Value)
+					inflowM3d = httputil.Round2(*r.Value)
 					inflowSrc = "measured"
 					inflowNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case code == "cod_in" || (strings.Contains(code, "cod") && strings.Contains(code, "in")):
-					codInMgL = t48WwtpRound2(*r.Value)
+					codInMgL = httputil.Round2(*r.Value)
 					codSrc = "measured"
 					codNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case code == "nh3_in" || (strings.Contains(code, "nh3") && strings.Contains(code, "in")):
-					nh3InMgL = t48WwtpRound2(*r.Value)
+					nh3InMgL = httputil.Round2(*r.Value)
 					nh3Src = "measured"
 					nh3Note = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case code == "tn_in" || (strings.Contains(code, "tn") && strings.Contains(code, "in")):
-					tnInMgL = t48WwtpRound2(*r.Value)
+					tnInMgL = httputil.Round2(*r.Value)
 					tnSrc = "measured"
 					tnNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case code == "tp_in" || (strings.Contains(code, "tp") && strings.Contains(code, "in")):
-					tpInMgL = t48WwtpRound2(*r.Value)
+					tpInMgL = httputil.Round2(*r.Value)
 					tpSrc = "measured"
 					tpNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case code == "do" || code == "do_avg" || strings.HasPrefix(code, "do_"):
-					doMgL = t48WwtpRound2(*r.Value)
+					doMgL = httputil.Round2(*r.Value)
 					doSrc = "measured"
 					doNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case strings.Contains(code, "mlss"):
-					mlssMgL = t48WwtpRound2(*r.Value)
+					mlssMgL = httputil.Round2(*r.Value)
 					mlssSrc = "measured"
 					mlssNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				case strings.Contains(code, "sv30"):
-					sv30Pct = t48WwtpRound2(*r.Value)
+					sv30Pct = httputil.Round2(*r.Value)
 					sv30Src = "measured"
 					sv30Note = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
 				}
@@ -2124,31 +2111,31 @@ func (h *H) t48WwtpBioDiagPrefill(c *gin.Context) {
 				isInlet := strings.Contains(pointHint, "进水") || strings.Contains(key, "in")
 				switch {
 				case codSrc == "default" && strings.Contains(key, "cod") && isInlet:
-					codInMgL = t48WwtpRound2(w.CalcResult)
+					codInMgL = httputil.Round2(w.CalcResult)
 					codSrc = "measured"
 					codNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case nh3Src == "default" && (strings.Contains(key, "nh3") || strings.Contains(key, "氨氮")) && isInlet:
-					nh3InMgL = t48WwtpRound2(w.CalcResult)
+					nh3InMgL = httputil.Round2(w.CalcResult)
 					nh3Src = "measured"
 					nh3Note = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case tnSrc == "default" && (strings.Contains(key, "tn") || strings.Contains(key, "总氮")) && isInlet:
-					tnInMgL = t48WwtpRound2(w.CalcResult)
+					tnInMgL = httputil.Round2(w.CalcResult)
 					tnSrc = "measured"
 					tnNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case tpSrc == "default" && (strings.Contains(key, "tp") || strings.Contains(key, "总磷")) && isInlet:
-					tpInMgL = t48WwtpRound2(w.CalcResult)
+					tpInMgL = httputil.Round2(w.CalcResult)
 					tpSrc = "measured"
 					tpNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case mlssSrc == "default" && strings.Contains(key, "mlss"):
-					mlssMgL = t48WwtpRound2(w.CalcResult)
+					mlssMgL = httputil.Round2(w.CalcResult)
 					mlssSrc = "measured"
 					mlssNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case sv30Src == "default" && strings.Contains(key, "sv30"):
-					sv30Pct = t48WwtpRound2(w.CalcResult)
+					sv30Pct = httputil.Round2(w.CalcResult)
 					sv30Src = "measured"
 					sv30Note = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				case doSrc == "default" && (strings.Contains(key, "溶解氧") || w.ItemCode == "do"):
-					doMgL = t48WwtpRound2(w.CalcResult)
+					doMgL = httputil.Round2(w.CalcResult)
 					doSrc = "measured"
 					doNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
 				}
@@ -2246,21 +2233,21 @@ func (h *H) t48WwtpBioDiagCreate(c *gin.Context) {
 		DiagCode:        t48WwtpClip(code, 48),
 		PlantID:         in.PlantID,
 		DiagDate:        dateStr,
-		InflowM3D:       t48WwtpRound2(in.InflowM3D),
-		InCodMgL:        t48WwtpRound2(in.InCodMgL),
-		InBod5MgL:       t48WwtpRound2(in.InBod5MgL),
-		InTnMgL:         t48WwtpRound2(in.InTnMgL),
-		InTpMgL:         t48WwtpRound2(in.InTpMgL),
-		OutTnMgL:        t48WwtpRound2(in.OutTnMgL),
-		OutTpMgL:        t48WwtpRound2(in.OutTpMgL),
-		MlssMgL:         t48WwtpRound2(in.MlssMgL),
-		MlvssRatio:      t48WwtpRound3(in.MlvssRatio),
-		Sv30Pct:         t48WwtpRound2(in.Sv30Pct),
-		AerobicVolM3:    t48WwtpRound2(in.AerobicVolM3),
-		AirFlowNm3D:     t48WwtpRound2(in.AirFlowNm3D),
-		ActualCarbonKgD: t48WwtpRound2(in.ActualCarbonKgD),
-		ActualPacKgD:    t48WwtpRound2(in.ActualPacKgD),
-		WaterTempC:      t48WwtpRound2(in.WaterTempC),
+		InflowM3D:       httputil.Round2(in.InflowM3D),
+		InCodMgL:        httputil.Round2(in.InCodMgL),
+		InBod5MgL:       httputil.Round2(in.InBod5MgL),
+		InTnMgL:         httputil.Round2(in.InTnMgL),
+		InTpMgL:         httputil.Round2(in.InTpMgL),
+		OutTnMgL:        httputil.Round2(in.OutTnMgL),
+		OutTpMgL:        httputil.Round2(in.OutTpMgL),
+		MlssMgL:         httputil.Round2(in.MlssMgL),
+		MlvssRatio:      httputil.Round3(in.MlvssRatio),
+		Sv30Pct:         httputil.Round2(in.Sv30Pct),
+		AerobicVolM3:    httputil.Round2(in.AerobicVolM3),
+		AirFlowNm3D:     httputil.Round2(in.AirFlowNm3D),
+		ActualCarbonKgD: httputil.Round2(in.ActualCarbonKgD),
+		ActualPacKgD:    httputil.Round2(in.ActualPacKgD),
+		WaterTempC:      httputil.Round2(in.WaterTempC),
 		EngineerName:    t48WwtpClip(eng, 64),
 	}
 	if errMsg := t48WwtpEvalBioDiag(&rec); errMsg != "" {
@@ -2320,7 +2307,7 @@ func (h *H) t48WwtpBioDiagDetail(c *gin.Context) {
 			"formula": fmt.Sprintf("%.0f / %.0f = %.2f", rec.AirFlowNm3D, rec.InflowM3D, rec.AirWaterRatio),
 		},
 		{
-			"key": "carbon", "name": "乙酸钠碳源 理论/实投", "value": rec.TheoryCarbonKgD, "actual": rec.ActualCarbonKgD, "savePct": rec.CarbonSavePct, "saveKg": t48WwtpRound2(saveKg), "unit": "kg/d",
+			"key": "carbon", "name": "乙酸钠碳源 理论/实投", "value": rec.TheoryCarbonKgD, "actual": rec.ActualCarbonKgD, "savePct": rec.CarbonSavePct, "saveKg": httputil.Round2(saveKg), "unit": "kg/d",
 			"target": "偏差 ≤ 25%", "status": func() string { if rec.ActualCarbonKgD > 0 && rec.CarbonSavePct > 25 { return "red" }; return "green" }(),
 			"formula": fmt.Sprintf("ΔTN=%.1f mg/L，缺口折算理论 %.1f kg/d，实投 %.1f kg/d（节药空间 %.1f%%）", deltaTn, rec.TheoryCarbonKgD, rec.ActualCarbonKgD, rec.CarbonSavePct),
 		},
@@ -2463,8 +2450,8 @@ func (h *H) t48WwtpCalCreate(c *gin.Context) {
 		FactorCode:      factor,
 		InstrumentModel: t48WwtpClip(in.InstrumentModel, 128),
 		CalType:         calType,
-		StdOrLabVal:     t48WwtpRound3(in.StdOrLabVal),
-		AnalyzerVal:     t48WwtpRound3(in.AnalyzerVal),
+		StdOrLabVal:     httputil.Round3(in.StdOrLabVal),
+		AnalyzerVal:     httputil.Round3(in.AnalyzerVal),
 		Unit:            unit,
 		RelErrorPct:     relErr,
 		AbsError:        absErr,
@@ -2609,8 +2596,8 @@ func (h *H) t48WwtpCalVerify(c *gin.Context) {
 				resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("HJ 355 硬门禁：复检仍不合格（相对误差 %.2f%% / 绝对误差 %.3f %s），禁止合格归档", relErr, absErr, rec.Unit))
 				return
 			}
-			rec.StdOrLabVal = t48WwtpRound3(stdVal)
-			rec.AnalyzerVal = t48WwtpRound3(*in.RecheckAnalyzerVal)
+			rec.StdOrLabVal = httputil.Round3(stdVal)
+			rec.AnalyzerVal = httputil.Round3(*in.RecheckAnalyzerVal)
 			rec.RelErrorPct = relErr
 			rec.AbsError = absErr
 			rec.ToleranceNote = tolNote
@@ -2939,8 +2926,8 @@ func (h *H) t48WwtpCustomerCreate(c *gin.Context) {
 		UsageCategory:    in.UsageCategory,
 		WaterStandard:    std,
 		ContractNo:       t48WwtpClip(in.ContractNo, 64),
-		AnnualQuotaWanM3: t48WwtpRound2(in.AnnualQuotaWanM3),
-		UnitPriceYuan:    t48WwtpRound2(in.UnitPriceYuan),
+		AnnualQuotaWanM3: httputil.Round2(in.AnnualQuotaWanM3),
+		UnitPriceYuan:    httputil.Round2(in.UnitPriceYuan),
 		PipelineDn:       t48WwtpClip(in.PipelineDn, 32),
 		ContactName:      t48WwtpClip(in.ContactName, 64),
 		Status:           status,
@@ -3109,15 +3096,15 @@ func (h *H) t48WwtpSupplyLogCreate(c *gin.Context) {
 		CustomerID:       in.CustomerID,
 		CustomerName:     custName,
 		Period:           period,
-		WwtpTreatedWanM3: t48WwtpRound2(in.WwtpTreatedWanM3),
-		ProducedWanM3:    t48WwtpRound2(in.ProducedWanM3),
-		SuppliedWanM3:    t48WwtpRound2(in.SuppliedWanM3),
-		SelfUsedWanM3:    t48WwtpRound2(in.SelfUsedWanM3),
-		TurbidityNtu:     t48WwtpRound2(in.TurbidityNtu),
-		ResidualChlorine: t48WwtpRound2(in.ResidualChlorine),
-		Bod5MgL:          t48WwtpRound2(in.Bod5MgL),
-		Nh3nMgL:          t48WwtpRound2(in.Nh3nMgL),
-		UnitPriceYuan:    t48WwtpRound2(unitPrice),
+		WwtpTreatedWanM3: httputil.Round2(in.WwtpTreatedWanM3),
+		ProducedWanM3:    httputil.Round2(in.ProducedWanM3),
+		SuppliedWanM3:    httputil.Round2(in.SuppliedWanM3),
+		SelfUsedWanM3:    httputil.Round2(in.SelfUsedWanM3),
+		TurbidityNtu:     httputil.Round2(in.TurbidityNtu),
+		ResidualChlorine: httputil.Round2(in.ResidualChlorine),
+		Bod5MgL:          httputil.Round2(in.Bod5MgL),
+		Nh3nMgL:          httputil.Round2(in.Nh3nMgL),
+		UnitPriceYuan:    httputil.Round2(unitPrice),
 		Status:           "draft",
 		QualityNote:      t48WwtpClip(in.QualityNote, 512),
 	}
@@ -3214,7 +3201,7 @@ func (h *H) t48WwtpSupplyLogDetail(c *gin.Context) {
 	t48WwtpFillSupplyLog(&rec, pnames, custUsage)
 
 	stdCode, stdTitle, checks, allPass := t48WwtpBuildReclaimedStdChecks(rec, usageCat)
-	unutilized := t48WwtpRound2(math.Max(0, rec.ProducedWanM3-rec.SuppliedWanM3-rec.SelfUsedWanM3))
+	unutilized := httputil.Round2(math.Max(0, rec.ProducedWanM3-rec.SuppliedWanM3-rec.SelfUsedWanM3))
 	savedUnit := t48WwtpFreshWaterRefPrice - rec.UnitPriceYuan
 	if savedUnit < 0 {
 		savedUnit = 0
@@ -3256,9 +3243,9 @@ func (h *H) t48WwtpSupplyLogDetail(c *gin.Context) {
 		"selfUsedWanM3":     rec.SelfUsedWanM3,
 		"unitPriceYuan":     rec.UnitPriceYuan,
 		"amountWanYuan":     rec.RevenueWan,
-		"amountYuan":        t48WwtpRound2(rec.RevenueWan * 10000.0),
+		"amountYuan":        httputil.Round2(rec.RevenueWan * 10000.0),
 		"freshWaterRefYuan": t48WwtpFreshWaterRefPrice,
-		"savedUnitYuan":     t48WwtpRound2(savedUnit),
+		"savedUnitYuan":     httputil.Round2(savedUnit),
 		"freshWaterSavedWan": rec.FreshWaterSavedWan,
 		"qualityPass":       rec.QualityPass,
 		"overallStandardPass": allPass,
@@ -3332,7 +3319,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 		planSeeds := []T48WwtpProdPlan{
 			{
 				PlanCode: "WP-202610-PJ", PlantID: p0.ID, Period: prev2Period,
-				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.82), ActualVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.81),
+				DesignCapWanM3D: c0, PlanVolumeWanM3: httputil.Round2(c0 * 31 * 0.82), ActualVolumeWanM3: httputil.Round2(c0 * 31 * 0.81),
 				PlanPowerKwhM3: 0.305, ActualPowerKwhM3: 0.298,
 				PlanCarbonGM3: 17.5, ActualCarbonGM3: 16.8,
 				PlanPacGM3: 23.5, ActualPacGM3: 22.4,
@@ -3342,7 +3329,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202610-YC", PlantID: p1.ID, Period: prev2Period,
-				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.80), ActualVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.78),
+				DesignCapWanM3D: c1, PlanVolumeWanM3: httputil.Round2(c1 * 31 * 0.80), ActualVolumeWanM3: httputil.Round2(c1 * 31 * 0.78),
 				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0.315,
 				PlanCarbonGM3: 19.0, ActualCarbonGM3: 18.4,
 				PlanPacGM3: 25.0, ActualPacGM3: 24.1,
@@ -3352,7 +3339,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202611-PJ", PlantID: p0.ID, Period: prevPeriod,
-				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 30 * 0.84), ActualVolumeWanM3: t48WwtpRound2(c0 * 30 * 0.83),
+				DesignCapWanM3D: c0, PlanVolumeWanM3: httputil.Round2(c0 * 30 * 0.84), ActualVolumeWanM3: httputil.Round2(c0 * 30 * 0.83),
 				PlanPowerKwhM3: 0.310, ActualPowerKwhM3: 0.302,
 				PlanCarbonGM3: 18.0, ActualCarbonGM3: 17.2,
 				PlanPacGM3: 24.0, ActualPacGM3: 22.8,
@@ -3362,7 +3349,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202611-YC", PlantID: p1.ID, Period: prevPeriod,
-				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 30 * 0.81), ActualVolumeWanM3: t48WwtpRound2(c1 * 30 * 0.79),
+				DesignCapWanM3D: c1, PlanVolumeWanM3: httputil.Round2(c1 * 30 * 0.81), ActualVolumeWanM3: httputil.Round2(c1 * 30 * 0.79),
 				PlanPowerKwhM3: 0.325, ActualPowerKwhM3: 0.348,
 				PlanCarbonGM3: 19.5, ActualCarbonGM3: 22.6,
 				PlanPacGM3: 25.5, ActualPacGM3: 24.9,
@@ -3372,7 +3359,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202611-HQ", PlantID: p2.ID, Period: prevPeriod,
-				DesignCapWanM3D: c2, PlanVolumeWanM3: t48WwtpRound2(c2 * 30 * 0.76), ActualVolumeWanM3: t48WwtpRound2(c2 * 30 * 0.54),
+				DesignCapWanM3D: c2, PlanVolumeWanM3: httputil.Round2(c2 * 30 * 0.76), ActualVolumeWanM3: httputil.Round2(c2 * 30 * 0.54),
 				PlanPowerKwhM3: 0.335, ActualPowerKwhM3: 0.330,
 				PlanCarbonGM3: 17.0, ActualCarbonGM3: 16.5,
 				PlanPacGM3: 22.5, ActualPacGM3: 21.8,
@@ -3382,7 +3369,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202612-PJ", PlantID: p0.ID, Period: curPeriod,
-				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.85), ActualVolumeWanM3: t48WwtpRound2(c0 * 20 * 0.84),
+				DesignCapWanM3D: c0, PlanVolumeWanM3: httputil.Round2(c0 * 31 * 0.85), ActualVolumeWanM3: httputil.Round2(c0 * 20 * 0.84),
 				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0.318,
 				PlanCarbonGM3: 19.5, ActualCarbonGM3: 18.9,
 				PlanPacGM3: 25.0, ActualPacGM3: 24.3,
@@ -3392,7 +3379,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202612-YC", PlantID: p1.ID, Period: curPeriod,
-				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.82), ActualVolumeWanM3: t48WwtpRound2(c1 * 20 * 0.80),
+				DesignCapWanM3D: c1, PlanVolumeWanM3: httputil.Round2(c1 * 31 * 0.82), ActualVolumeWanM3: httputil.Round2(c1 * 20 * 0.80),
 				PlanPowerKwhM3: 0.330, ActualPowerKwhM3: 0.362,
 				PlanCarbonGM3: 20.0, ActualCarbonGM3: 23.4,
 				PlanPacGM3: 26.0, ActualPacGM3: 25.5,
@@ -3402,7 +3389,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202612-HQ", PlantID: p2.ID, Period: curPeriod,
-				DesignCapWanM3D: c2, PlanVolumeWanM3: t48WwtpRound2(c2 * 31 * 0.78), ActualVolumeWanM3: t48WwtpRound2(c2 * 20 * 0.76),
+				DesignCapWanM3D: c2, PlanVolumeWanM3: httputil.Round2(c2 * 31 * 0.78), ActualVolumeWanM3: httputil.Round2(c2 * 20 * 0.76),
 				PlanPowerKwhM3: 0.340, ActualPowerKwhM3: 0.331,
 				PlanCarbonGM3: 17.5, ActualCarbonGM3: 16.9,
 				PlanPacGM3: 23.0, ActualPacGM3: 22.1,
@@ -3412,7 +3399,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202612-JH", PlantID: p3.ID, Period: curPeriod,
-				DesignCapWanM3D: c3, PlanVolumeWanM3: t48WwtpRound2(c3 * 31 * 0.76), ActualVolumeWanM3: 0,
+				DesignCapWanM3D: c3, PlanVolumeWanM3: httputil.Round2(c3 * 31 * 0.76), ActualVolumeWanM3: 0,
 				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0,
 				PlanCarbonGM3: 18.5, ActualCarbonGM3: 0,
 				PlanPacGM3: 24.5, ActualPacGM3: 0,
@@ -3422,7 +3409,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			},
 			{
 				PlanCode: "WP-202612-DH", PlantID: p4.ID, Period: curPeriod,
-				DesignCapWanM3D: c4, PlanVolumeWanM3: t48WwtpRound2(c4 * 31 * 0.80), ActualVolumeWanM3: t48WwtpRound2(c4 * 20 * 0.79),
+				DesignCapWanM3D: c4, PlanVolumeWanM3: httputil.Round2(c4 * 31 * 0.80), ActualVolumeWanM3: httputil.Round2(c4 * 20 * 0.79),
 				PlanPowerKwhM3: 0.315, ActualPowerKwhM3: 0.309,
 				PlanCarbonGM3: 18.0, ActualCarbonGM3: 17.6,
 				PlanPacGM3: 24.0, ActualPacGM3: 28.6,
@@ -3794,10 +3781,10 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 		c5Ref := custByCode["RC-SZ-2026-005"]
 		c6Ref := custByCode["RC-SZ-2026-006"]
 		mkLog := func(code string, pid uint, cu T48ReclaimedCustomer, period string, capVal, days, load, prodRatio, supShare, selfShare, turb, cl2, bod5, nh3n float64, status, note string) T48ReclaimedSupplyLog {
-			treated := t48WwtpRound2(capVal * days * load)
-			prod := t48WwtpRound2(treated * prodRatio)
-			sup := t48WwtpRound2(prod * supShare)
-			self := t48WwtpRound2(prod * selfShare)
+			treated := httputil.Round2(capVal * days * load)
+			prod := httputil.Round2(treated * prodRatio)
+			sup := httputil.Round2(prod * supShare)
+			self := httputil.Round2(prod * selfShare)
 			return T48ReclaimedSupplyLog{
 				LogCode: code, PlantID: pid, CustomerID: cu.ID, CustomerName: cu.CustomerName,
 				Period: period, WwtpTreatedWanM3: treated,

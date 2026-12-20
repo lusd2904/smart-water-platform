@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -296,13 +297,6 @@ var (
 	}
 )
 
-func t48CisRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
 func t48CisClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= maxRunes {
@@ -539,11 +533,11 @@ func t48CisSplitTariffWithPop(plan T48CisTariffPlan, usage, lateFee float64, pop
 	var popPeople int
 	var popCode, popNote string
 	if plan.UserCategory == "resident" && pop != nil && pop.ExtraM3PerMonth > 0 {
-		expanded = t48CisRound2(pop.ExtraM3PerMonth)
+		expanded = httputil.Round2(pop.ExtraM3PerMonth)
 		popPeople = pop.PopulationCount
 		popCode = pop.AppCode
-		effPlan.Tier1LimitM3 = t48CisRound2(plan.Tier1LimitM3 + expanded)
-		effPlan.Tier2LimitM3 = t48CisRound2(plan.Tier2LimitM3 + expanded)
+		effPlan.Tier1LimitM3 = httputil.Round2(plan.Tier1LimitM3 + expanded)
+		effPlan.Tier2LimitM3 = httputil.Round2(plan.Tier2LimitM3 + expanded)
 		popNote = fmt.Sprintf("多人口扩容已生效（核定 %d 口之家，申请单 %s）：一阶上限 %.1f→%.1f m³，二阶上限 %.1f→%.1f m³（各扩容 +%.1f m³/月）",
 			pop.PopulationCount, pop.AppCode, plan.Tier1LimitM3, effPlan.Tier1LimitM3, plan.Tier2LimitM3, effPlan.Tier2LimitM3, expanded)
 	}
@@ -560,8 +554,8 @@ func t48CisSplitTariffWithPop(plan T48CisTariffPlan, usage, lateFee float64, pop
 }
 
 func t48CisSplitTariff(plan T48CisTariffPlan, usage, lateFee float64) t48CisCalcResult {
-	u := math.Max(0, t48CisRound2(usage))
-	lf := math.Max(0, t48CisRound2(lateFee))
+	u := math.Max(0, httputil.Round2(usage))
+	lf := math.Max(0, httputil.Round2(lateFee))
 	var t1, t2, t3, baseFee float64
 	if plan.UserCategory == "resident" && plan.Tier1LimitM3 > 0 && plan.Tier2LimitM3 >= plan.Tier1LimitM3 {
 		t1 = math.Min(u, plan.Tier1LimitM3)
@@ -571,19 +565,19 @@ func t48CisSplitTariff(plan T48CisTariffPlan, usage, lateFee float64) t48CisCalc
 		if u > plan.Tier2LimitM3 {
 			t3 = u - plan.Tier2LimitM3
 		}
-		baseFee = t48CisRound2(t1*plan.Tier1BasePrice + t2*plan.Tier2BasePrice + t3*plan.Tier3BasePrice)
+		baseFee = httputil.Round2(t1*plan.Tier1BasePrice + t2*plan.Tier2BasePrice + t3*plan.Tier3BasePrice)
 	} else {
 		t1 = u
 		t2 = 0
 		t3 = 0
-		baseFee = t48CisRound2(u * plan.Tier1BasePrice)
+		baseFee = httputil.Round2(u * plan.Tier1BasePrice)
 	}
-	t1 = t48CisRound2(t1)
-	t2 = t48CisRound2(t2)
-	t3 = t48CisRound2(t3)
-	sewageFee := t48CisRound2(u * plan.SewageFeeRate)
-	resourceFee := t48CisRound2(u * plan.ResourceFeeRate)
-	total := t48CisRound2(baseFee + sewageFee + resourceFee + lf)
+	t1 = httputil.Round2(t1)
+	t2 = httputil.Round2(t2)
+	t3 = httputil.Round2(t3)
+	sewageFee := httputil.Round2(u * plan.SewageFeeRate)
+	resourceFee := httputil.Round2(u * plan.ResourceFeeRate)
+	total := httputil.Round2(baseFee + sewageFee + resourceFee + lf)
 	return t48CisCalcResult{
 		UsageM3:      u,
 		Tier1M3:      t1,
@@ -713,13 +707,13 @@ func (h *H) t48CisOverview(c *gin.Context) {
 	}
 	var collectionRate any
 	if totalReceivable > 0 {
-		collectionRate = t48CisRound2(totalPaid / totalReceivable * 100)
+		collectionRate = httputil.Round2(totalPaid / totalReceivable * 100)
 	}
 	for _, cs := range catStats {
-		cs["receivable"] = t48CisRound2(cs["receivable"])
-		cs["paid"] = t48CisRound2(cs["paid"])
-		cs["unpaid"] = t48CisRound2(cs["unpaid"])
-		cs["usageM3"] = t48CisRound2(cs["usageM3"])
+		cs["receivable"] = httputil.Round2(cs["receivable"])
+		cs["paid"] = httputil.Round2(cs["paid"])
+		cs["unpaid"] = httputil.Round2(cs["unpaid"])
+		cs["usageM3"] = httputil.Round2(cs["usageM3"])
 	}
 
 	// 近 3 个账期应收/实收/收缴率趋势
@@ -754,13 +748,13 @@ func (h *H) t48CisOverview(c *gin.Context) {
 		acc := monthAgg[mk]
 		var rate any
 		if acc.receivable > 0 {
-			rate = t48CisRound2(acc.paid / acc.receivable * 100)
+			rate = httputil.Round2(acc.paid / acc.receivable * 100)
 		}
 		monthlyTrend = append(monthlyTrend, gin.H{
 			"period":            mk,
-			"receivable":        t48CisRound2(acc.receivable),
-			"paid":              t48CisRound2(acc.paid),
-			"unpaid":            t48CisRound2(math.Max(0, acc.unpaid)),
+			"receivable":        httputil.Round2(acc.receivable),
+			"paid":              httputil.Round2(acc.paid),
+			"unpaid":            httputil.Round2(math.Max(0, acc.unpaid)),
 			"collectionRatePct": rate,
 			"billCount":         acc.count,
 		})
@@ -830,9 +824,9 @@ func (h *H) t48CisOverview(c *gin.Context) {
 			auditByType[a.CaseType] = map[string]float64{"count": 0, "recoveryM3": 0, "recoveryYuan": 0, "paidYuan": 0}
 		}
 		auditByType[a.CaseType]["count"] += 1
-		auditByType[a.CaseType]["recoveryM3"] = t48CisRound2(auditByType[a.CaseType]["recoveryM3"] + a.RecoveryM3)
-		auditByType[a.CaseType]["recoveryYuan"] = t48CisRound2(auditByType[a.CaseType]["recoveryYuan"] + a.RecoveryYuan)
-		auditByType[a.CaseType]["paidYuan"] = t48CisRound2(auditByType[a.CaseType]["paidYuan"] + a.PaidRecoveryYuan)
+		auditByType[a.CaseType]["recoveryM3"] = httputil.Round2(auditByType[a.CaseType]["recoveryM3"] + a.RecoveryM3)
+		auditByType[a.CaseType]["recoveryYuan"] = httputil.Round2(auditByType[a.CaseType]["recoveryYuan"] + a.RecoveryYuan)
+		auditByType[a.CaseType]["paidYuan"] = httputil.Round2(auditByType[a.CaseType]["paidYuan"] + a.PaidRecoveryYuan)
 	}
 
 	mq := h.DB.Model(&T48CisWaterMeter{}).Where("plant_id IN ?", sc.PlantIDs)
@@ -887,7 +881,7 @@ func (h *H) t48CisOverview(c *gin.Context) {
 			}
 		}
 		if verifyTotal > 0 {
-			jjgPassRate = t48CisRound2(float64(verifyPassed) / float64(verifyTotal) * 100)
+			jjgPassRate = httputil.Round2(float64(verifyPassed) / float64(verifyTotal) * 100)
 		}
 	}
 
@@ -900,10 +894,10 @@ func (h *H) t48CisOverview(c *gin.Context) {
 			"totalBills":        len(bills),
 			"paidBills":         paidCount,
 			"overdueBills":      overdueCount,
-			"totalReceivable":   t48CisRound2(totalReceivable),
-			"totalPaid":         t48CisRound2(totalPaid),
-			"totalUnpaid":       t48CisRound2(math.Max(0, totalReceivable-totalPaid)),
-			"totalOverdue":      t48CisRound2(totalOverdue),
+			"totalReceivable":   httputil.Round2(totalReceivable),
+			"totalPaid":         httputil.Round2(totalPaid),
+			"totalUnpaid":       httputil.Round2(math.Max(0, totalReceivable-totalPaid)),
+			"totalOverdue":      httputil.Round2(totalOverdue),
 			"collectionRatePct": collectionRate,
 			"byCategory":        catStats,
 			"monthlyTrend":      monthlyTrend,
@@ -921,10 +915,10 @@ func (h *H) t48CisOverview(c *gin.Context) {
 		"audit": gin.H{
 			"total":            len(audits),
 			"open":             auditOpen,
-			"recoveryM3":       t48CisRound2(auditRecoveryM3),
-			"recoveryYuan":     t48CisRound2(auditRecoveryYuan),
-			"penaltyYuan":      t48CisRound2(auditPenaltyYuan),
-			"paidRecoveryYuan": t48CisRound2(auditPaidRecovery),
+			"recoveryM3":       httputil.Round2(auditRecoveryM3),
+			"recoveryYuan":     httputil.Round2(auditRecoveryYuan),
+			"penaltyYuan":      httputil.Round2(auditPenaltyYuan),
+			"paidRecoveryYuan": httputil.Round2(auditPaidRecovery),
 			"byType":           auditByType,
 		},
 		"meter": gin.H{
@@ -1018,10 +1012,10 @@ func (h *H) t48CisTariffCreate(c *gin.Context) {
 			return
 		}
 		if t2Price <= 0 {
-			t2Price = t48CisRound2(in.Tier1BasePrice * 1.5)
+			t2Price = httputil.Round2(in.Tier1BasePrice * 1.5)
 		}
 		if t3Price <= 0 {
-			t3Price = t48CisRound2(in.Tier1BasePrice * 3.0)
+			t3Price = httputil.Round2(in.Tier1BasePrice * 3.0)
 		}
 	} else {
 		t2Price = in.Tier1BasePrice
@@ -1054,13 +1048,13 @@ func (h *H) t48CisTariffCreate(c *gin.Context) {
 		PlanName:        name,
 		UserCategory:    cat,
 		PeriodUnit:      unit,
-		Tier1LimitM3:    t48CisRound2(in.Tier1LimitM3),
-		Tier2LimitM3:    t48CisRound2(in.Tier2LimitM3),
-		Tier1BasePrice:  t48CisRound2(in.Tier1BasePrice),
-		Tier2BasePrice:  t48CisRound2(t2Price),
-		Tier3BasePrice:  t48CisRound2(t3Price),
-		SewageFeeRate:   t48CisRound2(in.SewageFeeRate),
-		ResourceFeeRate: t48CisRound2(in.ResourceFeeRate),
+		Tier1LimitM3:    httputil.Round2(in.Tier1LimitM3),
+		Tier2LimitM3:    httputil.Round2(in.Tier2LimitM3),
+		Tier1BasePrice:  httputil.Round2(in.Tier1BasePrice),
+		Tier2BasePrice:  httputil.Round2(t2Price),
+		Tier3BasePrice:  httputil.Round2(t3Price),
+		SewageFeeRate:   httputil.Round2(in.SewageFeeRate),
+		ResourceFeeRate: httputil.Round2(in.ResourceFeeRate),
 		EffectiveFrom:   eff,
 		Status:          status,
 		Note:            t48CisClip(in.Note, 512),
@@ -1169,15 +1163,15 @@ func (h *H) t48CisBillCalculate(c *gin.Context) {
 	if plan.UserCategory == "resident" && strings.TrimSpace(in.AccountNo) != "" {
 		activePop = t48CisFindActivePop(h.DB, in.AccountNo, periodForCalc)
 	}
-	usage := t48CisRound2(in.CurrReading - in.PrevReading)
+	usage := httputil.Round2(in.CurrReading - in.PrevReading)
 	calc := t48CisSplitTariffWithPop(plan, usage, in.LateFee, activePop)
 
 	if in.DryRun {
 		resp.OK(c, gin.H{
 			"dryRun":        true,
 			"plan":          plan,
-			"prevReading":   t48CisRound2(in.PrevReading),
-			"currReading":   t48CisRound2(in.CurrReading),
+			"prevReading":   httputil.Round2(in.PrevReading),
+			"currReading":   httputil.Round2(in.CurrReading),
 			"calculation":   calc,
 			"popExpansion":  activePop,
 			"popExpandedM3": calc.PopExpandedM3,
@@ -1233,8 +1227,8 @@ func (h *H) t48CisBillCalculate(c *gin.Context) {
 		PlanCode:     plan.PlanCode,
 		MeterNo:      t48CisClip(in.MeterNo, 48),
 		Period:       period,
-		PrevReading:  t48CisRound2(in.PrevReading),
-		CurrReading:  t48CisRound2(in.CurrReading),
+		PrevReading:  httputil.Round2(in.PrevReading),
+		CurrReading:  httputil.Round2(in.CurrReading),
 		UsageM3:      calc.UsageM3,
 		Tier1M3:      calc.Tier1M3,
 		Tier2M3:      calc.Tier2M3,
@@ -1294,8 +1288,8 @@ func (h *H) t48CisBillDetail(c *gin.Context) {
 		pop = t48CisFindActivePop(h.DB, bill.AccountNo, bill.Period)
 		if pop != nil {
 			popExpandedM3 = pop.ExtraM3PerMonth
-			effT1 = t48CisRound2(plan.Tier1LimitM3 + pop.ExtraM3PerMonth)
-			effT2 = t48CisRound2(plan.Tier2LimitM3 + pop.ExtraM3PerMonth)
+			effT1 = httputil.Round2(plan.Tier1LimitM3 + pop.ExtraM3PerMonth)
+			effT2 = httputil.Round2(plan.Tier2LimitM3 + pop.ExtraM3PerMonth)
 			popExpandNote = fmt.Sprintf("核定 %d 口之家（%s），一二阶梯月基数各扩容 +%.1f m³（一阶上限 %.1f m³ / 二阶上限 %.1f m³）",
 				pop.PopulationCount, pop.AppCode, pop.ExtraM3PerMonth, effT1, effT2)
 			bill.PopExpandedM3 = popExpandedM3
@@ -1323,7 +1317,7 @@ func (h *H) t48CisBillDetail(c *gin.Context) {
 			"tier":     "第一阶梯",
 			"usageM3":  bill.Tier1M3,
 			"price":    plan.Tier1BasePrice,
-			"subtotal": t48CisRound2(bill.Tier1M3 * plan.Tier1BasePrice),
+			"subtotal": httputil.Round2(bill.Tier1M3 * plan.Tier1BasePrice),
 			"limitM3":  effT1,
 		},
 	}
@@ -1333,14 +1327,14 @@ func (h *H) t48CisBillDetail(c *gin.Context) {
 				"tier":     "第二阶梯",
 				"usageM3":  bill.Tier2M3,
 				"price":    plan.Tier2BasePrice,
-				"subtotal": t48CisRound2(bill.Tier2M3 * plan.Tier2BasePrice),
+				"subtotal": httputil.Round2(bill.Tier2M3 * plan.Tier2BasePrice),
 				"limitM3":  effT2,
 			},
 			gin.H{
 				"tier":     "第三阶梯",
 				"usageM3":  bill.Tier3M3,
 				"price":    plan.Tier3BasePrice,
-				"subtotal": t48CisRound2(bill.Tier3M3 * plan.Tier3BasePrice),
+				"subtotal": httputil.Round2(bill.Tier3M3 * plan.Tier3BasePrice),
 				"limitM3":  0,
 			},
 		)
@@ -1483,8 +1477,8 @@ func (h *H) t48CisBillBatchGenerate(c *gin.Context) {
 					PlanCode:     plan.PlanCode,
 					MeterNo:      ac.meterNo,
 					Period:       period,
-					PrevReading:  t48CisRound2(ac.prevReading),
-					CurrReading:  t48CisRound2(ac.prevReading + ac.usage),
+					PrevReading:  httputil.Round2(ac.prevReading),
+					CurrReading:  httputil.Round2(ac.prevReading + ac.usage),
 					UsageM3:      calc.UsageM3,
 					Tier1M3:      calc.Tier1M3,
 					Tier2M3:      calc.Tier2M3,
@@ -1522,7 +1516,7 @@ func (h *H) t48CisBillBatchGenerate(c *gin.Context) {
 		"period":          period,
 		"createdCount":    createdCount,
 		"skippedCount":    skippedCount,
-		"totalReceivable": t48CisRound2(totalReceivable),
+		"totalReceivable": httputil.Round2(totalReceivable),
 		"createdBills":    createdBills,
 	})
 }
@@ -1555,12 +1549,12 @@ func (h *H) t48CisBillPay(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "该账单已全额结清，无需重复缴费")
 		return
 	}
-	amt := t48CisRound2(in.Amount)
+	amt := httputil.Round2(in.Amount)
 	if amt <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "缴费金额须大于 0")
 		return
 	}
-	if amt > t48CisRound2(bill.UnpaidAmount)+0.001 {
+	if amt > httputil.Round2(bill.UnpaidAmount)+0.001 {
 		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("缴费金额（%.2f 元）超过未收余额（%.2f 元）", amt, bill.UnpaidAmount))
 		return
 	}
@@ -1574,8 +1568,8 @@ func (h *H) t48CisBillPay(c *gin.Context) {
 	}
 
 	now := bizNow()
-	bill.PaidAmount = t48CisRound2(bill.PaidAmount + amt)
-	bill.UnpaidAmount = t48CisRound2(bill.TotalAmount - bill.PaidAmount)
+	bill.PaidAmount = httputil.Round2(bill.PaidAmount + amt)
+	bill.UnpaidAmount = httputil.Round2(bill.TotalAmount - bill.PaidAmount)
 	if bill.UnpaidAmount < 0 {
 		bill.UnpaidAmount = 0
 	}
@@ -1713,7 +1707,7 @@ func (h *H) t48CisPopCreate(c *gin.Context) {
 		applicant = t48CisActor(c)
 	}
 	extraPeople := in.PopulationCount - 4
-	extraM3 := t48CisRound2(float64(extraPeople) * 5.0)
+	extraM3 := httputil.Round2(float64(extraPeople) * 5.0)
 	row := T49CisHouseholdPop{
 		AppCode:         code,
 		PlantID:         in.PlantID,
@@ -1904,7 +1898,7 @@ func (h *H) t48CisAdjCreate(c *gin.Context) {
 	if amt <= 0 {
 		amt = in.AdjustAmount
 	}
-	amt = t48CisRound2(amt)
+	amt = httputil.Round2(amt)
 	if adjType == "red_reverse" && amt <= 0 {
 		amt = bill.TotalAmount
 	}
@@ -1998,8 +1992,8 @@ func (h *H) t48CisAdjApprove(c *gin.Context) {
 			return fmt.Errorf("bill_not_found")
 		}
 		if adj.AdjType == "debit_supplement" {
-			bill.TotalAmount = t48CisRound2(bill.TotalAmount + adj.AdjustAmount)
-			bill.UnpaidAmount = t48CisRound2(math.Max(0, bill.TotalAmount-bill.PaidAmount))
+			bill.TotalAmount = httputil.Round2(bill.TotalAmount + adj.AdjustAmount)
+			bill.UnpaidAmount = httputil.Round2(math.Max(0, bill.TotalAmount-bill.PaidAmount))
 			if bill.Status == "paid" && bill.UnpaidAmount > 0.01 {
 				bill.Status = "partial"
 			}
@@ -2007,9 +2001,9 @@ func (h *H) t48CisAdjApprove(c *gin.Context) {
 			if adj.AdjType == "red_reverse" && adj.AdjustAmount >= bill.TotalAmount {
 				bill.TotalAmount = 0
 			} else {
-				bill.TotalAmount = t48CisRound2(math.Max(0, bill.TotalAmount-adj.AdjustAmount))
+				bill.TotalAmount = httputil.Round2(math.Max(0, bill.TotalAmount-adj.AdjustAmount))
 			}
-			bill.UnpaidAmount = t48CisRound2(math.Max(0, bill.TotalAmount-bill.PaidAmount))
+			bill.UnpaidAmount = httputil.Round2(math.Max(0, bill.TotalAmount-bill.PaidAmount))
 			if bill.UnpaidAmount <= 0.01 {
 				bill.UnpaidAmount = 0
 				bill.Status = "paid"
@@ -2163,7 +2157,7 @@ func (h *H) t48CisShutoffCreate(c *gin.Context) {
 	}
 	arrears := bill.UnpaidAmount
 	if in.ArrearsAmount > 0 {
-		arrears = t48CisRound2(in.ArrearsAmount)
+		arrears = httputil.Round2(in.ArrearsAmount)
 	} else if in.ArrearsAmount < 0 {
 		resp.Fail(c, http.StatusBadRequest, "欠费金额须大于 0")
 		return
@@ -2471,7 +2465,7 @@ func (h *H) t48CisAuditDetail(c *gin.Context) {
 	formulaExpr := "追补水量 = (历史同期正常日均水量 - 窃水期表显日均水量) × 持续天数"
 	unitPrice := float64(0)
 	if item.RecoveryM3 > 0 {
-		unitPrice = t48CisRound2(item.RecoveryYuan / item.RecoveryM3)
+		unitPrice = httputil.Round2(item.RecoveryYuan / item.RecoveryM3)
 	}
 	params := []gin.H{
 		{"label": "核算依据说明", "value": item.CalcBasis},
@@ -2500,11 +2494,11 @@ func (h *H) t48CisAuditDetail(c *gin.Context) {
 		params[0]["value"] = "待现场复核确认后录入测算依据"
 	}
 
-	totalDue := t48CisRound2(item.RecoveryYuan + item.PenaltyYuan)
-	remainYuan := t48CisRound2(math.Max(0, item.RecoveryYuan-item.PaidRecoveryYuan))
+	totalDue := httputil.Round2(item.RecoveryYuan + item.PenaltyYuan)
+	remainYuan := httputil.Round2(math.Max(0, item.RecoveryYuan-item.PaidRecoveryYuan))
 	var recoverPct any
 	if item.RecoveryYuan > 0 {
-		recoverPct = t48CisRound2(math.Min(100, item.PaidRecoveryYuan/item.RecoveryYuan*100))
+		recoverPct = httputil.Round2(math.Min(100, item.PaidRecoveryYuan/item.RecoveryYuan*100))
 	}
 
 	var relatedBills []T48CisBill
@@ -2593,9 +2587,9 @@ func (h *H) t48CisAuditCreate(c *gin.Context) {
 		DiscoverChannel:  t48CisClip(in.DiscoverChannel, 64),
 		EvidenceNo:       t48CisClip(in.EvidenceNo, 128),
 		CalcBasis:        t48CisClip(in.CalcBasis, 512),
-		RecoveryM3:       math.Max(0, t48CisRound2(in.RecoveryM3)),
-		RecoveryYuan:     math.Max(0, t48CisRound2(in.RecoveryYuan)),
-		PenaltyYuan:      math.Max(0, t48CisRound2(in.PenaltyYuan)),
+		RecoveryM3:       math.Max(0, httputil.Round2(in.RecoveryM3)),
+		RecoveryYuan:     math.Max(0, httputil.Round2(in.RecoveryYuan)),
+		PenaltyYuan:      math.Max(0, httputil.Round2(in.PenaltyYuan)),
 		InvestigatorName: investigator,
 		Status:           st,
 	}
@@ -2652,15 +2646,15 @@ func (h *H) t48CisAuditConfirm(c *gin.Context) {
 	}
 	m3 := item.RecoveryM3
 	if in.RecoveryM3 > 0 {
-		m3 = t48CisRound2(in.RecoveryM3)
+		m3 = httputil.Round2(in.RecoveryM3)
 	}
 	yuan := item.RecoveryYuan
 	if in.RecoveryYuan > 0 {
-		yuan = t48CisRound2(in.RecoveryYuan)
+		yuan = httputil.Round2(in.RecoveryYuan)
 	}
 	penalty := item.PenaltyYuan
 	if in.PenaltyYuan >= 0 {
-		penalty = t48CisRound2(in.PenaltyYuan)
+		penalty = httputil.Round2(in.PenaltyYuan)
 	}
 	if ev == "" {
 		resp.Fail(c, http.StatusBadRequest, "确认窃水/混价必须填写现场笔录与取证编号")
@@ -2725,12 +2719,12 @@ func (h *H) t48CisAuditRecover(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "追缴登记参数格式错误")
 		return
 	}
-	amt := t48CisRound2(in.Amount)
+	amt := httputil.Round2(in.Amount)
 	if amt <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "实缴追补金额须大于 0")
 		return
 	}
-	item.PaidRecoveryYuan = t48CisRound2(item.PaidRecoveryYuan + amt)
+	item.PaidRecoveryYuan = httputil.Round2(item.PaidRecoveryYuan + amt)
 	if item.PaidRecoveryYuan >= item.RecoveryYuan-0.01 {
 		item.Status = "recovered"
 	}
@@ -3021,9 +3015,9 @@ func (h *H) t48CisVerifyCreate(c *gin.Context) {
 	if in.PressureTestOk != nil {
 		pressureOk = *in.PressureTestOk
 	}
-	q1 := t48CisRound2(in.Q1ErrPct)
-	q2 := t48CisRound2(in.Q2ErrPct)
-	q3 := t48CisRound2(in.Q3ErrPct)
+	q1 := httputil.Round2(in.Q1ErrPct)
+	q2 := httputil.Round2(in.Q2ErrPct)
+	q3 := httputil.Round2(in.Q3ErrPct)
 	qualified, autoConclusion := t48CisJjgEvaluate(q1, q2, q3, pressureOk)
 	conclusion := t48CisClip(in.Conclusion, 512)
 	if conclusion == "" {
@@ -3176,10 +3170,10 @@ func (h *H) t48CisMeterCreate(c *gin.Context) {
 		LastVerifyDate: lastVerify,
 		CycleYears:     cycle,
 		NextDueDate:    nextDue,
-		TotalVolumeM3:  math.Max(0, t48CisRound2(in.TotalVolumeM3)),
+		TotalVolumeM3:  math.Max(0, httputil.Round2(in.TotalVolumeM3)),
 		InstallAddr:    t48CisClip(in.InstallAddr, 255),
 		Status:         status,
-		LastReading:    math.Max(0, t48CisRound2(in.LastReading)),
+		LastReading:    math.Max(0, httputil.Round2(in.LastReading)),
 		Note:           t48CisClip(in.Note, 512),
 	}
 	if err := h.DB.Create(&row).Error; err != nil {
@@ -3245,7 +3239,7 @@ func (h *H) t48CisMeterInstall(c *gin.Context) {
 	if addr := t48CisClip(in.InstallAddr, 255); addr != "" {
 		meter.InstallAddr = addr
 	}
-	meter.LastReading = t48CisRound2(in.LastReading)
+	meter.LastReading = httputil.Round2(in.LastReading)
 	meter.Status = "installed"
 	if err := h.DB.Save(&meter).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "装表状态更新失败")
@@ -3413,11 +3407,11 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 		}
 	}
 
-	delta := t48CisRound2(oldEnd - meter.LastReading)
+	delta := httputil.Round2(oldEnd - meter.LastReading)
 	accountUpdated := false
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		meter.LastReading = t48CisRound2(oldEnd)
-		meter.TotalVolumeM3 = t48CisRound2(meter.TotalVolumeM3 + delta)
+		meter.LastReading = httputil.Round2(oldEnd)
+		meter.TotalVolumeM3 = httputil.Round2(meter.TotalVolumeM3 + delta)
 		meter.ReplacedByCode = newCode
 		meter.Status = "scrapped"
 		if n := t48CisClip(in.Note, 512); n != "" {
@@ -3432,7 +3426,7 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 			newMeter.InstallAddr = meter.InstallAddr
 			newMeter.Status = "installed"
 			if in.NewInitReading != nil {
-				newMeter.LastReading = t48CisRound2(*in.NewInitReading)
+				newMeter.LastReading = httputil.Round2(*in.NewInitReading)
 			}
 			if err := tx.Save(&newMeter).Error; err != nil {
 				return err
@@ -3443,11 +3437,11 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 				"meter_code": newCode,
 			}
 			if in.NewInitReading != nil {
-				initR := t48CisRound2(*in.NewInitReading)
+				initR := httputil.Round2(*in.NewInitReading)
 				updates["prev_reading"] = initR
 				updates["last_reading"] = initR
 			} else if in.OldEndReading != nil {
-				endR := t48CisRound2(oldEnd)
+				endR := httputil.Round2(oldEnd)
 				updates["prev_reading"] = endR
 				updates["last_reading"] = endR
 			}
@@ -3700,7 +3694,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				Period: "2026-10", PrevReading: 19380, CurrReading: 20300,
 				UsageM3: b3Calc.UsageM3, Tier1M3: b3Calc.Tier1M3, Tier2M3: b3Calc.Tier2M3, Tier3M3: b3Calc.Tier3M3,
 				BaseWaterFee: b3Calc.BaseWaterFee, SewageFee: b3Calc.SewageFee, ResourceFee: b3Calc.ResourceFee,
-				LateFee: 46.5, TotalAmount: b3Calc.TotalAmount, PaidAmount: 1500, UnpaidAmount: t48CisRound2(b3Calc.TotalAmount - 1500),
+				LateFee: 46.5, TotalAmount: b3Calc.TotalAmount, PaidAmount: 1500, UnpaidAmount: httputil.Round2(b3Calc.TotalAmount - 1500),
 				DueDate: duePast42, OverdueDays: 42, Status: "overdue", PayChannel: "银行托收",
 			},
 			{
@@ -3730,7 +3724,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				Period: "2026-10", PrevReading: 6510, CurrReading: 6820,
 				UsageM3: b6Calc.UsageM3, Tier1M3: b6Calc.Tier1M3, Tier2M3: b6Calc.Tier2M3, Tier3M3: b6Calc.Tier3M3,
 				BaseWaterFee: b6Calc.BaseWaterFee, SewageFee: b6Calc.SewageFee, ResourceFee: b6Calc.ResourceFee,
-				LateFee: 0, TotalAmount: b6Calc.TotalAmount, PaidAmount: 800, UnpaidAmount: t48CisRound2(b6Calc.TotalAmount - 800),
+				LateFee: 0, TotalAmount: b6Calc.TotalAmount, PaidAmount: 800, UnpaidAmount: httputil.Round2(b6Calc.TotalAmount - 800),
 				DueDate: duePast20, OverdueDays: 20, Status: "partial", PayChannel: "支付宝",
 			},
 			{
@@ -3800,7 +3794,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				Period: "2026-12", PrevReading: 43950, CurrReading: 45860,
 				UsageM3: b13Calc.UsageM3, Tier1M3: b13Calc.Tier1M3, Tier2M3: b13Calc.Tier2M3, Tier3M3: b13Calc.Tier3M3,
 				BaseWaterFee: b13Calc.BaseWaterFee, SewageFee: b13Calc.SewageFee, ResourceFee: b13Calc.ResourceFee,
-				LateFee: 0, TotalAmount: b13Calc.TotalAmount, PaidAmount: 5000, UnpaidAmount: t48CisRound2(b13Calc.TotalAmount - 5000),
+				LateFee: 0, TotalAmount: b13Calc.TotalAmount, PaidAmount: 5000, UnpaidAmount: httputil.Round2(b13Calc.TotalAmount - 5000),
 				DueDate: dueNext, OverdueDays: 0, Status: "partial", PayChannel: "对公转账",
 			},
 			{

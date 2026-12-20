@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"swplatform/internal/httputil"
 )
 
 const (
@@ -92,11 +94,6 @@ func t29d4Later(a, b *time.Time) *time.Time {
 	return a
 }
 
-func t29d4Round(v float64, digits int) float64 {
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
-}
-
 func t29d4Missing(asOf *time.Time) t29d4Value {
 	return t29d4Value{Source: t29d4SourceMissing, AsOf: t29d4CopyTime(asOf)}
 }
@@ -169,7 +166,7 @@ func t29d4Finish(v float64, unit, code string, parts ...t29d4Value) t29d4Value {
 			isDemo = true
 		}
 	}
-	rounded := t29d4Round(v, 2)
+	rounded := httputil.Round(v, 2)
 	return t29d4Value{
 		Value:      &rounded,
 		Source:     src,
@@ -717,7 +714,7 @@ func t29d4OverflowEventFrom(id uint, run t29d4OverflowRun, predicted bool) t29d4
 		ev.End = run.rows[lastPositive].TS
 	}
 	if dtSum > 0 {
-		rounded := t29d4Round(vol, 2)
+		rounded := httputil.Round(vol, 2)
 		ev.VolumeM3 = &rounded
 	}
 	for _, v := range run.vals {

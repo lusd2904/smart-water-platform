@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"swplatform/internal/dataplatform"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -294,9 +295,9 @@ func dataRate(a, b int64) float64 {
 	return math.Round(float64(a)/float64(b)*10000) / 100
 }
 
+// dataRound 为同包历史文件（ext_data_seed.go、ext_iot_api.go）保留薄转发包装，统一委托 httputil.Round。
 func dataRound(v float64, n int) float64 {
-	p := math.Pow10(n)
-	return math.Round(v*p) / p
+	return httputil.Round(v, n)
 }
 
 // dataNames 厂站名（含 0 → 集团）
@@ -405,10 +406,10 @@ func (h *H) dataAssetOverview(c *gin.Context) {
 	}
 	layers := byLayer.list(false)
 	for i := range layers {
-		layers[i].V = dataRound(layers[i].V/1024, 2) // GB
+		layers[i].V = httputil.Round(layers[i].V/1024, 2) // GB
 	}
 	resp.OK(c, gin.H{
-		"kpi":     gin.H{"assets": len(as), "rows": rows, "fields": fields, "sizeGb": dataRound(size/1024, 2), "topics": len(byTopic.order), "plants": len(sc.PlantIDs)},
+		"kpi":     gin.H{"assets": len(as), "rows": rows, "fields": fields, "sizeGb": httputil.Round(size/1024, 2), "topics": len(byTopic.order), "plants": len(sc.PlantIDs)},
 		"byLayer": layers, "byTopic": byTopic.list(true), "bySecurity": bySec.list(false), "hot": hot,
 	})
 }
@@ -550,7 +551,7 @@ func (h *H) dataQualityOverview(c *gin.Context) {
 	avg := func(l []dataAgg) []dataAgg {
 		for i := range l {
 			if l[i].N > 0 {
-				l[i].V = dataRound(l[i].V/float64(l[i].N), 1)
+				l[i].V = httputil.Round(l[i].V/float64(l[i].N), 1)
 			}
 		}
 		return l
@@ -604,7 +605,7 @@ func (h *H) dataQualityOverview(c *gin.Context) {
 	closed := st[2].N
 	eltLatest, _ := dataplatform.LatestRun(h.DB)
 	resp.OK(c, gin.H{
-		"kpi": gin.H{"score": score, "delta": dataRound(score-prev, 1), "rules": len(rules), "issues": len(is),
+		"kpi": gin.H{"score": score, "delta": httputil.Round(score-prev, 1), "rules": len(rules), "issues": len(is),
 			"open": st[0].N, "fixing": st[1].N, "closed": closed, "fixRate": dataRate(closed, int64(len(is))), "day": latest},
 		"dims": dims, "trend": trend, "plants": plants, "rules": rr, "issueDims": byDimIssue.list(false),
 		"eltLatest":       eltLatest,
@@ -969,7 +970,7 @@ func (h *H) dataOpsOverview(c *gin.Context) {
 	}
 	kpi := gin.H{
 		"jobs": jobN, "jobOk": jobSt["success"], "jobFailed": jobSt["failed"], "jobRunning": jobSt["running"], "jobRows": rows,
-		"backupVisible": group, "backupRate": dataRate(bkOk, bkN), "backupGb": dataRound(bkSize, 1),
+		"backupVisible": group, "backupRate": dataRate(bkOk, bkN), "backupGb": httputil.Round(bkSize, 1),
 	}
 	for k, v := range access {
 		kpi[k] = v
