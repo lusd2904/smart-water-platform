@@ -133,6 +133,10 @@ services:
       SW_IOT_MQTT_PASSWORD: ${SW_IOT_MQTT_PASSWORD:-}
       SW_IOT_MQTT_CLIENT_ID: ${SW_IOT_MQTT_CLIENT_ID:-sw-backend-sub}
       SW_IOT_AUTH_MODE: ${SW_IOT_AUTH_MODE:-enforce}
+      # 独立 Rust 物联网平台联调地址与内部鉴权令牌；默认留空走内置 Go 物联网模式
+      # 启用 iot profile 时在 .env 设置 SW_IOT_PLATFORM_URL=http://iot-platform:8090
+      SW_IOT_PLATFORM_URL: ${SW_IOT_PLATFORM_URL:-}
+      SW_IOT_INTERNAL_TOKEN: ${SW_IOT_INTERNAL_TOKEN:-}
       # 时序库默认 mysql。切到 tdengine 要叠加 deploy/docker-compose.tdengine.yml 并起 profile tdengine，连不上时后端回退 SQLStore。
       SW_TS_BACKEND: ${SW_TS_BACKEND:-mysql}
       SW_TDENGINE_URL: ${SW_TDENGINE_URL:-http://tdengine:6041}
@@ -145,6 +149,35 @@ services:
       timeout: 3s
       retries: 6
       start_period: 15s
+
+  # 独立 Rust 物联网平台（归 iot profile，默认不启动）
+  # 端口仅绑定宿主机回环地址；联调时在 .env 设置 SW_IOT_PLATFORM_URL=http://iot-platform:8090
+  iot-platform:
+    build: ./iot-platform
+    profiles: ["iot"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      emqx: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${IOT_HTTP_PORT:-8090}:8090"
+      - "127.0.0.1:${IOT_HJ212_PORT:-2120}:2120"
+      - "127.0.0.1:${IOT_SL651_PORT:-6510}:6510"
+    environment:
+      IOT_HTTP_ADDR: "0.0.0.0:8090"
+      IOT_HJ212_ADDR: "0.0.0.0:2120"
+      IOT_SL651_ADDR: "0.0.0.0:6510"
+      # 若 Redis 启用了访问口令（SW_REDIS_PASSWORD），请改为 redis://:<password>@redis:6379/0
+      IOT_REDIS_URL: "redis://redis:6379/0"
+      # 标准 sqlx MySQL 连接串格式：mysql://user:pass@host:port/db
+      IOT_MYSQL_URL: "mysql://${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306}/${SW_DB_NAME:-sw_platform}"
+      IOT_MQTT_URL: "${SW_IOT_MQTT_URL:-mqtt://emqx:1883}"
+      IOT_MQTT_USER: "${SW_IOT_MQTT_USER:-}"
+      IOT_MQTT_PASSWORD: "${SW_IOT_MQTT_PASSWORD:-}"
+      IOT_INTERNAL_TOKEN: "${SW_IOT_INTERNAL_TOKEN:-}"
+      IOT_AUTH_MODE: "${SW_IOT_AUTH_MODE:-enforce}"
+      TZ: Asia/Shanghai
 
   iot-sim:
     build:
