@@ -552,7 +552,7 @@ func TestT48CisCrossPlantAndDemoDataGuard(t *testing.T) {
 	var cnt1, cnt2 int64
 	ctx.h.DB.Model(&T48CisBill{}).Count(&cnt1)
 	if cnt1 == 0 {
-		t.Fatalf("有厂站时应写入业务演示数据")
+		t.Fatalf("有厂站时应写入业务基线数据")
 	}
 	if err := PolishT48CisMeterDemoData(ctx.h.DB); err != nil {
 		t.Fatalf("二次幂等调用失败: %v", err)
@@ -569,10 +569,319 @@ func TestT48CisCrossPlantAndDemoDataGuard(t *testing.T) {
 		"/api/biz/t48-cis/shutoffs?plantId=2",
 		"/api/biz/t48-cis/audit-cases?plantId=2",
 		"/api/biz/t48-cis/meters?plantId=2",
+		"/api/biz/t48-cis/pop-expansions?plantId=2",
+		"/api/biz/t48-cis/bill-adjustments?plantId=2",
+		"/api/biz/t48-cis/meter-verifies?plantId=2",
 	} {
 		code, _ := t48CisDoJSON(t, ctx.r, http.MethodGet, url, nil)
 		if code != http.StatusForbidden {
 			t.Fatalf("%s 跨厂查询必须返 403，实际 %d", url, code)
 		}
+	}
+}
+
+func TestT49CisPopAdjustAndJjgVerify(t *testing.T) {
+	ctx := t48CisTestEnv(t)
+
+	// ==================== 1. 多人口阶梯扩容核定联动计费 ====================
+	// 1a. 人口不足 5 人拦 400
+	code, _ := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/pop-expansions", map[string]any{
+		"plantId":         1,
+		"accountNo":       "KH-T49-POP01",
+		"customerName":    "十全街测试四口之家",
+		"populationCount": 4,
+		"idProofVoucher":  "HKB-2026-0001",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("人口不足 5 人应拦 400，实际 %d", code)
+	}
+	// 1b. 缺凭证编号拦 400
+	code, _ = t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/pop-expansions", map[string]any{
+		"plantId":         1,
+		"accountNo":       "KH-T49-POP01",
+		"customerName":    "十全街测试六口之家",
+		"populationCount": 6,
+		"idProofVoucher":  "",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("缺户口本/居住证编号应拦 400，实际 %d", code)
+	}
+	// 1c. 正常提交 6 口之家扩容（月增 (6-4)*5 = 10m³）
+	code, popRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/pop-expansions", map[string]any{
+		"plantId":         1,
+		"accountNo":       "KH-T49-POP01",
+		"customerName":    "十全街测试六口之家",
+		"populationCount": 6,
+		"idProofVoucher":  "HKB-SZ-2026-9901",
+		"validFrom":       "2026-01-01",
+		"validUntil":      "2028-12-31",
+		"applicantName":   "顾明诚",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("申报多人口扩容失败: %d %v", code, popRes)
+	}
+	popData := popRes["data"].(map[string]any)
+	popID := t48CisMustID(t, popData)
+	if !t48CisNear(popData["extraM3PerMonth"].(float64), 10.0) || int(popData["extraPeople"].(float64)) != 2 {
+		t.Fatalf("服务端扩容计算错误: %v", popData)
+	}
+	// 1d. 同人审批拦 400
+	code, _ = t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/pop-expansions/"+popID+"/approve", map[string]any{
+		"approverName": "顾明诚",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("多人口扩容同人审批应拦 400，实际 %d", code)
+	}
+	// 1e. 异人审批通过
+	code, popAppRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/pop-expansions/"+popID+"/approve", map[string]any{
+		"approverName": "沈佳宁",
+	})
+	if code != http.StatusOK || popAppRes["data"].(map[string]any)["status"] != "approved" {
+		t.Fatalf("异人审批多人口扩容失败: %d %v", code, popAppRes)
+	}
+	// 1f. 试算联动校验：用水量 32m³，无扩容一阶 18/二阶 7/三阶 7；
+	//     6 口之家扩容 +10m³ 后一阶上限 28、二阶上限 35 -> 一阶 28m³、二阶 4m³、三阶 0m³！
+	code, dryPop := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bills/calculate", map[string]any{
+		"accountNo":   "KH-T49-POP01",
+		"period":      "2026-12",
+		"planCode":    "TP-SZ-2026-RES",
+		"prevReading": 100,
+		"currReading": 132,
+		"dryRun":      true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("多人口扩容试算失败: %d %v", code, dryPop)
+	}
+	calcPop := dryPop["data"].(map[string]any)["calculation"].(map[string]any)
+	if !t48CisNear(calcPop["popExpandedM3"].(float64), 10) ||
+		!t48CisNear(calcPop["tier1M3"].(float64), 28) ||
+		!t48CisNear(calcPop["tier2M3"].(float64), 4) ||
+		!t48CisNear(calcPop["tier3M3"].(float64), 0) {
+		t.Fatalf("多人口扩容未改变阶梯水量拆解: %v", calcPop)
+	}
+
+	// ==================== 2. 水费冲红退补调账审批与事务联动 ====================
+	code, bRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bills/calculate", map[string]any{
+		"plantId":      1,
+		"accountNo":    "KH-T49-POP01",
+		"customerName": "十全街测试六口之家",
+		"planCode":     "TP-SZ-2026-RES",
+		"period":       "2026-12",
+		"prevReading":  100,
+		"currReading":  132,
+		"overdueDays":  18,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("生成测试账单失败: %d %v", code, bRes)
+	}
+	billData := bRes["data"].(map[string]any)
+	billID := uint(billData["id"].(float64))
+	billIDStr := strconv.Itoa(int(billID))
+	origTotal := billData["totalAmount"].(float64)
+
+	// 2a. 金额<=0 拦 400
+	code, _ = t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments", map[string]any{
+		"billId":       billID,
+		"adjType":      "credit_reduce",
+		"adjustYuan":   0,
+		"reasonDetail": "错抄核减",
+		"evidenceNo":   "EV-ADJ-001",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("调账金额<=0 应拦 400，实际 %d", code)
+	}
+	// 2b. 缺原因/佐证拦 400
+	code, _ = t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments", map[string]any{
+		"billId":       billID,
+		"adjType":      "leak_waiver",
+		"adjustYuan":   20,
+		"reasonDetail": "",
+		"evidenceNo":   "EV-ADJ-002",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("缺原因说明应拦 400，实际 %d", code)
+	}
+	// 2c. 发起部分核减 20 元 -> 同人审批拦 400 -> 异人审批事务冲减账单
+	code, adjRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments", map[string]any{
+		"billId":        billID,
+		"adjType":       "credit_reduce",
+		"adjustYuan":    20,
+		"reasonDetail":  "复核现场照片多抄 4m³",
+		"evidenceNo":    "CB-202612-0091",
+		"applicantName": "顾明诚",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("发起调账失败: %d %v", code, adjRes)
+	}
+	adjID := t48CisMustID(t, adjRes["data"].(map[string]any))
+	code, _ = t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments/"+adjID+"/approve", map[string]any{
+		"approverName": "顾明诚",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("冲红退补同人审批应拦 400，实际 %d", code)
+	}
+	code, adjAppRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments/"+adjID+"/approve", map[string]any{
+		"approverName": "沈佳宁",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("异人审批调账失败: %d %v", code, adjAppRes)
+	}
+	updBill := adjAppRes["data"].(map[string]any)["bill"].(map[string]any)
+	if !t48CisNear(updBill["totalAmount"].(float64), origTotal-20) || !t48CisNear(updBill["unpaidAmount"].(float64), origTotal-20) {
+		t.Fatalf("事务未正确冲减账单金额: orig=%.2f upd=%v", origTotal, updBill)
+	}
+	// 2d. 整单冲红减至 0 自动置 paid 并清零 OverdueDays
+	code, redRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments", map[string]any{
+		"billId":        billID,
+		"adjType":       "red_reverse",
+		"adjustYuan":    origTotal,
+		"reasonDetail":  "重复出账整单冲红",
+		"evidenceNo":    "CW-RED-202612-001",
+		"applicantName": "顾明诚",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("发起整单冲红失败: %d %v", code, redRes)
+	}
+	redID := t48CisMustID(t, redRes["data"].(map[string]any))
+	code, redAppRes := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bill-adjustments/"+redID+"/approve", map[string]any{
+		"approverName": "沈佳宁",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("审批整单冲红失败: %d %v", code, redAppRes)
+	}
+	zeroBill := redAppRes["data"].(map[string]any)["bill"].(map[string]any)
+	if zeroBill["status"] != "paid" || zeroBill["totalAmount"].(float64) != 0 || zeroBill["overdueDays"].(float64) != 0 {
+		t.Fatalf("冲红减至 0 后未自动置 paid 并清零逾期天数: %v", zeroBill)
+	}
+
+	// ==================== 3. JJG 162 三流量点检定超差与合格联动 ====================
+	// 选用超期表 WM-DN20-20200418
+	var dueMeter T48CisWaterMeter
+	ctx.h.DB.Where("meter_code = ?", "WM-DN20-20200418").Limit(1).Find(&dueMeter)
+	if dueMeter.ID == 0 {
+		t.Fatalf("未找到测试用超期水表 WM-DN20-20200418")
+	}
+	origCert := dueMeter.VerifyCertNo
+	// 3a. Q1 超差 -6.4% -> 自动判不合格，且不刷新主表证书
+	code, failV := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/meter-verifies", map[string]any{
+		"meterId":        dueMeter.ID,
+		"verifyDate":     "2026-12-18",
+		"verifyOrg":      "苏州市计量测试院",
+		"certNo":         "JJG-SZ-2026-FAIL01",
+		"sealNo":         "QF-FAIL-01",
+		"q1ErrPct":       -6.4,
+		"q2ErrPct":       -0.8,
+		"q3ErrPct":       0.3,
+		"pressureTestOk": true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("录入超差检定失败: %d %v", code, failV)
+	}
+	failLog := failV["data"].(map[string]any)["verifyLog"].(map[string]any)
+	failMeter := failV["data"].(map[string]any)["meter"].(map[string]any)
+	if failLog["qualified"].(bool) != false {
+		t.Fatalf("Q1=-6.4%% 超差必须判定不合格: %v", failLog)
+	}
+	if failMeter["verifyCertNo"].(string) != origCert {
+		t.Fatalf("不合格检定严禁刷新主表证书: orig=%s got=%v", origCert, failMeter["verifyCertNo"])
+	}
+	// 3b. 三点全部合格 + 耐压合格 -> 自动刷新主表证书/到期日并恢复 installed
+	code, okV := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/meter-verifies", map[string]any{
+		"meterId":        dueMeter.ID,
+		"verifyDate":     "2026-12-19",
+		"verifyOrg":      "苏州市计量测试院",
+		"certNo":         "JJG-SZ-2026-PASS99",
+		"sealNo":         "QF-PASS-99",
+		"q1ErrPct":       -1.5,
+		"q2ErrPct":       0.6,
+		"q3ErrPct":       -0.3,
+		"pressureTestOk": true,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("录入合格检定失败: %d %v", code, okV)
+	}
+	okLog := okV["data"].(map[string]any)["verifyLog"].(map[string]any)
+	okMeter := okV["data"].(map[string]any)["meter"].(map[string]any)
+	if okLog["qualified"].(bool) != true {
+		t.Fatalf("三流量点合格应判 qualified=true: %v", okLog)
+	}
+	if okMeter["verifyCertNo"] != "JJG-SZ-2026-PASS99" || okMeter["nextDueDate"] != "2032-12-19" || okMeter["status"] != "installed" {
+		t.Fatalf("检定合格后主表未同步刷新证书/到期日/状态: %v", okMeter)
+	}
+
+	// ==================== 4. 详情聚合接口校验 ====================
+	code, bdRes := t48CisDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-cis/bills/"+billIDStr+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("账单详情接口失败: %d %v", code, bdRes)
+	}
+	bd := bdRes["data"].(map[string]any)
+	if bd["popExpansion"] == nil || bd["receipt"] == nil || len(bd["adjustments"].([]any)) < 2 {
+		t.Fatalf("账单详情聚合字段缺失: %v", bd)
+	}
+
+	code, mdRes := t48CisDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-cis/meters/"+strconv.Itoa(int(dueMeter.ID))+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("水表详情接口失败: %d %v", code, mdRes)
+	}
+	md := mdRes["data"].(map[string]any)
+	if len(md["verifyLogs"].([]any)) < 2 || md["jjgLimits"] == nil {
+		t.Fatalf("水表详情三流量点检定履历缺失: %v", md)
+	}
+
+	var ac T48CisAuditCase
+	ctx.h.DB.Where("plant_id = ?", 1).Limit(1).Find(&ac)
+	code, adRes := t48CisDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-cis/audit-cases/"+strconv.Itoa(int(ac.ID))+"/detail", nil)
+	if code != http.StatusOK {
+		t.Fatalf("稽查详情接口失败: %d %v", code, adRes)
+	}
+	if adRes["data"].(map[string]any)["formulaBreakdown"] == nil {
+		t.Fatalf("稽查详情缺少追补算式拆解: %v", adRes)
+	}
+}
+
+func TestT49CisBatchGenerateAndOverview(t *testing.T) {
+	ctx := t48CisTestEnv(t)
+
+	// 1. 首次批量生成 2027-01 账期
+	code, b1 := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bills/batch-generate", map[string]any{
+		"period":  "2027-01",
+		"plantId": 1,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("首次批量出账失败: %d %v", code, b1)
+	}
+	d1 := b1["data"].(map[string]any)
+	if int(d1["createdCount"].(float64)) == 0 || d1["totalReceivable"].(float64) <= 0 {
+		t.Fatalf("批量出账应生成账单: %v", d1)
+	}
+
+	// 2. 二次幂等调用应全部跳过不重复生成
+	code, b2 := t48CisDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-cis/bills/batch-generate", map[string]any{
+		"period":  "2027-01",
+		"plantId": 1,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("二次幂等批量出账失败: %d %v", code, b2)
+	}
+	d2 := b2["data"].(map[string]any)
+	if int(d2["createdCount"].(float64)) != 0 || int(d2["skippedCount"].(float64)) != int(d1["createdCount"].(float64)) {
+		t.Fatalf("批量出账未保持幂等: first=%v second=%v", d1, d2)
+	}
+
+	// 3. 总览新增字段校验
+	code, ovRes := t48CisDoJSON(t, ctx.r, http.MethodGet, "/api/biz/t48-cis/overview", nil)
+	if code != http.StatusOK {
+		t.Fatalf("总览接口失败: %d %v", code, ovRes)
+	}
+	ov := ovRes["data"].(map[string]any)
+	trend, ok := ov["monthlyTrend"].([]any)
+	if !ok || len(trend) == 0 {
+		t.Fatalf("总览缺少 monthlyTrend: %v", ov)
+	}
+	if ov["popApprovedCount"] == nil || ov["pendingAdjCount"] == nil || ov["jjgPassRatePct"] == nil {
+		t.Fatalf("总览缺少 T49 新增指标: %v", ov)
+	}
+	if int(ov["billing"].(map[string]any)["totalBills"].(float64)) < 8 {
+		t.Fatalf("账单数据规模不足: %v", ov["billing"])
 	}
 }

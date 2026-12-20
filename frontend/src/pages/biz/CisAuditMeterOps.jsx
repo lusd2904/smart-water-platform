@@ -1,8 +1,9 @@
-// T48-02：反窃水与混价稽查工单 + JJG 162-2019 贸易结算水表全生命周期台账
+// T48-02 / T49-02：反窃水与混价稽查工单（追补算式拆解抽屉）
+//   + JJG 162-2019 贸易结算水表全生命周期与三流量点（Q1/Q2/Q3）示值误差检定明细台账
 import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager,
-  Modal, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check,
+  Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check, Steps, Loading, Empty,
   BizChart, fmtN, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
@@ -27,6 +28,14 @@ const AUDIT_STATUS = {
   closed: ['green', '已结案归档'],
 }
 
+const AUDIT_STEPS = [
+  { k: 'reported', n: '线索登记' },
+  { k: 'investigating', n: '现场调查' },
+  { k: 'confirmed', n: '复核确认' },
+  { k: 'recovered', n: '追补追缴' },
+  { k: 'closed', n: '结案归档' },
+]
+
 const DISCOVER_CHANNELS = ['DMA 夜间最小流量异常', 'AI 抄表突降', '群众举报', '日常巡检']
 
 const METER_TYPES = [
@@ -46,6 +55,8 @@ const METER_STATUS = {
   scrapped: ['gray', '已轮换报废'],
 }
 
+const VERIFY_ORGS = ['苏州市计量测试院', '江苏省计量科学研究院', '苏州水务集团计量检定中心']
+
 function sortFocusTop(list, focusId) {
   if (!focusId || !Array.isArray(list) || !list.length) return list || []
   const hit = list.filter(x => Number(x?.id) === focusId)
@@ -60,6 +71,17 @@ function FocusBadge({ id, focusId }) {
 function fmtMoney(v) {
   if (v == null || v === '' || Number.isNaN(Number(v))) return '--'
   return `¥${fmtN(v, 2)}`
+}
+
+function fmtErrPct(v) {
+  if (v == null || v === '' || Number.isNaN(Number(v))) return '--'
+  const n = Number(v)
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`
+}
+
+function isErrBad(v, limit) {
+  if (v == null || v === '' || Number.isNaN(Number(v))) return false
+  return Math.abs(Number(v)) > limit
 }
 
 function jjgCycleYears(dn) {
@@ -84,13 +106,22 @@ function meterDueBadge(row) {
   return <Tag c="green">有效期内</Tag>
 }
 
+function auditStepIdx(status) {
+  const i = AUDIT_STEPS.findIndex(x => x.k === status)
+  return i >= 0 ? i : 0
+}
+
+function resolveTab(raw) {
+  if (raw === 'meters' || raw === 'verifies') return raw
+  return 'audit'
+}
+
 export default function CisAuditMeterOps() {
   const { can } = useBiz() || { can: () => true }
   const canEdit = can('public.appeal.handle') || can('public.appeal.visit') || can('finance.edit')
   const canApprove = can('finance.approve') || can('public.appeal.visit') || can('public.appeal.handle')
   const [qs, setQs] = useQS()
-  const rawTab = qs('tab')
-  const tab = rawTab === 'meters' ? 'meters' : 'audit'
+  const tab = resolveTab(qs('tab'))
   const focusId = Number(qs('id')) || null
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -98,6 +129,7 @@ export default function CisAuditMeterOps() {
   const d = ov.data
   const audit = d?.audit
   const meter = d?.meter
+  const passRate = d?.jjgPassRatePct ?? meter?.jjgPassRatePct
 
   const auditChartOpt = useMemo(() => {
     const byType = audit?.byType
@@ -105,8 +137,8 @@ export default function CisAuditMeterOps() {
     const keys = CASE_TYPES.map(x => x.v)
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { top: 0, right: 8 },
-      grid: { left: 56, right: 20, top: 36, bottom: 42 },
+      legend: { top: 0, left: 'center' },
+      grid: { left: 60, right: 24, top: 44, bottom: 48 },
       xAxis: { type: 'category', data: CASE_TYPES.map(x => x.n), axisLabel: { interval: 0, fontSize: 11 } },
       yAxis: { type: 'value', name: '元' },
       series: [
@@ -125,12 +157,12 @@ export default function CisAuditMeterOps() {
     if (!entries.length) return null
     return {
       tooltip: { trigger: 'item', formatter: '{b}：{c} 只（{d}%）' },
-      legend: { bottom: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
+      legend: { top: 0, left: 'center', icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
       series: [{
         type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '44%'],
-        label: { formatter: '{b}\n{c} 只', fontSize: 12 },
+        radius: ['40%', '66%'],
+        center: ['50%', '58%'],
+        label: { formatter: '{b}: {c} 只', fontSize: 12 },
         data: entries,
       }],
     }
@@ -139,8 +171,8 @@ export default function CisAuditMeterOps() {
   return <>
     <div className="biz-page-hd">
       <div>
-        <h2 className="biz-page-t">反窃水稽查与 JJG 162-2019 贸易结算表务</h2>
-        <div className="biz-page-s">取证依据与复核不相容分离 · 追缴或执法移交闭环结案 · 口径自动判强检周期（DN≤25 六年 / DN26~50 四年 / DN&gt;50 两年）</div>
+        <h2 className="biz-page-t">反窃水稽查追补与 JJG 162-2019 三流量点检定表务</h2>
+        <div className="biz-page-s">取证与复核不相容分离 · 追补算式拆解与执法移交闭环 · Q1(±5%)/Q2(±2%)/Q3(±2%) 三流量点示值误差检定及表务全生命周期追溯</div>
       </div>
       <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
     </div>
@@ -171,7 +203,7 @@ export default function CisAuditMeterOps() {
         unit={audit?.recoveryYuan == null ? '' : '元'}
         icon="money"
         tone="green"
-        sub={audit ? `已实缴 ${fmtMoney(audit.paidRecoveryYuan)}` : '加载中'}
+        sub={audit ? `已实缴 ${fmtMoney(audit.paidRecoveryYuan)} · 违约金 ${fmtMoney(audit.penaltyYuan)}` : '加载中'}
         onClick={() => setQs({ tab: 'audit' })}
       />
       <Stat
@@ -180,8 +212,8 @@ export default function CisAuditMeterOps() {
         unit="只"
         icon="gauge"
         tone="aqua"
-        sub={meter ? `台账总数 ${meter.total ?? '--'} / 合格备表 ${meter.inStock ?? '--'}` : '加载中'}
-        onClick={() => setQs({ tab: 'meters' })}
+        sub={meter ? `台账 ${meter.total ?? '--'} 只 · JJG 162 检定合格率 ${passRate == null ? '--' : `${fmtN(passRate, 1)}%`}` : '加载中'}
+        onClick={() => setQs({ tab: 'verifies' })}
       />
       <Stat
         k="超期 / 90天临期表"
@@ -189,17 +221,17 @@ export default function CisAuditMeterOps() {
         unit="只"
         icon="alert"
         tone="red"
-        sub={meter ? `90 天内临期 ${meter.dueSoon90 ?? '--'} 只` : '加载中'}
+        sub={meter ? `90 天内临期 ${meter.dueSoon90 ?? '--'} 只 · 检定不合格 ${meter.verifyFailed ?? '--'} 条` : '加载中'}
         onClick={() => setQs({ tab: 'meters' })}
       />
     </div>
 
     <div className="biz-grid2" style={{ marginBottom: 14 }}>
       <Card title="反窃水稽查类型与追补金额" icon="chart" sub="元">
-        <BizChart option={auditChartOpt} height={240} />
+        <BizChart option={auditChartOpt} height={250} />
       </Card>
       <Card title="贸易结算水表口径分布" icon="layers" sub="JJG 162-2019 口径台账">
-        <BizChart option={meterChartOpt} height={240} />
+        <BizChart option={meterChartOpt} height={250} />
       </Card>
     </div>
 
@@ -208,14 +240,18 @@ export default function CisAuditMeterOps() {
       onChange={k => setQs({ tab: k })}
       items={[
         { k: 'audit', n: '反窃水与混价稽查工单', icon: 'shield', c: audit?.open || null },
-        { k: 'meters', n: 'JJG 162 表务全生命周期', icon: 'gauge', c: meter?.overdue || null },
+        { k: 'meters', n: 'JJG 162 水表全生命周期台账', icon: 'gauge', c: meter?.overdue || null },
+        { k: 'verifies', n: 'JJG 162 三流量点检定明细', icon: 'checkCircle', c: meter?.verifyFailed || null },
       ]}
     />
 
     {tab === 'audit' && <AuditTab plants={plants} plantId={plantId} canEdit={canEdit} canApprove={canApprove} focusId={focusId} onChanged={ov.reload} />}
     {tab === 'meters' && <MetersTab plants={plants} plantId={plantId} canEdit={canEdit} focusId={focusId} onChanged={ov.reload} />}
+    {tab === 'verifies' && <VerifyLogsTab plantId={plantId} canEdit={canEdit} onChanged={ov.reload} />}
   </>
 }
+
+// ---------------------------------------------------------------- Tab 1：反窃水与混价稽查工单
 
 function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) {
   const [page, setPage] = useState(1)
@@ -226,6 +262,7 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
   const [confirmRow, setConfirmRow] = useState(null)
   const [recoverRow, setRecoverRow] = useState(null)
   const [closeRow, setCloseRow] = useState(null)
+  const [detailId, setDetailId] = useState(null)
 
   const st = useLoad(() => biz.get('/t48-cis/audit-cases', { plantId, status, caseType, q, page, size: PAGE_SIZE }), [plantId, status, caseType, q, page])
   const rows = useMemo(() => sortFocusTop(st.data?.list, focusId), [st.data?.list, focusId])
@@ -248,7 +285,7 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
       k: 'caseCode', t: '案件编号 / 发现渠道', w: 185,
       r: r => <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ ...NUM_STYLE, fontWeight: 600 }}>{r.caseCode}</span>
+          <span style={{ ...NUM_STYLE, fontWeight: 600, color: '#1677ff' }}>{r.caseCode}</span>
           <FocusBadge id={r.id} focusId={focusId} />
         </div>
         <div className="biz-muted" style={{ fontSize: 12 }}>{r.discoverChannel || '--'}</div>
@@ -258,7 +295,7 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
       k: 'customerName', t: '涉案对象 / 类型', w: 225,
       r: r => <div>
         <div style={{ fontWeight: 500 }}>{r.customerName}</div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
           <Tag c="orange">{CASE_TYPE_NAME[r.caseType] || r.caseType}</Tag>
           <span className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{r.accountNo || '--'}</span>
         </div>
@@ -294,10 +331,11 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
       },
     },
     {
-      k: 'op', t: '操作', w: 165, fixed: 'right',
-      r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {(r.status === 'reported' || r.status === 'investigating') && canApprove && <Btn sm kind="pri" onClick={() => setConfirmRow(r)}>复核确认</Btn>}
-        {(r.status === 'confirmed' || r.status === 'recovered') && canEdit && <Btn sm kind="soft" onClick={() => setRecoverRow(r)}>登记追缴</Btn>}
+      k: 'op', t: '操作', w: 215, fixed: 'right',
+      r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
+        <Btn sm kind="soft" icon="eye" onClick={() => setDetailId(r.id)}>算式详情</Btn>
+        {(r.status === 'reported' || r.status === 'investigating') && canApprove && <Btn sm kind="pri" onClick={() => setConfirmRow(r)}>复核</Btn>}
+        {(r.status === 'confirmed' || r.status === 'recovered') && canEdit && <Btn sm kind="soft" onClick={() => setRecoverRow(r)}>追缴</Btn>}
         {(r.status === 'confirmed' || r.status === 'recovered') && canApprove && <Btn sm kind="ok" onClick={() => setCloseRow(r)}>结案</Btn>}
       </div>,
     },
@@ -315,7 +353,7 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
         <Select value={caseType} onChange={v => { setCaseType(v); setPage(1) }} all="全部违章类型" options={CASE_TYPES} />
         <Search value={q} onChange={v => { setQ(v); setPage(1) }} placeholder="案件号 / 户名 / 取证号" />
       </FilterBar>
-      <Table columns={columns} rows={rows} loading={st.loading} empty="暂无反窃水稽查工单" />
+      <Table columns={columns} rows={rows} loading={st.loading} onRow={r => setDetailId(r.id)} empty="暂无反窃水稽查工单" />
       <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
     </Card>
 
@@ -323,7 +361,108 @@ function AuditTab({ plants, plantId, canEdit, canApprove, focusId, onChanged }) 
     {confirmRow && <AuditConfirmModal row={confirmRow} onClose={() => setConfirmRow(null)} onDone={() => { setConfirmRow(null); st.reload(); onChanged() }} />}
     {recoverRow && <AuditRecoverModal row={recoverRow} onClose={() => setRecoverRow(null)} onDone={() => { setRecoverRow(null); st.reload(); onChanged() }} />}
     {closeRow && <AuditCloseModal row={closeRow} onClose={() => setCloseRow(null)} onDone={() => { setCloseRow(null); st.reload(); onChanged() }} />}
+    {detailId != null && <AuditDetailDrawer caseId={detailId} onClose={() => setDetailId(null)} />}
   </>
+}
+
+function AuditDetailDrawer({ caseId, onClose }) {
+  const st = useLoad(() => biz.get(`/t48-cis/audit-cases/${caseId}/detail`), [caseId])
+  const d = st.data
+  const item = d?.auditCase
+  const fb = d?.formulaBreakdown
+  const bills = d?.relatedBills || []
+  const pct = fb?.recoverPct == null ? 0 : Math.max(0, Math.min(100, Number(fb.recoverPct)))
+
+  return (
+    <Drawer
+      title={item ? `反窃水稽查全景 · ${item.caseCode}` : '反窃水稽查全景'}
+      sub={item ? `${item.customerName} · ${CASE_TYPE_NAME[item.caseType] || item.caseType}` : ''}
+      width={760}
+      onClose={onClose}
+    >
+      {st.loading && !d ? <Loading st={st} /> : !item ? <Empty text="未找到稽查案件" /> : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Card title="五步稽查闭环进度" icon="shield">
+            <Steps items={AUDIT_STEPS.map(x => x.n)} cur={auditStepIdx(item.status)} finished={item.status === 'closed'} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, fontSize: 13, marginTop: 14 }}>
+              <div><span className="biz-muted">涉案户号：</span><b style={NUM_STYLE}>{item.accountNo || '--'}</b></div>
+              <div><span className="biz-muted">发现渠道：</span><b>{item.discoverChannel || '--'}</b></div>
+              <div><span className="biz-muted">所属片区：</span><b>{item.plantName || '--'}</b></div>
+              <div><span className="biz-muted">调查人：</span><b>{item.investigatorName || '--'}</b></div>
+              <div><span className="biz-muted">复核人：</span><b>{item.reviewerName || '待复核'}</b></div>
+              <div><span className="biz-muted">取证编号：</span><b style={NUM_STYLE}>{item.evidenceNo || '待补录'}</b></div>
+            </div>
+          </Card>
+
+          <Card title="追补算式拆解与核定明细" icon="sliders" sub={fb?.method || ''}>
+            <div style={{ padding: '10px 12px', borderRadius: 8, background: '#f0f9ff', border: '1px solid #bae6fd', color: '#0c4a6e', fontSize: 13, marginBottom: 12 }}>
+              <b>测算公式：</b>{fb?.formula || '--'}
+            </div>
+            <table className="biz-table" style={{ fontSize: 13 }}>
+              <thead><tr><th>测算要素</th><th>核定取值 / 说明</th></tr></thead>
+              <tbody>
+                {(fb?.params || []).map((p, idx) => (
+                  <tr key={idx}><td style={{ width: 170, fontWeight: 500 }}>{p.label}</td><td style={NUM_STYLE}>{p.value}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, marginTop: 12, ...NUM_STYLE }}>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>追补水量</div>
+                <div style={{ fontSize: 17, fontWeight: 700, color: '#1677ff' }}>{fmtN(fb?.recoveryM3, 1)} m³</div>
+              </div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>追补水费</div>
+                <div style={{ fontSize: 17, fontWeight: 700 }}>{fmtMoney(fb?.recoveryYuan)}</div>
+              </div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>违约金</div>
+                <div style={{ fontSize: 17, fontWeight: 700, color: '#d97706' }}>{fmtMoney(fb?.penaltyYuan)}</div>
+              </div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>应追合计</div>
+                <div style={{ fontSize: 17, fontWeight: 700, color: '#dc2626' }}>{fmtMoney(fb?.totalDueYuan)}</div>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="实缴进度与执法移交记录" icon="money">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6, ...NUM_STYLE }}>
+              <span>实缴追补水费：<b style={{ color: '#059669' }}>{fmtMoney(fb?.paidRecoveryYuan)}</b> / {fmtMoney(fb?.recoveryYuan)}</span>
+              <span>待追余额：<b style={{ color: '#dc2626' }}>{fmtMoney(fb?.remainYuan)}</b>（{fb?.recoverPct == null ? '--' : `${fmtN(fb.recoverPct, 1)}%`}）</span>
+            </div>
+            <div style={{ height: 12, borderRadius: 6, background: '#e2e8f0', overflow: 'hidden', marginBottom: 12 }}>
+              <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#10b981' : '#1677ff', transition: 'width .3s' }} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13 }}>
+              <Tag c={item.handoverLaw ? 'red' : 'gray'}>{item.handoverLaw ? '已移交公安 / 综合执法' : '未移交外部执法'}</Tag>
+              <span className="biz-muted">{item.closeNote || '暂无结案或移交回执说明'}</span>
+            </div>
+          </Card>
+
+          <Card title="涉案户历史水费账单" icon="file" sub={`共 ${bills.length} 笔`}>
+            {!bills.length ? <div className="biz-muted" style={{ fontSize: 13 }}>未检索到该户号关联的历史水费账单。</div> : (
+              <table className="biz-table" style={{ fontSize: 12.5 }}>
+                <thead><tr><th>账单号</th><th>账期</th><th style={{ textAlign: 'right' }}>水量(m³)</th><th style={{ textAlign: 'right' }}>应收</th><th style={{ textAlign: 'right' }}>未收</th><th>状态</th></tr></thead>
+                <tbody style={NUM_STYLE}>
+                  {bills.map(b => (
+                    <tr key={b.id}>
+                      <td><b>{b.billCode}</b></td>
+                      <td>{b.period}</td>
+                      <td style={{ textAlign: 'right' }}>{fmtN(b.usageM3, 1)}</td>
+                      <td style={{ textAlign: 'right' }}>{fmtMoney(b.totalAmount)}</td>
+                      <td style={{ textAlign: 'right', color: b.unpaidAmount > 0.01 ? '#dc2626' : '#059669' }}>{fmtMoney(b.unpaidAmount)}</td>
+                      <td><Tag c={b.status === 'paid' ? 'green' : b.status === 'overdue' ? 'red' : 'orange'}>{b.status === 'paid' ? '已结清' : b.status === 'overdue' ? '逾期' : b.status === 'partial' ? '部分缴' : '待收'}</Tag></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Card>
+        </div>
+      )}
+    </Drawer>
+  )
 }
 
 function AuditAddModal({ plants, defaultPlantId, onClose, onDone }) {
@@ -447,6 +586,8 @@ function AuditCloseModal({ row, onClose, onDone }) {
   </Modal>
 }
 
+// ---------------------------------------------------------------- Tab 2：JJG 162 水表全生命周期台账
+
 function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
@@ -457,6 +598,7 @@ function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
   const [installRow, setInstallRow] = useState(null)
   const [verifyRow, setVerifyRow] = useState(null)
   const [rotateRow, setRotateRow] = useState(null)
+  const [detailId, setDetailId] = useState(null)
 
   const st = useLoad(() => biz.get('/t48-cis/meters', { plantId, status, caliberDn, warnOnly, q, page, size: PAGE_SIZE }), [plantId, status, caliberDn, warnOnly, q, page])
   const rows = useMemo(() => sortFocusTop(st.data?.list, focusId), [st.data?.list, focusId])
@@ -478,7 +620,7 @@ function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
       k: 'meterCode', t: '表号 / 厂家 / 类型', w: 205,
       r: r => <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ ...NUM_STYLE, fontWeight: 600 }}>{r.meterCode}</span>
+          <span style={{ ...NUM_STYLE, fontWeight: 600, color: '#1677ff' }}>{r.meterCode}</span>
           <FocusBadge id={r.id} focusId={focusId} />
         </div>
         <div className="biz-muted" style={{ fontSize: 12 }}>{METER_TYPE_NAME[r.meterType] || r.meterType} · {r.manufacturer || '--'}</div>
@@ -526,16 +668,15 @@ function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
       },
     },
     {
-      k: 'op', t: '操作', w: 175, fixed: 'right',
-      r: r => r.status === 'scrapped'
-        ? <span className="biz-muted" style={{ fontSize: 12 }}>已轮换存档</span>
-        : canEdit ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {r.status === 'in_stock' && <Btn sm kind="pri" onClick={() => setInstallRow(r)}>装表</Btn>}
-          <Btn sm kind="soft" onClick={() => setVerifyRow(r)}>强检换证</Btn>
-          {(r.status === 'installed' || r.status === 'due_rotate' || r.status === 'rotating') && (
-            <Btn sm kind="danger" onClick={() => setRotateRow(r)}>到期轮换</Btn>
-          )}
-        </div> : null,
+      k: 'op', t: '操作', w: 215, fixed: 'right',
+      r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
+        <Btn sm kind="soft" icon="eye" onClick={() => setDetailId(r.id)}>履历</Btn>
+        {r.status !== 'scrapped' && canEdit && r.status === 'in_stock' && <Btn sm kind="pri" onClick={() => setInstallRow(r)}>装表</Btn>}
+        {r.status !== 'scrapped' && canEdit && <Btn sm kind="soft" onClick={() => setVerifyRow(r)}>换证</Btn>}
+        {r.status !== 'scrapped' && canEdit && (r.status === 'installed' || r.status === 'due_rotate' || r.status === 'rotating') && (
+          <Btn sm kind="danger" onClick={() => setRotateRow(r)}>轮换</Btn>
+        )}
+      </div>,
     },
   ]
 
@@ -553,7 +694,7 @@ function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
         <Check checked={warnOnly} onChange={v => { setWarnOnly(v); setPage(1) }}>仅看超期/90天临期</Check>
         <Search value={q} onChange={v => { setQ(v); setPage(1) }} placeholder="表号 / 证书号 / 户名" />
       </FilterBar>
-      <Table columns={columns} rows={rows} loading={st.loading} empty="暂无水表台账记录" />
+      <Table columns={columns} rows={rows} loading={st.loading} onRow={r => setDetailId(r.id)} empty="暂无水表台账记录" />
       <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
     </Card>
 
@@ -561,8 +702,318 @@ function MetersTab({ plants, plantId, canEdit, focusId, onChanged }) {
     {installRow && <MeterInstallModal row={installRow} onClose={() => setInstallRow(null)} onDone={() => { setInstallRow(null); st.reload(); onChanged() }} />}
     {verifyRow && <MeterVerifyModal row={verifyRow} onClose={() => setVerifyRow(null)} onDone={() => { setVerifyRow(null); st.reload(); onChanged() }} />}
     {rotateRow && <MeterRotateModal row={rotateRow} onClose={() => setRotateRow(null)} onDone={() => { setRotateRow(null); st.reload(); onChanged() }} />}
+    {detailId != null && <MeterDetailDrawer meterId={detailId} canEdit={canEdit} onClose={() => setDetailId(null)} onChanged={() => { st.reload(); onChanged() }} />}
   </>
 }
+
+function MeterDetailDrawer({ meterId, canEdit, onClose, onChanged }) {
+  const st = useLoad(() => biz.get(`/t48-cis/meters/${meterId}/detail`), [meterId])
+  const [showAddLog, setShowAddLog] = useState(false)
+  const d = st.data
+  const m = d?.meter
+  const logs = d?.verifyLogs || []
+  const replacedBy = d?.replacedByMeter
+  const replaces = d?.replacesMeters || []
+  const days = d?.daysRemaining
+
+  return (
+    <Drawer
+      title={m ? `水表全生命周期 · ${m.meterCode}` : '水表全生命周期'}
+      sub={m ? `DN${m.caliberDn} · ${METER_TYPE_NAME[m.meterType] || m.meterType} · ${m.manufacturer || '--'}` : ''}
+      width={800}
+      onClose={onClose}
+      ext={m && canEdit && m.status !== 'scrapped' && (
+        <Btn sm kind="pri" icon="plus" onClick={() => setShowAddLog(true)}>录入三流量点检定</Btn>
+      )}
+    >
+      {st.loading && !d ? <Loading st={st} /> : !m ? <Empty text="未找到水表档案" /> : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Card title="口径强检法定周期与到期倒计时" icon="gauge">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, marginBottom: 12 }}>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>公称口径</div>
+                <div style={{ fontSize: 18, fontWeight: 700, color: '#0891b2' }}>DN{m.caliberDn}</div>
+              </div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>法定强检周期</div>
+                <div style={{ fontSize: 18, fontWeight: 700 }}>{m.cycleYears} 年</div>
+              </div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>强检到期日</div>
+                <div style={{ fontSize: 15, fontWeight: 700, ...NUM_STYLE }}>{m.nextDueDate || '--'}</div>
+              </div>
+              <div style={{
+                padding: 10, borderRadius: 8,
+                background: d.isOverdue ? '#fef2f2' : days != null && days <= 90 ? '#fffbeb' : '#ecfdf5',
+                border: `1px solid ${d.isOverdue ? '#fecaca' : days != null && days <= 90 ? '#fde68a' : '#a7f3d0'}`,
+              }}>
+                <div className="biz-muted" style={{ fontSize: 12 }}>到期倒计时</div>
+                <div style={{ fontSize: 17, fontWeight: 700, color: d.isOverdue ? '#dc2626' : days != null && days <= 90 ? '#d97706' : '#059669', ...NUM_STYLE }}>
+                  {m.status === 'scrapped' ? '已报废存档' : days == null ? '--' : days < 0 ? `超期 ${Math.abs(days)} 天` : `剩余 ${days} 天`}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, fontSize: 13 }}>
+              <div><span className="biz-muted">绑定户号：</span><b style={NUM_STYLE}>{m.accountNo || '未绑定'}</b></div>
+              <div><span className="biz-muted">客户名称：</span><b>{m.customerName || '在库备表'}</b></div>
+              <div><span className="biz-muted">现行证书：</span><b style={NUM_STYLE}>{m.verifyCertNo || '缺证书号'}</b></div>
+              <div><span className="biz-muted">最近检定：</span><span style={NUM_STYLE}>{m.lastVerifyDate || '--'}</span></div>
+              <div><span className="biz-muted">上次底度：</span><b style={NUM_STYLE}>{fmtN(m.lastReading, 2)} m³</b></div>
+              <div><span className="biz-muted">累计水量：</span><b style={NUM_STYLE}>{fmtN(m.totalVolumeM3, 2)} m³</b></div>
+            </div>
+            <div className="biz-muted" style={{ fontSize: 12, marginTop: 8 }}>{d?.jjgLimits?.ruleText}</div>
+          </Card>
+
+          <Card title="JJG 162-2019 三流量点示值误差检定履历" icon="checkCircle" sub="Q1≤±5.0% · Q2≤±2.0% · Q3≤±2.0%">
+            {!logs.length ? <div className="biz-muted" style={{ fontSize: 13 }}>暂无三流量点示值误差检定记录，点击右上角即可录入。</div> : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="biz-table" style={{ fontSize: 12.5 }}>
+                  <thead>
+                    <tr>
+                      <th>检定日期 / 机构</th>
+                      <th>证书 / 铅封</th>
+                      <th style={{ textAlign: 'right' }}>Q1 (±5%)</th>
+                      <th style={{ textAlign: 'right' }}>Q2 (±2%)</th>
+                      <th style={{ textAlign: 'right' }}>Q3 (±2%)</th>
+                      <th>耐压 1.6MPa</th>
+                      <th>判定</th>
+                    </tr>
+                  </thead>
+                  <tbody style={NUM_STYLE}>
+                    {logs.map(lg => {
+                      const q1Bad = isErrBad(lg.q1ErrPct, 5.0)
+                      const q2Bad = isErrBad(lg.q2ErrPct, 2.0)
+                      const q3Bad = isErrBad(lg.q3ErrPct, 2.0)
+                      return (
+                        <tr key={lg.id} style={!lg.qualified ? { background: '#fef2f2' } : undefined}>
+                          <td>
+                            <div><b>{lg.verifyDate}</b></div>
+                            <div className="biz-muted" style={{ fontSize: 11 }}>{lg.verifyOrg}</div>
+                          </td>
+                          <td>
+                            <div>{lg.certNo}</div>
+                            <div className="biz-muted" style={{ fontSize: 11 }}>铅封：{lg.sealNo || '--'}</div>
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: q1Bad ? 700 : 500, color: q1Bad ? '#dc2626' : '#059669' }}>{fmtErrPct(lg.q1ErrPct)}</td>
+                          <td style={{ textAlign: 'right', fontWeight: q2Bad ? 700 : 500, color: q2Bad ? '#dc2626' : '#059669' }}>{fmtErrPct(lg.q2ErrPct)}</td>
+                          <td style={{ textAlign: 'right', fontWeight: q3Bad ? 700 : 500, color: q3Bad ? '#dc2626' : '#059669' }}>{fmtErrPct(lg.q3ErrPct)}</td>
+                          <td><Tag c={lg.pressureTestOk ? 'green' : 'red'}>{lg.pressureTestOk ? '合格' : '不合格'}</Tag></td>
+                          <td>
+                            <Tag c={lg.qualified ? 'green' : 'red'} dot>{lg.qualified ? '合格' : '超差不合格'}</Tag>
+                            <div className="biz-muted" style={{ fontSize: 11, maxWidth: 160 }}>{lg.inspectorName}</div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="关联历史替换表链" icon="layers">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+              <div>
+                <span className="biz-muted">前任旧表（被本表替换）：</span>
+                {replaces.length ? replaces.map(oldM => (
+                  <Tag key={oldM.id} c="gray">{oldM.meterCode}（止度 {fmtN(oldM.lastReading, 1)} m³）</Tag>
+                )) : <span>无记录（首装或未关联旧表）</span>}
+              </div>
+              <div>
+                <span className="biz-muted">当前水表：</span>
+                <Tag c="blue">{m.meterCode} · {(METER_STATUS[m.status] || ['', m.status])[1]}</Tag>
+              </div>
+              <div>
+                <span className="biz-muted">后续新表（替换本表）：</span>
+                {m.replacedByCode ? (
+                  <Tag c="green">{m.replacedByCode}{replacedBy ? `（${replacedBy.verifyCertNo || '待核证'}）` : ''}</Tag>
+                ) : <span>无（本表尚未被替换）</span>}
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {showAddLog && m && (
+        <VerifyLogCreateModal
+          defaultMeter={m}
+          onClose={() => setShowAddLog(false)}
+          onDone={() => {
+            setShowAddLog(false)
+            st.reload()
+            onChanged()
+          }}
+        />
+      )}
+    </Drawer>
+  )
+}
+
+// ---------------------------------------------------------------- Tab 3：JJG 162 三流量点检定明细台账
+
+function VerifyLogsTab({ plantId, canEdit, onChanged }) {
+  const [page, setPage] = useState(1)
+  const [qualified, setQualified] = useState('')
+  const [q, setQ] = useState('')
+  const [showAdd, setShowAdd] = useState(false)
+
+  const st = useLoad(() => biz.get('/t48-cis/meter-verifies', { plantId, qualified, q, page, size: PAGE_SIZE }), [plantId, qualified, q, page])
+  const rows = st.data?.list || []
+
+  const columns = [
+    {
+      k: 'verifyCode', t: '检定编号 / 日期', w: 185,
+      r: r => <div><div style={{ fontWeight: 600, ...NUM_STYLE }}>{r.verifyCode}</div><div className="biz-muted" style={{ fontSize: 12, ...NUM_STYLE }}>{r.verifyDate} · {r.plantName || '--'}</div></div>,
+    },
+    {
+      k: 'meterCode', t: '表号 / 口径 / 机构', w: 225,
+      r: r => <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <b style={NUM_STYLE}>{r.meterCode}</b>
+          <Tag c="aqua">DN{r.caliberDn}</Tag>
+        </div>
+        <div className="biz-muted" style={{ fontSize: 12 }}>{r.verifyOrg}</div>
+      </div>,
+    },
+    {
+      k: 'certNo', t: '证书号 / 铅封号', w: 165,
+      r: r => <div style={{ fontSize: 12, ...NUM_STYLE }}><div><b>{r.certNo}</b></div><div className="biz-muted">铅封：{r.sealNo || '--'}</div></div>,
+    },
+    {
+      k: 'q1', t: 'Q1 (±5%)', num: true, w: 95,
+      r: r => {
+        const bad = isErrBad(r.q1ErrPct, 5.0)
+        return <b style={{ color: bad ? '#dc2626' : '#059669', ...NUM_STYLE }}>{fmtErrPct(r.q1ErrPct)}</b>
+      },
+    },
+    {
+      k: 'q2', t: 'Q2 (±2%)', num: true, w: 95,
+      r: r => {
+        const bad = isErrBad(r.q2ErrPct, 2.0)
+        return <b style={{ color: bad ? '#dc2626' : '#059669', ...NUM_STYLE }}>{fmtErrPct(r.q2ErrPct)}</b>
+      },
+    },
+    {
+      k: 'q3', t: 'Q3 (±2%)', num: true, w: 95,
+      r: r => {
+        const bad = isErrBad(r.q3ErrPct, 2.0)
+        return <b style={{ color: bad ? '#dc2626' : '#059669', ...NUM_STYLE }}>{fmtErrPct(r.q3ErrPct)}</b>
+      },
+    },
+    {
+      k: 'qualified', t: '耐压 / 判定结论', w: 220,
+      r: r => <div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 2 }}>
+          <Tag c={r.pressureTestOk ? 'green' : 'red'}>{r.pressureTestOk ? '耐压合格' : '耐压不合格'}</Tag>
+          <Tag c={r.qualified ? 'green' : 'red'} dot>{r.qualified ? '检定合格' : '超差禁装表'}</Tag>
+        </div>
+        <div className="biz-muted" style={{ fontSize: 11 }}>{r.conclusion}</div>
+      </div>,
+    },
+  ]
+
+  return <>
+    <div className="biz-alert" style={{ marginBottom: 12, background: '#f0f9ff', borderColor: '#bae6fd', color: '#0c4a6e', fontSize: 13 }}>
+      <BizIcon n="info" s={14} c="#0284c7" style={{ verticalAlign: -2, marginRight: 6 }} />
+      <b>JJG 162-2019 检定判定准则：</b>最小流量 <b>Q1 ≤ ±5.0%</b>、分界流量 <b>Q2 ≤ ±2.0%</b>、常用流量 <b>Q3 ≤ ±2.0%</b> 且 <b>1.6MPa 15min 密封耐压合格</b>。任一项超差服务端自动判定不合格并禁止刷新证书或装表！
+    </div>
+    <Card flush>
+      <FilterBar right={<>
+        <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
+        {canEdit && <Btn sm kind="pri" icon="plus" onClick={() => setShowAdd(true)}>录入三流量点检定</Btn>}
+      </>}>
+        <Select value={qualified} onChange={v => { setQualified(v); setPage(1) }} all="全部判定"
+          options={[{ v: '1', n: '合格' }, { v: '0', n: '超差不合格' }]} />
+        <Search value={q} onChange={v => { setQ(v); setPage(1) }} placeholder="检定号 / 表号 / 证书 / 铅封" />
+      </FilterBar>
+      <Table columns={columns} rows={rows} loading={st.loading} empty="暂无 JJG 162 三流量点检定记录" />
+      <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
+    </Card>
+    {showAdd && <VerifyLogCreateModal plantId={plantId} onClose={() => setShowAdd(false)} onDone={() => { setShowAdd(false); st.reload(); onChanged() }} />}
+  </>
+}
+
+function VerifyLogCreateModal({ defaultMeter, plantId, onClose, onDone }) {
+  const mSt = useLoad(() => defaultMeter ? Promise.resolve({ list: [defaultMeter] }) : biz.get('/t48-cis/meters', { plantId, size: 100 }), [defaultMeter, plantId])
+  const meters = (mSt.data?.list || []).filter(x => x.status !== 'scrapped')
+  const [f, setF] = useState({
+    meterId: defaultMeter ? String(defaultMeter.id) : '',
+    verifyDate: today(),
+    verifyOrg: VERIFY_ORGS[0],
+    certNo: '',
+    sealNo: '',
+    q1ErrPct: '-1.2',
+    q2ErrPct: '-0.4',
+    q3ErrPct: '0.2',
+    pressureTestOk: true,
+    inspectorName: '',
+    conclusion: '',
+  })
+  const [run, busy] = useAct()
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+
+  const q1Bad = isErrBad(f.q1ErrPct, 5.0)
+  const q2Bad = isErrBad(f.q2ErrPct, 2.0)
+  const q3Bad = isErrBad(f.q3ErrPct, 2.0)
+  const previewPass = !q1Bad && !q2Bad && !q3Bad && f.pressureTestOk
+
+  const submit = () => {
+    if (!f.meterId) return window.alert('请选择待检定水表')
+    run(() => biz.post('/t48-cis/meter-verifies', {
+      meterId: Number(f.meterId),
+      verifyDate: f.verifyDate,
+      verifyOrg: f.verifyOrg.trim(),
+      certNo: f.certNo.trim(),
+      sealNo: f.sealNo.trim(),
+      q1ErrPct: Number(f.q1ErrPct),
+      q2ErrPct: Number(f.q2ErrPct),
+      q3ErrPct: Number(f.q3ErrPct),
+      pressureTestOk: f.pressureTestOk,
+      inspectorName: f.inspectorName.trim(),
+      conclusion: f.conclusion.trim(),
+    }), previewPass ? '三流量点检定合格，已自动刷新水表证书与强检到期日' : '检定记录已保存：判定不合格，禁止装表使用').then(res => { if (res) onDone() })
+  }
+
+  return <Modal title={defaultMeter ? `录入三流量点检定 · ${defaultMeter.meterCode}` : '录入 JJG 162 三流量点检定'} onClose={onClose} width={600} footer={<>
+    <Btn onClick={onClose}>取消</Btn>
+    <Btn kind={previewPass ? 'pri' : 'danger'} loading={busy} onClick={submit}>{previewPass ? '提交合格检定并换证' : '登记超差不合格报告'}</Btn>
+  </>}>
+    <div className="biz-grid2">
+      {!defaultMeter && (
+        <Field label="关联水表" req full>
+          <Select value={f.meterId} onChange={v => set('meterId', v)} all="请选择水表"
+            options={meters.map(m => ({ v: String(m.id), n: `${m.meterCode} · DN${m.caliberDn} · ${m.customerName || '备表'}` }))} />
+        </Field>
+      )}
+      <Field label="检定日期" req><Input type="date" value={f.verifyDate} onChange={v => set('verifyDate', v)} /></Field>
+      <Field label="检定机构" req><Select value={f.verifyOrg} onChange={v => set('verifyOrg', v)} options={VERIFY_ORGS} /></Field>
+      <Field label="证书 / 检测报告号" req><Input value={f.certNo} onChange={v => set('certNo', v)} placeholder="如 JJG-SZ-2026-9981" /></Field>
+      <Field label="铅封编号"><Input value={f.sealNo} onChange={v => set('sealNo', v)} placeholder="如 QF-2026-9981" /></Field>
+      <Field label="Q1 最小流量误差 (%，限 ±5.0)" req hint={q1Bad ? '超差！超过 ±5.0%' : '合格范围内'}>
+        <Input type="number" step="0.1" value={f.q1ErrPct} bad={q1Bad} onChange={v => set('q1ErrPct', v)} />
+      </Field>
+      <Field label="Q2 分界流量误差 (%，限 ±2.0)" req hint={q2Bad ? '超差！超过 ±2.0%' : '合格范围内'}>
+        <Input type="number" step="0.1" value={f.q2ErrPct} bad={q2Bad} onChange={v => set('q2ErrPct', v)} />
+      </Field>
+      <Field label="Q3 常用流量误差 (%，限 ±2.0)" req hint={q3Bad ? '超差！超过 ±2.0%' : '合格范围内'}>
+        <Input type="number" step="0.1" value={f.q3ErrPct} bad={q3Bad} onChange={v => set('q3ErrPct', v)} />
+      </Field>
+      <Field label="检定员姓名（留空取当前用户）"><Input value={f.inspectorName} onChange={v => set('inspectorName', v)} /></Field>
+      <Field full><Check checked={f.pressureTestOk} onChange={v => set('pressureTestOk', v)}>1.6MPa 15min 密封耐压试验合格</Check></Field>
+      <Field label="检定结论补充（留空按规则自动生成）" full><Area value={f.conclusion} onChange={v => set('conclusion', v)} rows={2} /></Field>
+    </div>
+    <div className="biz-alert" style={{
+      marginTop: 10, fontSize: 13,
+      background: previewPass ? '#ecfdf5' : '#fef2f2',
+      borderColor: previewPass ? '#a7f3d0' : '#fecaca',
+      color: previewPass ? '#065f46' : '#991b1b',
+    }}>
+      <b style={NUM_STYLE}>实时预判：{previewPass ? '合格（准予刷新主表证书及下次强检到期日）' : '不合格（存在流量点超差或耐压不通过，严禁装表使用！）'}</b>
+    </div>
+  </Modal>
+}
+
+// ---------------------------------------------------------------- 原有水表弹窗
 
 function MeterAddModal({ plants, defaultPlantId, onClose, onDone }) {
   const [f, setF] = useState({
@@ -603,7 +1054,7 @@ function MeterAddModal({ plants, defaultPlantId, onClose, onDone }) {
 }
 
 function MeterInstallModal({ row, onClose, onDone }) {
-  const [f, setF] = useState({ accountNo: row.accountNo || '', customerName: row.customerName || '', installAddr: row.installAddr || '', lastReading: String(row.lastReading ?? 0) })
+  const [f, setF] = useState({ accountNo: row.accountNo || '', customerName: row.customerName || '', installAddr: row.installAddr || '', lastReading: String(row.lastReading ?? '') })
   const [run, busy] = useAct()
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
 
