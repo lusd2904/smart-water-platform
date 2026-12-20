@@ -210,3 +210,50 @@ func TestIotAuthFutureSignatureReplayWindow(t *testing.T) {
 		t.Fatal("nonce expired before future-dated signature expired")
 	}
 }
+
+func TestValidateIotAuthConfig(t *testing.T) {
+	t.Run("关闭 IoT 时放行", func(t *testing.T) {
+		t.Setenv("SW_IOT_ENABLE", "false")
+		t.Setenv("SW_IOT_MQTT_USER", "")
+		t.Setenv("SW_IOT_MQTT_PASSWORD", "")
+		t.Setenv("SW_IOT_MQTT_PASS", "")
+		if err := ValidateIotAuthConfig(); err != nil {
+			t.Fatalf("关闭 IoT 时不应报错: %v", err)
+		}
+	})
+
+	t.Run("开启 IoT 缺凭据时报错", func(t *testing.T) {
+		t.Setenv("SW_IOT_ENABLE", "true")
+		t.Setenv("SW_IOT_MQTT_USER", "")
+		t.Setenv("SW_IOT_MQTT_PASSWORD", "")
+		t.Setenv("SW_IOT_MQTT_PASS", "")
+		if err := ValidateIotAuthConfig(); err == nil {
+			t.Fatal("开启 IoT 且凭据为空时应返回错误")
+		}
+
+		t.Setenv("SW_IOT_MQTT_USER", "sw-broker-user")
+		if err := ValidateIotAuthConfig(); err == nil {
+			t.Fatal("开启 IoT 且缺少密码时应返回错误")
+		}
+	})
+
+	t.Run("开启 IoT 凭据齐全时放行", func(t *testing.T) {
+		var entropy [16]byte
+		if _, err := rand.Read(entropy[:]); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("SW_IOT_ENABLE", "true")
+		t.Setenv("SW_IOT_MQTT_USER", "sw-broker-user")
+		t.Setenv("SW_IOT_MQTT_PASSWORD", hex.EncodeToString(entropy[:]))
+		t.Setenv("SW_IOT_MQTT_PASS", "")
+		if err := ValidateIotAuthConfig(); err != nil {
+			t.Fatalf("使用 SW_IOT_MQTT_PASSWORD 时不应报错: %v", err)
+		}
+
+		t.Setenv("SW_IOT_MQTT_PASSWORD", "")
+		t.Setenv("SW_IOT_MQTT_PASS", hex.EncodeToString(entropy[:]))
+		if err := ValidateIotAuthConfig(); err != nil {
+			t.Fatalf("使用 SW_IOT_MQTT_PASS 时不应报错: %v", err)
+		}
+	})
+}

@@ -120,23 +120,43 @@ func (h *H) supT25Overview(c *gin.Context) {
 }
 
 func (h *H) supT25RawWater(c *gin.Context) {
+	data, err := h.supT25RawWaterData(mw.Get(c))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func supScopeByIDs(ids []uint) func(*gorm.DB) *gorm.DB {
+	copied := append([]uint(nil), ids...)
+	return func(db *gorm.DB) *gorm.DB {
+		if len(copied) == 0 {
+			return db.Where("1 = 0")
+		}
+		return db.Where("plant_id IN ?", copied)
+	}
+}
+
+func (h *H) supT25RawWaterData(sc *mw.Scope) (map[string]any, error) {
+	scope := supScopeByIDs(sc.PlantIDs)
 	var sources []SupSource
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&sources)
+	h.DB.Scopes(scope).Order("id").Find(&sources)
 	var plants []SupPlant
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&plants)
+	h.DB.Scopes(scope).Order("id").Find(&plants)
 	var pumps []SupRawPump
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&pumps)
+	h.DB.Scopes(scope).Order("id").Find(&pumps)
 	var pipes []SupRawPipe
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&pipes)
+	h.DB.Scopes(scope).Order("id").Find(&pipes)
 	var perms []SupSourcePermit
-	h.DB.Scopes(supPlantScope(c)).Find(&perms)
+	h.DB.Scopes(scope).Find(&perms)
 	perm := map[uint]SupSourcePermit{}
 	for _, p := range perms {
 		perm[p.SourceID] = p
 	}
 	srcOut, plantOut, pumpOut, pipeOut := []gin.H{}, []gin.H{}, []gin.H{}, []gin.H{}
-	sr := t29supSourceReadings(h.DB, mw.Get(c).PlantIDs, sources, time.Now())
-	pr := t29supPlantReadings(h.DB, mw.Get(c).PlantIDs, plants, time.Now())
+	sr := t29supSourceReadings(h.DB, sc.PlantIDs, sources, time.Now())
+	pr := t29supPlantReadings(h.DB, sc.PlantIDs, plants, time.Now())
 	for _, p := range sources {
 		row := t29supRow(p, sr[p.ID])
 		pm := perm[p.ID]
@@ -172,7 +192,7 @@ func (h *H) supT25RawWater(c *gin.Context) {
 	kpi["sources"] = len(sources)
 	kpi["rawPumps"] = len(pumps)
 	kpi["rawPipes"] = len(pipes)
-	resp.OK(c, gin.H{"kpi": kpi, "sources": srcOut, "rawPumps": pumpOut, "rawPipes": pipeOut, "plants": plantOut, "caliber": "水源在线量取绑定最新值；年度许可台账不外推实时取水", "dataMeta": t29supMeta(nil, "无有效物联网点即缺测")})
+	return crossDomainToMap(gin.H{"kpi": kpi, "sources": srcOut, "rawPumps": pumpOut, "rawPipes": pipeOut, "plants": plantOut, "caliber": "水源在线量取绑定最新值；年度许可台账不外推实时取水", "dataMeta": t29supMeta(nil, "无有效物联网点即缺测")})
 }
 
 func (h *H) supT25SourceSeries(c *gin.Context) {
@@ -237,12 +257,22 @@ func (h *H) supT25PlantProcess(c *gin.Context) {
 }
 
 func (h *H) supT25LeakCjj92(c *gin.Context) {
+	data, err := h.supT25LeakCjj92Data(mw.Get(c))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) supT25LeakCjj92Data(sc *mw.Scope) (map[string]any, error) {
+	scope := supScopeByIDs(sc.PlantIDs)
 	var dmas []SupDma
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&dmas)
+	h.DB.Scopes(scope).Order("id").Find(&dmas)
 	var trees []SupZoneTree
-	h.DB.Scopes(supPlantScope(c)).Order("level asc,id asc").Find(&trees)
-	latest := t29supDMAReadings(h.DB, mw.Get(c).PlantIDs, dmas, time.Now())
-	dmaMeters := supLoadDmaDailyMeters(h.DB, mw.Get(c).PlantIDs, 30)
+	h.DB.Scopes(scope).Order("level asc,id asc").Find(&trees)
+	latest := t29supDMAReadings(h.DB, sc.PlantIDs, dmas, time.Now())
+	dmaMeters := supLoadDmaDailyMeters(h.DB, sc.PlantIDs, 30)
 	dmLatest := map[uint]SupDmaDailyMeter{}
 	for _, m := range dmaMeters {
 		dmLatest[m.DmaID] = m
@@ -331,7 +361,7 @@ func (h *H) supT25LeakCjj92(c *gin.Context) {
 	summary := t29supMissingCjj()
 	correction := t29supMissingFields("meter", "len", "press", "frost", "total")
 	caliber := "CJJ 92 需同窗日计量与有效修正记录；当前缺测，不使用合成日序列"
-	if meters := supLoadDailyMeters(h.DB, mw.Get(c).PlantIDs, 2); len(meters) > 0 {
+	if meters := supLoadDailyMeters(h.DB, sc.PlantIDs, 2); len(meters) > 0 {
 		latestDate := meters[len(meters)-1].StatDate
 		var totSup, totSal, totFreeA, totApp, totReal float64
 		for _, m := range meters {
@@ -376,45 +406,52 @@ func (h *H) supT25LeakCjj92(c *gin.Context) {
 		}
 		zoneStats["lv2Over200"] = n
 	}
-	resp.OK(c, gin.H{"statYear": time.Now().Year(), "summary": summary, "correction": correction, "mnfSummary": mnf, "waterfall": waterfall, "dmas": out, "zoneTree": treeOut, "zoneStats": zoneStats, "caliber": caliber, "dataMeta": t29supDmaMeta(latest, "DMA 日计量存在时输出 CJJ 92、MNF 与五级分区指标")})
+	return crossDomainToMap(gin.H{"statYear": time.Now().Year(), "summary": summary, "correction": correction, "mnfSummary": mnf, "waterfall": waterfall, "dmas": out, "zoneTree": treeOut, "zoneStats": zoneStats, "caliber": caliber, "dataMeta": t29supDmaMeta(latest, "DMA 日计量存在时输出 CJJ 92、MNF 与五级分区指标")})
 }
 
 func (h *H) supT25Network(c *gin.Context) {
-	ctxScope := mw.Get(c)
-	if ctxScope.Org.Path != "" && t27RequestOrgMismatch(c, ctxScope) {
-		resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+	data, err := h.supT25NetworkData(mw.Get(c), c.GetHeader("X-Org-ID"), c.Query("plantId"), c.Query("orgId"), c.Query("regionId"))
+	if err != nil {
+		crossDomainRespondErr(c, err)
 		return
 	}
+	resp.OK(c, data)
+}
+
+func (h *H) supT25NetworkData(ctxScope *mw.Scope, orgHeader, plantIDRaw, orgIDRaw, regionIDRaw string) (map[string]any, error) {
+	if ctxScope.Org.Path != "" {
+		if raw := strings.TrimSpace(orgHeader); raw != "" {
+			id, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || id == 0 || uint(id) != ctxScope.Org.ID {
+				return nil, &crossDomainHTTPError{status: http.StatusForbidden, msg: "无权访问该组织"}
+			}
+		}
+	}
 	plantIDs := append([]uint(nil), ctxScope.PlantIDs...)
-	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
+	if raw := strings.TrimSpace(plantIDRaw); raw != "" {
 		id, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || id == 0 {
-			resp.Fail(c, http.StatusBadRequest, "plantId 参数错误")
-			return
+			return nil, &crossDomainHTTPError{status: http.StatusBadRequest, msg: "plantId 参数错误"}
 		}
 		if !t27HasPlant(plantIDs, uint(id)) {
-			resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
-			return
+			return nil, &crossDomainHTTPError{status: http.StatusForbidden, msg: "无权访问该厂站"}
 		}
 		plantIDs = []uint{uint(id)}
 	}
-	for _, key := range []string{"orgId", "regionId"} {
-		if raw := strings.TrimSpace(c.Query(key)); raw != "" {
+	for _, item := range []struct{ key, raw string }{{"orgId", orgIDRaw}, {"regionId", regionIDRaw}} {
+		if raw := strings.TrimSpace(item.raw); raw != "" {
 			id, err := strconv.ParseUint(raw, 10, 32)
 			if err != nil || id == 0 {
-				resp.Fail(c, http.StatusBadRequest, key+" 参数错误")
-				return
+				return nil, &crossDomainHTTPError{status: http.StatusBadRequest, msg: item.key + " 参数错误"}
 			}
 			var org model.Org
 			if ctxScope.Org.Path == "" || !h.DB.Migrator().HasTable(&model.Org{}) || h.DB.First(&org, uint(id)).Error != nil || !t27OrgPathWithin(org.Path, ctxScope.Org.Path) {
-				resp.Fail(c, http.StatusForbidden, "无权访问该组织")
-				return
+				return nil, &crossDomainHTTPError{status: http.StatusForbidden, msg: "无权访问该组织"}
 			}
 			var scoped []uint
 			if len(plantIDs) > 0 && h.DB.Migrator().HasTable(&model.Plant{}) {
 				if err := h.DB.Model(&model.Plant{}).Joins("JOIN orgs ON orgs.id = plants.org_id").Where("plants.id IN ? AND orgs.path LIKE ?", plantIDs, t27OrgPathPrefix(org.Path)).Pluck("plants.id", &scoped).Error; err != nil {
-					resp.Fail(c, http.StatusInternalServerError, "查询组织范围失败")
-					return
+					return nil, &crossDomainHTTPError{status: http.StatusInternalServerError, msg: "查询组织范围失败"}
 				}
 			}
 			plantIDs = scoped
@@ -513,7 +550,7 @@ func (h *H) supT25Network(c *gin.Context) {
 		qpOut = append(qpOut, row)
 	}
 
-	resp.OK(c, gin.H{
+	return crossDomainToMap(gin.H{
 		"kpi": gin.H{
 			"pipeCount":  len(pipes),
 			"pipeKm":     supR(lenKm, 1),
@@ -653,16 +690,26 @@ func (h *H) supT25BurstAnalysis(c *gin.Context) {
 
 // 8. GET /supply/t25/secondary/tanks：S07 二供水箱水质与清洗到期 + S14 二供分项电耗
 func (h *H) supT25SecondaryTanks(c *gin.Context) {
+	data, err := h.supT25SecondaryTanksData(mw.Get(c))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) supT25SecondaryTanksData(sc *mw.Scope) (map[string]any, error) {
+	scope := supScopeByIDs(sc.PlantIDs)
 	var phs []SupPumphouse
-	h.DB.Scopes(supPlantScope(c)).Order("id").Find(&phs)
+	h.DB.Scopes(scope).Order("id").Find(&phs)
 	var logs []SupTankCleanLog
-	h.DB.Scopes(supPlantScope(c)).Find(&logs)
+	h.DB.Scopes(scope).Find(&logs)
 	logMap := map[uint]SupTankCleanLog{}
 	for _, l := range logs {
 		logMap[l.PumphouseID] = l
 	}
 	now := time.Now()
-	latest := t29supPumphouseReadings(h.DB, mw.Get(c).PlantIDs, phs, now)
+	latest := t29supPumphouseReadings(h.DB, sc.PlantIDs, phs, now)
 	items := []gin.H{}
 	known, passN, overdueN, dueSoonN := 0, 0, 0, 0
 	sumKwh, sumM3 := 0.0, 0.0
@@ -726,7 +773,7 @@ func (h *H) supT25SecondaryTanks(c *gin.Context) {
 	kpi["tankQualityPct"] = t29supRatio(float64(passN)*100, float64(known), 1)
 	kpi["qualityKnown"] = known
 	kpi["avgKwhPerM3"] = avg
-	resp.OK(c, gin.H{"kpi": kpi, "tanks": items, "caliber": "水质分母仅含有效余氯及浊度；综合单耗=同日电量合计/同日水量合计，缺表计为空", "dataMeta": t29supMeta(nil, "清洗台账与实时测点分开；不使用清洗表种子单耗")})
+	return crossDomainToMap(gin.H{"kpi": kpi, "tanks": items, "caliber": "水质分母仅含有效余氯及浊度；综合单耗=同日电量合计/同日水量合计，缺表计为空", "dataMeta": t29supMeta(nil, "清洗台账与实时测点分开；不使用清洗表种子单耗")})
 }
 
 func (h *H) supT25QualityClosure(c *gin.Context) {

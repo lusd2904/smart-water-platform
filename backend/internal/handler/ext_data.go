@@ -28,6 +28,11 @@ func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		dataMigrate(h)
 		g := a.Group("/data")
+		// 保留 /api/data/* 兼容路由，通过响应头标注主入口已迁移至 /api/biz/data/*
+		g.Use(func(c *gin.Context) {
+			c.Header("X-SW-Deprecated-Route", "/api/biz/data/*")
+			c.Next()
+		})
 		g.GET("/integration/overview", h.dataIntegration)
 		g.GET("/integration/sources", h.dataSources)
 		g.GET("/asset/overview", h.dataAssetOverview)

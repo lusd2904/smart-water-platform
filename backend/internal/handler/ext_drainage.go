@@ -1337,14 +1337,29 @@ func (h *H) drFloodLaunch(c *gin.Context) {
 var drDispFlow = map[string][]string{"draft": {"issued", "rejected"}, "issued": {"executing"}, "executing": {"done"}}
 
 func (h *H) drDispatchOrders(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
+	page, size := drPageSize(c)
+	data, err := h.drDispatchOrdersData(mw.Get(c), c.Query("status"), page, size)
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) drDispatchOrdersData(sc *mw.Scope, status string, page, size int) (map[string]any, error) {
+	ids := sc.PlantIDs
+	if page < 1 {
+		page = 1
+	}
+	if size <= 0 || size > 500 {
+		size = 20
+	}
 	q := h.DB.Model(&DrDispatchOrder{}).Where("plant_id IN ?", ids)
-	if s := c.Query("status"); s != "" {
-		q = q.Where("status = ?", s)
+	if status != "" {
+		q = q.Where("status = ?", status)
 	}
 	var total int64
 	q.Count(&total)
-	page, size := drPageSize(c)
 	var rows []DrDispatchOrder
 	q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&rows)
 	names := h.plantNames(ids)
@@ -1353,7 +1368,7 @@ func (h *H) drDispatchOrders(c *gin.Context) {
 	}
 	var st []drKV
 	h.DB.Model(&DrDispatchOrder{}).Select("status as k, count(*) as n").Where("plant_id IN ?", ids).Group("status").Scan(&st)
-	resp.OK(c, gin.H{"list": rows, "total": total, "status": st})
+	return crossDomainToMap(gin.H{"list": rows, "total": total, "status": st})
 }
 
 // drDispatchCreate AI 建议 → 调度指令草稿（需人工确认下发）
