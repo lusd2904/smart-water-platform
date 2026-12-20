@@ -1,9 +1,9 @@
 // T50-06：住建/生态/水利三部委法定监管上报 12 项跨表勾稽校验打包中心、集团碳资产 CEA/CCER/GEC 交易台账与 ESG 年报引擎
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs,
   Loading, Table, Pager, Drawer, Modal, Field, Input, Area, Select, Steps,
-  PlantSelect, Search, FilterBar, BizChart, BizIcon, toast, askText, fmtN, fmtT,
+  PlantSelect, Search, FilterBar, BizChart, BizIcon, AttachPanel, toast, askText, fmtN, fmtT,
   thisMonth,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
@@ -104,10 +104,15 @@ function pkgStepIndex(status) {
 export default function GovReportEsgOps() {
   const [qs, setQs] = useQS()
   const tab = ['packages', 'carbon', 'esg'].includes(qs('tab')) ? qs('tab') : 'packages'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
   const topPlantId = qs('plantId')
   const plants = usePlants()
-  const { me } = useBiz() || {}
+  const { me, can } = useBiz() || { can: () => false }
   const actorName = me?.user?.name || me?.user?.username || '--'
+  const canGovApprove = can('report.env.approve')
+  const canCarbonApprove = can('finance.approve')
+  const canEsgPublish = can('finance.approve') || can('report.env.approve')
 
   const ov = useLoad(() => biz.get('/t50-gov-hse-esg/overview', { plantId: topPlantId }), [topPlantId])
   const d = ov.data
@@ -314,11 +319,20 @@ export default function GovReportEsgOps() {
         />
       </div>
 
+      {focusId > 0 && (
+        <div className="biz-alert t50-no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'packages' && (
         <GovPackagesPane
           plants={plants}
           plantId={topPlantId}
           actorName={actorName}
+          canGovApprove={canGovApprove}
+          focusId={focusId}
           onChanged={ov.reload}
         />
       )}
@@ -326,6 +340,8 @@ export default function GovReportEsgOps() {
         <CarbonAssetsPane
           plants={plants}
           plantId={topPlantId}
+          canCarbonApprove={canCarbonApprove}
+          focusId={focusId}
           onChanged={ov.reload}
         />
       )}
@@ -334,6 +350,8 @@ export default function GovReportEsgOps() {
           plants={plants}
           plantId={topPlantId}
           actorName={actorName}
+          canEsgPublish={canEsgPublish}
+          focusId={focusId}
           onChanged={ov.reload}
         />
       )}
@@ -345,13 +363,21 @@ export default function GovReportEsgOps() {
 // Tab 1：三部委法定上报数据包与 12 项跨表勾稽校验中心
 // ============================================================================
 
-function GovPackagesPane({ plants, plantId, actorName, onChanged }) {
+function GovPackagesPane({ plants, plantId, actorName, canGovApprove, focusId, onChanged }) {
   const [page, setPage] = useState(1)
   const [authority, setAuthority] = useState('')
   const [pkgStatus, setPkgStatus] = useState('')
   const [kw, setKw] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `packages:${focusId}`) {
+      focusedRef.current = `packages:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(
     () => biz.get('/t50-gov-hse-esg/gov-packages', { plantId, authority, pkgStatus, kw, page, size: 12 }),
@@ -403,6 +429,7 @@ function GovPackagesPane({ plants, plantId, actorName, onChanged }) {
         <>
           <Table
             rows={rows}
+            selected={focusId > 0 ? focusId : detailId}
             loading={st.loading}
             onRow={r => setDetailId(r.id)}
             empty="暂无法定上报数据包"
@@ -496,6 +523,7 @@ function GovPackagesPane({ plants, plantId, actorName, onChanged }) {
         <GovPkgDetailDrawer
           id={detailId}
           actorName={actorName}
+          canGovApprove={canGovApprove}
           onClose={() => setDetailId(null)}
           onChanged={reloadAll}
         />
@@ -609,7 +637,7 @@ function GovPkgCreateModal({ plants, onClose, onSaved }) {
   )
 }
 
-function GovPkgDetailDrawer({ id, actorName, onClose, onChanged }) {
+function GovPkgDetailDrawer({ id, actorName, canGovApprove, onClose, onChanged }) {
   const [act, busy] = useAct()
   const st = useLoad(() => biz.get(`/t50-gov-hse-esg/gov-packages/${id}/detail`), [id])
   const pkg = st.data?.pkg
@@ -668,10 +696,10 @@ function GovPkgDetailDrawer({ id, actorName, onClose, onChanged }) {
             {pkg.pkgStatus !== 'accepted' && (
               <Btn sm icon="refresh" loading={busy} onClick={runChecks}>重跑 12 项勾稽</Btn>
             )}
-            {(pkg.pkgStatus === 'draft' || pkg.pkgStatus === 'checked' || pkg.pkgStatus === 'rejected') && (
+            {canGovApprove && (pkg.pkgStatus === 'draft' || pkg.pkgStatus === 'checked' || pkg.pkgStatus === 'rejected') && (
               <Btn sm kind="pri" icon="send" loading={busy} onClick={submitPkg}>上报锁账</Btn>
             )}
-            {pkg.pkgStatus === 'submitted' && (
+            {canGovApprove && pkg.pkgStatus === 'submitted' && (
               <>
                 <Btn sm kind="ok" icon="check" loading={busy} onClick={acceptPkg}>录入回执归档</Btn>
                 <Btn sm kind="danger" icon="x" loading={busy} onClick={rejectPkg}>退回补正</Btn>
@@ -814,6 +842,10 @@ function GovPkgDetailDrawer({ id, actorName, onClose, onChanged }) {
               <span>印章日期：{fmtT(new Date()).slice(0, 10)}</span>
             </div>
           </div>
+
+          <div className="t50-no-print" style={{ marginTop: 14 }}>
+            <AttachPanel bizType="gov_package" bizId={pkg.id} plantId={pkg.plantId} canEdit={canGovApprove} title="佐证附件与影像留档" />
+          </div>
         </div>
       )}
     </Drawer>
@@ -824,7 +856,7 @@ function GovPkgDetailDrawer({ id, actorName, onClose, onChanged }) {
 // Tab 2：集团碳资产 CEA / CCER / GEC 交易台账
 // ============================================================================
 
-function CarbonAssetsPane({ plants, plantId, onChanged }) {
+function CarbonAssetsPane({ plants, plantId, canCarbonApprove, focusId, onChanged }) {
   const [page, setPage] = useState(1)
   const [assetType, setAssetType] = useState('')
   const [tradeStatus, setTradeStatus] = useState('')
@@ -867,6 +899,7 @@ function CarbonAssetsPane({ plants, plantId, onChanged }) {
         <>
           <Table
             rows={rows}
+            selected={focusId > 0 ? focusId : null}
             loading={st.loading}
             empty="暂无碳资产台账记录"
             columns={[
@@ -928,7 +961,11 @@ function CarbonAssetsPane({ plants, plantId, onChanged }) {
                 t: '操作',
                 w: 104,
                 r: r => (r.tradeStatus === 'holding' || r.tradeStatus === 'listed') ? (
-                  <Btn sm kind="pri" icon="money" onClick={() => setDisposeTarget(r)}>交易/注销</Btn>
+                  canCarbonApprove ? (
+                    <Btn sm kind="pri" icon="money" onClick={() => setDisposeTarget(r)}>交易/注销</Btn>
+                  ) : (
+                    <span className="biz-muted" style={{ fontSize: 12 }}>待审批权限</span>
+                  )
                 ) : (
                   <span className="biz-muted" style={{ fontSize: 12 }}>已锁结</span>
                 ),
@@ -1107,11 +1144,19 @@ function CarbonDisposeModal({ asset, onClose, onSaved }) {
 // Tab 3：集团 ESG 可持续发展年报生成与评级引擎
 // ============================================================================
 
-function EsgSnapshotsPane({ plants, plantId, actorName, onChanged }) {
+function EsgSnapshotsPane({ plants, plantId, actorName, canEsgPublish, focusId, onChanged }) {
   const [page, setPage] = useState(1)
   const [esgRating, setEsgRating] = useState('')
   const [genOpen, setGenOpen] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `esg:${focusId}`) {
+      focusedRef.current = `esg:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(
     () => biz.get('/t50-gov-hse-esg/esg-snapshots', { plantId, esgRating, page, size: 12 }),
@@ -1146,6 +1191,7 @@ function EsgSnapshotsPane({ plants, plantId, actorName, onChanged }) {
         <>
           <Table
             rows={rows}
+            selected={focusId > 0 ? focusId : detailId}
             loading={st.loading}
             onRow={r => setDetailId(r.id)}
             empty="暂无 ESG 可持续发展评估快照"
@@ -1208,6 +1254,7 @@ function EsgSnapshotsPane({ plants, plantId, actorName, onChanged }) {
         <EsgDetailDrawer
           id={detailId}
           actorName={actorName}
+          canEsgPublish={canEsgPublish}
           onClose={() => setDetailId(null)}
           onChanged={reloadAll}
         />
@@ -1284,12 +1331,13 @@ function EsgGenerateModal({ plants, onClose, onSaved }) {
   )
 }
 
-function EsgDetailDrawer({ id, actorName, onClose, onChanged }) {
+function EsgDetailDrawer({ id, actorName, canEsgPublish, onClose, onChanged }) {
   const [act, busy] = useAct()
   const [dimFilter, setDimFilter] = useState('ALL')
   const st = useLoad(() => biz.get(`/t50-gov-hse-esg/esg-snapshots/${id}/detail`), [id])
   const snap = st.data?.snapshot
   const metrics = st.data?.metrics || []
+  const linked = st.data?.linkedSources || null
   const filteredMetrics = useMemo(
     () => (dimFilter === 'ALL' ? metrics : metrics.filter(m => m.dim === dimFilter)),
     [metrics, dimFilter],
@@ -1312,7 +1360,7 @@ function EsgDetailDrawer({ id, actorName, onClose, onChanged }) {
         snap && (
           <div className="t50-no-print" style={{ display: 'flex', gap: 6 }}>
             <Btn sm icon="file" onClick={() => window.print()}>打印年度 ESG 报告</Btn>
-            {snap.snapStatus === 'draft' && (
+            {canEsgPublish && snap.snapStatus === 'draft' && (
               <Btn sm kind="ok" icon="check" loading={busy} onClick={publishSnap}>正式披露发布</Btn>
             )}
           </div>
@@ -1355,6 +1403,37 @@ function EsgDetailDrawer({ id, actorName, onClose, onChanged }) {
           <div style={{ padding: '10px 14px', background: '#f8fafc', borderLeft: '4px solid #0ea5e9', borderRadius: 4, fontSize: 12.5, lineHeight: 1.7, color: '#1e293b', marginBottom: 14 }}>
             <b>管理层披露摘要：</b>{snap.executiveSummary}
           </div>
+
+          {linked && (
+            <Card icon="layers" title="跨模块数据溯源核验" sub="自动联动双碳盘查、绿电光伏、水质合格率与双重预防红橙风险台账" style={{ marginBottom: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+                <div style={{ padding: '8px 10px', borderRadius: 6, background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
+                  <div className="biz-muted" style={{ fontSize: 11 }}>双碳盘查净排放</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#047857', marginTop: 2, ...NUM_STYLE }}>
+                    {showNum(linked.netEmissionTco2e ?? linked.carbonNetTco2e ?? linked.carbonNetEmissionT, 2)} <small style={{ fontSize: 11 }}>tCO2e</small>
+                  </div>
+                </div>
+                <div style={{ padding: '8px 10px', borderRadius: 6, background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+                  <div className="biz-muted" style={{ fontSize: 11 }}>绿电发电 / 抵扣量</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#1d4ed8', marginTop: 2, ...NUM_STYLE }}>
+                    {showNum(linked.greenPowerMwh ?? linked.greenOffsetTco2e ?? linked.pvGenMwh, 2)} <small style={{ fontSize: 11 }}>{linked.greenPowerMwh != null || linked.pvGenMwh != null ? 'MWh' : 'tCO2e'}</small>
+                  </div>
+                </div>
+                <div style={{ padding: '8px 10px', borderRadius: 6, background: '#ecfeff', border: '1px solid #a5f3fc' }}>
+                  <div className="biz-muted" style={{ fontSize: 11 }}>水质综合合格率</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#0891b2', marginTop: 2, ...NUM_STYLE }}>
+                    {showPct(linked.waterPassRatePct ?? linked.labPassRatePct ?? linked.qualityPassRatePct, 2)}
+                  </div>
+                </div>
+                <div style={{ padding: '8px 10px', borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca' }}>
+                  <div className="biz-muted" style={{ fontSize: 11 }}>红橙风险点数量</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#dc2626', marginTop: 2, ...NUM_STYLE }}>
+                    {linked.redOrangeRiskCount ?? linked.highRiskCount ?? '--'} <small style={{ fontSize: 11 }}>处</small>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          )}
 
           <div className="t50-no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <b style={{ fontSize: 13 }}>18 项核心量化披露指标明细</b>
@@ -1401,6 +1480,9 @@ function EsgDetailDrawer({ id, actorName, onClose, onChanged }) {
             <span>签发人：{snap.publisherName || '--'}</span>
             <span>状态：{snap.snapStatusName || snap.snapStatus}</span>
             <span>打印人：{actorName} · {fmtT(new Date()).slice(0, 10)}</span>
+          </div>
+          <div className="t50-no-print" style={{ marginTop: 14 }}>
+            <AttachPanel bizType="esg_snapshot" bizId={snap.id} plantId={snap.plantId} canEdit={canEsgPublish} title="佐证附件与影像留档" />
           </div>
         </div>
       )}

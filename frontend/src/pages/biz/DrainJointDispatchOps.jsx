@@ -1,8 +1,8 @@
 // T50-05 厂-网-泵-闸-河一体化暴雨情景水力联调推演与调度指令复盘闭环系统
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Tabs, Table, Pager, Card, Stat, Tag, Btn,
-  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, toast, fmtN, today,
+  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, AttachPanel, toast, fmtN, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -410,6 +410,9 @@ export default function DrainJointDispatchOps() {
   const [get, set] = useQS()
   const rawTab = get('tab')
   const tab = VALID_TABS.includes(rawTab) ? rawTab : 'sims'
+  const rawFocusId = Number(get('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const focusedRef = useRef('')
   const [act, busy] = useAct()
 
   // 全局厂站筛选与列表状态
@@ -498,6 +501,22 @@ export default function DrainJointDispatchOps() {
       return true
     })
   }, [cmdsBundleSt.data, cmdTargetFilter, cmdStFilter, cmdKw])
+
+  useEffect(() => {
+    if (focusId <= 0) return
+    const key = `${tab}:${focusId}`
+    if (focusedRef.current === key) return
+    if (tab === 'sims') {
+      focusedRef.current = key
+      setDetailSimId(focusId)
+    } else if (tab === 'cmds') {
+      const hit = (cmdsBundleSt.data || []).find(c => Number(c.id) === focusId)
+      if (hit && hit.simId) {
+        focusedRef.current = key
+        setDetailSimId(hit.simId)
+      }
+    }
+  }, [tab, focusId, cmdsBundleSt.data])
 
   // 详情抽屉加载
   const detailSt = useLoad(
@@ -936,6 +955,13 @@ export default function DrainJointDispatchOps() {
       ]}
     />
 
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px' }}>
+        <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+        <Btn sm kind="soft" icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+
     {tab === 'sims' ? (
       <Card flush>
         <FilterBar
@@ -954,6 +980,7 @@ export default function DrainJointDispatchOps() {
         <Table
           columns={simColumns}
           rows={simRows}
+          selected={focusId > 0 ? focusId : detailSimId}
           loading={simsSt.loading}
           onRow={r => setDetailSimId(r.id)}
           empty="暂无符合条件的暴雨推演方案"
@@ -977,6 +1004,7 @@ export default function DrainJointDispatchOps() {
         <Table
           columns={cmdColumns}
           rows={filteredCmds}
+          selected={focusId > 0 ? focusId : null}
           loading={cmdsBundleSt.loading}
           empty="暂无已下发的厂网泵闸协同调度指令"
         />
@@ -1119,6 +1147,8 @@ export default function DrainJointDispatchOps() {
                 ]}
               />
             </Card>
+
+            <AttachPanel bizType="storm_sim" bizId={detailSim.id} plantId={detailSim.plantId} canEdit={canWrite} title="佐证附件与影像留档" />
           </div>
         ) : <div className="biz-muted" style={{ padding: 24 }}>正在加载暴雨联调推演详情…</div>}
       </Drawer>

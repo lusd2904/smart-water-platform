@@ -1,9 +1,9 @@
 // T50-06：安全生产 LEC（D=L×E×C）四色风险分级管控双重预防机制与安全生产标准化一级自评打分系统
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs,
   Loading, Table, Pager, Drawer, Modal, Field, Input, Area, Select, Check,
-  PlantSelect, Search, FilterBar, BizChart, BizIcon, toast, askText, fmtN, fmtT,
+  PlantSelect, Search, FilterBar, BizChart, BizIcon, AttachPanel, toast, askText, fmtN, fmtT,
   today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
@@ -105,10 +105,14 @@ function showNum(v, digits = 2) {
 export default function SafetyDualPreventOps() {
   const [qs, setQs] = useQS()
   const tab = ['risks', 'std'].includes(qs('tab')) ? qs('tab') : 'risks'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
   const topPlantId = qs('plantId')
   const plants = usePlants()
-  const { me } = useBiz() || {}
+  const { me, can } = useBiz() || { can: () => false }
   const actorName = me?.user?.name || me?.user?.username || '--'
+  const canEditRisk = can('safety.hazard.handle') || can('safety.hazard.accept') || can('safety.permit.approve')
+  const canCertify = can('safety.permit.approve') || can('safety.hazard.accept')
 
   const [prefillLec, setPrefillLec] = useState(null)
   const ov = useLoad(() => biz.get('/t50-gov-hse-esg/overview', { plantId: topPlantId }), [topPlantId])
@@ -284,11 +288,20 @@ export default function SafetyDualPreventOps() {
         />
       </div>
 
+      {focusId > 0 && (
+        <div className="biz-alert t50s-no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'risks' && (
         <RiskPointsPane
           plants={plants}
           plantId={topPlantId}
           actorName={actorName}
+          canEditRisk={canEditRisk}
+          focusId={focusId}
           prefillLec={prefillLec}
           onConsumedPrefill={() => setPrefillLec(null)}
           onChanged={ov.reload}
@@ -299,6 +312,8 @@ export default function SafetyDualPreventOps() {
           plants={plants}
           plantId={topPlantId}
           actorName={actorName}
+          canCertify={canCertify}
+          focusId={focusId}
           onChanged={ov.reload}
         />
       )}
@@ -376,16 +391,24 @@ function LecCalculatorCard({ onApply }) {
 // Tab 1：LEC 四色风险分级管控台账
 // ============================================================================
 
-function RiskPointsPane({ plants, plantId, actorName, prefillLec, onConsumedPrefill, onChanged }) {
+function RiskPointsPane({ plants, plantId, actorName, canEditRisk, focusId, prefillLec, onConsumedPrefill, onChanged }) {
   const [page, setPage] = useState(1)
   const [riskColor, setRiskColor] = useState('')
   const [kw, setKw] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const focusedRef = useRef('')
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (prefillLec) setCreateOpen(true)
   }, [prefillLec])
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `risks:${focusId}`) {
+      focusedRef.current = `risks:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(
     () => biz.get('/t50-gov-hse-esg/risk-points', { plantId, riskColor, kw, page, size: 12 }),
@@ -435,6 +458,7 @@ function RiskPointsPane({ plants, plantId, actorName, prefillLec, onConsumedPref
         <>
           <Table
             rows={rows}
+            selected={focusId > 0 ? focusId : detailId}
             loading={st.loading}
             onRow={r => setDetailId(r.id)}
             empty="暂无风险点记录"
@@ -523,6 +547,7 @@ function RiskPointsPane({ plants, plantId, actorName, prefillLec, onConsumedPref
         <RiskDetailDrawer
           id={detailId}
           actorName={actorName}
+          canEditRisk={canEditRisk}
           onClose={() => setDetailId(null)}
           onChanged={reloadAll}
         />
@@ -633,7 +658,7 @@ function RiskCreateModal({ plants, prefill, onClose, onSaved }) {
   )
 }
 
-function RiskDetailDrawer({ id, actorName, onClose, onChanged }) {
+function RiskDetailDrawer({ id, actorName, canEditRisk, onClose, onChanged }) {
   const [act, busy] = useAct()
   const st = useLoad(() => biz.get(`/t50-gov-hse-esg/risk-points/${id}/detail`), [id])
   const r = st.data?.risk
@@ -736,6 +761,9 @@ function RiskDetailDrawer({ id, actorName, onClose, onChanged }) {
               <span>最近检查：{r.lastInspectDate || '--'}</span>
               <span>急救电话：120 / 厂调度 8000 · 打印：{actorName}</span>
             </div>
+            <div className="t50s-no-print" style={{ marginTop: 14 }}>
+              <AttachPanel bizType="hse_risk" bizId={r.id} plantId={r.plantId} canEdit={canEditRisk} title="佐证附件与影像留档" />
+            </div>
           </div>
         </div>
       )}
@@ -747,12 +775,20 @@ function RiskDetailDrawer({ id, actorName, onClose, onChanged }) {
 // Tab 2：安全生产标准化一级达标自评打分卡
 // ============================================================================
 
-function StdEvalsPane({ plants, plantId, actorName, onChanged }) {
+function StdEvalsPane({ plants, plantId, actorName, canCertify, focusId, onChanged }) {
   const [page, setPage] = useState(1)
   const [targetGrade, setTargetGrade] = useState('')
   const [evalStatus, setEvalStatus] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `std:${focusId}`) {
+      focusedRef.current = `std:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(
     () => biz.get('/t50-gov-hse-esg/std-evals', { plantId, targetGrade, evalStatus, page, size: 12 }),
@@ -788,6 +824,7 @@ function StdEvalsPane({ plants, plantId, actorName, onChanged }) {
         <>
           <Table
             rows={rows}
+            selected={focusId > 0 ? focusId : detailId}
             loading={st.loading}
             onRow={r => setDetailId(r.id)}
             empty="暂无安全生产标准化自评记录"
@@ -847,6 +884,7 @@ function StdEvalsPane({ plants, plantId, actorName, onChanged }) {
         <StdDetailDrawer
           id={detailId}
           actorName={actorName}
+          canCertify={canCertify}
           onClose={() => setDetailId(null)}
           onChanged={reloadAll}
         />
@@ -981,7 +1019,7 @@ function StdCreateModal({ plants, onClose, onSaved }) {
   )
 }
 
-function StdDetailDrawer({ id, actorName, onClose, onChanged }) {
+function StdDetailDrawer({ id, actorName, canCertify, onClose, onChanged }) {
   const [act, busy] = useAct()
   const st = useLoad(() => biz.get(`/t50-gov-hse-esg/std-evals/${id}/detail`), [id])
   const ev = st.data?.eval
@@ -1010,7 +1048,7 @@ function StdDetailDrawer({ id, actorName, onClose, onChanged }) {
         ev && (
           <div className="t50s-no-print" style={{ display: 'flex', gap: 6 }}>
             <Btn sm icon="file" onClick={() => window.print()}>打印一级自评报告</Btn>
-            {ev.evalStatus !== 'certified' && (
+            {canCertify && ev.evalStatus !== 'certified' && (
               <Btn sm kind="ok" icon="shield" loading={busy} onClick={certify}>异人审签认证</Btn>
             )}
           </div>
@@ -1099,6 +1137,9 @@ function StdDetailDrawer({ id, actorName, onClose, onChanged }) {
             <span>审签认证人（异人）：{ev.reviewerName || '--'}</span>
             <span>状态：{ev.evalStatusName || ev.evalStatus}</span>
             <span>打印：{actorName} · {today()}</span>
+          </div>
+          <div className="t50s-no-print" style={{ marginTop: 14 }}>
+            <AttachPanel bizType="safety_std" bizId={ev.id} plantId={ev.plantId} canEdit={canCertify} title="佐证附件与影像留档" />
           </div>
         </div>
       )}

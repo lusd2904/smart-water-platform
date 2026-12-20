@@ -1,11 +1,11 @@
 // T50-03：水务供应链招采多维评分比价矩阵、供应商 ABCD 绩效冻结与药剂 VMI 再订货点 ROP 智补引擎
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, toast,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Drawer,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
-  Check, BizChart, Loading, fmtN, fmtT, today,
+  Check, BizChart, Loading, AttachPanel, fmtN, fmtT, today,
 } from './kit'
 
 const PAGE_SIZE = 10
@@ -128,6 +128,8 @@ export default function ScmBiddingVmiOps() {
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'suppliers' ? 'suppliers' : rawTab === 'vmi' ? 'vmi' : 'biddings'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
 
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -265,14 +267,21 @@ export default function ScmBiddingVmiOps() {
         { k: 'vmi', n: '药剂 VMI 再订货点 ROP 智补引擎', icon: 'drop', c: safeNum(scm.vmiRopCount) || undefined },
       ]} />
 
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 10, padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'biddings' && (
-        <BiddingsPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canBidWrite={canBidWrite} canAward={canAward} actorName={me?.name || me?.username || ''} onReloadOv={ov.reload} />
+        <BiddingsPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canBidWrite={canBidWrite} canAward={canAward} actorName={me?.name || me?.username || ''} focusId={focusId} onReloadOv={ov.reload} />
       )}
       {tab === 'suppliers' && (
-        <SuppliersPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canSupWrite={canSupWrite} onReloadOv={ov.reload} />
+        <SuppliersPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canSupWrite={canSupWrite} focusId={focusId} onReloadOv={ov.reload} />
       )}
       {tab === 'vmi' && (
-        <VmiStocksPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canVmiWrite={canVmiWrite} onReloadOv={ov.reload} />
+        <VmiStocksPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canVmiWrite={canVmiWrite} focusId={focusId} onReloadOv={ov.reload} />
       )}
     </div>
   )
@@ -282,13 +291,21 @@ export default function ScmBiddingVmiOps() {
 // Tab 1: 招采比价多维评分决策矩阵
 // ============================================================================
 
-function BiddingsPanel({ plants, plantId, setPlantId, canBidWrite, canAward, actorName, onReloadOv }) {
+function BiddingsPanel({ plants, plantId, setPlantId, canBidWrite, canAward, actorName, focusId, onReloadOv }) {
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [detailId, setDetailId] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `biddings:${focusId}`) {
+      focusedRef.current = `biddings:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(() => biz.get('/t50-eam-scm/biddings', {
     plantId, category, status, kw, page, size: PAGE_SIZE,
@@ -328,6 +345,7 @@ function BiddingsPanel({ plants, plantId, setPlantId, canBidWrite, canAward, act
       <Table
         loading={st.loading}
         rows={rows}
+        selected={focusId > 0 ? focusId : detailId}
         empty="暂无符合条件的招采比价项目"
         onRow={r => setDetailId(r.id)}
         columns={[
@@ -363,6 +381,7 @@ function BiddingsPanel({ plants, plantId, setPlantId, canBidWrite, canAward, act
       {detailId && (
         <BiddingMatrixDrawer
           bidId={detailId}
+          canBidWrite={canBidWrite}
           canAward={canAward}
           actorFallback={actorName}
           onClose={() => setDetailId(null)}
@@ -381,7 +400,7 @@ function BiddingsPanel({ plants, plantId, setPlantId, canBidWrite, canAward, act
   )
 }
 
-function BiddingMatrixDrawer({ bidId, canAward, actorFallback, onClose, onUpdated }) {
+function BiddingMatrixDrawer({ bidId, canBidWrite, canAward, actorFallback, onClose, onUpdated }) {
   const st = useLoad(() => biz.get(`/t50-eam-scm/biddings/${bidId}/detail`), [bidId])
   const [awardNote, setAwardNote] = useState('')
   const [pickCode, setPickCode] = useState('')
@@ -534,6 +553,10 @@ function BiddingMatrixDrawer({ bidId, canAward, actorFallback, onClose, onUpdate
               </>
             )}
           </Card>
+
+          <div style={{ marginTop: 14 }}>
+            <AttachPanel bizType="scm_bidding" bizId={b.id} plantId={b.plantId} canEdit={canBidWrite || canAward} title="佐证附件与影像留档" />
+          </div>
         </div>
       )}
     </Drawer>
@@ -643,7 +666,7 @@ function BiddingCreateModal({ plants, onClose, onSaved }) {
 // Tab 2: 供应商 ABCD 绩效与冻结管理
 // ============================================================================
 
-function SuppliersPanel({ plants, plantId, setPlantId, canSupWrite, onReloadOv }) {
+function SuppliersPanel({ plants, plantId, setPlantId, canSupWrite, focusId, onReloadOv }) {
   const [category, setCategory] = useState('')
   const [grade, setGrade] = useState('')
   const [frozenOnly, setFrozenOnly] = useState(false)
@@ -651,12 +674,23 @@ function SuppliersPanel({ plants, plantId, setPlantId, canSupWrite, onReloadOv }
   const [page, setPage] = useState(1)
   const [showCreate, setShowCreate] = useState(false)
   const [rateTarget, setRateTarget] = useState(null)
+  const focusedRef = useRef('')
 
   const st = useLoad(() => biz.get('/t50-eam-scm/suppliers', {
     category, grade, frozenOnly: frozenOnly ? 1 : '', kw, page, size: PAGE_SIZE,
   }), [category, grade, frozenOnly, kw, page])
   const rows = st.data?.list || []
   const total = safeNum(st.data?.total)
+
+  useEffect(() => {
+    if (focusId > 0 && rows.length > 0 && focusedRef.current !== `suppliers:${focusId}`) {
+      const hit = rows.find(r => Number(r.id) === focusId)
+      if (hit) {
+        focusedRef.current = `suppliers:${focusId}`
+        if (canSupWrite) setRateTarget(hit)
+      }
+    }
+  }, [focusId, rows, canSupWrite])
 
   const handleExport = () => {
     if (!rows.length) return toast.err('当前页无数据可导出')
@@ -689,6 +723,7 @@ function SuppliersPanel({ plants, plantId, setPlantId, canSupWrite, onReloadOv }
       <Table
         loading={st.loading}
         rows={rows}
+        selected={focusId > 0 ? focusId : rateTarget?.id}
         empty="暂无符合条件的供应商档案"
         rowClass={r => r.frozenFlag ? 't50-row-disq' : undefined}
         columns={[
@@ -819,18 +854,29 @@ function SupplierModal({ plants, editing, onClose, onSaved }) {
 // Tab 3: 药剂 VMI 再订货点 ROP 智补引擎
 // ============================================================================
 
-function VmiStocksPanel({ plants, plantId, setPlantId, canVmiWrite, onReloadOv }) {
+function VmiStocksPanel({ plants, plantId, setPlantId, canVmiWrite, focusId, onReloadOv }) {
   const [alertFilter, setAlertFilter] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [repTarget, setRepTarget] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
+  const focusedRef = useRef('')
 
   const st = useLoad(() => biz.get('/t50-eam-scm/vmi-stocks', {
     plantId, alert: alertFilter, kw, page, size: PAGE_SIZE,
   }), [plantId, alertFilter, kw, page])
   const rows = st.data?.list || []
   const total = safeNum(st.data?.total)
+
+  useEffect(() => {
+    if (focusId > 0 && rows.length > 0 && focusedRef.current !== `vmi:${focusId}`) {
+      const hit = rows.find(r => Number(r.id) === focusId)
+      if (hit) {
+        focusedRef.current = `vmi:${focusId}`
+        if (canVmiWrite) setRepTarget(hit)
+      }
+    }
+  }, [focusId, rows, canVmiWrite])
 
   const handleExport = () => {
     if (!rows.length) return toast.err('当前页无数据可导出')
@@ -863,6 +909,7 @@ function VmiStocksPanel({ plants, plantId, setPlantId, canVmiWrite, onReloadOv }
       <Table
         loading={st.loading}
         rows={rows}
+        selected={focusId > 0 ? focusId : repTarget?.id}
         empty="暂无药剂 VMI 库存监控条目"
         rowClass={r => r.stockAlert === 'critical_low' ? 't50-row-disq' : undefined}
         columns={[
@@ -898,7 +945,12 @@ function VmiStocksPanel({ plants, plantId, setPlantId, canVmiWrite, onReloadOv }
               <div className="biz-muted" style={{ fontSize: 11 }}>约 {fmtVal(r.suggestedOrderT * r.unitPriceYuanT / 10000, 2)}万</div>
             </div>
           ) : <span className="biz-muted">无需补货</span> },
-          { k: 'stockAlert', t: '库存预警', w: 122, r: r => tagOf(VMI_ALERT_META, r.stockAlert) },
+          { k: 'stockAlert', t: '库存预警 / 采购单号', w: 152, r: r => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              {tagOf(VMI_ALERT_META, r.stockAlert)}
+              {r.lastPurchaseCode && <Tag c={r.stockAlert === 'normal' ? 'green' : 'blue'}>{r.lastPurchaseCode}</Tag>}
+            </div>
+          ) },
           { k: 'op', t: '操作', w: 122, fixed: 'right', r: r => canVmiWrite ? (
             <Btn sm kind={r.stockAlert === 'normal' ? 'soft' : 'pri'} onClick={() => setRepTarget(r)}>安全补货</Btn>
           ) : <span className="biz-muted">只读</span> },

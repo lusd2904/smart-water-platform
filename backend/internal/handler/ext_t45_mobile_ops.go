@@ -13,6 +13,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -312,6 +313,14 @@ func (h *H) registerT45MobileOps(a *gin.RouterGroup) {
 	bizR(g, http.MethodPost, "/offline-sync", "移动端离线队列批量幂等同步", h.t45MobileOfflineSync)
 	bizR(g, http.MethodGet, "/device-scan/:code", "移动端设备二维码扫码直查", h.t45MobileDeviceScan)
 	bizR(g, http.MethodPost, "/workorders/:id/quick-action", "移动端工单快捷接单与完工流转", h.t45MobileWorkOrderQuickAction)
+
+	// T51-06 专项现场作业闭环（二供五步洗消 / 阀门保养 / 第三方旁站沉降签到 / 大坝巡测录数）
+	needFieldWrite := bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit")
+	bizR(g, http.MethodGet, "/field-targets", "查询移动端专项现场作业对象清单", h.t45MobFieldTargets)
+	bizR(g, http.MethodPost, "/sec-clean", "移动端登记二供水箱五步洗消", needFieldWrite, h.t45MobSecCleanCreate)
+	bizR(g, http.MethodPost, "/valve-exercise", "移动端登记管网阀门启闭保养", needFieldWrite, h.t45MobValveExercise)
+	bizR(g, http.MethodPost, "/tp-checkin", "移动端登记第三方施工旁站沉降签到", needFieldWrite, h.t45MobTpCheckin)
+	bizR(g, http.MethodPost, "/dam-reading", "移动端录入大坝人工巡测读数", needFieldWrite, h.t45MobDamReading)
 }
 
 // ---------------------------------------------------------------- 核心业务实现
@@ -1282,6 +1291,587 @@ func (h *H) t45MobileWorkOrderQuickAction(c *gin.Context) {
 		"action":     action,
 		"fromStatus": fromStatus,
 		"toStatus":   nextStatus,
+	})
+}
+
+// ---------------------------------------------------------------- T51-06 专项现场作业闭环（二供洗消/阀门保养/旁站签到/大坝巡测）
+
+var (
+	t45MobWellConds = map[string]string{
+		"good":    "完好正常",
+		"silted":  "井室淤积",
+		"flooded": "井室积水",
+		"stuck":   "锈死卡涩",
+	}
+	t45MobSecSoakClMin      = 50.0
+	t45MobSecSoakMinMinutes = 30
+	t45MobSecRinseTurbMax   = 1.0
+	t45MobSecRinseClMin     = 0.3
+	t45MobSecRinseClMax     = 2.0
+	t45MobSecCleanCycleDays = 180
+)
+
+func t45MobRound(v float64, digits int) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	p := math.Pow(10, float64(digits))
+	return math.Round(v*p) / p
+}
+
+func t45MobNextCode(prefix string) string {
+	n := atomic.AddUint32(&t45MobileSeq, 1) % 10000
+	return fmt.Sprintf("%s-%s-%04d", prefix, bizNow().Format("20060102150405"), n)
+}
+
+func t45MobParseDateOrToday(raw string) (time.Time, string) {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 10 {
+		if t, err := time.ParseInLocation("2006-01-02", s[:10], bizLoc); err == nil {
+			return t, t.Format("2006-01-02")
+		}
+	}
+	now := bizNow()
+	return now, now.Format("2006-01-02")
+}
+
+func (h *H) t45MobFieldTargets(c *gin.Context) {
+	sc := mw.Get(c)
+	secRooms := make([]T50SecPumpHandover, 0)
+	valves := make([]T50PipeValve, 0)
+	tpSites := make([]T48DrainThirdPartyProt, 0)
+	damPoints := make([]T50DamMonitorPoint, 0)
+
+	if len(sc.PlantIDs) > 0 && h != nil && h.DB != nil {
+		pnames := t45MobilePlantMap(h.DB, sc.PlantIDs)
+
+		if h.DB.Migrator().HasTable("t50_sec_pump_handovers") {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id asc").Limit(100).Find(&secRooms)
+			for i := range secRooms {
+				secRooms[i].PlantName = pnames[secRooms[i].PlantID]
+			}
+		}
+		if h.DB.Migrator().HasTable("t50_pipe_valves") {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id asc").Limit(100).Find(&valves)
+			for i := range valves {
+				valves[i].PlantName = pnames[valves[i].PlantID]
+				valves[i].WellCondName = t45MobWellConds[valves[i].WellCondition]
+			}
+		}
+		if h.DB.Migrator().HasTable("t48_drain_third_party_prots") {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id desc").Limit(100).Find(&tpSites)
+			for i := range tpSites {
+				tpSites[i].PlantName = pnames[tpSites[i].PlantID]
+			}
+		}
+		if h.DB.Migrator().HasTable("t50_dam_monitor_points") {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id asc").Limit(100).Find(&damPoints)
+			for i := range damPoints {
+				damPoints[i].PlantName = pnames[damPoints[i].PlantID]
+			}
+		}
+	}
+
+	resp.OK(c, gin.H{
+		"secRooms":  secRooms,
+		"valves":    valves,
+		"tpSites":   tpSites,
+		"damPoints": damPoints,
+	})
+}
+
+func (h *H) t45MobSecCleanCreate(c *gin.Context) {
+	if !h.DB.Migrator().HasTable("t50_sec_pump_handovers") || !h.DB.Migrator().HasTable("t50_sec_clean_records") {
+		resp.Fail(c, http.StatusServiceUnavailable, "二供洗消台账表尚未初始化")
+		return
+	}
+	var req struct {
+		RoomID            uint    `json:"roomId"`
+		CleanDate         string  `json:"cleanDate"`
+		DrainConfirmed    bool    `json:"drainConfirmed"`
+		ScrubConfirmed    bool    `json:"scrubConfirmed"`
+		SoakClMgL         float64 `json:"soakClMgL"`
+		SoakMinutes       int     `json:"soakMinutes"`
+		RinseTurbidityNtu float64 `json:"rinseTurbidityNtu"`
+		RinseClMgL        float64 `json:"rinseClMgL"`
+		ColiformPass      bool    `json:"coliformPass"`
+		LabReportNo       string  `json:"labReportNo"`
+		ExecutorName      string  `json:"executorName"`
+		VerifierName      string  `json:"verifierName"`
+		Note              string  `json:"note"`
+		PhotoRef          string  `json:"photoRef"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "洗消参数格式不正确")
+		return
+	}
+	if req.RoomID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择二供泵房")
+		return
+	}
+
+	sc := mw.Get(c)
+	_, actorName := t45MobileActor(c)
+
+	var room T50SecPumpHandover
+	if err := h.DB.Limit(1).Find(&room, req.RoomID).Error; err != nil || room.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "未找到该二供泵房")
+		return
+	}
+	if !bizHasPlant(sc, room.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权操作其他厂站二供泵房")
+		return
+	}
+
+	cleanTime, cleanDate := t45MobParseDateOrToday(req.CleanDate)
+	var reasons []string
+	if !req.DrainConfirmed {
+		reasons = append(reasons, "未确认水箱彻底放空")
+	}
+	if !req.ScrubConfirmed {
+		reasons = append(reasons, "未确认内壁机械刷洗")
+	}
+	if req.SoakClMgL < t45MobSecSoakClMin {
+		reasons = append(reasons, fmt.Sprintf("消毒液浓度 %.1f mg/L 低于 %.0f mg/L", req.SoakClMgL, t45MobSecSoakClMin))
+	}
+	if req.SoakMinutes < t45MobSecSoakMinMinutes {
+		reasons = append(reasons, fmt.Sprintf("消毒浸泡时长 %d 分钟不足 %d 分钟", req.SoakMinutes, t45MobSecSoakMinMinutes))
+	}
+	if req.RinseTurbidityNtu > t45MobSecRinseTurbMax {
+		reasons = append(reasons, fmt.Sprintf("冲洗后浊度 %.2f NTU 高于 %.1f NTU", req.RinseTurbidityNtu, t45MobSecRinseTurbMax))
+	}
+	if req.RinseClMgL < t45MobSecRinseClMin || req.RinseClMgL > t45MobSecRinseClMax {
+		reasons = append(reasons, fmt.Sprintf("冲洗后游离氯 %.2f mg/L 超出 %.1f~%.1f mg/L", req.RinseClMgL, t45MobSecRinseClMin, t45MobSecRinseClMax))
+	}
+	if !req.ColiformPass {
+		reasons = append(reasons, "总大肠菌群复检未通过")
+	}
+	qualified := len(reasons) == 0
+	status := "failed"
+	if qualified {
+		status = "qualified"
+	}
+
+	execName := t45MobileClip(req.ExecutorName, 64)
+	if execName == "" {
+		execName = actorName
+	}
+	noteText := t45MobileClip(req.Note, 400)
+	if ref := t45MobileClip(req.PhotoRef, 100); ref != "" {
+		if noteText != "" {
+			noteText += " | 影像留证：" + ref
+		} else {
+			noteText = "影像留证：" + ref
+		}
+	}
+
+	var rec T50SecCleanRecord
+	nextDue := room.NextCleanDueDate
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		rec = T50SecCleanRecord{
+			CleanCode:         t45MobNextCode("MQX"),
+			PlantID:           room.PlantID,
+			RoomID:            room.ID,
+			RoomCode:          room.RoomCode,
+			CleanDate:         cleanDate,
+			DrainConfirmed:    req.DrainConfirmed,
+			ScrubConfirmed:    req.ScrubConfirmed,
+			SoakClMgL:         t45MobRound(req.SoakClMgL, 1),
+			SoakMinutes:       req.SoakMinutes,
+			RinseTurbidityNtu: t45MobRound(req.RinseTurbidityNtu, 2),
+			RinseClMgL:        t45MobRound(req.RinseClMgL, 2),
+			ColiformPass:      req.ColiformPass,
+			LabReportNo:       t45MobileClip(req.LabReportNo, 64),
+			CleanStatus:       status,
+			ExecutorName:      execName,
+			VerifierName:      t45MobileClip(req.VerifierName, 64),
+			Note:              t45MobileClip(noteText, 512),
+		}
+		if e := tx.Create(&rec).Error; e != nil {
+			return e
+		}
+		if qualified {
+			nextDue = cleanTime.AddDate(0, 0, t45MobSecCleanCycleDays).Format("2006-01-02")
+			if e := tx.Model(&room).Updates(map[string]any{
+				"last_clean_date":     cleanDate,
+				"next_clean_due_date": nextDue,
+			}).Error; e != nil {
+				return e
+			}
+			room.LastCleanDate = cleanDate
+			room.NextCleanDueDate = nextDue
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "写入二供洗消记录失败："+err.Error())
+		return
+	}
+
+	resp.OK(c, gin.H{
+		"record":           rec,
+		"room":             room,
+		"qualified":        qualified,
+		"failReasons":      reasons,
+		"nextCleanDueDate": nextDue,
+	})
+}
+
+func (h *H) t45MobValveExercise(c *gin.Context) {
+	if !h.DB.Migrator().HasTable("t50_pipe_valves") {
+		resp.Fail(c, http.StatusServiceUnavailable, "管网阀门台账表尚未初始化")
+		return
+	}
+	var req struct {
+		ValveID       uint   `json:"valveId"`
+		CurrentTurns  *int   `json:"currentTurns"`
+		WellCondition string `json:"wellCondition"`
+		ExerciseDate  string `json:"exerciseDate"`
+		Note          string `json:"note"`
+		PhotoRef      string `json:"photoRef"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "阀门保养参数格式不正确")
+		return
+	}
+	if req.ValveID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择目标管网阀门")
+		return
+	}
+	if req.CurrentTurns == nil {
+		resp.Fail(c, http.StatusBadRequest, "请填写阀门实测启闭圈数")
+		return
+	}
+
+	sc := mw.Get(c)
+	var row T50PipeValve
+	if err := h.DB.Limit(1).Find(&row, req.ValveID).Error; err != nil || row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "未找到该阀门档案")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权操作其他厂站阀门")
+		return
+	}
+
+	turns := *req.CurrentTurns
+	if turns < 0 || (row.FullTurns > 0 && turns > row.FullTurns) {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("实测圈数 %d 越界，须在 0 ~ %d 之间", turns, row.FullTurns))
+		return
+	}
+	cond := strings.TrimSpace(req.WellCondition)
+	if cond == "" {
+		cond = row.WellCondition
+	}
+	if _, ok := t45MobWellConds[cond]; !ok {
+		resp.Fail(c, http.StatusBadRequest, "井室状态仅支持 good|silted|flooded|stuck")
+		return
+	}
+	_, exDate := t45MobParseDateOrToday(req.ExerciseDate)
+	openPct := 0.0
+	if row.FullTurns > 0 {
+		openPct = t45MobRound(float64(turns)*100.0/float64(row.FullTurns), 1)
+	}
+
+	noteText := t45MobileClip(req.Note, 400)
+	if ref := t45MobileClip(req.PhotoRef, 100); ref != "" {
+		if noteText != "" {
+			noteText += " | 影像留证：" + ref
+		} else {
+			noteText = "影像留证：" + ref
+		}
+	}
+
+	updates := map[string]any{
+		"current_turns":      turns,
+		"open_pct":           openPct,
+		"well_condition":     cond,
+		"last_exercise_date": exDate,
+	}
+	if noteText != "" {
+		updates["note"] = t45MobileClip(noteText, 512)
+	}
+	if err := h.DB.Model(&row).Updates(updates).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "更新阀门保养状态失败："+err.Error())
+		return
+	}
+	row.CurrentTurns = turns
+	row.OpenPct = openPct
+	row.WellCondition = cond
+	row.WellCondName = t45MobWellConds[cond]
+	row.LastExerciseDate = exDate
+	if noteText != "" {
+		row.Note = t45MobileClip(noteText, 512)
+	}
+	row.PlantName = t45MobilePlantName(h.DB, row.PlantID)
+	resp.OK(c, gin.H{"valve": row})
+}
+
+func (h *H) t45MobTpCheckin(c *gin.Context) {
+	if !h.DB.Migrator().HasTable("t48_drain_third_party_prots") || !h.DB.Migrator().HasTable("t49_drain_tp_checkins") {
+		resp.Fail(c, http.StatusServiceUnavailable, "第三方施工保护台账表尚未初始化")
+		return
+	}
+	var req struct {
+		ProtID         uint     `json:"protId"`
+		GuardianName   string   `json:"guardianName"`
+		CheckinDate    string   `json:"checkinDate"`
+		SettlementMm   *float64 `json:"settlementMm"`
+		PipeIntact     *bool    `json:"pipeIntact"`
+		PhotoVoucherNo string   `json:"photoVoucherNo"`
+		FindingNote    string   `json:"findingNote"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "旁站签到参数格式不正确")
+		return
+	}
+	if req.ProtID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择第三方施工保护点")
+		return
+	}
+	if req.SettlementMm != nil && *req.SettlementMm < 0 {
+		resp.Fail(c, http.StatusBadRequest, "实测管线沉降值不能为负数")
+		return
+	}
+
+	sc := mw.Get(c)
+	_, actorName := t45MobileActor(c)
+
+	var site T48DrainThirdPartyProt
+	if err := h.DB.Limit(1).Find(&site, req.ProtID).Error; err != nil || site.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "未找到该第三方施工保护点")
+		return
+	}
+	if !bizHasPlant(sc, site.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权操作其他厂站第三方施工保护点")
+		return
+	}
+	if site.Stage == "accepted" || site.Stage == "suspended" {
+		resp.Fail(c, http.StatusBadRequest, "已验收归档或已停工的施工单不允许继续签到")
+		return
+	}
+
+	guardian := t45MobileClip(req.GuardianName, 64)
+	if guardian == "" {
+		guardian = site.GuardianName
+	}
+	if guardian == "" {
+		guardian = actorName
+	}
+	checkinDate := t45MobileClip(req.CheckinDate, 20)
+	if checkinDate == "" {
+		checkinDate = bizNow().Format("2006-01-02 15:04")
+	}
+	pipeIntact := true
+	if req.PipeIntact != nil {
+		pipeIntact = *req.PipeIntact
+	}
+	settlement := site.SettlementMm
+	if req.SettlementMm != nil {
+		settlement = t45MobRound(*req.SettlementMm, 2)
+	}
+	overLimit := settlement > 20.0
+	finding := t45MobileClip(req.FindingNote, 512)
+
+	logRow := T49DrainTpCheckin{
+		LogCode:        t45MobNextCode("MTPL"),
+		PlantID:        site.PlantID,
+		ProtID:         site.ID,
+		ProtCode:       site.ProtCode,
+		CheckinDate:    checkinDate,
+		GuardianName:   guardian,
+		SettlementMm:   settlement,
+		PipeIntact:     pipeIntact,
+		PhotoVoucherNo: t45MobileClip(req.PhotoVoucherNo, 64),
+		FindingNote:    finding,
+	}
+
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if e := tx.Create(&logRow).Error; e != nil {
+			return e
+		}
+		newCount := site.CheckinCount + 1
+		updates := map[string]any{
+			"checkin_count": newCount,
+			"guardian_name": guardian,
+		}
+		if req.SettlementMm != nil {
+			updates["settlement_mm"] = settlement
+		}
+		if finding != "" {
+			updates["remark_note"] = finding
+		}
+		if e := tx.Model(&site).Updates(updates).Error; e != nil {
+			return e
+		}
+		site.CheckinCount = newCount
+		site.GuardianName = guardian
+		if req.SettlementMm != nil {
+			site.SettlementMm = settlement
+		}
+		if finding != "" {
+			site.Note = finding
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "保存旁站沉降签到失败："+err.Error())
+		return
+	}
+
+	site.PlantName = t45MobilePlantName(h.DB, site.PlantID)
+	resp.OK(c, gin.H{
+		"checkin":   logRow,
+		"site":      site,
+		"overLimit": overLimit,
+	})
+}
+
+func (h *H) t45MobDamReading(c *gin.Context) {
+	if !h.DB.Migrator().HasTable("t50_dam_monitor_points") || !h.DB.Migrator().HasTable("t50_dam_readings") {
+		resp.Fail(c, http.StatusServiceUnavailable, "大坝监测台账表尚未初始化")
+		return
+	}
+	var req struct {
+		PointID          uint     `json:"pointId"`
+		SampleTime       string   `json:"sampleTime"`
+		ReservoirLevelM  float64  `json:"reservoirLevelM"`
+		FloodLimitLevelM float64  `json:"floodLimitLevelM"`
+		MeasuredValue    *float64 `json:"measuredValue"`
+		ObserverName     string   `json:"observerName"`
+		Remark           string   `json:"remark"`
+		PhotoRef         string   `json:"photoRef"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "大坝巡测参数格式不正确")
+		return
+	}
+	if req.PointID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择大坝监测测点")
+		return
+	}
+	if req.MeasuredValue == nil {
+		resp.Fail(c, http.StatusBadRequest, "请填写实测读数数值")
+		return
+	}
+	if req.ReservoirLevelM < 0 {
+		resp.Fail(c, http.StatusBadRequest, "同期库水位不能为负数")
+		return
+	}
+
+	sc := mw.Get(c)
+	_, actorName := t45MobileActor(c)
+
+	var pt T50DamMonitorPoint
+	if err := h.DB.Limit(1).Find(&pt, req.PointID).Error; err != nil || pt.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "未找到该大坝监测测点")
+		return
+	}
+	if !bizHasPlant(sc, pt.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权操作其他厂站大坝测点")
+		return
+	}
+
+	measured := t45MobRound(*req.MeasuredValue, 2)
+	sampleTime := t45MobileClip(req.SampleTime, 32)
+	if sampleTime == "" {
+		sampleTime = bizNow().Format("2006-01-02 15:04")
+	}
+	observer := t45MobileClip(req.ObserverName, 64)
+	if observer == "" {
+		observer = actorName
+	}
+
+	safetyStatus := "normal"
+	if measured >= pt.AlertUpper {
+		safetyStatus = "danger"
+	} else if measured > pt.NormalUpper {
+		safetyStatus = "attention"
+	}
+	uplift := 0.0
+	if pt.SensorType == "piezometer" && req.ReservoirLevelM > 0 {
+		hydro := math.Max(req.ReservoirLevelM*9.81, 1.0)
+		u := measured / hydro
+		if u < 0 {
+			u = 0
+		} else if u > 1.5 {
+			u = 1.5
+		}
+		uplift = t45MobRound(u, 4)
+	}
+	overFlood := req.FloodLimitLevelM > 0 && req.ReservoirLevelM > req.FloodLimitLevelM
+
+	remarkText := t45MobileClip(req.Remark, 400)
+	if ref := t45MobileClip(req.PhotoRef, 100); ref != "" {
+		if remarkText != "" {
+			remarkText += " | 影像留证：" + ref
+		} else {
+			remarkText = "影像留证：" + ref
+		}
+	}
+
+	var reading T50DamReading
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var prev T50DamReading
+		deltaPrev := 0.0
+		if tx.Where("point_id = ?", pt.ID).Order("sample_time desc, id desc").Limit(1).Find(&prev); prev.ID > 0 {
+			deltaPrev = t45MobRound(measured-prev.MeasuredValue, 2)
+		}
+		reading = T50DamReading{
+			ReadingCode:      t45MobNextCode("MRD"),
+			PlantID:          pt.PlantID,
+			PointID:          pt.ID,
+			PointCode:        pt.PointCode,
+			SampleTime:       sampleTime,
+			ReservoirLevelM:  t45MobRound(req.ReservoirLevelM, 2),
+			FloodLimitLevelM: t45MobRound(req.FloodLimitLevelM, 2),
+			MeasuredValue:    measured,
+			UpliftCoeff:      uplift,
+			DeltaPrev:        deltaPrev,
+			ReadingGrade:     safetyStatus,
+			ObserverName:     observer,
+			Remark:           t45MobileClip(remarkText, 512),
+			OverFloodLimit:   overFlood,
+		}
+		if e := tx.Create(&reading).Error; e != nil {
+			return e
+		}
+		if e := tx.Model(&pt).Updates(map[string]any{
+			"latest_value":  measured,
+			"latest_time":   sampleTime,
+			"safety_status": safetyStatus,
+		}).Error; e != nil {
+			return e
+		}
+		pt.LatestValue = measured
+		pt.LatestTime = sampleTime
+		pt.SafetyStatus = safetyStatus
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "写入大坝巡测读数失败："+err.Error())
+		return
+	}
+
+	triggerIncident := false
+	reasons := make([]string, 0)
+	if safetyStatus == "danger" {
+		triggerIncident = true
+		reasons = append(reasons, fmt.Sprintf("实测值 %.2f %s 达到/超过警戒上限 %.2f %s", measured, pt.Unit, pt.AlertUpper, pt.Unit))
+	}
+	if overFlood {
+		triggerIncident = true
+		reasons = append(reasons, fmt.Sprintf("同期库水位 %.2fm 超过汛限水位 %.2fm", req.ReservoirLevelM, req.FloodLimitLevelM))
+	}
+
+	pt.PlantName = t45MobilePlantName(h.DB, pt.PlantID)
+	resp.OK(c, gin.H{
+		"reading":         reading,
+		"point":           pt,
+		"safetyStatus":    safetyStatus,
+		"overFloodLimit":  overFlood,
+		"triggerIncident": triggerIncident,
+		"triggerReasons":  reasons,
 	})
 }
 

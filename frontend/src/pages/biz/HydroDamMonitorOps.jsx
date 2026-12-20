@@ -1,8 +1,8 @@
 // T50-05 大坝与堤防工程安全监测（SL 725 / SL 601）与三类坝限运险情联控系统
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Tabs, Table, Pager, Card, Stat, Tag, Btn,
-  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, toast, fmtN, today,
+  Field, Input, Area, Select, Modal, Drawer, FilterBar, Search, PlantSelect, Steps, BizChart, AttachPanel, toast, fmtN, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -340,6 +340,9 @@ export default function HydroDamMonitorOps() {
   const [get, set] = useQS()
   const rawTab = get('tab')
   const tab = VALID_TABS.includes(rawTab) ? rawTab : 'points'
+  const rawFocusId = Number(get('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const focusedRef = useRef('')
   const [act, busy] = useAct()
 
   // 全局筛选
@@ -496,6 +499,22 @@ export default function HydroDamMonitorOps() {
   const detailReadings = detailSt.data?.readings || []
   const detailCorr = detailSt.data?.correlation ?? 0
   const detailIncidents = detailSt.data?.incidents || []
+
+  useEffect(() => {
+    if (focusId <= 0) return
+    const key = `${tab}:${focusId}`
+    if (focusedRef.current === key) return
+    if (tab === 'points') {
+      focusedRef.current = key
+      setDetailPtId(focusId)
+    } else if (tab === 'incidents') {
+      const hit = incRows.find(r => Number(r.id) === focusId)
+      if (hit && hit.pointId) {
+        focusedRef.current = key
+        setDetailPtId(hit.pointId)
+      }
+    }
+  }, [tab, focusId, incRows])
 
   const sensorDistOption = useMemo(() => buildSensorDistOption(damOv.sensorDist || []), [damOv.sensorDist])
   const ovCorrOption = useMemo(() => buildCorrOption(damOv.corrSeries || [], null), [damOv.corrSeries])
@@ -899,6 +918,13 @@ export default function HydroDamMonitorOps() {
       ]}
     />
 
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px' }}>
+        <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+        <Btn sm kind="soft" icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+
     {tab === 'points' && (
       <Card flush>
         <FilterBar
@@ -908,7 +934,7 @@ export default function HydroDamMonitorOps() {
             {canWrite && <Btn kind="pri" icon="plus" onClick={() => setNewPtModal(true)}>新建测点</Btn>}
           </>}
         >
-          <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPtPage(1) }} plants={plants} />
+          <PlantSelect bizType="hydro" value={plantId} onChange={v => { setPlantId(v); setPtPage(1) }} plants={plants} />
           <Select value={ptGradeFilter} onChange={v => { setPtGradeFilter(v); setPtPage(1) }} all="全部坝型等级"
             options={Object.entries(DAM_GRADE).map(([v, m]) => ({ v, n: m.label }))} />
           <Select value={ptSensorFilter} onChange={v => { setPtSensorFilter(v); setPtPage(1) }} all="全部传感器类型"
@@ -920,6 +946,7 @@ export default function HydroDamMonitorOps() {
         <Table
           columns={pointColumns}
           rows={ptRows}
+          selected={focusId > 0 ? focusId : detailPtId}
           loading={ptsSt.loading}
           onRow={r => setDetailPtId(r.id)}
           empty="暂无符合条件的大坝安全监测测点"
@@ -938,7 +965,7 @@ export default function HydroDamMonitorOps() {
             <Btn icon="file" onClick={handleExportReadings}>导出 CSV</Btn>
           </>}
         >
-          <PlantSelect value={plantId} onChange={setPlantId} plants={plants} />
+          <PlantSelect bizType="hydro" value={plantId} onChange={setPlantId} plants={plants} />
           <Select value={rdSensorFilter} onChange={setRdSensorFilter} all="全部监测要素"
             options={Object.entries(SENSOR_TYPE).map(([v, m]) => ({ v, n: m.short }))} />
           <Select value={rdGradeFilter} onChange={setRdGradeFilter} all="全部读数定级"
@@ -956,7 +983,7 @@ export default function HydroDamMonitorOps() {
 
     {tab === 'incidents' && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Card>
+        <Card title="险情应急与三类坝限运联控" sub="统一承接水库大坝与骨干堤防险情限运抢险闭环" icon="shield">
           <Steps items={INC_STEPS} cur={1} />
           <div className="biz-muted" style={{ fontSize: 12, marginTop: 8, textAlign: 'center' }}>
             硬门禁提示：「三类坝限运」阶段在数据库事务内自动生成防汛抢险工单；「异人复核销号」须填写复测佐证且复核人不得与抢险指挥人相同。
@@ -969,7 +996,7 @@ export default function HydroDamMonitorOps() {
               {canWrite && <Btn kind="pri" icon="plus" onClick={() => setNewIncModal(true)}>立案工程险情</Btn>}
             </>}
           >
-            <PlantSelect value={plantId} onChange={v => { setPlantId(v); setIncPage(1) }} plants={plants} />
+            <PlantSelect bizType="hydro" value={plantId} onChange={v => { setPlantId(v); setIncPage(1) }} plants={plants} />
             <Select value={incStFilter} onChange={v => { setIncStFilter(v); setIncPage(1) }} all="全部处置状态"
               options={Object.entries(INC_ST).map(([v, [n]]) => ({ v, n }))} />
             <Select value={incSevFilter} onChange={v => { setIncSevFilter(v); setIncPage(1) }} all="全部严重等级"
@@ -981,6 +1008,7 @@ export default function HydroDamMonitorOps() {
           <Table
             columns={incidentColumns}
             rows={incRows}
+            selected={focusId > 0 ? focusId : null}
             loading={incSt.loading}
             empty="暂无符合条件的大坝工程险情单"
           />
@@ -1111,6 +1139,8 @@ export default function HydroDamMonitorOps() {
                 />
               </Card>
             )}
+
+            <AttachPanel bizType="dam_point" bizId={detailPt.id} plantId={detailPt.plantId} canEdit={canWrite} title="佐证附件与影像留档" />
           </div>
         ) : <div className="biz-muted" style={{ padding: 24 }}>正在加载测点监测全景…</div>}
       </Drawer>
@@ -1154,7 +1184,7 @@ export default function HydroDamMonitorOps() {
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
           <Field label="所属厂站">
-            <PlantSelect value={newPtForm.plantId || plantId} onChange={v => setNewPtForm(x => ({ ...x, plantId: v }))} all="默认授权厂站" plants={plants} />
+            <PlantSelect bizType="hydro" value={newPtForm.plantId || plantId} onChange={v => setNewPtForm(x => ({ ...x, plantId: v }))} all="默认授权厂站" plants={plants} />
           </Field>
           <Field label="测点编号（留空自动生成）">
             <Input value={newPtForm.pointCode} onChange={v => setNewPtForm(x => ({ ...x, pointCode: v }))} placeholder="如 DAM-PZ-13" />
@@ -1205,7 +1235,7 @@ export default function HydroDamMonitorOps() {
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
           <Field label="所属厂站">
-            <PlantSelect value={newIncForm.plantId || plantId} onChange={v => setNewIncForm(x => ({ ...x, plantId: v }))} all="默认授权厂站" plants={plants} />
+            <PlantSelect bizType="hydro" value={newIncForm.plantId || plantId} onChange={v => setNewIncForm(x => ({ ...x, plantId: v }))} all="默认授权厂站" plants={plants} />
           </Field>
           <Field label="关联测点编号">
             <Input value={newIncForm.pointCode} onChange={v => setNewIncForm(x => ({ ...x, pointCode: v }))} placeholder="如 DAM-PZ-01" />

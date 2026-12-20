@@ -1,11 +1,11 @@
 // T50-03：EAM 固定资产全生命周期折旧卡片/大修资本化（CAS 4）+ RCM 旋转机械可靠性与油液铁谱预测
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, toast,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Drawer,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
-  BizChart, Loading, fmtN, fmtT, today, thisMonth,
+  BizChart, Loading, AttachPanel, fmtN, fmtT, today, thisMonth,
 } from './kit'
 
 const PAGE_SIZE = 10
@@ -124,6 +124,8 @@ export default function EamAssetRcmOps() {
   const canWo = can('equip.inspect.towo') || canWrite
   const [qs, setQs] = useQS()
   const tab = qs('tab') === 'rcm' ? 'rcm' : 'assets'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
 
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -246,10 +248,17 @@ export default function EamAssetRcmOps() {
         { k: 'rcm', n: 'RCM 可靠性、油液铁谱化验与故障预测', icon: 'flask', c: safeNum(eam.rcmAlertCount) || undefined },
       ]} />
 
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 10, padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'assets' ? (
-        <AssetCardsPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canWrite={canWrite} onReloadOv={ov.reload} />
+        <AssetCardsPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canWrite={canWrite} focusId={focusId} onReloadOv={ov.reload} />
       ) : (
-        <RcmOilPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canWrite={canWrite} canWo={canWo} onReloadOv={ov.reload} />
+        <RcmOilPanel plants={plants} plantId={plantId} setPlantId={setPlantId} canWrite={canWrite} canWo={canWo} focusId={focusId} onReloadOv={ov.reload} />
       )}
     </div>
   )
@@ -259,7 +268,7 @@ export default function EamAssetRcmOps() {
 // Tab 1: 固定资产折旧卡片与大修资本化面板
 // ============================================================================
 
-function AssetCardsPanel({ plants, plantId, setPlantId, canWrite, onReloadOv }) {
+function AssetCardsPanel({ plants, plantId, setPlantId, canWrite, focusId, onReloadOv }) {
   const [category, setCategory] = useState('')
   const [depMethod, setDepMethod] = useState('')
   const [status, setStatus] = useState('')
@@ -269,6 +278,14 @@ function AssetCardsPanel({ plants, plantId, setPlantId, canWrite, onReloadOv }) 
   const [showCreate, setShowCreate] = useState(false)
   const [capTarget, setCapTarget] = useState(null)
   const [run, busy] = useAct()
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `assets:${focusId}`) {
+      focusedRef.current = `assets:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(() => biz.get('/t50-eam-scm/assets', {
     plantId, category, depMethod, status, kw, page, size: PAGE_SIZE,
@@ -302,12 +319,22 @@ function AssetCardsPanel({ plants, plantId, setPlantId, canWrite, onReloadOv }) 
     }
   }
 
+  const syncFromProjects = async () => {
+    const res = await run(() => biz.post('/t50-eam-scm/assets/sync-from-projects', plantId ? { plantId: Number(plantId) } : {}))
+    if (res) {
+      toast.ok(`同步完成：新增 ${safeNum(res.createdCount)} 张资产卡片，跳过 ${safeNum(res.skippedCount)} 条`)
+      st.reload()
+      onReloadOv()
+    }
+  }
+
   return (
     <Card flush title="固定资产财务一体化卡片台账" icon="clipboard" sub="支持直线法/双倍余额递减精算与 CAS 4 大修资本化硬门禁">
       <div style={{ padding: '12px 14px 0' }}>
         <FilterBar right={<>
           <Btn sm icon="refresh" onClick={() => { st.reload(); onReloadOv() }}>刷新</Btn>
           <Btn sm icon="file" onClick={handleExport}>导出 CSV</Btn>
+          {canWrite && <Btn sm kind="soft" icon="layers" loading={busy} onClick={syncFromProjects}>从已转固工程同步资产卡片</Btn>}
           {canWrite && <Btn sm kind="pri" icon="plus" onClick={() => setShowCreate(true)}>新增资产卡片</Btn>}
         </>}>
           <PlantSelect plants={plants} value={plantId} onChange={v => { setPage(1); setPlantId(v) }} />
@@ -321,10 +348,21 @@ function AssetCardsPanel({ plants, plantId, setPlantId, canWrite, onReloadOv }) 
       <Table
         loading={st.loading}
         rows={rows}
+        selected={focusId > 0 ? focusId : detailId}
         empty="暂无符合条件的固定资产卡片"
         onRow={r => setDetailId(r.id)}
         columns={[
-          { k: 'assetCode', t: '资产编码', w: 140, r: r => <b style={{ color: '#1677ff', ...NUM_STYLE }}>{r.assetCode}</b> },
+          { k: 'assetCode', t: '资产编码', w: 148, r: r => (
+            <div>
+              <b style={{ color: '#1677ff', ...NUM_STYLE }}>{r.assetCode}</b>
+              {(r.equipmentCode || r.projectCode) && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
+                  {r.equipmentCode && <Tag c="blue">{r.equipmentCode}</Tag>}
+                  {r.projectCode && <Tag c="purple">{r.projectCode}</Tag>}
+                </div>
+              )}
+            </div>
+          ) },
           { k: 'assetName', t: '资产名称 / 厂站', w: 220, r: r => (
             <div>
               <div style={{ fontWeight: 600 }}>{r.assetName}</div>
@@ -519,6 +557,8 @@ function AssetCardDrawer({ assetId, canWrite, onClose, onUpdated, onOpenCap }) {
               <div><dt>投运转固日期</dt><dd style={NUM_STYLE}>{a.commissionDate || '--'}</dd></div>
               <div><dt>折旧年限 / 剩余</dt><dd style={NUM_STYLE}>{a.usefulYears} 年（剩余 {safeNum(d.remainingMonths)} 个月）</dd></div>
               <div><dt>责任保管人</dt><dd>{a.custodianName || '--'}</dd></div>
+              <div><dt>关联设备编码</dt><dd>{a.equipmentCode ? <Tag c="blue">{a.equipmentCode}</Tag> : '--'}</dd></div>
+              <div><dt>来源转固工程</dt><dd>{a.projectCode ? <Tag c="purple">{a.projectCode}</Tag> : '--'}</dd></div>
               <div style={{ gridColumn: '1 / -1' }}><dt>卡片备注</dt><dd>{a.note || '无'}</dd></div>
             </dl>
           </Card>
@@ -527,7 +567,7 @@ function AssetCardDrawer({ assetId, canWrite, onClose, onUpdated, onOpenCap }) {
             <BizChart option={scheduleOpt} height={220} />
           </Card>
 
-          <Card flush title="关联 RCM 油液铁谱检测记录" icon="activity">
+          <Card flush title="关联 RCM 油液铁谱检测记录" icon="activity" style={{ marginBottom: 14 }}>
             <Table
               rows={d.rcmHistory || []}
               empty="该资产暂无关联 RCM 油液检测记录"
@@ -541,6 +581,8 @@ function AssetCardDrawer({ assetId, canWrite, onClose, onUpdated, onOpenCap }) {
               ]}
             />
           </Card>
+
+          <AttachPanel bizType="fixed_asset" bizId={a.id} plantId={a.plantId} canEdit={canWrite} title="佐证附件与影像留档" />
         </div>
       )}
     </Drawer>
@@ -678,13 +720,21 @@ function AssetCapitalizeModal({ asset, onClose, onDone }) {
 // Tab 2: RCM 可靠性、油液铁谱化验与故障预测面板
 // ============================================================================
 
-function RcmOilPanel({ plants, plantId, setPlantId, canWrite, canWo, onReloadOv }) {
+function RcmOilPanel({ plants, plantId, setPlantId, canWrite, canWo, focusId, onReloadOv }) {
   const [grade, setGrade] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [detailId, setDetailId] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
   const [run, busy] = useAct()
+  const focusedRef = useRef('')
+
+  useEffect(() => {
+    if (focusId > 0 && focusedRef.current !== `rcm:${focusId}`) {
+      focusedRef.current = `rcm:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [focusId])
 
   const st = useLoad(() => biz.get('/t50-eam-scm/rcm-healths', {
     plantId, grade, kw, page, size: PAGE_SIZE,
@@ -732,6 +782,7 @@ function RcmOilPanel({ plants, plantId, setPlantId, canWrite, canWo, onReloadOv 
       <Table
         loading={st.loading}
         rows={rows}
+        selected={focusId > 0 ? focusId : detailId}
         empty="暂无符合条件的 RCM 油液检测记录"
         onRow={r => setDetailId(r.id)}
         columns={[

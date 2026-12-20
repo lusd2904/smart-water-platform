@@ -7,6 +7,97 @@ import './mobile.css'
 const QUEUE_KEY = 'sw_mobile_offline_queue'
 const REPORT_CATEGORIES = ['设备故障', '管网漏损', '水质异常', '安全隐患', '防汛险情']
 const PHOTO_TAGS = ['铭牌核验_正常', '仪表读数_正常', '渗漏特写_待修', '异响振动现场', '积水险情留影']
+const WELL_CONDS = [
+  ['good', '完好正常'],
+  ['silted', '井室淤积'],
+  ['flooded', '井室积水'],
+  ['stuck', '锈死卡涩'],
+]
+
+function todayDateStr() {
+  const d = new Date()
+  const pad = x => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function nowMinuteStr() {
+  const d = new Date()
+  const pad = x => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function FieldPhotoPicker({ label = '现场拍照 / 选图留证', bizType, bizId, plantId, value, onUploaded, onToast }) {
+  const inputRef = useRef(null)
+  const [uploading, setUploading] = useState(false)
+
+  const handleFile = async e => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const fd = new FormData()
+    fd.append('file', file)
+    if (bizType) fd.append('bizType', bizType)
+    if (bizId) fd.append('bizId', String(bizId))
+    if (plantId) fd.append('plantId', String(plantId))
+    setUploading(true)
+    try {
+      const token = localStorage.getItem('sw_token')
+      const org = localStorage.getItem('sw_org')
+      const headers = {}
+      if (token) headers.Authorization = 'Bearer ' + token
+      if (org) headers['X-Org-ID'] = org
+      const res = await fetch('/api/biz/files/upload', { method: 'POST', headers, body: fd })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || (json && json.code !== undefined && json.code !== 0)) {
+        throw new Error(json?.msg || `上传失败 (${res.status})`)
+      }
+      const data = json?.data ?? json
+      const ref = data?.fileCode || data?.code || data?.name || data?.filename || (data?.id ? `FILE-${data.id}` : file.name)
+      onUploaded(ref, data)
+      onToast?.(`影像留证上传成功：${ref}`, 'ok')
+    } catch (err) {
+      onToast?.(`拍照上传失败：${err.message}`, 'err')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div className="mob-field">
+      <label className="mob-label">{label}</label>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        style={{ display: 'none' }}
+        onChange={handleFile}
+      />
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button
+          type="button"
+          className="mob-btn mob-btn-sm mob-btn-ghost"
+          disabled={uploading}
+          onClick={() => inputRef.current?.click()}
+        >
+          {uploading ? '上传中…' : '拍照 / 选图上传'}
+        </button>
+        {value ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+            <span className="mob-tag mob-tag-green" style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              已上传：{value}
+            </span>
+            <button type="button" className="mob-btn mob-btn-sm mob-btn-danger-ghost" onClick={() => onUploaded('', null)}>
+              清除
+            </button>
+          </div>
+        ) : (
+          <span className="mob-card-sub">支持调用相机或相册直传留档</span>
+        )}
+      </div>
+    </div>
+  )
+}
 
 let mobSeq = 0
 function nextTxnId(prefix) {
@@ -88,6 +179,8 @@ function TabIcon({ name }) {
       return <svg {...common}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
     case 'scan':
       return <svg {...common}><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" /><path d="M4 12h16" /></svg>
+    case 'field':
+      return <svg {...common}><path d="M12 3l8 4v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V7l8-4z" /><path d="M9 12l2 2 4-4" /></svg>
     case 'sync':
       return <svg {...common}><path d="M21 12a9 9 0 0 1-15 6.7L3 16" /><path d="M3 12A9 9 0 0 1 18 5.3L21 8" /><path d="M3 21v-5h5M21 3v5h-5" /></svg>
     default:
@@ -149,6 +242,27 @@ export default function MobileApp() {
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncResult, setSyncResult] = useState(null)
 
+  // T51-06 专项现场作业状态
+  const [fieldKind, setFieldKind] = useState('sec')
+  const [fieldTargets, setFieldTargets] = useState({ secRooms: [], valves: [], tpSites: [], damPoints: [] })
+  const [fieldBusy, setFieldBusy] = useState(false)
+  const [fieldResult, setFieldResult] = useState(null)
+
+  const [secForm, setSecForm] = useState({
+    roomId: '', cleanDate: todayDateStr(), drainConfirmed: true, scrubConfirmed: true,
+    soakClMgL: '60', soakMinutes: '45', rinseTurbidityNtu: '0.35', rinseClMgL: '0.65',
+    coliformPass: true, labReportNo: '', note: '', photoRef: '',
+  })
+  const [valveForm, setValveForm] = useState({
+    valveId: '', currentTurns: '20', wellCondition: 'good', exerciseDate: todayDateStr(), note: '', photoRef: '',
+  })
+  const [tpForm, setTpForm] = useState({
+    protId: '', guardianName: '', settlementMm: '3.2', pipeIntact: true, photoVoucherNo: '', findingNote: '',
+  })
+  const [damForm, setDamForm] = useState({
+    pointId: '', sampleTime: nowMinuteStr(), measuredValue: '', reservoirLevelM: '3.45', floodLimitLevelM: '3.80', remark: '', photoRef: '',
+  })
+
   const showToast = useCallback((msg, kind = 'ok') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ msg, kind })
@@ -172,14 +286,43 @@ export default function MobileApp() {
   const loadAll = useCallback(async () => {
     setLoading(true)
     try {
-      const [sumData, chkData, rptData] = await Promise.all([
+      const [sumData, chkData, rptData, ftData] = await Promise.all([
         http.get('/biz/t45-mobile/summary'),
         http.get('/biz/t45-mobile/checkins', { params: { limit: 15 } }),
         http.get('/biz/t45-mobile/reports', { params: { limit: 15 } }),
+        http.get('/biz/t45-mobile/field-targets').catch(() => ({ secRooms: [], valves: [], tpSites: [], damPoints: [] })),
       ])
       setSummary(sumData)
       setCheckins(chkData?.list || [])
       setReports(rptData?.list || [])
+      const nextTargets = {
+        secRooms: ftData?.secRooms || [],
+        valves: ftData?.valves || [],
+        tpSites: ftData?.tpSites || [],
+        damPoints: ftData?.damPoints || [],
+      }
+      setFieldTargets(nextTargets)
+      if (nextTargets.secRooms[0]) {
+        setSecForm(prev => prev.roomId ? prev : { ...prev, roomId: String(nextTargets.secRooms[0].id) })
+      }
+      if (nextTargets.valves[0]) {
+        setValveForm(prev => prev.valveId ? prev : {
+          ...prev,
+          valveId: String(nextTargets.valves[0].id),
+          currentTurns: String(nextTargets.valves[0].currentTurns ?? 0),
+          wellCondition: nextTargets.valves[0].wellCondition || 'good',
+        })
+      }
+      if (nextTargets.tpSites[0]) {
+        setTpForm(prev => prev.protId ? prev : {
+          ...prev,
+          protId: String(nextTargets.tpSites[0].id),
+          guardianName: nextTargets.tpSites[0].guardianName || '',
+        })
+      }
+      if (nextTargets.damPoints[0]) {
+        setDamForm(prev => prev.pointId ? prev : { ...prev, pointId: String(nextTargets.damPoints[0].id) })
+      }
       const firstPlant = sumData?.plants?.[0]?.id
       if (firstPlant) {
         setChkPlantId(prev => prev || String(firstPlant))
@@ -485,6 +628,131 @@ export default function MobileApp() {
     setChkPointLabel(dev.name || dev.code)
   }
 
+  const activeSecRoom = fieldTargets.secRooms.find(x => String(x.id) === String(secForm.roomId))
+  const activeValve = fieldTargets.valves.find(x => String(x.id) === String(valveForm.valveId))
+  const activeTpSite = fieldTargets.tpSites.find(x => String(x.id) === String(tpForm.protId))
+  const activeDamPoint = fieldTargets.damPoints.find(x => String(x.id) === String(damForm.pointId))
+
+  const handleSecCleanSubmit = async e => {
+    e.preventDefault()
+    if (!secForm.roomId) { showToast('请选择二供泵房', 'warn'); return }
+    setFieldBusy(true)
+    setFieldResult(null)
+    try {
+      const res = await http.post('/biz/t45-mobile/sec-clean', {
+        roomId: Number(secForm.roomId),
+        cleanDate: secForm.cleanDate,
+        drainConfirmed: secForm.drainConfirmed,
+        scrubConfirmed: secForm.scrubConfirmed,
+        soakClMgL: Number(secForm.soakClMgL),
+        soakMinutes: Number(secForm.soakMinutes),
+        rinseTurbidityNtu: Number(secForm.rinseTurbidityNtu),
+        rinseClMgL: Number(secForm.rinseClMgL),
+        coliformPass: secForm.coliformPass,
+        labReportNo: secForm.labReportNo.trim(),
+        note: secForm.note.trim(),
+        photoRef: secForm.photoRef,
+      })
+      const okMsg = res?.qualified
+        ? `洗消合格！已自动刷新 180 天周期至 ${res.nextCleanDueDate || '--'}`
+        : `已留档（未达标）：${(res?.failReasons || []).join('；')}`
+      setFieldResult({ ok: !!res?.qualified, text: okMsg })
+      showToast(okMsg, res?.qualified ? 'ok' : 'warn')
+      setSecForm(prev => ({ ...prev, labReportNo: '', note: '', photoRef: '' }))
+      loadAll()
+    } catch (err) {
+      showToast('二供洗消提交失败：' + err.message, 'err')
+    } finally {
+      setFieldBusy(false)
+    }
+  }
+
+  const handleValveSubmit = async e => {
+    e.preventDefault()
+    if (!valveForm.valveId) { showToast('请选择管网阀门', 'warn'); return }
+    setFieldBusy(true)
+    setFieldResult(null)
+    try {
+      const res = await http.post('/biz/t45-mobile/valve-exercise', {
+        valveId: Number(valveForm.valveId),
+        currentTurns: Number(valveForm.currentTurns),
+        wellCondition: valveForm.wellCondition,
+        exerciseDate: valveForm.exerciseDate,
+        note: valveForm.note.trim(),
+        photoRef: valveForm.photoRef,
+      })
+      const v = res?.valve
+      const msg = `阀门 ${v?.valveCode || ''} 保养已更新（开度 ${fmtVal(v?.openPct, 1)}% · ${v?.wellCondName || v?.wellCondition || '--'}）`
+      setFieldResult({ ok: true, text: msg })
+      showToast(msg, 'ok')
+      setValveForm(prev => ({ ...prev, note: '', photoRef: '' }))
+      loadAll()
+    } catch (err) {
+      showToast('阀门保养提交失败：' + err.message, 'err')
+    } finally {
+      setFieldBusy(false)
+    }
+  }
+
+  const handleTpCheckinSubmit = async e => {
+    e.preventDefault()
+    if (!tpForm.protId) { showToast('请选择第三方施工保护点', 'warn'); return }
+    setFieldBusy(true)
+    setFieldResult(null)
+    try {
+      const res = await http.post('/biz/t45-mobile/tp-checkin', {
+        protId: Number(tpForm.protId),
+        guardianName: tpForm.guardianName.trim(),
+        checkinDate: nowMinuteStr(),
+        settlementMm: tpForm.settlementMm === '' ? null : Number(tpForm.settlementMm),
+        pipeIntact: tpForm.pipeIntact,
+        photoVoucherNo: tpForm.photoVoucherNo.trim(),
+        findingNote: tpForm.findingNote.trim(),
+      })
+      const msg = res?.overLimit
+        ? `警告：已签到（第 ${fmtVal(res?.site?.checkinCount)} 次），实测沉降超 20mm 警戒！`
+        : `旁站签到成功！累计第 ${fmtVal(res?.site?.checkinCount)} 次`
+      setFieldResult({ ok: !res?.overLimit, text: msg })
+      showToast(msg, res?.overLimit ? 'warn' : 'ok')
+      setTpForm(prev => ({ ...prev, findingNote: '', photoVoucherNo: '' }))
+      loadAll()
+    } catch (err) {
+      showToast('旁站签到提交失败：' + err.message, 'err')
+    } finally {
+      setFieldBusy(false)
+    }
+  }
+
+  const handleDamReadingSubmit = async e => {
+    e.preventDefault()
+    if (!damForm.pointId) { showToast('请选择大坝监测测点', 'warn'); return }
+    if (damForm.measuredValue === '') { showToast('请输入实测读数', 'warn'); return }
+    setFieldBusy(true)
+    setFieldResult(null)
+    try {
+      const res = await http.post('/biz/t45-mobile/dam-reading', {
+        pointId: Number(damForm.pointId),
+        sampleTime: damForm.sampleTime.trim() || nowMinuteStr(),
+        measuredValue: Number(damForm.measuredValue),
+        reservoirLevelM: Number(damForm.reservoirLevelM),
+        floodLimitLevelM: Number(damForm.floodLimitLevelM),
+        remark: damForm.remark.trim(),
+        photoRef: damForm.photoRef,
+      })
+      const msg = res?.triggerIncident
+        ? `险情告警！状态：${res.safetyStatus} · ${(res.triggerReasons || []).join('；')}`
+        : `大坝巡测读数已入库，当前安全定级：${res?.safetyStatus || 'normal'}`
+      setFieldResult({ ok: !res?.triggerIncident, text: msg })
+      showToast(msg, res?.triggerIncident ? 'err' : 'ok')
+      setDamForm(prev => ({ ...prev, measuredValue: '', remark: '', photoRef: '' }))
+      loadAll()
+    } catch (err) {
+      showToast('大坝巡测提交失败：' + err.message, 'err')
+    } finally {
+      setFieldBusy(false)
+    }
+  }
+
   return (
     <div className="mob-shell">
       <div className="mob-device">
@@ -614,8 +882,13 @@ export default function MobileApp() {
                     <span className="mob-quick-name">扫码与快报</span>
                     <span className="mob-quick-desc">直查档案 / 随手拍</span>
                   </button>
+                  <button type="button" className="mob-quick-btn" onClick={() => setTab('field')}>
+                    <span className="mob-quick-icon mob-qi-indigo">专</span>
+                    <span className="mob-quick-name">专项作业</span>
+                    <span className="mob-quick-desc">洗消 / 阀门 / 旁站 / 大坝</span>
+                  </button>
                   <button type="button" className="mob-quick-btn" onClick={() => setTab('sync')}>
-                    <span className="mob-quick-icon mob-qi-indigo">同</span>
+                    <span className="mob-quick-icon mob-qi-blue">同</span>
                     <span className="mob-quick-name">离线同步</span>
                     <span className="mob-quick-desc">待传 {queue.length} 条记录</span>
                   </button>
@@ -1090,8 +1363,17 @@ export default function MobileApp() {
                   />
                 </div>
 
+                <FieldPhotoPicker
+                  label="现场照片留证（直传附件库）"
+                  bizType="mobile_report"
+                  plantId={rptPlantId}
+                  value={rptPhoto}
+                  onUploaded={ref => setRptPhoto(ref)}
+                  onToast={showToast}
+                />
+
                 <div className="mob-field">
-                  <label className="mob-label">现场照片摘要（可选）</label>
+                  <label className="mob-label">现场照片摘要 / 凭证号（可选）</label>
                   <input
                     className="mob-input"
                     placeholder="如 已拍全景与近景特写 2 张"
@@ -1142,7 +1424,315 @@ export default function MobileApp() {
             </>
           )}
 
-          {/* Tab 5: 离线同步 */}
+          {/* Tab 5: 专项作业 */}
+          {tab === 'field' && (
+            <>
+              <section className="mob-card">
+                <div className="mob-card-hd">
+                  <h2 className="mob-card-title">现场专项作业闭环</h2>
+                  <button type="button" className="mob-btn mob-btn-sm mob-btn-ghost" onClick={loadAll}>刷新对象</button>
+                </div>
+                <div className="mob-seg">
+                  {[
+                    ['sec', '二供洗消'],
+                    ['valve', '阀门保养'],
+                    ['tp', '旁站签到'],
+                    ['dam', '大坝巡测'],
+                  ].map(([k, n]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`mob-seg-btn${fieldKind === k ? ' mob-seg-on' : ''}`}
+                      style={{ fontSize: 11, padding: '7px 4px' }}
+                      onClick={() => { setFieldKind(k); setFieldResult(null) }}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+                {fieldResult && (
+                  <div
+                    className="mob-item-meta"
+                    style={{
+                      marginTop: 8, padding: '8px 10px', borderRadius: 8, fontWeight: 700,
+                      background: fieldResult.ok ? '#ecfdf5' : '#fef2f2',
+                      color: fieldResult.ok ? '#065f46' : '#991b1b',
+                      border: `1px solid ${fieldResult.ok ? '#a7f3d0' : '#fecaca'}`,
+                    }}
+                  >
+                    {fieldResult.text}
+                  </div>
+                )}
+              </section>
+
+              {fieldKind === 'sec' && (
+                <form className="mob-card" onSubmit={handleSecCleanSubmit}>
+                  <div className="mob-card-hd">
+                    <h2 className="mob-card-title">① 二供水箱五步洗消</h2>
+                    <span className="mob-tag mob-tag-blue">180天周期联动</span>
+                  </div>
+                  <div className="mob-field">
+                    <label className="mob-label">二供加压泵房</label>
+                    <select className="mob-select" value={secForm.roomId} onChange={e => setSecForm(x => ({ ...x, roomId: e.target.value }))}>
+                      <option value="">请选择泵房</option>
+                      {fieldTargets.secRooms.map(r => (
+                        <option key={r.id} value={r.id}>{r.roomCode} · {r.communityName}（{r.plantName || '--'}）</option>
+                      ))}
+                    </select>
+                    {activeSecRoom && (
+                      <div className="mob-card-sub" style={{ marginTop: 4 }}>
+                        上次洗消：{activeSecRoom.lastCleanDate || '--'} · 下次到期：{activeSecRoom.nextCleanDueDate || '--'}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">洗消日期</label>
+                      <input type="date" className="mob-input" value={secForm.cleanDate} onChange={e => setSecForm(x => ({ ...x, cleanDate: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">CMA 复检报告号</label>
+                      <input className="mob-input" placeholder="如 CMA-2026-018" value={secForm.labReportNo} onChange={e => setSecForm(x => ({ ...x, labReportNo: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">消毒液氯(mg/L, ≥50)</label>
+                      <input type="number" step="0.1" className="mob-input" value={secForm.soakClMgL} onChange={e => setSecForm(x => ({ ...x, soakClMgL: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">浸泡时长(min, ≥30)</label>
+                      <input type="number" className="mob-input" value={secForm.soakMinutes} onChange={e => setSecForm(x => ({ ...x, soakMinutes: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">冲洗浊度(NTU, ≤1.0)</label>
+                      <input type="number" step="0.01" className="mob-input" value={secForm.rinseTurbidityNtu} onChange={e => setSecForm(x => ({ ...x, rinseTurbidityNtu: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">冲洗余氯(0.3~2.0)</label>
+                      <input type="number" step="0.01" className="mob-input" value={secForm.rinseClMgL} onChange={e => setSecForm(x => ({ ...x, rinseClMgL: e.target.value }))} />
+                    </div>
+                  </div>
+                  <label className="mob-check">
+                    <input type="checkbox" checked={secForm.drainConfirmed} onChange={e => setSecForm(x => ({ ...x, drainConfirmed: e.target.checked }))} />
+                    ① 已彻底放空水箱并关闭进水阀
+                  </label>
+                  <label className="mob-check">
+                    <input type="checkbox" checked={secForm.scrubConfirmed} onChange={e => setSecForm(x => ({ ...x, scrubConfirmed: e.target.checked }))} />
+                    ② 已完成内壁机械刷洗清垢
+                  </label>
+                  <label className="mob-check">
+                    <input type="checkbox" checked={secForm.coliformPass} onChange={e => setSecForm(x => ({ ...x, coliformPass: e.target.checked }))} />
+                    ⑤ 总大肠菌群复检合格
+                  </label>
+                  <FieldPhotoPicker
+                    bizType="sec_clean"
+                    bizId={secForm.roomId}
+                    plantId={activeSecRoom?.plantId}
+                    value={secForm.photoRef}
+                    onUploaded={ref => setSecForm(x => ({ ...x, photoRef: ref }))}
+                    onToast={showToast}
+                  />
+                  <div className="mob-field">
+                    <label className="mob-label">现场备注</label>
+                    <input className="mob-input" placeholder="记录作业班组、水箱编号等" value={secForm.note} onChange={e => setSecForm(x => ({ ...x, note: e.target.value }))} />
+                  </div>
+                  <button type="submit" disabled={fieldBusy} className="mob-btn mob-btn-block mob-btn-pri">
+                    {fieldBusy ? '提交中…' : '提交二供五步洗消'}
+                  </button>
+                </form>
+              )}
+
+              {fieldKind === 'valve' && (
+                <form className="mob-card" onSubmit={handleValveSubmit}>
+                  <div className="mob-card-hd">
+                    <h2 className="mob-card-title">② 管网阀门启闭保养</h2>
+                    <span className="mob-tag mob-tag-blue">防卡涩核验</span>
+                  </div>
+                  <div className="mob-field">
+                    <label className="mob-label">目标关键阀门</label>
+                    <select
+                      className="mob-select"
+                      value={valveForm.valveId}
+                      onChange={e => {
+                        const hit = fieldTargets.valves.find(v => String(v.id) === e.target.value)
+                        setValveForm(x => ({
+                          ...x,
+                          valveId: e.target.value,
+                          currentTurns: hit ? String(hit.currentTurns ?? 0) : x.currentTurns,
+                          wellCondition: hit?.wellCondition || x.wellCondition,
+                        }))
+                      }}
+                    >
+                      <option value="">请选择阀门</option>
+                      {fieldTargets.valves.map(v => (
+                        <option key={v.id} value={v.id}>{v.valveCode} · DN{v.pipeDn} {v.roadSection}</option>
+                      ))}
+                    </select>
+                    {activeValve && (
+                      <div className="mob-card-sub" style={{ marginTop: 4 }}>
+                        满开总圈数：{activeValve.fullTurns} 圈 · 当前开度：{fmtVal(activeValve.openPct, 1)}% · 上次保养：{activeValve.lastExerciseDate || '--'}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">实测圈数</label>
+                      <input type="number" className="mob-input" value={valveForm.currentTurns} onChange={e => setValveForm(x => ({ ...x, currentTurns: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">保养日期</label>
+                      <input type="date" className="mob-input" value={valveForm.exerciseDate} onChange={e => setValveForm(x => ({ ...x, exerciseDate: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="mob-field">
+                    <label className="mob-label">井室及阀体状态</label>
+                    <div className="mob-row-2">
+                      {WELL_CONDS.map(([k, n]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`mob-seg-btn${valveForm.wellCondition === k ? (k === 'stuck' ? ' mob-seg-danger' : ' mob-seg-ok') : ''}`}
+                          onClick={() => setValveForm(x => ({ ...x, wellCondition: k }))}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <FieldPhotoPicker
+                    bizType="pipe_valve"
+                    bizId={valveForm.valveId}
+                    plantId={activeValve?.plantId}
+                    value={valveForm.photoRef}
+                    onUploaded={ref => setValveForm(x => ({ ...x, photoRef: ref }))}
+                    onToast={showToast}
+                  />
+                  <div className="mob-field">
+                    <label className="mob-label">保养备注</label>
+                    <input className="mob-input" placeholder="如：盘根微渗已紧固、丝杆加注黄油" value={valveForm.note} onChange={e => setValveForm(x => ({ ...x, note: e.target.value }))} />
+                  </div>
+                  <button type="submit" disabled={fieldBusy} className="mob-btn mob-btn-block mob-btn-pri">
+                    {fieldBusy ? '提交中…' : '保存阀门保养结果'}
+                  </button>
+                </form>
+              )}
+
+              {fieldKind === 'tp' && (
+                <form className="mob-card" onSubmit={handleTpCheckinSubmit}>
+                  <div className="mob-card-hd">
+                    <h2 className="mob-card-title">③ 第三方施工旁站沉降签到</h2>
+                    <span className="mob-tag mob-tag-amber">20mm 警戒</span>
+                  </div>
+                  <div className="mob-field">
+                    <label className="mob-label">涉管保护工点</label>
+                    <select className="mob-select" value={tpForm.protId} onChange={e => setTpForm(x => ({ ...x, protId: e.target.value }))}>
+                      <option value="">请选择施工工点</option>
+                      {fieldTargets.tpSites.map(s => (
+                        <option key={s.id} value={s.id}>{s.protCode} · {s.projectName}（累计{s.checkinCount ?? 0}次）</option>
+                      ))}
+                    </select>
+                    {activeTpSite && (
+                      <div className="mob-card-sub" style={{ marginTop: 4 }}>
+                        施工方：{activeTpSite.constructorOrg || '--'} · 当前沉降：{fmtVal(activeTpSite.settlementMm, 2)} mm
+                      </div>
+                    )}
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">现场监护人</label>
+                      <input className="mob-input" placeholder="留空取当前账号" value={tpForm.guardianName} onChange={e => setTpForm(x => ({ ...x, guardianName: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">实测管线沉降(mm)</label>
+                      <input type="number" step="0.1" className="mob-input" value={tpForm.settlementMm} onChange={e => setTpForm(x => ({ ...x, settlementMm: e.target.value }))} />
+                    </div>
+                  </div>
+                  <label className="mob-check">
+                    <input type="checkbox" checked={tpForm.pipeIntact} onChange={e => setTpForm(x => ({ ...x, pipeIntact: e.target.checked }))} />
+                    现场核查受影响排水管线结构完好无变形
+                  </label>
+                  <FieldPhotoPicker
+                    bizType="tp_checkin"
+                    bizId={tpForm.protId}
+                    plantId={activeTpSite?.plantId}
+                    value={tpForm.photoVoucherNo}
+                    onUploaded={ref => setTpForm(x => ({ ...x, photoVoucherNo: ref }))}
+                    onToast={showToast}
+                  />
+                  <div className="mob-field">
+                    <label className="mob-label">巡查发现与交底备注</label>
+                    <input className="mob-input" placeholder="记录支护状态、降水及开挖距管距离" value={tpForm.findingNote} onChange={e => setTpForm(x => ({ ...x, findingNote: e.target.value }))} />
+                  </div>
+                  <button type="submit" disabled={fieldBusy} className="mob-btn mob-btn-block mob-btn-ok">
+                    {fieldBusy ? '提交中…' : '提交旁站沉降签到'}
+                  </button>
+                </form>
+              )}
+
+              {fieldKind === 'dam' && (
+                <form className="mob-card" onSubmit={handleDamReadingSubmit}>
+                  <div className="mob-card-hd">
+                    <h2 className="mob-card-title">④ 大坝人工巡测录数</h2>
+                    <span className="mob-tag mob-tag-red">超限预警联动</span>
+                  </div>
+                  <div className="mob-field">
+                    <label className="mob-label">监测测点</label>
+                    <select className="mob-select" value={damForm.pointId} onChange={e => setDamForm(x => ({ ...x, pointId: e.target.value }))}>
+                      <option value="">请选择大坝测点</option>
+                      {fieldTargets.damPoints.map(p => (
+                        <option key={p.id} value={p.id}>{p.pointCode} · {p.damName}（警戒 {p.alertUpper}{p.unit}）</option>
+                      ))}
+                    </select>
+                    {activeDamPoint && (
+                      <div className="mob-card-sub" style={{ marginTop: 4 }}>
+                        正常上限：{activeDamPoint.normalUpper} {activeDamPoint.unit} · 警戒上限：{activeDamPoint.alertUpper} {activeDamPoint.unit} · 上次：{fmtVal(activeDamPoint.latestValue, 2)} {activeDamPoint.unit}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">实测值（{activeDamPoint?.unit || '单位'}）</label>
+                      <input type="number" step="0.01" className="mob-input" placeholder="必填" value={damForm.measuredValue} onChange={e => setDamForm(x => ({ ...x, measuredValue: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">观测时间</label>
+                      <input className="mob-input" value={damForm.sampleTime} onChange={e => setDamForm(x => ({ ...x, sampleTime: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="mob-row-2">
+                    <div className="mob-field">
+                      <label className="mob-label">同期库水位(m)</label>
+                      <input type="number" step="0.01" className="mob-input" value={damForm.reservoirLevelM} onChange={e => setDamForm(x => ({ ...x, reservoirLevelM: e.target.value }))} />
+                    </div>
+                    <div className="mob-field">
+                      <label className="mob-label">汛限水位(m)</label>
+                      <input type="number" step="0.01" className="mob-input" value={damForm.floodLimitLevelM} onChange={e => setDamForm(x => ({ ...x, floodLimitLevelM: e.target.value }))} />
+                    </div>
+                  </div>
+                  <FieldPhotoPicker
+                    bizType="dam_reading"
+                    bizId={damForm.pointId}
+                    plantId={activeDamPoint?.plantId}
+                    value={damForm.photoRef}
+                    onUploaded={ref => setDamForm(x => ({ ...x, photoRef: ref }))}
+                    onToast={showToast}
+                  />
+                  <div className="mob-field">
+                    <label className="mob-label">现场巡查备注</label>
+                    <input className="mob-input" placeholder="如：渗水清澈无泥沙、坝肩无裂缝" value={damForm.remark} onChange={e => setDamForm(x => ({ ...x, remark: e.target.value }))} />
+                  </div>
+                  <button type="submit" disabled={fieldBusy} className="mob-btn mob-btn-block mob-btn-pri">
+                    {fieldBusy ? '提交中…' : '录入巡测并自动定级'}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+
+          {/* Tab 6: 离线同步 */}
           {tab === 'sync' && (
             <>
               <section className="mob-card">
@@ -1253,13 +1843,14 @@ export default function MobileApp() {
           )}
         </main>
 
-        {/* 底部固定 5 Tab 导航 */}
-        <nav className="mob-tabbar" aria-label="外勤移动端导航">
+        {/* 底部固定 6 Tab 导航 */}
+        <nav className="mob-tabbar" aria-label="外勤移动端导航" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
           {[
             ['home', '工作台', 0],
             ['checkin', '巡检打卡', 0],
             ['orders', '工单快办', summary?.pendingWorkOrderCount ?? 0],
             ['scan', '扫码快报', 0],
+            ['field', '专项作业', 0],
             ['sync', '离线同步', queue.length],
           ].map(([key, label, badge]) => (
             <button

@@ -1,12 +1,12 @@
 // T50-04：集团全生命周期合同法务与防超付付款里程碑矩阵
 // 覆盖：收入/支出合同主档与变更超 10% 法务总师双审预警 / 付款收款里程碑节点与防超付硬控制事务控制台
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, toast,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Drawer,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
-  BizChart, fmtN, today,
+  BizChart, AttachPanel, fmtN, today,
 } from './kit'
 
 const PAGE_SIZE = 10
@@ -194,6 +194,9 @@ export default function ContractLegalOps() {
   const canApprove = can('finance.approve')
   const [qs, setQs] = useQS()
   const tab = qs('tab') === 'milestones' ? 'milestones' : 'contracts'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const focusedRef = useRef('')
 
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -203,6 +206,13 @@ export default function ContractLegalOps() {
   const cs = d?.contracts
 
   const [detailId, setDetailId] = useState(null)
+
+  useEffect(() => {
+    if (focusId > 0 && tab === 'contracts' && focusedRef.current !== `contracts:${focusId}`) {
+      focusedRef.current = `contracts:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [tab, focusId])
   const [showNewContract, setShowNewContract] = useState(false)
   const [changeTarget, setChangeTarget] = useState(null)
   const [msAddTarget, setMsAddTarget] = useState(null)
@@ -308,10 +318,18 @@ export default function ContractLegalOps() {
         ]}
       />
 
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'contracts' ? (
         <ContractsTab
           plantId={plantId}
           canEdit={canEdit}
+          focusId={focusId}
           refreshTick={refreshTick}
           onOpenDetail={id => setDetailId(id)}
           onOpenChange={ct => setChangeTarget(ct)}
@@ -321,6 +339,8 @@ export default function ContractLegalOps() {
           plantId={plantId}
           canEdit={canEdit}
           canApprove={canApprove}
+          focusId={focusId}
+          focusedRef={focusedRef}
           refreshTick={refreshTick}
           onOpenDetail={id => setDetailId(id)}
           onOpenPay={(ms, act) => { setPayTarget(ms); setPayAction(act) }}
@@ -378,7 +398,7 @@ export default function ContractLegalOps() {
   )
 }
 
-function ContractsTab({ plantId, canEdit, refreshTick, onOpenDetail, onOpenChange }) {
+function ContractsTab({ plantId, canEdit, focusId, refreshTick, onOpenDetail, onOpenChange }) {
   const [direction, setDirection] = useState('')
   const [category, setCategory] = useState('')
   const [contractStatus, setContractStatus] = useState('')
@@ -502,7 +522,7 @@ function ContractsTab({ plantId, canEdit, refreshTick, onOpenDetail, onOpenChang
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="合同编号/名称/相对方" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={rows} loading={st.loading} onRow={r => onOpenDetail(r.id)} empty="暂无符合条件的合同记录" />
+      <Table columns={columns} rows={rows} selected={focusId > 0 ? focusId : null} loading={st.loading} onRow={r => onOpenDetail(r.id)} empty="暂无符合条件的合同记录" />
       <div style={{ padding: '0 14px 12px' }}>
         <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
       </div>
@@ -510,7 +530,7 @@ function ContractsTab({ plantId, canEdit, refreshTick, onOpenDetail, onOpenChang
   )
 }
 
-function MilestonesConsoleTab({ plantId, canEdit, canApprove, refreshTick, onOpenDetail, onOpenPay }) {
+function MilestonesConsoleTab({ plantId, canEdit, canApprove, focusId, focusedRef, refreshTick, onOpenDetail, onOpenPay }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [selectedCtId, setSelectedCtId] = useState('')
 
@@ -526,6 +546,16 @@ function MilestonesConsoleTab({ plantId, canEdit, canApprove, refreshTick, onOpe
   const summary = detLoad.data?.summary
   const allMs = detLoad.data?.milestones || []
   const shownMs = statusFilter ? allMs.filter(x => x.nodeStatus === statusFilter) : allMs
+
+  useEffect(() => {
+    if (focusId > 0 && allMs.length > 0 && focusedRef.current !== `milestones:${focusId}`) {
+      const hit = allMs.find(r => Number(r.id) === focusId)
+      if (hit && hit.contractId) {
+        focusedRef.current = `milestones:${focusId}`
+        onOpenDetail(hit.contractId)
+      }
+    }
+  }, [focusId, allMs, focusedRef, onOpenDetail])
 
   return (
     <Card
@@ -575,6 +605,7 @@ function MilestonesConsoleTab({ plantId, canEdit, canApprove, refreshTick, onOpe
 
       <Table
         rows={shownMs}
+        selected={focusId > 0 ? focusId : null}
         loading={detLoad.loading}
         empty="该合同暂无里程碑节点"
         columns={[
@@ -584,7 +615,17 @@ function MilestonesConsoleTab({ plantId, canEdit, canApprove, refreshTick, onOpe
           { k: 'actualAmtWan', t: '实付(万)', num: true, w: 100, r: r => <b style={{ ...NUM_STYLE, color: r.nodeStatus === 'paid' ? '#047857' : '#64748b' }}>{r.actualAmtWan > 0 ? fmtVal(r.actualAmtWan) : '--'}</b> },
           { k: 'invoiceNo', t: '发票号 / 银行回单', w: 165, r: r => <div><div style={{ fontSize: 12, ...NUM_STYLE }}>{r.invoiceNo || '--'}</div><div className="biz-muted" style={{ fontSize: 11, ...NUM_STYLE }}>{r.paymentVoucher || '--'}</div></div> },
           { k: 'dueDate', t: '计划/实付日', w: 110, r: r => <div style={NUM_STYLE}>{r.dueDate}<div className="biz-muted" style={{ fontSize: 11 }}>{r.paidDate || '--'}</div></div> },
-          { k: 'nodeStatus', t: '状态', w: 110, r: r => tagOf(NODE_STATUS_META, r.nodeStatus) },
+          { k: 'nodeStatus', t: '状态 / 预算扣减', w: 155, r: r => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              {tagOf(NODE_STATUS_META, r.nodeStatus)}
+              {r.nodeStatus === 'paid' && (r.budgetCode || r.budgetTxnCode) && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {r.budgetCode && <Tag c="blue">{r.budgetCode}</Tag>}
+                  {r.budgetTxnCode && <Tag c="purple">{r.budgetTxnCode}</Tag>}
+                </div>
+              )}
+            </div>
+          ) },
           {
             k: 'op', t: '防超付操作', w: 195, fixed: 'right',
             r: r => (
@@ -710,7 +751,17 @@ function ContractDetailDrawer({ id, canEdit, canApprove, refreshTick, onClose, o
                 { k: 'planAmtWan', t: '计划(万)', num: true, w: 86, r: r => <span style={NUM_STYLE}>{fmtVal(r.planAmtWan)}</span> },
                 { k: 'actualAmtWan', t: '实付(万)', num: true, w: 86, r: r => <b style={{ ...NUM_STYLE, color: r.nodeStatus === 'paid' ? '#047857' : '#64748b' }}>{r.actualAmtWan > 0 ? fmtVal(r.actualAmtWan) : '--'}</b> },
                 { k: 'invoiceNo', t: '发票 / 申报人', w: 125, r: r => <div><div style={{ fontSize: 11, ...NUM_STYLE }}>{r.invoiceNo || '--'}</div><div className="biz-muted" style={{ fontSize: 11 }}>{r.applicantName || '--'}</div></div> },
-                { k: 'nodeStatus', t: '状态', w: 96, r: r => tagOf(NODE_STATUS_META, r.nodeStatus) },
+                { k: 'nodeStatus', t: '状态 / 预算科目', w: 140, r: r => (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {tagOf(NODE_STATUS_META, r.nodeStatus)}
+                    {r.nodeStatus === 'paid' && (r.budgetCode || r.budgetTxnCode) && (
+                      <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
+                        {r.budgetCode && <Tag c="blue">{r.budgetCode}</Tag>}
+                        {r.budgetTxnCode && <Tag c="purple">{r.budgetTxnCode}</Tag>}
+                      </div>
+                    )}
+                  </div>
+                ) },
                 {
                   k: 'op', t: '操作', w: 148, fixed: 'right',
                   r: r => (
@@ -728,6 +779,8 @@ function ContractDetailDrawer({ id, canEdit, canApprove, refreshTick, onClose, o
               ]}
             />
           </Card>
+
+          <AttachPanel bizType="contract" bizId={ct.id} plantId={ct.plantId} canEdit={canEdit || canApprove} title="佐证附件与影像留档" />
         </div>
       ) : <div className="biz-alert biz-err">{det.error || '未能加载合同档案'}</div>}
     </Drawer>

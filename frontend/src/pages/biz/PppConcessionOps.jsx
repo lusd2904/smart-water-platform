@@ -1,12 +1,12 @@
 // T50-04：PPP/BOT/TOT/ROT 特许经营项目全生命周期中枢
 // 覆盖：特许经营台账与移交倒计时 / 法定 CPI·电价·药价·人工水价联动调价公式引擎 / 保底水量 Take-or-Pay 按效结算
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, toast,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Drawer,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
-  BizChart, fmtN, today, prevMonth,
+  BizChart, AttachPanel, fmtN, today, prevMonth,
 } from './kit'
 
 const PAGE_SIZE = 10
@@ -235,6 +235,9 @@ export default function PppConcessionOps() {
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'price-adjusts' ? 'price-adjusts' : rawTab === 'take-or-pay' ? 'take-or-pay' : 'concessions'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const focusedRef = useRef('')
 
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -243,6 +246,13 @@ export default function PppConcessionOps() {
   const ppp = d?.ppp
 
   const [detailId, setDetailId] = useState(null)
+
+  useEffect(() => {
+    if (focusId > 0 && tab === 'concessions' && focusedRef.current !== `concessions:${focusId}`) {
+      focusedRef.current = `concessions:${focusId}`
+      setDetailId(focusId)
+    }
+  }, [tab, focusId])
   const [showNewCon, setShowNewCon] = useState(false)
   const [showCalcTop, setShowCalcTop] = useState(false)
   const [approveRow, setApproveRow] = useState(null)
@@ -360,9 +370,17 @@ export default function PppConcessionOps() {
         ]}
       />
 
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px' }}>
+          <span><BizIcon n="pin" s={14} style={{ verticalAlign: -2, marginRight: 6 }} />正在定位待办单据 <b>#{focusId}</b></span>
+          <Btn sm kind="soft" icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
       {tab === 'concessions' && (
         <ConcessionTab
           plantId={plantId}
+          focusId={focusId}
           refreshTick={refreshTick}
           onOpenDetail={id => setDetailId(id)}
         />
@@ -373,6 +391,8 @@ export default function PppConcessionOps() {
           plantId={plantId}
           canEdit={canEdit}
           canApprove={canApprove}
+          focusId={focusId}
+          focusedRef={focusedRef}
           refreshTick={refreshTick}
           onChanged={reloadAll}
           onOpenDetail={id => setDetailId(id)}
@@ -385,6 +405,8 @@ export default function PppConcessionOps() {
           plantId={plantId}
           canEdit={canEdit}
           canApprove={canApprove}
+          focusId={focusId}
+          focusedRef={focusedRef}
           refreshTick={refreshTick}
           onChanged={reloadAll}
           onOpenCalc={() => setShowCalcTop(true)}
@@ -395,6 +417,7 @@ export default function PppConcessionOps() {
       {detailId != null && (
         <ConcessionDetailDrawer
           id={detailId}
+          canEdit={canEdit}
           canApprove={canApprove}
           onClose={() => setDetailId(null)}
           onChanged={reloadAll}
@@ -430,7 +453,7 @@ export default function PppConcessionOps() {
   )
 }
 
-function ConcessionTab({ plantId, refreshTick, onOpenDetail }) {
+function ConcessionTab({ plantId, focusId, refreshTick, onOpenDetail }) {
   const [modeType, setModeType] = useState('')
   const [projStatus, setProjStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -529,7 +552,7 @@ function ConcessionTab({ plantId, refreshTick, onOpenDetail }) {
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编码/名称/政府机构" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={rows} loading={st.loading} onRow={r => onOpenDetail(r.id)} empty="暂无特许经营项目记录" />
+      <Table columns={columns} rows={rows} selected={focusId > 0 ? focusId : null} loading={st.loading} onRow={r => onOpenDetail(r.id)} empty="暂无特许经营项目记录" />
       <div style={{ padding: '0 14px 12px' }}>
         <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
       </div>
@@ -537,7 +560,7 @@ function ConcessionTab({ plantId, refreshTick, onOpenDetail }) {
   )
 }
 
-function PriceAdjustTab({ plantId, canEdit, canApprove, refreshTick, onChanged, onOpenDetail, onOpenApprove }) {
+function PriceAdjustTab({ plantId, canEdit, canApprove, focusId, focusedRef, refreshTick, onChanged, onOpenDetail, onOpenApprove }) {
   const [run, busy] = useAct()
   const [stage, setStage] = useState('')
   const [kw, setKw] = useState('')
@@ -551,6 +574,16 @@ function PriceAdjustTab({ plantId, canEdit, canApprove, refreshTick, onChanged, 
     [plantId, stage, kw, page, refreshTick],
   )
   const rows = listLoad.data?.list || []
+
+  useEffect(() => {
+    if (focusId > 0 && rows.length > 0 && focusedRef.current !== `price-adjusts:${focusId}`) {
+      const hit = rows.find(r => Number(r.id) === focusId)
+      if (hit && hit.concessionId) {
+        focusedRef.current = `price-adjusts:${focusId}`
+        onOpenDetail(hit.concessionId)
+      }
+    }
+  }, [focusId, rows, focusedRef, onOpenDetail])
 
   // 沙盘状态
   const [selectedConId, setSelectedConId] = useState('')
@@ -841,7 +874,7 @@ function PriceAdjustTab({ plantId, canEdit, canApprove, refreshTick, onChanged, 
             <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="申请单号/项目/听证文号" />
           </FilterBar>
         </div>
-        <Table columns={columns} rows={rows} loading={listLoad.loading} empty="暂无水价调整申请记录" />
+        <Table columns={columns} rows={rows} selected={focusId > 0 ? focusId : null} loading={listLoad.loading} empty="暂无水价调整申请记录" />
         <div style={{ padding: '0 14px 12px' }}>
           <Pager page={page} size={PAGE_SIZE} total={listLoad.data?.total} onChange={setPage} />
         </div>
@@ -850,7 +883,7 @@ function PriceAdjustTab({ plantId, canEdit, canApprove, refreshTick, onChanged, 
   )
 }
 
-function TakeOrPayTab({ plantId, canEdit, canApprove, refreshTick, onChanged, onOpenCalc, onOpenDetail }) {
+function TakeOrPayTab({ plantId, canEdit, canApprove, focusId, focusedRef, refreshTick, onChanged, onOpenCalc, onOpenDetail }) {
   const [run, busy] = useAct()
   const [periodMonth, setPeriodMonth] = useState('')
   const [status, setStatus] = useState('')
@@ -861,6 +894,16 @@ function TakeOrPayTab({ plantId, canEdit, canApprove, refreshTick, onChanged, on
     [plantId, periodMonth, status, page, refreshTick],
   )
   const rows = st.data?.list || []
+
+  useEffect(() => {
+    if (focusId > 0 && rows.length > 0 && focusedRef.current !== `take-or-pay:${focusId}`) {
+      const hit = rows.find(r => Number(r.id) === focusId)
+      if (hit && hit.concessionId) {
+        focusedRef.current = `take-or-pay:${focusId}`
+        onOpenDetail(hit.concessionId)
+      }
+    }
+  }, [focusId, rows, focusedRef, onOpenDetail])
 
   const doAction = async (row, action) => {
     const label = action === 'confirm' ? '确认政府对账' : '标记财政拨付结清'
@@ -914,7 +957,12 @@ function TakeOrPayTab({ plantId, canEdit, canApprove, refreshTick, onChanged, on
       k: 'payableFeeWan', t: '最终应付(万元)', num: true, w: 120,
       r: r => <b style={{ ...NUM_STYLE, color: '#0f172a', fontSize: 14 }}>{fmtVal(r.payableFeeWan)}</b>,
     },
-    { k: 'settleStatus', t: '状态', w: 110, r: r => tagOf(SETTLE_STATUS_META, r.settleStatus) },
+    { k: 'settleStatus', t: '状态 / 应收台账', w: 145, r: r => (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {tagOf(SETTLE_STATUS_META, r.settleStatus)}
+        {r.arLedgerCode && <Tag c="green">{r.arLedgerCode}</Tag>}
+      </div>
+    ) },
     {
       k: 'op', t: '操作', w: 165, fixed: 'right',
       r: r => (
@@ -946,7 +994,7 @@ function TakeOrPayTab({ plantId, canEdit, canApprove, refreshTick, onChanged, on
           {(periodMonth || status) && <Btn sm onClick={() => { setPeriodMonth(''); setStatus(''); setPage(1) }}>清除筛选</Btn>}
         </FilterBar>
       </div>
-      <Table columns={columns} rows={rows} loading={st.loading} empty="暂无保底水量结算记录" />
+      <Table columns={columns} rows={rows} selected={focusId > 0 ? focusId : null} loading={st.loading} empty="暂无保底水量结算记录" />
       <div style={{ padding: '0 14px 12px' }}>
         <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
       </div>
@@ -954,7 +1002,7 @@ function TakeOrPayTab({ plantId, canEdit, canApprove, refreshTick, onChanged, on
   )
 }
 
-function ConcessionDetailDrawer({ id, canApprove, onClose, onChanged, onOpenApprove }) {
+function ConcessionDetailDrawer({ id, canEdit, canApprove, onClose, onChanged, onOpenApprove }) {
   const [run, busy] = useAct()
   const det = useLoad(() => biz.get(`/t50-ppp-contract/concessions/${id}/detail`), [id])
   const con = det.data?.concession
@@ -1068,7 +1116,12 @@ function ConcessionDetailDrawer({ id, canApprove, onClose, onChanged, onOpenAppr
                 { k: 'shortfallVolWan', t: '补差/超额', num: true, w: 100, r: r => <span style={{ ...NUM_STYLE, color: r.shortfallVolWan > 0 ? '#dc2626' : '#059669' }}>{r.shortfallVolWan > 0 ? `-${fmtVal(r.shortfallVolWan)}` : `+${fmtVal(r.excessVolWan)}`}</span> },
                 { k: 'kpiScore', t: '考核分/系数', w: 105, r: r => <span style={NUM_STYLE}>{fmtVal(r.kpiScore, 1)}×{(safeNum(r.perfFactor) * 100).toFixed(0)}%</span> },
                 { k: 'payableFeeWan', t: '应付(万)', num: true, w: 92, r: r => <b style={NUM_STYLE}>{fmtVal(r.payableFeeWan)}</b> },
-                { k: 'settleStatus', t: '状态', w: 96, r: r => tagOf(SETTLE_STATUS_META, r.settleStatus) },
+                { k: 'settleStatus', t: '状态 / 应收编号', w: 132, r: r => (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {tagOf(SETTLE_STATUS_META, r.settleStatus)}
+                    {r.arLedgerCode && <Tag c="green">{r.arLedgerCode}</Tag>}
+                  </div>
+                ) },
                 {
                   k: 'op', t: '操作', w: 86,
                   r: r => canApprove && r.settleStatus === 'draft'
@@ -1080,6 +1133,8 @@ function ConcessionDetailDrawer({ id, canApprove, onClose, onChanged, onOpenAppr
               ]}
             />
           </Card>
+
+          <AttachPanel bizType="ppp_concession" bizId={con.id} plantId={con.plantId} canEdit={canEdit || canApprove} title="佐证附件与影像留档" />
         </div>
       ) : <div className="biz-alert biz-err">{det.error || '未能加载项目档案'}</div>}
     </Drawer>
