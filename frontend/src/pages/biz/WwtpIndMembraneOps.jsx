@@ -336,11 +336,11 @@ export default function WwtpIndMembraneOps() {
   const indFeeChartOption = useMemo(() => {
     const s = ov?.indFeeSeries ?? []
     if (!s.length) return null
-    const shortName = n => (n && n.length > 8 ? n.slice(0, 8) + '…' : n)
+    const shortName = n => (n && n.length > 7 ? n.slice(0, 7) + '…' : n)
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, left: 'center', data: ['基础处理费 (万元)', '超标加价罚金 (万元)'] },
-      grid: { left: 58, right: 26, top: 56, bottom: 52 },
+      grid: { left: 74, right: 24, top: 56, bottom: 54 },
       xAxis: {
         type: 'category',
         data: s.map(x => shortName(x.enterpriseName)),
@@ -727,7 +727,7 @@ export default function WwtpIndMembraneOps() {
     </FilterBar>
 
     {/* 顶部 6 项核心 KPI */}
-    <div className="biz-stats" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))' }}>
+    <div className="biz-stats" style={{ gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' }}>
       <Stat k="超标惩罚加价总额" v={indOv ? fmtVal(safeNum(indOv.totalPenaltyFeeYuan) / 10000, 2) : '--'} unit="万元"
         icon="money" tone="red" color="#dc2626" sub={`基础费 ${fmtVal(safeNum(indOv?.totalBaseFeeYuan) / 10000, 2)} 万 · ${indOv?.billCount ?? 0} 笔`} />
       <Stat k="应急关阀截流次数" v={indOv ? indOv.cutoffCount : '--'} unit="次"

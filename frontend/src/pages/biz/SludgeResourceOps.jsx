@@ -177,7 +177,8 @@ function MassBalanceScale({ dryIn, dryOut, diffPct, waterRemoved, moistIn, moist
             <path d="M176 54 Q192 66 208 54 Z" fill={beamColor} />
           </g>
           <circle cx="110" cy="26" r="5" fill="#fff" stroke={beamColor} strokeWidth="2.5" />
-          <text x="110" y="72" textAnchor="middle" fontSize="11" fontWeight="700" fill={beamColor}>偏差 {fmtVal(diff, 2)}%</text>
+          <rect x="68" y="56" width="84" height="17" rx="8.5" fill="#fff" stroke={bdColor} strokeWidth="1.2" />
+          <text x="110" y="68" textAnchor="middle" fontSize="10.5" fontWeight="700" fill={beamColor}>偏差 {fmtVal(diff, 2)}%</text>
         </svg>
 
         <div style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: '10px 12px', textAlign: 'center' }}>

@@ -172,7 +172,7 @@ function buildHydroOption(series, titlePrefix = '') {
         return head + lines.join('<br/>')
       },
     },
-    grid: { top: 44, left: 56, right: 58, bottom: 34 },
+    grid: { top: 44, left: 64, right: 58, bottom: 34 },
     xAxis: {
       type: 'category',
       data: labels,
@@ -181,7 +181,7 @@ function buildHydroOption(series, titlePrefix = '') {
     yAxis: [
       {
         type: 'value',
-        name: '雨强(mm/h) / 流量(m³/s)',
+        name: '雨强 / 流量',
         nameTextStyle: { color: '#64748b', fontSize: 11 },
         splitLine: { lineStyle: { color: '#eef2f6' } },
       },

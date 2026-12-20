@@ -560,7 +560,8 @@ func t50GovEsgEvaluateChecks(db *gorm.DB, pkg *T50GovReportPackage) ([]t50GovEsg
 				passCnt := 0
 				for _, m := range mrs {
 					if m.InflowTotal != nil {
-						monthlyInflow += *m.InflowTotal
+						// t29b4_monthly_reports.inflow_total 单位为 m³，统一折算为 万m³
+						monthlyInflow += *m.InflowTotal / 10000.0
 					}
 					if m.PowerTotal != nil {
 						monthlyPower += *m.PowerTotal
@@ -2461,6 +2462,22 @@ func PolishT50GovHseEsgDemoData(db *gorm.DB) error {
 				pkgs[i].PkgStatus = "checked"
 			}
 			_ = db.Where("pkg_code = ?", pkgs[i].PkgCode).FirstOrCreate(&pkgs[i]).Error
+		}
+	} else {
+		// 存量校准：按统一 万m³ 口径幂等刷新历史包的勾稽明细（仅重算未归档/异常口径记录）
+		var existing []T50GovReportPackage
+		if err := db.Find(&existing).Error; err == nil {
+			for i := range existing {
+				if strings.Contains(existing[i].ChecksJson, "t29b4_monthly_reports") {
+					_, _ = t50GovEsgApplyChecks(db, &existing[i])
+					_ = db.Model(&T50GovReportPackage{}).Where("id = ?", existing[i].ID).Updates(map[string]any{
+						"checks_json":   existing[i].ChecksJson,
+						"passed_checks": existing[i].PassedChecks,
+						"failed_checks": existing[i].FailedChecks,
+						"blocker_count": existing[i].BlockerCount,
+					}).Error
+				}
+			}
 		}
 	}
 

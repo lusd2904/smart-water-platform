@@ -198,9 +198,9 @@ func TestT50GovEsgEmptyDBGuardAndSeedIdempotent(t *testing.T) {
 func TestT50GovEsgPackages12ChecksAndHardGates(t *testing.T) {
 	ctx := t50GovEsgSetupTest(t, true, false)
 
-	// 写入外部跨表数据用于联动校验
-	inflow := 500.0
-	power := 160000.0
+	// 写入外部跨表数据用于联动校验（t29b4_monthly_reports.inflow_total 单位为 m³，500 万m³ = 5,000,000 m³）
+	inflow := 5000000.0
+	power := 1600000.0
 	sludge := 4800.0
 	pass := 99.2
 	ctx.db.Create(&T29b4MonthlyReport{

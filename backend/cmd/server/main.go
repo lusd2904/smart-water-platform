@@ -129,6 +129,12 @@ func main() {
 			{"T48污水计划工艺变更HJ355与再生水", handler.PolishT48WwtpReclaimedDemoData},
 			{"T48排水养护黑臭河道与水利生态基流", handler.PolishT48DrainHydroDemoData},
 			{"T48全面预算全成本与电气两票演练", handler.PolishT48BudgetSafetyDemoData},
+			{"T50供水极速报装二供洗消与爆管仿真", handler.PolishT50SupplyEngDemoData},
+			{"T50工业纳管加价膜系统CIP与污泥干基", handler.PolishT50WwtpDeepDemoData},
+			{"T50EAM资产折旧RCM油液与招采VMI", handler.PolishT50EamScmDemoData},
+			{"T50PPP特许经营保底调价与合同防超付", handler.PolishT50PppContractDemoData},
+			{"T50厂网泵闸河暴雨联调与大坝监测联控", handler.PolishT50JointDamDemoData},
+			{"T50三部委勾稽上报碳资产ESG与LEC预防", handler.PolishT50GovHseEsgDemoData},
 		} {
 			if err := p.fn(g); err != nil {
 				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)
