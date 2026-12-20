@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -253,7 +254,7 @@ func linFit(xs, ys []float64) (k, b, r2 float64) {
 	return
 }
 
-func round(v float64, n int) float64 { p := math.Pow(10, float64(n)); return math.Round(v*p) / p }
+func round(v float64, n int) float64 { return httputil.Round(v, n) }
 
 func (h *H) devicePHM(c *gin.Context) {
 	d, ok := h.device(c) // 已按 PlantIDs 做数据权限校验

@@ -437,11 +437,41 @@ func (h *H) ckMetricDefLimits() map[string]float64 {
 	return out
 }
 
+// ckValidRatesCache 为 ckValidRates 的 30s 缓存载荷（JSON 反序列化支持 map[uint]float64）。
+type ckValidRatesCache struct {
+	ByPlant map[uint]float64 `json:"byPlant"`
+	Source  string           `json:"source"`
+}
+
+const ckValidRatesCacheTTL = 30 * time.Second
+
 // ckValidRates 计算各厂 HJ 356 有效率：优先探测 monitor_readings.q，其次 ww_quality_flags，最后按实收小时完整性兜底。
+// 当绑定了 h.Cache 时，对结果缓存 30s，避免高频刷新重复触发 monitor_readings 全区间聚合慢 SQL。
 func (h *H) ckValidRates(ids []uint, start, end time.Time) (byPlant map[uint]float64, source string) {
 	byPlant = map[uint]float64{}
 	if len(ids) == 0 {
 		return byPlant, "none"
+	}
+	store := h.dataCacheStore()
+	cacheKey := ""
+	if store != nil {
+		cacheKey = fmt.Sprintf("dash:ck:valid_rates:%s:%d:%d", sortedPlantKey(ids), start.Unix(), end.Unix())
+		var cached ckValidRatesCache
+		if ok, err := store.GetJSON(context.Background(), cacheKey, &cached); err == nil && ok {
+			if cached.ByPlant == nil {
+				cached.ByPlant = map[uint]float64{}
+			}
+			return cached.ByPlant, cached.Source
+		}
+	}
+	saveCache := func(res map[uint]float64, src string) (map[uint]float64, string) {
+		if store != nil && cacheKey != "" {
+			_ = store.SetJSON(context.Background(), cacheKey, ckValidRatesCache{
+				ByPlant: res,
+				Source:  src,
+			}, ckValidRatesCacheTTL)
+		}
+		return res, src
 	}
 	// 1) 若第 0 批已加 monitor_readings.q 列，尝试读取质控标记
 	if h.DB.Migrator().HasColumn(&model.MonitorReading{}, "q") {
@@ -461,7 +491,7 @@ func (h *H) ckValidRates(ids []uint, start, end time.Time) (byPlant map[uint]flo
 				}
 			}
 			if len(byPlant) > 0 {
-				return byPlant, "iot_q_live"
+				return saveCache(byPlant, "iot_q_live")
 			}
 		}
 	}
@@ -483,7 +513,7 @@ func (h *H) ckValidRates(ids []uint, start, end time.Time) (byPlant map[uint]flo
 				}
 			}
 			if len(byPlant) > 0 {
-				return byPlant, "ww_quality_flags"
+				return saveCache(byPlant, "ww_quality_flags")
 			}
 		}
 	}
@@ -501,7 +531,7 @@ func (h *H) ckValidRates(ids []uint, start, end time.Time) (byPlant map[uint]flo
 	for _, c := range cnts {
 		byPlant[c.PlantID] = r2(math.Min(100, float64(c.N)/exp*100))
 	}
-	return byPlant, "metric_points_completeness"
+	return saveCache(byPlant, "metric_points_completeness")
 }
 
 // ckEvalCompliance 分厂评估许可达标（今日/昨日窗口 + 近30天日均达标率 + 瞬时超标次数与最长持续小时 + HJ356 有效率）。
