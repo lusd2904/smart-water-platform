@@ -34,7 +34,6 @@ function Biz() {
 }
 
 function Authed({ children }) {
-  if (!localStorage.getItem('sw_token')) return <Navigate to="/login" replace />
   return <AppProvider>{children}</AppProvider>
 }
 

@@ -77,6 +77,7 @@ export function useMap3D({ center = SUZHOU_LNGLAT, zoom = 10, pitch = DEFAULT_PI
         center, zoom, minZoom, maxZoom, maxPitch: MAX_PITCH,
         pitch: mode0 === '3d' ? pitch : 0, bearing: mode0 === '3d' ? bearing : 0,
         fadeDuration: 0, attributionControl: false, antialias: false, maxTileCacheSize: 80,
+        transformRequest: url => (url.startsWith('/api/') || url.includes('/api/tiles/')) ? { url, credentials: 'same-origin' } : { url },
       })
       m.addControl(new maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right')
       stopSafeControls = observeMapSafeControls(m, ref.current)

@@ -78,6 +78,47 @@ func TestConfigInvalidIntFallback(t *testing.T) {
 	}
 }
 
+func TestConfigCookieAuthSettings(t *testing.T) {
+	t.Setenv("SW_COOKIE_SECURE", "")
+	t.Setenv("SW_COOKIE_SAMESITE", "")
+	t.Setenv("SW_ALLOW_TILE_QUERY_TOKEN", "")
+
+	def := Load()
+	if def.CookieSecureMode != "auto" {
+		t.Fatalf("CookieSecureMode 默认值应为 auto，实际 %q", def.CookieSecureMode)
+	}
+	if def.CookieSameSite != "lax" {
+		t.Fatalf("CookieSameSite 默认值应为 lax，实际 %q", def.CookieSameSite)
+	}
+	if def.AllowTileQueryToken {
+		t.Fatalf("AllowTileQueryToken 默认值应为 false")
+	}
+
+	t.Setenv("SW_COOKIE_SECURE", " TRUE ")
+	t.Setenv("SW_COOKIE_SAMESITE", " Strict ")
+	t.Setenv("SW_ALLOW_TILE_QUERY_TOKEN", "true")
+	cfg := Load()
+	if cfg.CookieSecureMode != "true" || cfg.CookieSameSite != "strict" || !cfg.AllowTileQueryToken {
+		t.Fatalf("Cookie 配置环境变量解析失败: secure=%q sameSite=%q allowTile=%v", cfg.CookieSecureMode, cfg.CookieSameSite, cfg.AllowTileQueryToken)
+	}
+
+	t.Setenv("SW_COOKIE_SECURE", " false ")
+	t.Setenv("SW_COOKIE_SAMESITE", " NONE ")
+	t.Setenv("SW_ALLOW_TILE_QUERY_TOKEN", "0")
+	cfg = Load()
+	if cfg.CookieSecureMode != "false" || cfg.CookieSameSite != "none" || cfg.AllowTileQueryToken {
+		t.Fatalf("Cookie 配置大小写解析失败: secure=%q sameSite=%q allowTile=%v", cfg.CookieSecureMode, cfg.CookieSameSite, cfg.AllowTileQueryToken)
+	}
+
+	t.Setenv("SW_COOKIE_SECURE", "invalid-value")
+	t.Setenv("SW_COOKIE_SAMESITE", "cross-site")
+	t.Setenv("SW_ALLOW_TILE_QUERY_TOKEN", "maybe")
+	cfg = Load()
+	if cfg.CookieSecureMode != "auto" || cfg.CookieSameSite != "lax" || cfg.AllowTileQueryToken {
+		t.Fatalf("Cookie 非法值未回退默认值: secure=%q sameSite=%q allowTile=%v", cfg.CookieSecureMode, cfg.CookieSameSite, cfg.AllowTileQueryToken)
+	}
+}
+
 func TestValidateSecurityProdDemoGate(t *testing.T) {
 	const secret = "unit-test-jwt-secret"
 	cases := []struct {

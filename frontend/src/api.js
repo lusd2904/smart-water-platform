@@ -1,11 +1,9 @@
-// 统一接口层：自动带 token 与当前组织（X-Org-ID），401 跳登录
+// 统一接口层：使用 HttpOnly Cookie 会话认证并透传当前组织（X-Org-ID），401 跳登录
 import axios from 'axios'
 
-export const http = axios.create({ baseURL: '/api', timeout: 60000 })
+export const http = axios.create({ baseURL: '/api', timeout: 60000, withCredentials: true })
 
 http.interceptors.request.use(cfg => {
-  const t = localStorage.getItem('sw_token')
-  if (t) cfg.headers.Authorization = 'Bearer ' + t
   const org = localStorage.getItem('sw_org')
   if (org) cfg.headers['X-Org-ID'] = org
   return cfg
@@ -16,7 +14,9 @@ http.interceptors.response.use(
     return r.data.data
   },
   e => {
-    if (e.response?.status === 401) { localStorage.removeItem('sw_token'); location.href = '/login' }
+    if (e.response?.status === 401 && location.pathname !== '/login') {
+      location.href = '/login'
+    }
     return Promise.reject(new Error(e.response?.data?.msg || e.message))
   })
 
@@ -62,8 +62,8 @@ export const api = {
   deviceMaint: id => http.get(`/devices/${id}/maint`),
 }
 
-// 底图瓦片：统一走后端 /api/tiles 代理（后端拉取高德瓦片并缓存，内网/离线可用）
-export const TILE_URL = () => `/api/tiles/{z}/{x}/{y}.png?token=${encodeURIComponent(localStorage.getItem('sw_token') || '')}`
+// 底图瓦片：统一走后端 /api/tiles 代理（依赖 HttpOnly Cookie 鉴权，不再拼接 URL 查询令牌）
+export const TILE_URL = () => '/api/tiles/{z}/{x}/{y}.png'
 
 // useApi：页面取数小工具
 import { useEffect, useState } from 'react'

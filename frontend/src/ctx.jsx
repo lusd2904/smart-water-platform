@@ -54,6 +54,7 @@ export function AppProvider({ children }) {
   const [nav, setNav] = useState([])
   const [orgId, setOrgIdState] = useState(localStorage.getItem('sw_org') || '')
   const [ver, setVer] = useState(0) // 切换组织时递增，页面依赖它刷新
+  const [authed, setAuthed] = useState(false)
   const [initError, setInitError] = useState('')
   const reqSeq = useRef(0)
   const aliveRef = useRef(true)
@@ -61,13 +62,16 @@ export function AppProvider({ children }) {
   const reload = useCallback(() => {
     const seq = ++reqSeq.current
     setInitError('')
-    return Promise.all([api.me(), api.orgTree(), api.nav()]).then(([m, t, n]) => {
+    return api.me().then(async m => {
+      if (!aliveRef.current || seq !== reqSeq.current) return
+      const [t, n] = await Promise.all([api.orgTree(), api.nav()])
       if (!aliveRef.current || seq !== reqSeq.current) return
       setMe(m); setOrgs(t); setNav(liveNav(n))
       if (!localStorage.getItem('sw_org')) {
         localStorage.setItem('sw_org', m.rootOrg.id)
         setOrgIdState(String(m.rootOrg.id))
       }
+      setAuthed(true)
       setInitError('')
     }).catch(e => {
       if (!aliveRef.current || seq !== reqSeq.current) return
@@ -85,6 +89,10 @@ export function AppProvider({ children }) {
   const flat = flatten(orgs)
   const org = flat.find(o => String(o.id) === String(orgId)) || flat[0]
   const plantOrgs = flat.filter(o => o.type === 'plant')
+  // 会话校验完成前仅渲染深色占位，避免未登录时子页面挂载闪烁或并发 401
+  if (!authed && !initError) {
+    return <div style={{ minHeight: '100vh', background: '#021028' }} />
+  }
   return (
     <Ctx.Provider value={{ me, orgs, flat, org, orgId, setOrgId, nav, ver, plantOrgs, initError, reload }}>
       {initError && (
@@ -94,7 +102,7 @@ export function AppProvider({ children }) {
           <button type="button" onClick={reload} style={retryBtnStyle}>重试</button>
         </div>
       )}
-      {children}
+      {authed ? children : <div style={{ minHeight: '100vh', background: '#021028' }} />}
     </Ctx.Provider>
   )
 }

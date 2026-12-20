@@ -84,6 +84,9 @@ func TestAuthScopeCacheAndInvalidate(t *testing.T) {
 
 func TestAuthRejectsCrossOrgAndOnlyTileQueryToken(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	SetAllowTileQueryToken(false)
+	defer SetAllowTileQueryToken(false)
+
 	db := middlewareDB(t)
 	root := model.Org{Path: "/1/"}
 	other := model.Org{Path: "/2/"}
@@ -95,18 +98,45 @@ func TestAuthRejectsCrossOrgAndOnlyTileQueryToken(t *testing.T) {
 	authMW := Auth(signer, db)
 	r.GET("/api/private", authMW, func(c *gin.Context) { c.Status(204) })
 	r.GET("/api/tiles/:z/:x/:y", authMW, func(c *gin.Context) { c.Status(204) })
+
+	// 普通接口始终拒绝 URL query token
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/private?token="+token, nil)
 	r.ServeHTTP(w, req)
 	if w.Code != 401 {
-		t.Fatalf("query token status=%d", w.Code)
+		t.Fatalf("普通接口 query token 应返回 401，实际 %d", w.Code)
 	}
+
+	// 默认情况下瓦片接口也拒绝 URL query token
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/tiles/1/2/3?token="+token, nil)
+	r.ServeHTTP(w, req)
+	if w.Code != 401 {
+		t.Fatalf("默认瓦片接口 query token 应返回 401，实际 %d", w.Code)
+	}
+
+	// 显式开启瓦片 query token 兼容开关后应放行瓦片接口
+	SetAllowTileQueryToken(true)
 	w = httptest.NewRecorder()
 	req = httptest.NewRequest("GET", "/api/tiles/1/2/3?token="+token, nil)
 	r.ServeHTTP(w, req)
 	if w.Code != 204 {
-		t.Fatalf("tile status=%d", w.Code)
+		t.Fatalf("开启开关后瓦片接口 query token 应返回 204，实际 %d", w.Code)
 	}
+	SetAllowTileQueryToken(false)
+
+	// 携带 HttpOnly 会话 Cookie 访问普通接口和瓦片接口均放行
+	for _, path := range []string{"/api/private", "/api/tiles/1/2/3"} {
+		w = httptest.NewRecorder()
+		req = httptest.NewRequest("GET", path, nil)
+		req.AddCookie(&http.Cookie{Name: AuthCookieName, Value: token})
+		r.ServeHTTP(w, req)
+		if w.Code != 204 {
+			t.Fatalf("Cookie 访问 %s 应返回 204，实际 %d", path, w.Code)
+		}
+	}
+
+	// 跨组织 X-Org-ID 返回 403
 	w = httptest.NewRecorder()
 	req = httptest.NewRequest("GET", "/api/private", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -268,6 +298,51 @@ func TestCORSAllowlist(t *testing.T) {
 		if tc.want != "" && w.Header().Get("Vary") != "Origin" {
 			t.Fatal("missing Vary: Origin")
 		}
+	}
+}
+
+func TestCORSAllowCredentialsOnlyForWhitelist(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// 白名单命中应回显 Origin 并设置 Access-Control-Allow-Credentials: true
+	rw := gin.New()
+	rw.Use(CORSWithOrigins("https://app.example.com, https://admin.example.com"))
+	rw.GET("/", func(c *gin.Context) { c.Status(200) })
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	rw.ServeHTTP(w, req)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
+		t.Fatalf("白名单命中未回显 Origin，实际 %q", got)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("白名单命中应设置 Access-Control-Allow-Credentials=true，实际 %q", got)
+	}
+
+	// 白名单未命中不应设置 Allow-Origin 与 Allow-Credentials
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://evil.example.com")
+	rw.ServeHTTP(w, req)
+	if w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("非白名单来源不应返回 CORS 凭据头")
+	}
+
+	// 通配符模式绝不能返回 Access-Control-Allow-Credentials
+	rWild := gin.New()
+	rWild.Use(CORSWithOrigins("*"))
+	rWild.GET("/", func(c *gin.Context) { c.Status(200) })
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	rWild.ServeHTTP(w, req)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("通配符模式应返回 *，实际 %q", got)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("通配符模式禁止返回 Access-Control-Allow-Credentials，实际 %q", got)
 	}
 }
 

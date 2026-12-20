@@ -494,8 +494,6 @@ const ATT_CAT_LABEL = {
 }
 function attAuthHeaders() {
   const h = {}
-  const t = localStorage.getItem('sw_token')
-  if (t) h.Authorization = 'Bearer ' + t
   const org = localStorage.getItem('sw_org')
   if (org) h['X-Org-ID'] = org
   return h
@@ -571,12 +569,12 @@ export function AttachPanel({ bizType, bizId, plantId = 0, category = 'evidence'
     try {
       const res = await fetch('/api/biz/files/upload', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: attAuthHeaders(),
         body: fd,
       })
       if (res.status === 401) {
-        localStorage.removeItem('sw_token')
-        location.href = '/login'
+        if (location.pathname !== '/login') location.href = '/login'
         return
       }
       const json = await res.json().catch(() => ({}))
@@ -594,10 +592,9 @@ export function AttachPanel({ bizType, bizId, plantId = 0, category = 'evidence'
 
   const handlePreview = async item => {
     try {
-      const res = await fetch(`/api/biz/files/${item.id}/preview`, { headers: attAuthHeaders() })
+      const res = await fetch(`/api/biz/files/${item.id}/preview`, { credentials: 'same-origin', headers: attAuthHeaders() })
       if (res.status === 401) {
-        localStorage.removeItem('sw_token')
-        location.href = '/login'
+        if (location.pathname !== '/login') location.href = '/login'
         return
       }
       if (!res.ok) {
@@ -622,10 +619,9 @@ export function AttachPanel({ bizType, bizId, plantId = 0, category = 'evidence'
 
   const handleDownload = async item => {
     try {
-      const res = await fetch(`/api/biz/files/${item.id}/download`, { headers: attAuthHeaders() })
+      const res = await fetch(`/api/biz/files/${item.id}/download`, { credentials: 'same-origin', headers: attAuthHeaders() })
       if (res.status === 401) {
-        localStorage.removeItem('sw_token')
-        location.href = '/login'
+        if (location.pathname !== '/login') location.href = '/login'
         return
       }
       if (!res.ok) {

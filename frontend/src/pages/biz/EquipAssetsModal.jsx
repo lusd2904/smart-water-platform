@@ -51,14 +51,17 @@ export async function downloadAssetCsv(assetType, plantId) {
   try {
     const qs = new URLSearchParams({ assetType: assetType || 'device' })
     if (plantId) qs.set('plantId', plantId)
-    const token = localStorage.getItem('sw_token') || ''
     const org = localStorage.getItem('sw_org') || ''
     const resp = await fetch(`/api/biz/equip/assets/export?${qs.toString()}`, {
+      credentials: 'same-origin',
       headers: {
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...(org ? { 'X-Org-ID': org } : {}),
       },
     })
+    if (resp.status === 401) {
+      if (location.pathname !== '/login') location.href = '/login'
+      return
+    }
     if (!resp.ok) {
       let msg = `导出失败 (${resp.status})`
       try {

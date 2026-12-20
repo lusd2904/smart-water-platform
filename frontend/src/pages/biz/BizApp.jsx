@@ -222,15 +222,21 @@ function useLiveAlerts() {
 
     const connect = async () => {
       if (!alive) return
-      const token = localStorage.getItem('sw_token') || ''
-      if (!token) return
+      const org = localStorage.getItem('sw_org') || ''
+      const headers = { Accept: 'text/event-stream' }
+      if (org) headers['X-Org-ID'] = org
       ctrl = new AbortController()
       try {
         const res = await fetch('/api/biz/work/stream', {
           method: 'GET',
-          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
+          credentials: 'same-origin',
+          headers,
           signal: ctrl.signal,
         })
+        if (res.status === 401) {
+          if (location.pathname !== '/login') location.href = '/login'
+          return
+        }
         if (!res.ok || !res.body) throw new Error('sse unavailable')
         backoff = 2000
         const reader = res.body.getReader()

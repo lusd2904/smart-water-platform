@@ -44,6 +44,8 @@ type cachedScope struct {
 }
 
 const (
+	// AuthCookieName 会话认证 HttpOnly Cookie 名称。
+	AuthCookieName    = "sw_session"
 	scopeKey          = "sw.scope"
 	scopeCacheTTL     = 30 * time.Second
 	userCacheTTL      = 30 * time.Second
@@ -54,7 +56,15 @@ const (
 	cachePrefixRevoke = "auth:revoked:"
 )
 
-var defaultCache atomic.Pointer[cache.Store]
+var (
+	defaultCache        atomic.Pointer[cache.Store]
+	allowTileQueryToken atomic.Bool
+)
+
+// SetAllowTileQueryToken 控制是否允许 /api/tiles/ 接口从 URL query token 读取鉴权令牌（默认关闭）。
+func SetAllowTileQueryToken(allow bool) {
+	allowTileQueryToken.Store(allow)
+}
 
 func init() {
 	defaultCache.Store(cache.NewMemory())
@@ -177,10 +187,17 @@ func loadUserSnapshot(ctx context.Context, db *gorm.DB, uid uint) (userSnapshot,
 
 func Auth(s *auth.Signer, db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		h := c.GetHeader("Authorization")
-		tok := strings.TrimPrefix(h, "Bearer ")
-		if tok == "" && strings.HasPrefix(c.Request.URL.Path, "/api/tiles/") {
-			tok = c.Query("token")
+		tok := ""
+		if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			tok = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+		}
+		if tok == "" {
+			if ck, err := c.Cookie(AuthCookieName); err == nil {
+				tok = strings.TrimSpace(ck)
+			}
+		}
+		if tok == "" && allowTileQueryToken.Load() && strings.HasPrefix(c.Request.URL.Path, "/api/tiles/") {
+			tok = strings.TrimSpace(c.Query("token"))
 		}
 		cl, err := s.Parse(tok)
 		if err != nil {
@@ -350,6 +367,7 @@ func CORSWithOrigins(allowedOrigins string) gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Origin", "*")
 		} else if _, ok := allowed[origin]; origin != "" && ok {
 			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
 			c.Header("Vary", "Origin")
 		}
 		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Org-ID")

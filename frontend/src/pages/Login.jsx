@@ -1,5 +1,5 @@
 // T23 登录页：左品牌区 + 右玻璃登录卡（样式见 ./login.css，全部限定在 .lg-root 下）
-// 登录逻辑与旧版一致：api.login → 写 sw_token / sw_org → 跳转 '/'
+// 登录逻辑：api.login 由后端下发 HttpOnly Cookie → 仅写非敏感 sw_org → 跳转 '/'
 import React, { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
@@ -91,7 +91,7 @@ export default function Login() {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
       const r = await api.login(u, p)
-      localStorage.setItem('sw_token', r.token); localStorage.setItem('sw_org', r.user.orgId)
+      localStorage.setItem('sw_org', r.user.orgId)
       location.href = '/'
     } catch (x) { setErr(x.message); setBusy(false) }
   }

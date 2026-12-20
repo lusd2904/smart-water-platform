@@ -41,12 +41,14 @@ function FieldPhotoPicker({ label = '现场拍照 / 选图留证', bizType, bizI
     if (plantId) fd.append('plantId', String(plantId))
     setUploading(true)
     try {
-      const token = localStorage.getItem('sw_token')
       const org = localStorage.getItem('sw_org')
       const headers = {}
-      if (token) headers.Authorization = 'Bearer ' + token
       if (org) headers['X-Org-ID'] = org
-      const res = await fetch('/api/biz/files/upload', { method: 'POST', headers, body: fd })
+      const res = await fetch('/api/biz/files/upload', { method: 'POST', credentials: 'same-origin', headers, body: fd })
+      if (res.status === 401) {
+        if (location.pathname !== '/login') location.href = '/login'
+        return
+      }
       const json = await res.json().catch(() => ({}))
       if (!res.ok || (json && json.code !== undefined && json.code !== 0)) {
         throw new Error(json?.msg || `上传失败 (${res.status})`)

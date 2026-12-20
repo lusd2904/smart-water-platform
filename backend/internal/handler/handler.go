@@ -111,6 +111,9 @@ func groupDashboardCacheKey(orgID uint, plantIDs []uint) string {
 }
 
 func (h *H) Register(r *gin.Engine) {
+	if h.Config != nil {
+		mw.SetAllowTileQueryToken(h.Config.AllowTileQueryToken)
+	}
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) { resp.OK(c, gin.H{"status": "up", "model": h.AI.DisplayName()}) })
 	api.POST("/auth/login", h.login)
@@ -259,6 +262,51 @@ func (h *H) canAccessReportTemplate(sc *mw.Scope, tpl model.ReportTemplate) bool
 }
 
 // ---------- 认证 ----------
+// setAuthCookie 写入或清除 HttpOnly 会话 Cookie。
+func (h *H) setAuthCookie(c *gin.Context, tok string, maxAge int) {
+	sameSite := http.SameSiteLaxMode
+	secureMode := "auto"
+	if h != nil && h.Config != nil {
+		switch strings.ToLower(strings.TrimSpace(h.Config.CookieSameSite)) {
+		case "strict":
+			sameSite = http.SameSiteStrictMode
+		case "none":
+			sameSite = http.SameSiteNoneMode
+		default:
+			sameSite = http.SameSiteLaxMode
+		}
+		switch strings.ToLower(strings.TrimSpace(h.Config.CookieSecureMode)) {
+		case "true":
+			secureMode = "true"
+		case "false":
+			secureMode = "false"
+		default:
+			secureMode = "auto"
+		}
+	}
+	var secure bool
+	switch secureMode {
+	case "true":
+		secure = true
+	case "false":
+		secure = false
+	default:
+		secure = (c.Request != nil && c.Request.TLS != nil) || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+	}
+	if sameSite == http.SameSiteNoneMode {
+		secure = true
+	}
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     mw.AuthCookieName,
+		Value:    tok,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		SameSite: sameSite,
+		Secure:   secure,
+	})
+}
+
 func (h *H) login(c *gin.Context) {
 	var in struct{ Username, Password string }
 	if c.ShouldBindJSON(&in) != nil {
@@ -328,6 +376,7 @@ func (h *H) login(c *gin.Context) {
 		return
 	}
 	u.Role = &r
+	h.setAuthCookie(c, tok, 43200)
 	h.recordAuditWithUser(c, u.ID, u.Username, r.Code, "auth.login.ok", c.Request.URL.Path, "登录成功", http.StatusOK)
 	resp.OK(c, gin.H{"token": tok, "user": u})
 }
@@ -349,6 +398,7 @@ func (h *H) logout(c *gin.Context) {
 		return
 	}
 	mw.InvalidateUserCache(sc.UserID)
+	h.setAuthCookie(c, "", -1)
 	h.recordAudit(c, "auth.logout", c.Request.URL.Path, "主动退出登录并吊销当前令牌", http.StatusOK)
 	resp.OK(c, gin.H{"ok": true})
 }
