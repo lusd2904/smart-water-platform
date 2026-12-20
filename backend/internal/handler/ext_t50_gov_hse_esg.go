@@ -26,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/dataplatform"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -522,13 +523,13 @@ func t50GovEsgEvaluateChecks(db *gorm.DB, pkg *T50GovReportPackage) ([]t50GovEsg
 
 	// 跨表安全查询外部业务表（HasTable 兜底）
 	var (
-		hasMonthly    bool
-		monthlyInflow float64
-		monthlyPower  float64
-		monthlySludge float64
-		monthlyDays   int
-		approvedDays  int
-		monthlyPass   float64
+		hasMonthly        bool
+		monthlyInflow     float64
+		monthlyPower      float64
+		monthlySludge     float64
+		monthlyDays       int
+		approvedDays      int
+		monthlyPass       float64
 		monthlyCount      int
 		quarterlyProrated bool
 		baselineInflow    float64
@@ -1048,6 +1049,17 @@ func (h *H) t50GovEsgOverview(c *gin.Context) {
 			"riskColorSeries":    []gin.H{},
 			"stdElementSeries":   []gin.H{},
 			"esgDimSeries":       []gin.H{},
+			"dataSource":         "ods_fallback",
+			"adsGovSummary": gin.H{
+				"month":                "",
+				"plantCount":           0,
+				"totalInflowKt":        0.0,
+				"totalPowerMwh":        0.0,
+				"totalSludgeT":         0.0,
+				"totalCarbonEmissionT": 0.0,
+				"avgComplianceRate":    0.0,
+				"avgQualityScore":      0.0,
+			},
 		})
 		return
 	}
@@ -1265,6 +1277,71 @@ func (h *H) t50GovEsgOverview(c *gin.Context) {
 		})
 	}
 
+	// 6. 读取数据中台 ADS 主管部门月度上报汇总（严格按厂站数据权限隔离）
+	adsPlantIDs := sc.PlantIDs
+	if rawPID := strings.TrimSpace(c.Query("plantId")); rawPID != "" {
+		if pid, err := strconv.ParseUint(rawPID, 10, 32); err == nil && pid > 0 {
+			adsPlantIDs = []uint{uint(pid)}
+		}
+	}
+	dataSource := "ods_fallback"
+	adsGovSummary := gin.H{
+		"month":                "",
+		"plantCount":           0,
+		"totalInflowKt":        0.0,
+		"totalPowerMwh":        0.0,
+		"totalSludgeT":         0.0,
+		"totalCarbonEmissionT": 0.0,
+		"avgComplianceRate":    0.0,
+		"avgQualityScore":      0.0,
+	}
+	if len(adsPlantIDs) > 0 && h.DB.Migrator().HasTable(&dataplatform.AdsGovReport{}) {
+		if govRows, err := dataplatform.LoadAdsGovReport(c.Request.Context(), h.DB, h.Cache, adsPlantIDs, ""); err == nil && len(govRows) > 0 {
+			latestMonth := ""
+			for _, gr := range govRows {
+				if gr.Month != "" && gr.Month > latestMonth {
+					latestMonth = gr.Month
+				}
+			}
+			if latestMonth != "" {
+				var (
+					plantCount int
+					inflowSum  float64
+					powerSum   float64
+					sludgeSum  float64
+					carbonSum  float64
+					compSum    float64
+					qualitySum float64
+				)
+				for _, gr := range govRows {
+					if gr.Month != latestMonth {
+						continue
+					}
+					plantCount++
+					inflowSum += gr.TotalInflowKt
+					powerSum += gr.TotalPowerMwh
+					sludgeSum += gr.TotalSludgeT
+					carbonSum += gr.TotalCarbonEmissionT
+					compSum += gr.ComplianceRate
+					qualitySum += gr.QualityScore
+				}
+				if plantCount > 0 {
+					dataSource = "ads"
+					adsGovSummary = gin.H{
+						"month":                latestMonth,
+						"plantCount":           plantCount,
+						"totalInflowKt":        t50GovEsgRound2(inflowSum),
+						"totalPowerMwh":        t50GovEsgRound2(powerSum),
+						"totalSludgeT":         t50GovEsgRound2(sludgeSum),
+						"totalCarbonEmissionT": math.Round(carbonSum*1000) / 1000,
+						"avgComplianceRate":    t50GovEsgRound2(compSum / float64(plantCount)),
+						"avgQualityScore":      t50GovEsgRound2(qualitySum / float64(plantCount)),
+					}
+				}
+			}
+		}
+	}
+
 	resp.OK(c, gin.H{
 		"govPkgCount":        len(pkgs),
 		"govAcceptedCount":   acceptedCnt,
@@ -1291,6 +1368,8 @@ func (h *H) t50GovEsgOverview(c *gin.Context) {
 		"esgDimSeries":       esgDimSeries,
 		"riskColorSeries":    riskColorSeries,
 		"stdElementSeries":   stdElementSeries,
+		"dataSource":         dataSource,
+		"adsGovSummary":      adsGovSummary,
 	})
 }
 

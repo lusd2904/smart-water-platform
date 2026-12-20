@@ -18,6 +18,7 @@ import (
 	"swplatform/internal/auth"
 	"swplatform/internal/cache"
 	"swplatform/internal/config"
+	"swplatform/internal/dataplatform"
 	"swplatform/internal/dsl"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -505,20 +506,41 @@ func (h *H) groupDashboard(c *gin.Context) {
 		}
 	}
 	ids = wwtpIDs
-	yd, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "pac", "carbon", "sludge"}, TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
-	if yd != nil {
-		yd.Columns = append(yd.Columns, dsl.Column{Key: "kwhPerKt", Name: "吨水电耗（千吨口径）", Unit: "kWh/千吨"})
-		for _, row := range yd.Rows {
-			row["kwhPerKt"] = nil
-			p, pOK := row["power"].(float64)
-			q, qOK := row["inflow"].(float64)
-			if pOK && qOK && q > 0 {
-				row["kwhPerKt"] = math.Round(p/q*1_000_000) / 1000
+	var (
+		yd              *dsl.Result
+		byPlant         *dsl.Result
+		trend           *dsl.Result
+		dataSource      = "ods_fallback"
+		adsAsOf         string
+		adsQualityScore float64
+	)
+	if len(ids) > 0 && h.DB.Migrator().HasTable(&dataplatform.AdsCockpitKpi{}) {
+		adsRows, adsErr := dataplatform.LoadAdsCockpit(c.Request.Context(), h.DB, h.Cache, ids)
+		if adsErr == nil && len(adsRows) > 0 {
+			trendRows, trendErr := dataplatform.LoadAdsOpsTrend(c.Request.Context(), h.DB, h.Cache, ids, 30)
+			if trendErr != nil {
+				trendRows = nil
 			}
+			yd, byPlant, trend, adsAsOf, adsQualityScore = h.buildGroupDashboardFromADS(adsRows, trendRows)
+			dataSource = "ads"
 		}
 	}
-	byPlant, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "cod_out", "nh3_out", "tn_out", "tp_out"}, GroupBy: "plant", TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
-	trend, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power"}, GroupBy: "time", Granularity: "day", TimeRange: dsl.TimeRange{Preset: "last_30d"}}, ids)
+	if dataSource != "ads" {
+		yd, _ = h.run(dsl.Query{Metrics: []string{"inflow", "power", "pac", "carbon", "sludge"}, TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
+		if yd != nil {
+			yd.Columns = append(yd.Columns, dsl.Column{Key: "kwhPerKt", Name: "吨水电耗（千吨口径）", Unit: "kWh/千吨"})
+			for _, row := range yd.Rows {
+				row["kwhPerKt"] = nil
+				p, pOK := row["power"].(float64)
+				q, qOK := row["inflow"].(float64)
+				if pOK && qOK && q > 0 {
+					row["kwhPerKt"] = math.Round(p/q*1_000_000) / 1000
+				}
+			}
+		}
+		byPlant, _ = h.run(dsl.Query{Metrics: []string{"inflow", "power", "cod_out", "nh3_out", "tn_out", "tp_out"}, GroupBy: "plant", TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
+		trend, _ = h.run(dsl.Query{Metrics: []string{"inflow", "power"}, GroupBy: "time", Granularity: "day", TimeRange: dsl.TimeRange{Preset: "last_30d"}}, ids)
+	}
 	type t29i13LivePoint struct {
 		PointID   uint      `json:"pointId"`
 		PlantID   uint      `json:"plantId"`
@@ -688,11 +710,156 @@ func (h *H) groupDashboard(c *gin.Context) {
 		orgs = []model.Org{}
 	}
 	payload := gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend, "live": t29i13Live,
-		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs}
+		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs,
+		"dataSource": dataSource}
+	if dataSource == "ads" {
+		payload["adsAsOf"] = adsAsOf
+		payload["adsQualityScore"] = adsQualityScore
+	}
 	if store != nil {
 		_ = store.SetJSON(c.Request.Context(), cacheKey, payload, dashboardCacheTTL)
 	}
 	resp.OK(c, payload)
+}
+
+// buildGroupDashboardFromADS 基于数仓 ADS 驾驶舱宽表与运营日趋势构建与实时 DSL 查询等价的结果结构。
+func (h *H) buildGroupDashboardFromADS(adsRows []dataplatform.AdsCockpitKpi, trendRows []dataplatform.DwsOpsDay) (yd, byPlant, trend *dsl.Result, adsAsOf string, adsQualityScore float64) {
+	mm := h.metricMap()
+	colOf := func(code, fallbackName, fallbackUnit string) dsl.Column {
+		if mi, ok := mm[code]; ok {
+			return dsl.Column{Key: code, Name: mi.Name, Unit: mi.Unit}
+		}
+		return dsl.Column{Key: code, Name: fallbackName, Unit: fallbackUnit}
+	}
+	round3 := func(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+	var sumInflow, sumPower, sumPac, sumCarbon, sumSludge, qualitySum float64
+	plantRows := make([]map[string]any, 0, len(adsRows))
+	for _, r := range adsRows {
+		sumInflow += r.Inflow
+		sumPower += r.Power
+		sumPac += r.Pac
+		sumCarbon += r.Carbon
+		sumSludge += r.Sludge
+		qualitySum += r.DataQualityScore
+		if r.StatDay > adsAsOf {
+			adsAsOf = r.StatDay
+		}
+		plantRows = append(plantRows, map[string]any{
+			"dim":     r.PlantName,
+			"plantId": r.PlantID,
+			"inflow":  round3(r.Inflow),
+			"power":   round3(r.Power),
+			"cod_out": round3(r.CodOut),
+			"nh3_out": round3(r.Nh3Out),
+			"tn_out":  round3(r.TnOut),
+			"tp_out":  round3(r.TpOut),
+		})
+	}
+	sort.Slice(plantRows, func(i, j int) bool {
+		return fmt.Sprint(plantRows[i]["dim"]) < fmt.Sprint(plantRows[j]["dim"])
+	})
+	if len(adsRows) > 0 {
+		adsQualityScore = math.Round(qualitySum/float64(len(adsRows))*10) / 10
+	}
+
+	ydRow := map[string]any{
+		"dim":    "合计",
+		"inflow": round3(sumInflow),
+		"power":  round3(sumPower),
+		"pac":    round3(sumPac),
+		"carbon": round3(sumCarbon),
+		"sludge": round3(sumSludge),
+	}
+	yd = &dsl.Result{
+		Query: dsl.Query{
+			Metrics:   []string{"inflow", "power", "pac", "carbon", "sludge"},
+			GroupBy:   "none",
+			TimeRange: dsl.TimeRange{Preset: "yesterday"},
+		},
+		Columns: []dsl.Column{
+			{Key: "dim", Name: "范围"},
+			colOf("inflow", "进水量", "m³"),
+			colOf("power", "用电量", "kWh"),
+			colOf("pac", "PAC投加量", "kg"),
+			colOf("carbon", "碳源投加量", "kg"),
+			colOf("sludge", "污泥产量", "t"),
+		},
+		Rows: []map[string]any{ydRow},
+	}
+	derive(yd)
+	yd.Columns = append(yd.Columns, dsl.Column{Key: "kwhPerKt", Name: "吨水电耗（千吨口径）", Unit: "kWh/千吨"})
+	ydRow["kwhPerKt"] = nil
+	if sumInflow > 0 {
+		ydRow["kwhPerKt"] = math.Round(sumPower/sumInflow*1_000_000) / 1000
+	}
+
+	byPlant = &dsl.Result{
+		Query: dsl.Query{
+			Metrics:   []string{"inflow", "power", "cod_out", "nh3_out", "tn_out", "tp_out"},
+			GroupBy:   "plant",
+			TimeRange: dsl.TimeRange{Preset: "yesterday"},
+		},
+		Columns: []dsl.Column{
+			{Key: "dim", Name: "厂站"},
+			colOf("inflow", "进水量", "m³"),
+			colOf("power", "用电量", "kWh"),
+			colOf("cod_out", "出水COD", "mg/L"),
+			colOf("nh3_out", "出水氨氮", "mg/L"),
+			colOf("tn_out", "出水总氮", "mg/L"),
+			colOf("tp_out", "出水总磷", "mg/L"),
+		},
+		Rows: plantRows,
+	}
+	derive(byPlant)
+
+	type dayAgg struct {
+		inflow float64
+		power  float64
+	}
+	dayMap := make(map[string]*dayAgg)
+	for _, tr := range trendRows {
+		if tr.Day == "" {
+			continue
+		}
+		ag := dayMap[tr.Day]
+		if ag == nil {
+			ag = &dayAgg{}
+			dayMap[tr.Day] = ag
+		}
+		ag.inflow += tr.InflowSum
+		ag.power += tr.PowerSum
+	}
+	days := make([]string, 0, len(dayMap))
+	for d := range dayMap {
+		days = append(days, d)
+	}
+	sort.Strings(days)
+	tRows := make([]map[string]any, 0, len(days))
+	for _, d := range days {
+		ag := dayMap[d]
+		tRows = append(tRows, map[string]any{
+			"dim":    d,
+			"inflow": round3(ag.inflow),
+			"power":  round3(ag.power),
+		})
+	}
+	trend = &dsl.Result{
+		Query: dsl.Query{
+			Metrics:     []string{"inflow", "power"},
+			GroupBy:     "time",
+			Granularity: "day",
+			TimeRange:   dsl.TimeRange{Preset: "last_30d"},
+		},
+		Columns: []dsl.Column{
+			{Key: "dim", Name: "时间"},
+			colOf("inflow", "进水量", "m³"),
+			colOf("power", "用电量", "kWh"),
+		},
+		Rows: tRows,
+	}
+	derive(trend)
+	return yd, byPlant, trend, adsAsOf, adsQualityScore
 }
 
 // ---------- 厂站 ----------
