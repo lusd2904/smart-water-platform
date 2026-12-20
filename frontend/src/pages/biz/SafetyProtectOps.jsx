@@ -1,10 +1,21 @@
 // T45-04：安全培训考试 / 消防设施点检与一键报修 / 电子围栏与人员定位 SOS 闭环
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager,
   Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check,
   BizChart, fmtN, fmtT, today,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 import { exportCsv } from './ReportMonthly'
 
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
@@ -57,9 +68,13 @@ function defaultExpireNextYear() {
 }
 
 export default function SafetyProtectOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('safety.hazard.handle') || can('safety.hazard.accept')
+  const canApprove = can('safety.hazard.accept') || can('safety.permit.approve')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'fire' ? 'fire' : rawTab === 'sos' ? 'sos' : 'training'
+  const focusId = Number(qs('id')) || null
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const ov = useLoad(() => biz.get('/t45-safety-doc/overview', { plantId }), [plantId])
@@ -69,6 +84,15 @@ export default function SafetyProtectOps() {
   const fireBad = d?.fire ? (d.fire.overdue ?? 0) + (d.fire.fault ?? 0) : null
 
   return <>
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
     <div className="biz-stats" style={{ marginBottom: 14 }}>
       <Stat
         k="培训考核通过率"
@@ -127,6 +151,9 @@ export default function SafetyProtectOps() {
         setPlantId={setPlantId}
         chartRows={d?.charts?.trainingByCategory || []}
         onChanged={ov.reload}
+        canEdit={canEdit}
+        canApprove={canApprove}
+        focusId={focusId}
       />
     )}
     {tab === 'fire' && (
@@ -135,6 +162,8 @@ export default function SafetyProtectOps() {
         plantId={plantId}
         setPlantId={setPlantId}
         onChanged={ov.reload}
+        canEdit={canEdit}
+        focusId={focusId}
       />
     )}
     {tab === 'sos' && (
@@ -143,6 +172,9 @@ export default function SafetyProtectOps() {
         plantId={plantId}
         setPlantId={setPlantId}
         onChanged={ov.reload}
+        canEdit={canEdit}
+        canApprove={canApprove}
+        focusId={focusId}
       />
     )}
   </>
@@ -150,7 +182,7 @@ export default function SafetyProtectOps() {
 
 // ---------------------------------------------------------------- Tab 1: 安全培训与考核准入
 
-function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
+function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged, canEdit, canApprove, focusId }) {
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -257,7 +289,7 @@ function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
   }
 
   const columns = [
-    { k: 'trainCode', t: '培训编号', w: 165, r: r => <span style={NUM_STYLE}>{r.trainCode}</span> },
+    { k: 'trainCode', t: '培训编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.trainCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'plantName', t: '厂站', w: 110, r: r => r.plantName || '--' },
     { k: 'topic', t: '培训主题', r: r => <b>{r.topic}</b> },
     { k: 'category', t: '类别', w: 95, r: r => <Tag c="blue">{r.category}</Tag> },
@@ -272,7 +304,9 @@ function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
     { k: 'status', t: '状态', w: 95, r: r => statusBadge(TRAIN_STATUS, r.status) },
     {
       k: 'op', t: '操作', w: 105, fixed: 'right',
-      r: r => <Btn sm kind={r.status === 'passed' ? 'soft' : 'pri'} onClick={() => openScore(r)}>{r.status === 'failed' ? '补考录分' : '录入成绩'}</Btn>,
+      r: r => canApprove
+        ? <Btn sm kind={r.status === 'passed' ? 'soft' : 'pri'} onClick={() => openScore(r)}>{r.status === 'failed' ? '补考录分' : '录入成绩'}</Btn>
+        : <span className="biz-muted">只读</span>,
     },
   ]
 
@@ -285,7 +319,7 @@ function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
         <FilterBar right={<>
           <Btn icon="refresh" onClick={() => { st.reload(); onChanged?.() }}>刷新</Btn>
           <Btn onClick={doExport}>导出 CSV</Btn>
-          <Btn kind="pri" icon="plus" onClick={openCreate}>新建培训</Btn>
+          {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新建培训</Btn>}
         </>}>
           <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
           <Select value={category} onChange={v => { setCategory(v); setPage(1) }} all="全部类别" options={TRAIN_CATS} />
@@ -293,7 +327,9 @@ function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="主题 / 人员 / 证号" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={st.data?.list} loading={st.loading} empty="暂无培训考核记录" />
+      <Table columns={columns} rows={sortFocusTop(st.data?.list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        loading={st.loading} empty="暂无培训考核记录" />
       <div style={{ padding: '8px 16px 12px' }}>
         <Pager page={page} size={size} total={st.data?.total} onChange={setPage} />
       </div>
@@ -352,7 +388,7 @@ function TrainingTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 2: 消防设施点检与一键报修
 
-function FireTab({ plants, plantId, setPlantId, onChanged }) {
+function FireTab({ plants, plantId, setPlantId, onChanged, canEdit, focusId }) {
   const [facType, setFacType] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -430,7 +466,7 @@ function FireTab({ plants, plantId, setPlantId, onChanged }) {
   }
 
   const columns = [
-    { k: 'facCode', t: '设施编码', w: 165, r: r => <span style={NUM_STYLE}>{r.facCode}</span> },
+    { k: 'facCode', t: '设施编码', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.facCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'plantName', t: '厂站', w: 105, r: r => r.plantName || '--' },
     { k: 'name', t: '设施名称', r: r => <b>{r.name}</b> },
     { k: 'facType', t: '类型', w: 120, r: r => <Tag c="purple">{r.facType}</Tag> },
@@ -440,7 +476,7 @@ function FireTab({ plants, plantId, setPlantId, onChanged }) {
     { k: 'lastInspectAt', t: '最近点检', w: 145, r: r => <span style={NUM_STYLE}>{fmtT(r.lastInspectAt)}</span> },
     { k: 'workOrderCode', t: '关联维修工单', w: 155, r: r => r.workOrderCode ? <Tag c="orange">{r.workOrderCode}</Tag> : <span className="biz-muted">--</span> },
     { k: 'status', t: '台账状态', w: 100, r: r => statusBadge(FIRE_STATUS, r.status) },
-    { k: 'op', t: '操作', w: 96, fixed: 'right', r: r => <Btn sm kind="pri" onClick={() => openInspect(r)}>执行点检</Btn> },
+    { k: 'op', t: '操作', w: 96, fixed: 'right', r: r => canEdit ? <Btn sm kind="pri" onClick={() => openInspect(r)}>执行点检</Btn> : <span className="biz-muted">只读</span> },
   ]
 
   return <>
@@ -449,7 +485,7 @@ function FireTab({ plants, plantId, setPlantId, onChanged }) {
         <FilterBar right={<>
           <Btn icon="refresh" onClick={() => { st.reload(); onChanged?.() }}>刷新</Btn>
           <Btn onClick={doExport}>导出 CSV</Btn>
-          <Btn kind="pri" icon="plus" onClick={openCreate}>新增消防设施</Btn>
+          {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新增消防设施</Btn>}
         </>}>
           <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
           <Select value={facType} onChange={v => { setFacType(v); setPage(1) }} all="全部类型" options={FIRE_TYPES} />
@@ -457,7 +493,9 @@ function FireTab({ plants, plantId, setPlantId, onChanged }) {
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="名称 / 位置 / 工单号" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={st.data?.list} loading={st.loading} empty="暂无消防设施记录" />
+      <Table columns={columns} rows={sortFocusTop(st.data?.list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        loading={st.loading} empty="暂无消防设施记录" />
       <div style={{ padding: '8px 16px 12px' }}>
         <Pager page={page} size={size} total={st.data?.total} onChange={setPage} />
       </div>
@@ -519,7 +557,7 @@ function FireTab({ plants, plantId, setPlantId, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 3: 电子围栏与人员定位 SOS 闭环
 
-function SosTab({ plants, plantId, setPlantId, onChanged }) {
+function SosTab({ plants, plantId, setPlantId, onChanged, canEdit, canApprove, focusId }) {
   const [eventType, setEventType] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -597,7 +635,7 @@ function SosTab({ plants, plantId, setPlantId, onChanged }) {
   }
 
   const columns = [
-    { k: 'eventCode', t: '事件编号', w: 165, r: r => <span style={NUM_STYLE}>{r.eventCode}</span> },
+    { k: 'eventCode', t: '事件编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.eventCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'plantName', t: '厂站', w: 105, r: r => r.plantName || '--' },
     { k: 'eventType', t: '告警类型', w: 125, r: r => <Tag c={r.eventType === 'sos_help' ? 'red' : r.eventType === 'fence_intrusion' ? 'orange' : 'purple'}>{SOS_TYPE_NAME[r.eventType] || r.eventType}</Tag> },
     { k: 'zoneName', t: '防区 / 区域', r: r => <b>{r.zoneName}</b> },
@@ -609,8 +647,8 @@ function SosTab({ plants, plantId, setPlantId, onChanged }) {
       k: 'op', t: '操作', w: 190, fixed: 'right',
       r: r => <div style={{ display: 'flex', gap: 6 }}>
         <Btn sm icon="eye" onClick={() => setDetailRow(r)}>详情</Btn>
-        {r.status === 'open' && <Btn sm kind="danger" loading={busy} onClick={() => doAck(r)}>确认响应</Btn>}
-        {r.status === 'acked' && <Btn sm kind="ok" loading={busy} onClick={() => openClose(r)}>处置闭环</Btn>}
+        {canEdit && r.status === 'open' && <Btn sm kind="danger" loading={busy} onClick={() => doAck(r)}>确认响应</Btn>}
+        {canApprove && r.status === 'acked' && <Btn sm kind="ok" loading={busy} onClick={() => openClose(r)}>处置闭环</Btn>}
       </div>,
     },
   ]
@@ -624,7 +662,7 @@ function SosTab({ plants, plantId, setPlantId, onChanged }) {
         <FilterBar right={<>
           <Btn icon="refresh" onClick={() => { st.reload(); onChanged?.() }}>刷新</Btn>
           <Btn onClick={doExport}>导出 CSV</Btn>
-          <Btn kind="pri" icon="plus" onClick={openCreate}>登记告警</Btn>
+          {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>登记告警</Btn>}
         </>}>
           <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
           <Select value={eventType} onChange={v => { setEventType(v); setPage(1) }} all="全部类型" options={SOS_TYPES} />
@@ -632,7 +670,9 @@ function SosTab({ plants, plantId, setPlantId, onChanged }) {
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="区域 / 人员 / 工牌" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={st.data?.list} loading={st.loading} empty="暂无电子围栏或 SOS 告警" />
+      <Table columns={columns} rows={sortFocusTop(st.data?.list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        loading={st.loading} empty="暂无电子围栏或 SOS 告警" />
       <div style={{ padding: '8px 16px 12px' }}>
         <Pager page={page} size={size} total={st.data?.total} onChange={setPage} />
       </div>

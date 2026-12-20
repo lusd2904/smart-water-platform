@@ -2,9 +2,22 @@
 // 许可签发后的户档状态、排口销号门禁均由服务端事务判定，页面展示接口结果与拦截原因。
 import React, { useState } from 'react'
 import {
-  biz, useLoad, useAct, Tabs, Table, Card, Stat, Tag, Btn, Field, Input, Select,
+  biz, useLoad, useAct, useBiz, useQS, BizIcon, Tabs, Table, Card, Stat, Tag, Btn, Field, Input, Select,
   Drawer, FilterBar, Pager, PlantSelect, Steps, fmtN, fmtT, today,
 } from './kit'
+
+const VALID_TABS = ['permit', 'grease', 'enf', 'outfall']
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const BIZ = { new: '新办', renew: '延续', change: '变更', cancel: '注销' }
 const PERMIT_ST = {
@@ -38,19 +51,33 @@ function stepIndex(row) {
 }
 
 export default function DrainagePermitOps() {
-  const [tab, setTab] = useState('permit')
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('archive.household.edit') || can('safety.hazard.accept')
+  const [get, set] = useQS()
+  const tabParam = get('tab')
+  const tab = VALID_TABS.includes(tabParam) ? tabParam : 'permit'
+  const focusId = Number(get('id')) || null
   const [plantId, setPlantId] = useState('')
   return <div>
-    <Tabs value={tab} onChange={setTab} items={[
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+    <Tabs value={tab} onChange={k => set({ tab: k })} items={[
       { k: 'permit', n: '排水户许可办理与台账同步', icon: 'file' },
       { k: 'grease', n: '重点餐饮/工业隔油池清掏', icon: 'drop' },
       { k: 'enf', n: '信用扣分与违法执法', icon: 'shield' },
       { k: 'outfall', n: '入河排口查测溯治销号', icon: 'wave' },
     ]} />
-    {tab === 'permit' && <PermitPane plantId={plantId} setPlantId={setPlantId} />}
-    {tab === 'grease' && <GreasePane plantId={plantId} setPlantId={setPlantId} />}
-    {tab === 'enf' && <EnfPane plantId={plantId} setPlantId={setPlantId} />}
-    {tab === 'outfall' && <OutfallPane plantId={plantId} setPlantId={setPlantId} />}
+    {tab === 'permit' && <PermitPane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'grease' && <GreasePane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'enf' && <EnfPane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'outfall' && <OutfallPane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />}
   </div>
 }
 
@@ -62,7 +89,7 @@ function HouseSelect({ plantId, value, onChange }) {
   }))} />
 }
 
-function PermitPane({ plantId, setPlantId }) {
+function PermitPane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [focus, setFocus] = useState(null)
@@ -71,15 +98,17 @@ function PermitPane({ plantId, setPlantId }) {
   const total = q.data ? q.data.total : null
   return <>
     <Card title="排水户许可办理" sub="签发写入排水户档案的许可状态与有效期；注销则置为注销并清空有效期" icon="file" ext={
-      <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>提交申请</Btn>
+      canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>提交申请</Btn> : null
     }>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
       </FilterBar>
       <div style={{ margin: '8px 0' }}><Stat k="许可申请" v={numText(total, 0)} icon="file" tone="blue" /></div>
       {q.error && !q.data && <div className="biz-alert biz-err">加载失败：{q.error}</div>}
-      <Table loading={q.loading} rows={list} onRow={setFocus} empty="还没有排水许可申请" columns={[
-        { k: 'permitNo', t: '许可证编号', w: 180 },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        onRow={setFocus} empty="还没有排水许可申请" columns={[
+        { k: 'permitNo', t: '许可证编号', w: 200, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.permitNo}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'householdName', t: '排水户' },
         { k: 'bizType', t: '业务', w: 72, r: r => BIZ[r.bizType] || r.bizType },
         { k: 'drainCategory', t: '排水类别', w: 100 },
@@ -90,8 +119,8 @@ function PermitPane({ plantId, setPlantId }) {
       ]} />
       <Pager page={page} size={10} total={total == null ? 0 : total} onChange={setPage} />
     </Card>
-    {creating && <PermitCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
-    {focus && <PermitDecide row={focus} onClose={() => setFocus(null)} onDone={() => { setFocus(null); q.reload() }} />}
+    {creating && canEdit && <PermitCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
+    {focus && <PermitDecide row={focus} canEdit={canEdit} onClose={() => setFocus(null)} onDone={() => { setFocus(null); q.reload() }} />}
   </>
 }
 
@@ -131,7 +160,7 @@ function PermitCreate({ plantId, onClose, onDone }) {
   </Drawer>
 }
 
-function PermitDecide({ row, onClose, onDone }) {
+function PermitDecide({ row, canEdit, onClose, onDone }) {
   const [run, busy] = useAct()
   const [synced, setSynced] = useState(null)
   const act = status => run(async () => {
@@ -141,21 +170,22 @@ function PermitDecide({ row, onClose, onDone }) {
   }, status === 'approved' ? '已签发并同步排水户档案' : '状态已更新')
   return <Drawer title={row.permitNo} sub={row.householdName} onClose={onClose} width={480} footer={<Btn onClick={synced ? onDone : onClose}>关闭</Btn>}>
     <div style={{ marginBottom: 12 }}>{stTag(PERMIT_ST, row.status)} <span className="biz-muted">{BIZ[row.bizType]} · {row.drainCategory}</span></div>
-    {row.status === 'submitted' && <div style={{ display: 'flex', gap: 8 }}>
+    {canEdit && row.status === 'submitted' && <div style={{ display: 'flex', gap: 8 }}>
       <Btn kind="pri" loading={busy} onClick={() => act('reviewing')}>受理</Btn>
       <Btn kind="danger" loading={busy} onClick={() => act('rejected')}>驳回</Btn>
     </div>}
-    {row.status === 'reviewing' && <div style={{ display: 'flex', gap: 8 }}>
+    {canEdit && row.status === 'reviewing' && <div style={{ display: 'flex', gap: 8 }}>
       <Btn kind="pri" loading={busy} onClick={() => act('approved')}>签发并同步户档</Btn>
       <Btn kind="danger" loading={busy} onClick={() => act('rejected')}>驳回</Btn>
     </div>}
+    {!canEdit && <div className="biz-muted">当前账号为只读权限</div>}
     {synced && <div className="biz-alert" style={{ marginTop: 12 }}>
       户档已更新：许可状态 {synced.permit || '--'}，有效期 {synced.permitTo ? fmtT(synced.permitTo).slice(0, 10) : '已清空'}
     </div>}
   </Drawer>
 }
 
-function GreasePane({ plantId, setPlantId }) {
+function GreasePane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [clean, setClean] = useState(null)
@@ -168,24 +198,26 @@ function GreasePane({ plantId, setPlantId }) {
       <Stat k="隔油池台账" v={numText(total, 0)} icon="drop" tone="aqua" />
       <Stat k="本页超期" v={q.data ? String(overdue) : '--'} icon="alert" tone="red" />
     </div>
-    <Card title="隔油池清掏" sub="按下次清掏日区分正常、即将到期和超期" icon="drop" ext={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记隔油池</Btn>}>
+    <Card title="隔油池清掏" sub="按下次清掏日区分正常、即将到期和超期" icon="drop" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记隔油池</Btn> : null}>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
       </FilterBar>
-      <Table loading={q.loading} rows={list} empty="还没有隔油池台账" columns={[
-        { k: 'householdName', t: '排水户' },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有隔油池台账" columns={[
+        { k: 'householdName', t: '排水户', r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.householdName}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'capacityM3', t: '容积 m³', w: 100, num: true, r: r => numText(r.capacityM3, 2) },
         { k: 'lastCleanAt', t: '上次清掏', w: 140, r: r => fmtT(r.lastCleanAt) },
         { k: 'nextCleanAt', t: '下次清掏', w: 140, r: r => fmtT(r.nextCleanAt) },
         { k: 'cleanVendor', t: '清掏单位' },
         { k: 'sludgeKg', t: '污泥 kg', w: 90, num: true, r: r => numText(r.sludgeKg, 1) },
         { k: 'status', t: '状态', w: 100, r: r => stTag(GREASE_ST, r.status) },
-        { k: 'op', t: '操作', w: 90, r: r => <Btn sm kind="pri" onClick={() => setClean(r)}>登记清掏</Btn> },
+        { k: 'op', t: '操作', w: 90, r: r => canEdit ? <Btn sm kind="pri" onClick={() => setClean(r)}>登记清掏</Btn> : <span className="biz-muted">只读</span> },
       ]} />
       <Pager page={page} size={10} total={total == null ? 0 : total} onChange={setPage} />
     </Card>
-    {creating && <GreaseCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
-    {clean && <GreaseClean row={clean} onClose={() => setClean(null)} onDone={() => { setClean(null); q.reload() }} />}
+    {creating && canEdit && <GreaseCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
+    {clean && canEdit && <GreaseClean row={clean} onClose={() => setClean(null)} onDone={() => { setClean(null); q.reload() }} />}
   </>
 }
 
@@ -238,7 +270,7 @@ function GreaseClean({ row, onClose, onDone }) {
   </Drawer>
 }
 
-function EnfPane({ plantId, setPlantId }) {
+function EnfPane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const q = useLoad(() => biz.get('/t41-drainage/enforcements', { plantId, page, size: 10 }), [plantId, page])
@@ -250,20 +282,22 @@ function EnfPane({ plantId, setPlantId }) {
     q.reload()
   }, '执法状态已更新')
   return <>
-    <Card title="信用扣分与违法执法" sub="立案、整改、核查、结案" icon="shield" ext={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>立案</Btn>}>
+    <Card title="信用扣分与违法执法" sub="立案、整改、核查、结案" icon="shield" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>立案</Btn> : null}>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
       </FilterBar>
       <div style={{ margin: '8px 0' }}><Stat k="执法案件" v={numText(total, 0)} icon="shield" tone="orange" /></div>
-      <Table loading={q.loading} rows={list} empty="还没有执法案件" columns={[
-        { k: 'caseNo', t: '案件编号', w: 180 },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有执法案件" columns={[
+        { k: 'caseNo', t: '案件编号', w: 200, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.caseNo}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'householdName', t: '排水户' },
         { k: 'violationType', t: '违法类型' },
         { k: 'deductPoints', t: '扣分', w: 70, num: true, r: r => numText(r.deductPoints, 0) },
         { k: 'fineYuan', t: '罚款 元', w: 100, num: true, r: r => numText(r.fineYuan, 0) },
         { k: 'deadlineAt', t: '整改期限', w: 120, r: r => r.deadlineAt ? fmtT(r.deadlineAt).slice(0, 10) : '--' },
         { k: 'status', t: '状态', w: 88, r: r => stTag(ENF_ST, r.status) },
-        { k: 'op', t: '操作', w: 120, r: r => <span>
+        { k: 'op', t: '操作', w: 120, r: r => !canEdit ? <span className="biz-muted">只读</span> : <span>
           {r.status === 'issued' && <Btn sm onClick={() => move(r, 'rectifying')}>转整改</Btn>}
           {r.status === 'rectifying' && <Btn sm onClick={() => move(r, 'verified')}>核查</Btn>}
           {r.status === 'verified' && <Btn sm kind="ok" onClick={() => move(r, 'closed')}>结案</Btn>}
@@ -271,7 +305,7 @@ function EnfPane({ plantId, setPlantId }) {
       ]} />
       <Pager page={page} size={10} total={total == null ? 0 : total} onChange={setPage} />
     </Card>
-    {creating && <EnfCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
+    {creating && canEdit && <EnfCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
   </>
 }
 
@@ -306,7 +340,7 @@ function EnfCreate({ plantId, onClose, onDone }) {
   </Drawer>
 }
 
-function OutfallPane({ plantId, setPlantId }) {
+function OutfallPane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [focus, setFocus] = useState(null)
@@ -319,12 +353,14 @@ function OutfallPane({ plantId, setPlantId }) {
       <Stat k="排口整治" v={numText(total, 0)} icon="wave" tone="blue" />
       <Stat k="本页已销号" v={q.data ? String(closed) : '--'} icon="check" tone="green" />
     </div>
-    <Card title="入河排口查测溯治" sub="四步结论齐全才能销号，缺任一步会被服务端拒绝" icon="wave" ext={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记排口</Btn>}>
+    <Card title="入河排口查测溯治" sub="四步结论齐全才能销号，缺任一步会被服务端拒绝" icon="wave" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记排口</Btn> : null}>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
       </FilterBar>
-      <Table loading={q.loading} rows={list} onRow={setFocus} empty="还没有入河排口整治记录" columns={[
-        { k: 'outfallCode', t: '排口编号', w: 160 },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        onRow={setFocus} empty="还没有入河排口整治记录" columns={[
+        { k: 'outfallCode', t: '排口编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.outfallCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'outfallName', t: '名称' },
         { k: 'riverName', t: '河道', w: 120 },
         { k: 'steps', t: '查测溯治', w: 220, r: r => <span>{OUT_STEPS.map(s => <Tag key={s.k} c={r[s.flag] ? 'green' : 'gray'}>{r[s.flag] ? '✓' : '○'}{s.n}</Tag>)}</span> },
@@ -333,8 +369,8 @@ function OutfallPane({ plantId, setPlantId }) {
       ]} />
       <Pager page={page} size={10} total={total == null ? 0 : total} onChange={setPage} />
     </Card>
-    {creating && <OutfallCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
-    {focus && <OutfallDetail row={focus} onClose={() => setFocus(null)} onChanged={q.reload} />}
+    {creating && canEdit && <OutfallCreate plantId={plantId} onClose={() => setCreating(false)} onDone={() => { setCreating(false); q.reload() }} />}
+    {focus && <OutfallDetail row={focus} canEdit={canEdit} onClose={() => setFocus(null)} onChanged={q.reload} />}
   </>
 }
 
@@ -360,7 +396,7 @@ function OutfallCreate({ plantId, onClose, onDone }) {
   </Drawer>
 }
 
-function OutfallDetail({ row, onClose, onChanged }) {
+function OutfallDetail({ row, canEdit, onClose, onChanged }) {
   const [cur, setCur] = useState(row)
   const [note, setNote] = useState('')
   const [doneAt, setDoneAt] = useState(today())
@@ -388,7 +424,7 @@ function OutfallDetail({ row, onClose, onChanged }) {
   }, '排口已销号')
   return <Drawer title={cur.outfallName} sub={`${cur.outfallCode} · ${cur.riverName}`} onClose={onClose} width={640} footer={<>
     <Btn onClick={onClose}>关闭</Btn>
-    <Btn kind="ok" loading={busy} onClick={closeCase}>销号</Btn>
+    {canEdit && cur.status !== 'closed' && <Btn kind="ok" loading={busy} onClick={closeCase}>销号</Btn>}
   </>}>
     <div style={{ marginBottom: 8 }}>{stTag(OUT_ST, cur.status)}</div>
     <Steps items={OUT_STEPS.map(s => ({ n: s.n, sub: cur[s.flag] ? '已完成' : '未完成' }))} cur={stepIndex(cur)} finished={cur.status === 'closed'} />
@@ -401,7 +437,7 @@ function OutfallDetail({ row, onClose, onChanged }) {
         </div>
       </div>)}
     </div>
-    {cur.status !== 'closed' && next && <div className="biz-form" style={{ marginTop: 8 }}>
+    {canEdit && cur.status !== 'closed' && next && <div className="biz-form" style={{ marginTop: 8 }}>
       <Field label={'填写「' + next.n + '」的结论'} req full>
         <Input value={note} onChange={setNote} placeholder="本步排查或治理结论" />
       </Field>

@@ -1,9 +1,20 @@
 // T41-07 供水重型后台：DMA IWA 水平衡与 CJJ 92 修正台账 + 爆管关阀与复水门禁闭环
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Drawer, Modal, Field,
   Input, Select, Check, PlantSelect, Search, Steps, BizChart, toast, fmtN, fmtT, thisMonth,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 20
 
@@ -68,8 +79,11 @@ function previewCjj92(f) {
 }
 
 export default function SupplyDmaOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('order.leak.handle') || can('order.dispatch.edit')
   const [qs, setQs] = useQS()
   const tab = qs('tab') === 'burst' ? 'burst' : 'dma'
+  const focusId = Number(qs('id')) || null
 
   return <>
     <div className="biz-page-hd">
@@ -78,6 +92,16 @@ export default function SupplyDmaOps() {
         <div className="biz-page-s">CJJ 92-2016/2018 法定修正核算（独立保留 NRW 与 RBL）· MNF 夜间大户扣减 · 爆管关阀联动及 GB 5749 复水准入</div>
       </div>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -88,12 +112,12 @@ export default function SupplyDmaOps() {
       ]}
     />
 
-    {tab === 'dma' ? <DmaBalanceTab /> : <BurstValveTab />}
+    {tab === 'dma' ? <DmaBalanceTab canEdit={canEdit} focusId={focusId} /> : <BurstValveTab canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：IWA 水平衡与 CJJ 92 修正台账
-function DmaBalanceTab() {
+function DmaBalanceTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [periodMonth, setPeriodMonth] = useState('')
@@ -188,7 +212,7 @@ function DmaBalanceTab() {
 
   const cols = [
     { k: 'periodMonth', t: '核算月份', w: 92 },
-    { k: 'dma', t: 'DMA 分区', r: r => <div><b>{r.dmaName}</b><div className="biz-muted" style={{ fontSize: 12 }}>{r.dmaCode}{r.plantName ? ` · ${r.plantName}` : ''}</div></div> },
+    { k: 'dma', t: 'DMA 分区', r: r => <div><div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><b>{r.dmaName}</b><FocusBadge id={r.id} focusId={focusId} /></div><div className="biz-muted" style={{ fontSize: 12 }}>{r.dmaCode}{r.plantName ? ` · ${r.plantName}` : ''}</div></div> },
     { k: 'inputM3', t: '供水总量(m³)', num: true, r: r => fmtN(r.inputM3, 1) },
     { k: 'authBilledM3', t: '计费水量(m³)', num: true, r: r => fmtN(r.authBilledM3, 1) },
     { k: 'authUnbilledM3', t: '免费合法(m³)', num: true, r: r => fmtN(r.authUnbilledM3, 1) },
@@ -205,17 +229,21 @@ function DmaBalanceTab() {
       <b>{fmtN(r.mnfSuspectLeakM3h, 2)} m³/h</b>
       <div className="biz-muted" style={{ fontSize: 11.5 }}>毛 {fmtN(r.mnfGrossM3h, 1)} − 合法 {fmtN(r.mnfLegalNightM3h, 1)}</div>
     </div> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6 }}>
-      <Btn sm onClick={() => openEdit(r)}>参数修正</Btn>
-      {r.leakTaskTriggered
-        ? <Tag c="blue">已派检漏</Tag>
-        : <Btn sm kind="soft" disabled={busy || r.mnfSuspectLeakM3h <= 0} onClick={() => triggerLeak(r)}>下发检漏</Btn>}
-    </div> },
+    { k: 'op', t: '操作', fixed: 'right', r: r => (
+      !canEdit ? (r.leakTaskTriggered ? <Tag c="blue">已派检漏</Tag> : <span className="biz-muted">只读</span>) : (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Btn sm onClick={() => openEdit(r)}>参数修正</Btn>
+          {r.leakTaskTriggered
+            ? <Tag c="blue">已派检漏</Tag>
+            : <Btn sm kind="soft" disabled={busy || r.mnfSuspectLeakM3h <= 0} onClick={() => triggerLeak(r)}>下发检漏</Btn>}
+        </div>
+      )
+    ) },
   ]
 
   return <>
     <div className="biz-stats">
-      <Stat k="综合供水总量" icon="droplet" tone="blue" v={sum.totalInputM3 != null ? fmtN(sum.totalInputM3, 0) : '--'} unit={sum.totalInputM3 != null ? 'm³' : ''} sub={`核算分区 ${sum.totalCount ?? 0} 个`} />
+      <Stat k="综合供水总量" icon="drop" tone="blue" v={sum.totalInputM3 != null ? fmtN(sum.totalInputM3, 0) : '--'} unit={sum.totalInputM3 != null ? 'm³' : ''} sub={`核算分区 ${sum.totalCount ?? 0} 个`} />
       <Stat k="加权 NRW (产销差)" icon="activity" tone="gray" v={sum.avgRawLossPct != null ? fmtN(sum.avgRawLossPct, 2) : '--'} unit={sum.avgRawLossPct != null ? '%' : ''} sub="独立口径：(供水−计费)÷供水" />
       <Stat k="加权 RBL (CJJ 92修正)" icon="checkCircle" tone={sum.weightedPolicyTarget ? 'green' : 'orange'}
         v={sum.avgCorrectedRblPct != null ? fmtN(sum.avgCorrectedRblPct, 2) : '--'} unit={sum.avgCorrectedRblPct != null ? '%' : ''}
@@ -237,7 +265,7 @@ function DmaBalanceTab() {
 
     <Card title="DMA IWA 水平衡与 CJJ 92 修正台账" icon="db" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={openCreate}>新增水平衡核算</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreate}>新增水平衡核算</Btn>}
     </>}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -247,7 +275,9 @@ function DmaBalanceTab() {
         {(plantId || periodMonth || grade || kw) && <Btn sm onClick={() => { setPlantId(''); setPeriodMonth(''); setGrade(''); setKw(''); setPage(1) }}>清除</Btn>}
       </div>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无 DMA 水平衡记录" emptyAct={<Btn sm kind="pri" onClick={openCreate}>立即新增核算</Btn>} />
+        <Table columns={cols} rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+          empty="暂无 DMA 水平衡记录" emptyAct={canEdit ? <Btn sm kind="pri" onClick={openCreate}>立即新增核算</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>
@@ -350,7 +380,7 @@ function DmaEditDrawer({ init, plants, busy, onClose, onSave }) {
 }
 
 // ---------------------------------------------------------------- Tab 2：爆管关阀与复水门禁闭环
-function BurstValveTab() {
+function BurstValveTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [status, setStatus] = useState('')
@@ -391,7 +421,7 @@ function BurstValveTab() {
   }
 
   const cols = [
-    { k: 'eventCode', t: '事件编号', w: 130, r: r => <b>{r.eventCode}</b> },
+    { k: 'eventCode', t: '事件编号', w: 170, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><b>{r.eventCode}</b><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'location', t: '爆管点位 / 管径', r: r => <div><b>{r.location}</b><div className="biz-muted" style={{ fontSize: 12 }}>DN{r.pipeDnMm} · {r.plantName || `厂站#${r.plantId}`} · 影响 {r.affectedHouseholds} 户</div></div> },
     { k: 'valveList', t: '关阀清单', r: r => <span className="biz-muted">{r.valveList}</span> },
     { k: 'link', t: '联动工单 / 停水公告', r: r => <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -407,9 +437,9 @@ function BurstValveTab() {
     { k: 'status', t: '状态', w: 110, r: r => <Tag c={BURST_STATUS[r.status]?.[0] || 'gray'} dot>{BURST_STATUS[r.status]?.[1] || r.status}</Tag> },
     { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       <Btn sm onClick={() => setDetail(r)}>详情</Btn>
-      {r.status === 'reported' && <Btn sm kind="pri" disabled={busy} onClick={() => closeValves(r)}>确认关阀</Btn>}
-      {r.status === 'valves_closed' && <Btn sm kind="soft" disabled={busy} onClick={() => startRepair(r)}>开始抢修</Btn>}
-      {(r.status === 'valves_closed' || r.status === 'repairing' || r.status === 'flushed_tested') && <>
+      {canEdit && r.status === 'reported' && <Btn sm kind="pri" disabled={busy} onClick={() => closeValves(r)}>确认关阀</Btn>}
+      {canEdit && r.status === 'valves_closed' && <Btn sm kind="soft" disabled={busy} onClick={() => startRepair(r)}>开始抢修</Btn>}
+      {canEdit && (r.status === 'valves_closed' || r.status === 'repairing' || r.status === 'flushed_tested') && <>
         <Btn sm kind="soft" onClick={() => setGateModal({ mode: 'flush', item: r })}>冲洗复检</Btn>
         <Btn sm kind="ok" onClick={() => setGateModal({ mode: 'reopen', item: r })}>复水通水</Btn>
       </>}
@@ -419,7 +449,7 @@ function BurstValveTab() {
   return <>
     <div className="biz-stats">
       <Stat k="已接报待关阀" icon="alert" tone={(counts.reported ?? 0) > 0 ? 'red' : 'gray'} v={counts.reported ?? 0} unit="起" onClick={() => { setStatus('reported'); setPage(1) }} />
-      <Stat k="已关阀处置中" icon="tool" tone="orange" v={(counts.valves_closed ?? 0) + (counts.repairing ?? 0)} unit="起" sub={`已关阀 ${counts.valves_closed ?? 0} · 抢修 ${counts.repairing ?? 0}`} />
+      <Stat k="已关阀处置中" icon="wrench" tone="orange" v={(counts.valves_closed ?? 0) + (counts.repairing ?? 0)} unit="起" sub={`已关阀 ${counts.valves_closed ?? 0} · 抢修 ${counts.repairing ?? 0}`} />
       <Stat k="已冲洗复检待通水" icon="flask" tone="purple" v={counts.flushed_tested ?? 0} unit="起" onClick={() => { setStatus('flushed_tested'); setPage(1) }} />
       <Stat k="已复水闭环" icon="checkCircle" tone="green" v={counts.reopened ?? 0} unit="起" onClick={() => { setStatus('reopened'); setPage(1) }} />
     </div>
@@ -430,7 +460,7 @@ function BurstValveTab() {
 
     <Card title="爆管关阀与复水闭环台账" icon="wrench" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记爆管事件</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记爆管事件</Btn>}
     </>}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -443,7 +473,9 @@ function BurstValveTab() {
         <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编号 / 点位 / 阀门 / 工单" />
       </div>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无爆管关阀记录" emptyAct={<Btn sm kind="pri" onClick={() => setCreating(true)}>登记爆管事件</Btn>} />
+        <Table columns={cols} rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+          empty="暂无爆管关阀记录" emptyAct={canEdit ? <Btn sm kind="pri" onClick={() => setCreating(true)}>登记爆管事件</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>
@@ -463,9 +495,9 @@ function BurstValveTab() {
       width={660}
       onClose={() => setDetail(null)}
       footer={<>
-        {detail.status === 'reported' && <Btn kind="pri" loading={busy} onClick={() => closeValves(detail)}>确认关阀（生工单+停水公告）</Btn>}
-        {detail.status === 'valves_closed' && <Btn kind="soft" loading={busy} onClick={() => startRepair(detail)}>开始抢修</Btn>}
-        {(detail.status === 'valves_closed' || detail.status === 'repairing' || detail.status === 'flushed_tested') && <>
+        {canEdit && detail.status === 'reported' && <Btn kind="pri" loading={busy} onClick={() => closeValves(detail)}>确认关阀（生工单+停水公告）</Btn>}
+        {canEdit && detail.status === 'valves_closed' && <Btn kind="soft" loading={busy} onClick={() => startRepair(detail)}>开始抢修</Btn>}
+        {canEdit && (detail.status === 'valves_closed' || detail.status === 'repairing' || detail.status === 'flushed_tested') && <>
           <Btn kind="soft" onClick={() => setGateModal({ mode: 'flush', item: detail })}>冲洗与水质复检</Btn>
           <Btn kind="ok" onClick={() => setGateModal({ mode: 'reopen', item: detail })}>复水通水</Btn>
         </>}

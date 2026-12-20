@@ -2,10 +2,21 @@
 // 严格遵循 kit.jsx 契约，所有写接口仅使用 POST / PUT。
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, useQS, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
+  biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table,
   Drawer, Modal, Field, Input, Area, Select, Check, FilterBar, Search, PlantSelect,
   Steps, BizChart, Empty, toast, fmtN, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const DOC_CATEGORIES = ['规程', '手册', '预案', '标准', '案例']
 const PROPOSAL_DOMAINS = ['供水调度', '污水工艺', '排水防汛', '设备运维']
@@ -100,9 +111,12 @@ function HighlightText({ text, terms }) {
 }
 
 export default function AiKnowledgeCollab() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('config.edit')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'proposals' || rawTab === 'feedback' ? rawTab : 'rag'
+  const focusId = Number(qs('id')) || null
   const [plantId, setPlantId] = useState('')
   const [presetProposalEvidences, setPresetProposalEvidences] = useState(null)
   const [presetFeedbackProposal, setPresetFeedbackProposal] = useState(null)
@@ -153,6 +167,16 @@ export default function AiKnowledgeCollab() {
         <PlantSelect value={plantId} onChange={v => setPlantId(v)} />
         <Btn sm icon="refresh" loading={overview.loading} onClick={refreshAll}>刷新总览</Btn>
       </div>
+
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BizIcon n="pin" s={15} c="#1677ff" />
+            当前定位单据 <b>#{focusId}</b>
+          </span>
+          <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
 
       <div className="biz-stats">
         <Stat
@@ -209,6 +233,8 @@ export default function AiKnowledgeCollab() {
           ov={ov}
           onChanged={refreshAll}
           onUseForProposal={jumpToCreateProposal}
+          canEdit={canEdit}
+          focusId={focusId}
         />
       )}
       {tab === 'proposals' && (
@@ -219,6 +245,8 @@ export default function AiKnowledgeCollab() {
           onClearPreset={() => setPresetProposalEvidences(null)}
           onChanged={refreshAll}
           onGoFeedback={jumpToFeedback}
+          canEdit={canEdit}
+          focusId={focusId}
         />
       )}
       {tab === 'feedback' && (
@@ -229,6 +257,8 @@ export default function AiKnowledgeCollab() {
           presetProposal={presetFeedbackProposal}
           onClearPreset={() => setPresetFeedbackProposal(null)}
           onChanged={refreshAll}
+          canEdit={canEdit}
+          focusId={focusId}
         />
       )}
     </>
@@ -237,7 +267,7 @@ export default function AiKnowledgeCollab() {
 
 // ---------------------------------------------------------------- Tab 1：RAG 文档切片与召回检索
 
-function RagKnowledgeTab({ ov, onChanged, onUseForProposal }) {
+function RagKnowledgeTab({ ov, onChanged, onUseForProposal, canEdit, focusId }) {
   const [catFilter, setCatFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -322,12 +352,12 @@ function RagKnowledgeTab({ ov, onChanged, onUseForProposal }) {
           title="RAG 切片实时语义召回检索"
           sub="基于中文二元/三元词频 + 标题加权 BM25 召回排序，命中片段可直接作为研判依据"
           icon="search"
-          ext={
+          ext={canEdit ? (
             <div style={{ display: 'flex', gap: 8 }}>
               <Btn sm icon="refresh" loading={busy} onClick={syncFromKb}>从既有制度同步切片</Btn>
               <Btn sm kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>录入文档并切片</Btn>
             </div>
-          }
+          ) : null}
         >
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
             <div style={{ flex: 1, minWidth: 220 }}>
@@ -375,9 +405,11 @@ function RagKnowledgeTab({ ov, onChanged, onUseForProposal }) {
                     <b style={{ fontSize: 13 }}>{hit.docTitle}</b>
                     <span className="biz-muted" style={{ fontSize: 12 }}>{hit.chunkCode}</span>
                     <span className="biz-sp" />
-                    <Btn sm kind="soft" icon="bot" onClick={() => onUseForProposal(hit)}>
-                      以此切片发起 AI 研判
-                    </Btn>
+                    {canEdit && (
+                      <Btn sm kind="soft" icon="bot" onClick={() => onUseForProposal(hit)}>
+                        以此切片发起 AI 研判
+                      </Btn>
+                    )}
                   </div>
                   <div style={{ fontSize: 13, lineHeight: 1.6, color: '#1e293b', marginBottom: 6 }}>
                     <HighlightText text={hit.content} terms={[...(hit.matchedTerms || []), searchQuery]} />
@@ -456,11 +488,12 @@ function RagKnowledgeTab({ ov, onChanged, onUseForProposal }) {
 
         <Table
           loading={docsLoad.loading}
-          rows={docs}
+          rows={sortFocusTop(docs, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           onRow={r => setChunksDrawerDoc(r)}
           empty="暂无 RAG 知识文档，可点击上方「从既有制度同步切片」或「录入文档并切片」"
           columns={[
-            { k: 'docCode', t: '文档编号', w: 165 },
+            { k: 'docCode', t: '文档编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.docCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             {
               k: 'title',
               t: '文档标题',
@@ -492,9 +525,11 @@ function RagKnowledgeTab({ ov, onChanged, onUseForProposal }) {
               r: r => (
                 <span style={{ display: 'inline-flex', gap: 6 }} onClick={e => e.stopPropagation()}>
                   <Btn sm icon="eye" onClick={() => setChunksDrawerDoc(r)}>切片明细</Btn>
-                  <Btn sm kind="soft" loading={busy} onClick={() => toggleDocStatus(r)}>
-                    {r.status === 'archived' ? '恢复索引' : '归档'}
-                  </Btn>
+                  {canEdit && (
+                    <Btn sm kind="soft" loading={busy} onClick={() => toggleDocStatus(r)}>
+                      {r.status === 'archived' ? '恢复索引' : '归档'}
+                    </Btn>
+                  )}
                 </span>
               ),
             },
@@ -677,7 +712,7 @@ function DocChunksDrawer({ doc, onClose }) {
 
 // ---------------------------------------------------------------- Tab 2：AI 研判建议单人机审签
 
-function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onChanged, onGoFeedback }) {
+function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onChanged, onGoFeedback, canEdit, focusId }) {
   const [domain, setDomain] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -725,11 +760,11 @@ function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onCha
         title="AI 研判建议单与人机审签闭环"
         sub="硬门禁：无知识库真实切片依据或无安全约束禁提交 (400)；严禁同人自审自批 (400)；审批放行事务内自动派发 WorkOrder(FromAI=true)"
         icon="shield"
-        ext={
+        ext={canEdit ? (
           <Btn kind="pri" icon="plus" onClick={() => setFormModal({ mode: 'create', evidences: [] })}>
             新建 AI 研判建议单
           </Btn>
-        }
+        ) : null}
       >
         <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新列表</Btn>}>
           <Select
@@ -759,11 +794,12 @@ function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onCha
 
         <Table
           loading={q.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           onRow={r => setDetailRow(r)}
           empty="暂无 AI 研判建议单，可点击右上角「新建 AI 研判建议单」"
           columns={[
-            { k: 'proposalCode', t: '研判单号', w: 165 },
+            { k: 'proposalCode', t: '研判单号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.proposalCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'plantId', t: '所属厂站', w: 105, r: r => plantMap[String(r.plantId)] || `厂站 #${r.plantId}` },
             { k: 'domain', t: '业务域', w: 92, r: r => <Tag c="blue">{r.domain}</Tag> },
             {
@@ -816,14 +852,14 @@ function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onCha
               w: 225,
               r: r => (
                 <span style={{ display: 'inline-flex', gap: 6 }} onClick={e => e.stopPropagation()}>
-                  <Btn sm icon="eye" onClick={() => setDetailRow(r)}>审签/详情</Btn>
-                  {(r.status === 'draft' || r.status === 'rejected') && (
+                  <Btn sm icon="eye" onClick={() => setDetailRow(r)}>{canEdit ? '审签/详情' : '查看详情'}</Btn>
+                  {canEdit && (r.status === 'draft' || r.status === 'rejected') && (
                     <>
                       <Btn sm kind="soft" onClick={() => setFormModal({ mode: 'edit', row: r })}>编辑</Btn>
                       <Btn sm kind="pri" loading={busy} onClick={() => submitForReview(r)}>提交</Btn>
                     </>
                   )}
-                  {(r.status === 'approved' || r.status === 'executed') && (
+                  {canEdit && (r.status === 'approved' || r.status === 'executed') && (
                     <Btn sm kind="ok" onClick={() => onGoFeedback(r)}>复盘反哺</Btn>
                   )}
                 </span>
@@ -851,6 +887,7 @@ function ProposalsTab({ plantId, plantMap, presetEvidences, onClearPreset, onCha
         <ProposalDrawer
           row={detailRow}
           plantName={plantMap[String(detailRow.plantId)] || `厂站 #${detailRow.plantId}`}
+          canEdit={canEdit}
           onClose={() => setDetailRow(null)}
           onUpdated={updated => {
             setDetailRow(updated)
@@ -1104,7 +1141,7 @@ function ProposalFormModal({ mode, row, presetEvidences, defaultPlantId, onClose
   )
 }
 
-function ProposalDrawer({ row, plantName, onClose, onUpdated, onGoFeedback }) {
+function ProposalDrawer({ row, plantName, canEdit, onClose, onUpdated, onGoFeedback }) {
   const detailLoad = useLoad(() => biz.get(`/t43-ai/proposals/${row.id}`), [row.id])
   const cur = detailLoad.data?.proposal || row
   const evidences = detailLoad.data?.evidences || parseJsonArr(cur.evidenceJson)
@@ -1187,16 +1224,16 @@ function ProposalDrawer({ row, plantName, onClose, onUpdated, onGoFeedback }) {
       footer={
         <>
           <Btn onClick={onClose}>关闭</Btn>
-          {(cur.status === 'draft' || cur.status === 'rejected') && (
+          {canEdit && (cur.status === 'draft' || cur.status === 'rejected') && (
             <Btn kind="pri" loading={busy} onClick={doSubmit}>提交审签</Btn>
           )}
-          {cur.status === 'pending_review' && (
+          {canEdit && cur.status === 'pending_review' && (
             <>
               <Btn kind="danger" loading={busy} onClick={doReject}>驳回建议单</Btn>
               <Btn kind="ok" loading={busy} onClick={doApprove}>异人审批放行并派单</Btn>
             </>
           )}
-          {(cur.status === 'approved' || cur.status === 'executed') && (
+          {canEdit && (cur.status === 'approved' || cur.status === 'executed') && (
             <Btn kind="pri" icon="spark" onClick={() => onGoFeedback(cur)}>前往成效复盘与反哺</Btn>
           )}
         </>
@@ -1267,7 +1304,7 @@ function ProposalDrawer({ row, plantName, onClose, onUpdated, onGoFeedback }) {
         </div>
       )}
 
-      {cur.status === 'pending_review' && (
+      {canEdit && cur.status === 'pending_review' && (
         <Card title="人机审签签发操作（异人校验）" icon="shield">
           <div className="biz-form">
             <Field label="工单接收班组/责任人">
@@ -1310,7 +1347,7 @@ function ProposalDrawer({ row, plantName, onClose, onUpdated, onGoFeedback }) {
 
 // ---------------------------------------------------------------- Tab 3：处置复盘与反哺案例库
 
-function FeedbackTab({ plantId, plantMap, ov, presetProposal, onClearPreset, onChanged }) {
+function FeedbackTab({ plantId, plantMap, ov, presetProposal, onClearPreset, onChanged, canEdit, focusId }) {
   const [ratingFilter, setRatingFilter] = useState('')
   const [promotedFilter, setPromotedFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -1403,7 +1440,7 @@ function FeedbackTab({ plantId, plantMap, ov, presetProposal, onClearPreset, onC
         title="处置复盘与案例反哺台账"
         sub="硬门禁：仅已审签放行（approved）或已执行（executed）的建议单允许复盘；勾选反哺后事务回写 AIKnowledge 与 RAG 切片"
         icon="spark"
-        ext={
+        ext={canEdit ? (
           <Btn
             kind="pri"
             icon="plus"
@@ -1411,7 +1448,7 @@ function FeedbackTab({ plantId, plantMap, ov, presetProposal, onClearPreset, onC
           >
             填报处置复盘并反哺
           </Btn>
-        }
+        ) : null}
       >
         <FilterBar right={<Btn sm icon="refresh" onClick={fbLoad.reload}>刷新台账</Btn>}>
           <Select
@@ -1439,10 +1476,11 @@ function FeedbackTab({ plantId, plantMap, ov, presetProposal, onClearPreset, onC
 
         <Table
           loading={fbLoad.loading}
-          rows={feedbacks}
+          rows={sortFocusTop(feedbacks, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无处置复盘与反哺案例记录，可点击右上角「填报处置复盘并反哺」"
           columns={[
-            { k: 'feedbackCode', t: '复盘单号', w: 165 },
+            { k: 'feedbackCode', t: '复盘单号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.feedbackCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             {
               k: 'proposalCode',
               t: '关联研判建议单',

@@ -1,10 +1,21 @@
 // T45-04：工程竣工图纸与工艺规程 SOP 版本库 + 工程数字化移交四项齐套验收归档
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager,
   Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check,
   BizChart, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 import { exportCsv } from './ReportMonthly'
 
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
@@ -42,14 +53,26 @@ function completenessOf(row) {
 }
 
 export default function DocHandoverOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('archive.household.edit') || can('config.edit')
   const [qs, setQs] = useQS()
   const tab = qs('tab') === 'handover' ? 'handover' : 'docs'
+  const focusId = Number(qs('id')) || null
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const ov = useLoad(() => biz.get('/t45-safety-doc/overview', { plantId }), [plantId])
   const d = ov.data
 
   return <>
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
     <div className="biz-stats" style={{ marginBottom: 14 }}>
       <Stat
         k="已发布生效规程/图纸"
@@ -106,6 +129,8 @@ export default function DocHandoverOps() {
         setPlantId={setPlantId}
         chartRows={d?.charts?.docsByCategory || []}
         onChanged={ov.reload}
+        canEdit={canEdit}
+        focusId={focusId}
       />
     )}
     {tab === 'handover' && (
@@ -114,6 +139,8 @@ export default function DocHandoverOps() {
         plantId={plantId}
         setPlantId={setPlantId}
         onChanged={ov.reload}
+        canEdit={canEdit}
+        focusId={focusId}
       />
     )}
   </>
@@ -121,7 +148,7 @@ export default function DocHandoverOps() {
 
 // ---------------------------------------------------------------- Tab 1: 工艺规程与竣工图纸版本库
 
-function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
+function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged, canEdit, focusId }) {
   const [category, setCategory] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -249,7 +276,7 @@ function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
   }
 
   const columns = [
-    { k: 'docCode', t: '文档编码', w: 155, r: r => <span style={NUM_STYLE}>{r.docCode}</span> },
+    { k: 'docCode', t: '文档编码', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.docCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'versionTag', t: '版本', w: 80, r: r => <Tag c={r.status === 'published' ? 'green' : r.status === 'draft' ? 'blue' : 'gray'}>{r.versionTag}</Tag> },
     { k: 'plantName', t: '厂站', w: 105, r: r => r.plantName || '--' },
     { k: 'title', t: '标题', r: r => <b>{r.title}</b> },
@@ -261,9 +288,9 @@ function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
       k: 'op', t: '操作', w: 235, fixed: 'right',
       r: r => <div style={{ display: 'flex', gap: 6 }}>
         <Btn sm icon="eye" onClick={() => setDetailRow(r)}>详情</Btn>
-        {r.status === 'draft' && <Btn sm onClick={() => openEdit(r)}>编辑</Btn>}
-        {r.status === 'draft' && <Btn sm kind="ok" loading={busy} onClick={() => doPublish(r)}>发布</Btn>}
-        <Btn sm kind="soft" onClick={() => openFork(r)}>派生新版</Btn>
+        {canEdit && r.status === 'draft' && <Btn sm onClick={() => openEdit(r)}>编辑</Btn>}
+        {canEdit && r.status === 'draft' && <Btn sm kind="ok" loading={busy} onClick={() => doPublish(r)}>发布</Btn>}
+        {canEdit && <Btn sm kind="soft" onClick={() => openFork(r)}>派生新版</Btn>}
       </div>,
     },
   ]
@@ -280,7 +307,7 @@ function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
         <FilterBar right={<>
           <Btn icon="refresh" onClick={() => { st.reload(); onChanged?.() }}>刷新</Btn>
           <Btn onClick={doExport}>导出 CSV</Btn>
-          <Btn kind="pri" icon="plus" onClick={openCreate}>新建文档</Btn>
+          {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新建文档</Btn>}
         </>}>
           <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
           <Select value={category} onChange={v => { setCategory(v); setPage(1) }} all="全部分类" options={DOC_CATS} />
@@ -288,7 +315,9 @@ function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编码 / 标题 / 版本" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={st.data?.list} loading={st.loading} empty="暂无技术文档记录" />
+      <Table columns={columns} rows={sortFocusTop(st.data?.list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        loading={st.loading} empty="暂无技术文档记录" />
       <div style={{ padding: '8px 16px 12px' }}>
         <Pager page={page} size={size} total={st.data?.total} onChange={setPage} />
       </div>
@@ -387,7 +416,7 @@ function DocsTab({ plants, plantId, setPlantId, chartRows, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 2: 工程数字化移交四项齐套验收
 
-function HandoverTab({ plants, plantId, setPlantId, onChanged }) {
+function HandoverTab({ plants, plantId, setPlantId, onChanged, canEdit, focusId }) {
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
@@ -495,7 +524,7 @@ function HandoverTab({ plants, plantId, setPlantId, onChanged }) {
   }
 
   const columns = [
-    { k: 'handoverCode', t: '移交编号', w: 160, r: r => <span style={NUM_STYLE}>{r.handoverCode}</span> },
+    { k: 'handoverCode', t: '移交编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.handoverCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
     { k: 'plantName', t: '厂站', w: 105, r: r => r.plantName || '--' },
     {
       k: 'projectName', t: '关联工程',
@@ -528,12 +557,15 @@ function HandoverTab({ plants, plantId, setPlantId, onChanged }) {
     { k: 'submittedBy', t: '提交人 / 终验人', w: 155, r: r => <div><div>提：{r.submittedBy || '--'}</div><div className="biz-muted" style={{ fontSize: 12 }}>验：{r.acceptedBy || '--'}</div></div> },
     {
       k: 'op', t: '操作', w: 220, fixed: 'right',
-      r: r => <div style={{ display: 'flex', gap: 6 }}>
-        {r.status !== 'archived' && <Btn sm onClick={() => openEdit(r)}>编辑清单</Btn>}
-        {r.status === 'preparing' && <Btn sm kind="pri" loading={busy} onClick={() => doSubmit(r)}>提交验收</Btn>}
-        {r.status === 'submitted' && <Btn sm kind="ok" loading={busy} onClick={() => doArchive(r)}>终验归档</Btn>}
-        {r.status === 'archived' && <Tag c="green" icon="lock">已锁档</Tag>}
-      </div>,
+      r: r => r.status === 'archived'
+        ? <Tag c="green" icon="lock">已锁档</Tag>
+        : !canEdit
+          ? <span className="biz-muted">只读</span>
+          : <div style={{ display: 'flex', gap: 6 }}>
+            <Btn sm onClick={() => openEdit(r)}>编辑清单</Btn>
+            {r.status === 'preparing' && <Btn sm kind="pri" loading={busy} onClick={() => doSubmit(r)}>提交验收</Btn>}
+            {r.status === 'submitted' && <Btn sm kind="ok" loading={busy} onClick={() => doArchive(r)}>终验归档</Btn>}
+          </div>,
     },
   ]
 
@@ -546,14 +578,16 @@ function HandoverTab({ plants, plantId, setPlantId, onChanged }) {
         <FilterBar right={<>
           <Btn icon="refresh" onClick={() => { st.reload(); onChanged?.() }}>刷新</Btn>
           <Btn onClick={doExport}>导出 CSV</Btn>
-          <Btn kind="pri" icon="plus" onClick={openCreate}>新建移交清单</Btn>
+          {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新建移交清单</Btn>}
         </>}>
           <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
           <Select value={status} onChange={v => { setStatus(v); setPage(1) }} all="全部状态" options={[{ v: 'preparing', n: '筹备中' }, { v: 'submitted', n: '待验收归档' }, { v: 'archived', n: '已终验归档' }]} />
           <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="工程编码 / 名称 / 提交人" />
         </FilterBar>
       </div>
-      <Table columns={columns} rows={st.data?.list} loading={st.loading} empty="暂无工程数字化移交清单" />
+      <Table columns={columns} rows={sortFocusTop(st.data?.list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        loading={st.loading} empty="暂无工程数字化移交清单" />
       <div style={{ padding: '8px 16px 12px' }}>
         <Pager page={page} size={size} total={st.data?.total} onChange={setPage} />
       </div>

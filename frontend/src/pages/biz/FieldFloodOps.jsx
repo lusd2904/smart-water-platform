@@ -2,10 +2,21 @@
 // 严格遵循 kit.jsx 契约，所有写接口仅使用 POST / PUT。
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, useQS, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
+  biz, useLoad, useAct, useBiz, useQS, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
   Drawer, Modal, Field, Input, Area, Select, FilterBar, Search, PlantSelect,
   BizChart, BizIcon, toast, fmtN, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PATROL_TYPES = ['管网巡检', '高压冲洗', '淤泥清疏', '应急排查']
 const EQUIP_CATS = ['移动泵车', '发电照明车', '便携排水泵', '防汛挡水板', '救生沙袋']
@@ -66,9 +77,13 @@ function parseTrackPoints(raw) {
 }
 
 export default function FieldFloodOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('safety.hazard.handle') || can('safety.hazard.accept')
+  const canApprove = can('safety.hazard.accept') || can('safety.levee.close')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'flood' || rawTab === 'review' ? rawTab : 'patrol'
+  const focusId = Number(qs('id')) || null
   const [plantId, setPlantId] = useState('')
   const plants = usePlants()
   const plantMap = useMemo(
@@ -94,6 +109,16 @@ export default function FieldFloodOps() {
         <PlantSelect value={plantId} onChange={v => setPlantId(v)} />
         <Btn sm icon="refresh" loading={overview.loading} onClick={refreshAll}>刷新总览</Btn>
       </div>
+
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BizIcon n="pin" s={15} c="#1677ff" />
+            当前定位单据 <b>#{focusId}</b>
+          </span>
+          <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
 
       <div className="biz-stats">
         <Stat
@@ -146,13 +171,13 @@ export default function FieldFloodOps() {
       />
 
       {tab === 'patrol' && (
-        <PatrolTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} />
+        <PatrolTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} canEdit={canEdit} focusId={focusId} />
       )}
       {tab === 'flood' && (
-        <FloodEquipTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} />
+        <FloodEquipTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} canEdit={canEdit} focusId={focusId} />
       )}
       {tab === 'review' && (
-        <FloodReviewTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} />
+        <FloodReviewTab plantId={plantId} plantMap={plantMap} onChanged={refreshAll} canApprove={canApprove} focusId={focusId} />
       )}
     </>
   )
@@ -236,7 +261,7 @@ function TrackPreviewSvg({ points }) {
   )
 }
 
-function PatrolTab({ plantId, plantMap, onChanged }) {
+function PatrolTab({ plantId, plantMap, onChanged, canEdit, focusId }) {
   const [patrolType, setPatrolType] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -293,7 +318,7 @@ function PatrolTab({ plantId, plantMap, onChanged }) {
         title="外勤巡检与清疏车轨迹留痕"
         sub="记录移动巡检/清疏作业轨迹、里程及清淤方量；发现异常可一键派发维修工单（零异常或已派单服务端 400 拦截）"
         icon="route"
-        ext={<Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>登记巡检/清疏</Btn>}
+        ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>登记巡检/清疏</Btn> : null}
       >
         <FilterBar right={
           <>
@@ -326,11 +351,12 @@ function PatrolTab({ plantId, plantMap, onChanged }) {
 
         <Table
           loading={q.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           onRow={r => setDetailRow(r)}
           empty="暂无外勤巡检清疏记录，可点击右上角「登记巡检/清疏」"
           columns={[
-            { k: 'patrolCode', t: '巡检单号', w: 170 },
+            { k: 'patrolCode', t: '巡检单号', w: 190, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.patrolCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'plantId', t: '所属厂站', w: 110, r: r => plantMap[String(r.plantId)] || `厂站 #${r.plantId}` },
             { k: 'teamName', t: '班组 / 车牌', w: 150, r: r => <div><b>{r.teamName}</b><div className="biz-muted" style={{ fontSize: 11 }}>{r.vehiclePlate || '步行巡检'} · {r.operator}</div></div> },
             { k: 'patrolType', t: '作业类型', w: 96, r: r => <Tag c="blue">{r.patrolType}</Tag> },
@@ -366,10 +392,10 @@ function PatrolTab({ plantId, plantMap, onChanged }) {
               r: r => (
                 <span style={{ display: 'inline-flex', gap: 6 }} onClick={e => e.stopPropagation()}>
                   <Btn sm icon="eye" onClick={() => setDetailRow(r)}>轨迹</Btn>
-                  {r.status === 'in_progress' && (
+                  {canEdit && r.status === 'in_progress' && (
                     <Btn sm kind="soft" loading={busy} onClick={() => completePatrol(r)}>完工</Btn>
                   )}
-                  {!r.workOrderId && (
+                  {canEdit && !r.workOrderId && (
                     <Btn
                       sm
                       kind={toNum(r.defectFound) > 0 ? 'pri' : 'soft'}
@@ -403,6 +429,7 @@ function PatrolTab({ plantId, plantMap, onChanged }) {
           row={detailRow}
           plantName={plantMap[String(detailRow.plantId)] || `厂站 #${detailRow.plantId}`}
           busy={busy}
+          canEdit={canEdit}
           onClose={() => setDetailRow(null)}
           onComplete={() => completePatrol(detailRow)}
           onDispatch={() => dispatchWO(detailRow)}
@@ -524,7 +551,7 @@ function CreatePatrolModal({ defaultPlantId, onClose, onDone }) {
   )
 }
 
-function PatrolDrawer({ row, plantName, busy, onClose, onComplete, onDispatch }) {
+function PatrolDrawer({ row, plantName, busy, canEdit, onClose, onComplete, onDispatch }) {
   const points = useMemo(() => parseTrackPoints(row.trackJson), [row.trackJson])
   const st = PATROL_STATUS[row.status] || ['gray', row.status]
 
@@ -537,10 +564,10 @@ function PatrolDrawer({ row, plantName, busy, onClose, onComplete, onDispatch })
       footer={
         <>
           <Btn onClick={onClose}>关闭</Btn>
-          {row.status === 'in_progress' && (
+          {canEdit && row.status === 'in_progress' && (
             <Btn kind="soft" loading={busy} onClick={onComplete}>标记完工</Btn>
           )}
-          {!row.workOrderId && (
+          {canEdit && !row.workOrderId && (
             <Btn kind="pri" loading={busy} onClick={onDispatch}>
               {toNum(row.defectFound) > 0 ? '异常一键派修工单' : '尝试派修（无异常将拦截）'}
             </Btn>
@@ -600,7 +627,7 @@ function PatrolDrawer({ row, plantName, busy, onClose, onComplete, onDispatch })
 
 // ---------------------------------------------------------------- Tab 2：防汛移动泵车与物资领还
 
-function FloodEquipTab({ plantId, plantMap, onChanged }) {
+function FloodEquipTab({ plantId, plantMap, onChanged, canEdit, focusId }) {
   const [catFilter, setCatFilter] = useState('')
   const [loanStatus, setLoanStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -673,7 +700,7 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
         title="防汛移动装备与物资库存可视化"
         sub="实时呈现移动泵车、发电照明车、挡水板等装备可用与在借分布"
         icon="chart"
-        ext={<Btn kind="pri" icon="plus" onClick={() => setCreateAssetOpen(true)}>新增防汛装备</Btn>}
+        ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateAssetOpen(true)}>新增防汛装备</Btn> : null}
       >
         <BizChart option={chartOption} height={240} />
       </Card>
@@ -698,10 +725,11 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
 
         <Table
           loading={assetsQ.loading}
-          rows={assets}
+          rows={sortFocusTop(assets, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无防汛移动装备台账"
           columns={[
-            { k: 'assetCode', t: '资产编码', w: 160 },
+            { k: 'assetCode', t: '资产编码', w: 180, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.assetCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'equipName', t: '装备 / 物资名称', r: r => <div><b>{r.equipName}</b><div className="biz-muted" style={{ fontSize: 11 }}>{r.specModel || '--'}</div></div> },
             { k: 'category', t: '类别', w: 100, r: r => <Tag c="blue">{r.category}</Tag> },
             {
@@ -741,14 +769,14 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
               k: 'op',
               t: '操作',
               w: 170,
-              r: r => (
+              r: r => canEdit ? (
                 <span style={{ display: 'inline-flex', gap: 6 }}>
                   <Btn sm kind="pri" onClick={() => setBorrowAsset(r)}>一键领用</Btn>
                   <Btn sm kind="soft" loading={busy} onClick={() => toggleMaint(r)}>
                     {r.status === 'maint' ? '恢复待命' : '转检修'}
                   </Btn>
                 </span>
-              ),
+              ) : <span className="biz-muted">只读</span>,
             },
           ]}
         />
@@ -777,10 +805,11 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
 
         <Table
           loading={loansQ.loading}
-          rows={loans}
+          rows={sortFocusTop(loans, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无防汛装备领用与归还流水"
           columns={[
-            { k: 'loanCode', t: '领用单号', w: 160 },
+            { k: 'loanCode', t: '领用单号', w: 180, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.loanCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'assetName', t: '装备 / 物资名称', w: 190 },
             { k: 'eventName', t: '汛情场次' },
             {
@@ -813,7 +842,7 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
               k: 'op',
               t: '操作',
               w: 110,
-              r: r => (
+              r: r => canEdit ? (
                 <Btn
                   sm
                   kind={r.status === 'returned' ? 'soft' : 'ok'}
@@ -821,7 +850,7 @@ function FloodEquipTab({ plantId, plantMap, onChanged }) {
                 >
                   {r.status === 'returned' ? '归还核验' : '办理归还'}
                 </Btn>
-              ),
+              ) : <span className="biz-muted">只读</span>,
             },
           ]}
         />
@@ -1085,7 +1114,7 @@ function ReturnModal({ loan, onClose, onDone }) {
 
 // ---------------------------------------------------------------- Tab 3：汛后灾情自动复盘报告
 
-function FloodReviewTab({ plantId, plantMap, onChanged }) {
+function FloodReviewTab({ plantId, plantMap, onChanged, canApprove, focusId }) {
   const plants = usePlants()
   const nowDate = useMemo(() => new Date(), [])
   const [genForm, setGenForm] = useState(() => {
@@ -1170,7 +1199,7 @@ function FloodReviewTab({ plantId, plantMap, onChanged }) {
               <Btn sm kind="soft" onClick={() => setPresetWindow(24)}>近 24 小时</Btn>
               <Btn sm kind="soft" onClick={() => setPresetWindow(72)}>近 3 天</Btn>
               <Btn sm kind="soft" onClick={() => setPresetWindow(168)}>近 7 天</Btn>
-              <Btn kind="pri" icon="spark" loading={busy} onClick={generateReport}>一键聚合生成复盘报告</Btn>
+              {canApprove && <Btn kind="pri" icon="spark" loading={busy} onClick={generateReport}>一键聚合生成复盘报告</Btn>}
             </div>
           </Field>
         </div>
@@ -1196,11 +1225,12 @@ function FloodReviewTab({ plantId, plantMap, onChanged }) {
 
         <Table
           loading={q.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           onRow={r => setSelectedReview(r)}
           empty="暂无汛后复盘报告，请在上方设定时间窗一键聚合生成"
           columns={[
-            { k: 'reviewCode', t: '报告编号', w: 165 },
+            { k: 'reviewCode', t: '报告编号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.reviewCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'eventName', t: '汛情场次名称', r: r => <div><b>{r.eventName}</b><div className="biz-muted" style={{ fontSize: 11 }}>{r.plantId ? (plantMap[String(r.plantId)] || `厂站 #${r.plantId}`) : '全网范围'}</div></div> },
             { k: 'windowStart', t: '复盘时间窗', w: 220, r: r => <span style={{ fontSize: 12 }}>{fmtT(r.windowStart)} ~ {fmtT(r.windowEnd)}</span> },
             { k: 'maxRainMm', t: '最大雨量 mm', w: 96, num: true, r: r => fmtN(r.maxRainMm, 1) },
@@ -1231,6 +1261,7 @@ function FloodReviewTab({ plantId, plantMap, onChanged }) {
         <ReviewDrawer
           review={selectedReview}
           plantName={selectedReview.plantId ? (plantMap[String(selectedReview.plantId)] || `厂站 #${selectedReview.plantId}`) : '全网管辖范围'}
+          canApprove={canApprove}
           onClose={() => setSelectedReview(null)}
           onSaved={updated => {
             setSelectedReview(updated)
@@ -1243,11 +1274,12 @@ function FloodReviewTab({ plantId, plantMap, onChanged }) {
   )
 }
 
-function ReviewDrawer({ review, plantName, onClose, onSaved }) {
+function ReviewDrawer({ review, plantName, canApprove, onClose, onSaved }) {
   const [lessons, setLessons] = useState(review.lessonsSummary || '')
   const [actions, setActions] = useState(review.recommendActions || '')
   const [run, busy] = useAct()
   const archived = review.status === 'archived'
+  const readOnly = archived || !canApprove
 
   const chartOption = useMemo(() => ({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -1288,11 +1320,11 @@ function ReviewDrawer({ review, plantName, onClose, onSaved }) {
       sub={`${plantName} · ${review.eventName}`}
       onClose={onClose}
       width={680}
-      dirty={!archived && (lessons !== (review.lessonsSummary || '') || actions !== (review.recommendActions || ''))}
+      dirty={!readOnly && (lessons !== (review.lessonsSummary || '') || actions !== (review.recommendActions || ''))}
       footer={
         <>
           <Btn onClick={onClose}>关闭</Btn>
-          {!archived && (
+          {!readOnly && (
             <>
               <Btn kind="soft" loading={busy} onClick={() => saveReview('')}>保存草稿修订</Btn>
               <Btn kind="pri" loading={busy} onClick={() => saveReview('archived')}>确认归档报告</Btn>
@@ -1318,10 +1350,10 @@ function ReviewDrawer({ review, plantName, onClose, onSaved }) {
 
       <div className="biz-form">
         <Field label="客观复盘结论与经验总结" full>
-          <Area rows={4} value={lessons} onChange={setLessons} disabled={archived} />
+          <Area rows={4} value={lessons} onChange={setLessons} disabled={readOnly} />
         </Field>
         <Field label="后续整改与改进建议" full>
-          <Area rows={4} value={actions} onChange={setActions} disabled={archived} />
+          <Area rows={4} value={actions} onChange={setActions} disabled={readOnly} />
         </Field>
       </div>
       {archived && (

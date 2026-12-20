@@ -176,11 +176,13 @@ export default function UnifiedCommandHub() {
   }
 
   const jumpTo = link => {
-    if (!link) {
+    const target = typeof link === 'string' ? link.trim() : ''
+    if (!target) {
       toast.err('该事项暂未配置直达路由')
       return
     }
-    go(link)
+    // 直接保留完整后端链接（含 ?tab=...&id=... 查询参数）进行路由跳转
+    go(target)
   }
 
   if (!d && summarySt.loading) {
@@ -260,7 +262,7 @@ export default function UnifiedCommandHub() {
           k="涉及厂站数"
           v={plantN}
           unit="座"
-          icon="plant"
+          icon="factory"
           tone="aqua"
           sub={`纳管视野共 ${plants.length} 座厂站`}
         />
@@ -311,7 +313,7 @@ export default function UnifiedCommandHub() {
           />
         </Card>
 
-        <Card title="厂站待办热力排行" sub="按厂站活跃待办总量与红线风险降序排列" icon="trend">
+        <Card title="厂站待办热力排行" sub="按厂站活跃待办总量与红线风险降序排列" icon="trendUp">
           <BizChart option={plantChartOption} height={260} />
         </Card>
       </div>
@@ -364,6 +366,7 @@ export default function UnifiedCommandHub() {
               {redlines.map(r => (
                 <div
                   key={`${r.kind}-${r.id}`}
+                  onClick={() => r.link && jumpTo(r.link)}
                   style={{
                     border: '1px solid #fecaca',
                     background: r.severity === 'critical' ? '#fff5f5' : '#fffbeb',
@@ -373,6 +376,7 @@ export default function UnifiedCommandHub() {
                     flexDirection: 'column',
                     justifyContent: 'space-between',
                     gap: 8,
+                    cursor: r.link ? 'pointer' : undefined,
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -396,7 +400,7 @@ export default function UnifiedCommandHub() {
                     <span className="biz-muted" style={{ fontSize: 12 }}>
                       状态：{r.status} · {fmtT(r.time)}
                     </span>
-                    <Btn sm kind="danger" icon="corner" onClick={() => jumpTo(r.link)}>
+                    <Btn sm kind="danger" icon="corner" onClick={e => { e.stopPropagation(); jumpTo(r.link) }}>
                       直达处置
                     </Btn>
                   </div>

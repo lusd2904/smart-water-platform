@@ -4,9 +4,20 @@
 //   Tab 3：工单领料扣库与自动补货联动（单事务扣减库存、写流水，低库存自动幂等触发待审采购申请草稿）
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
   Modal, Field, Input, Area, Select, PlantSelect, Search, fmtN, fmtT, thisMonth, toast,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const CHEM_DEFAULT_CATALOG = [
   { code: 'PAC', name: '聚合氯化铝 PAC', defaultPurityPct: 28 },
@@ -47,11 +58,24 @@ function fmtSignedPct(v) {
 }
 
 export default function ChemReconcile() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('material.txn') || can('material.purchase.approve')
+  const canApprove = can('material.purchase.approve') || can('material.item.edit')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = ['reconcile', 'duallock', 'wopick'].includes(rawTab) ? rawTab : 'reconcile'
+  const focusId = Number(qs('id')) || null
 
   return <>
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
     <Tabs
       value={tab}
       onChange={k => setQs({ tab: k === 'reconcile' ? '' : k })}
@@ -61,16 +85,16 @@ export default function ChemReconcile() {
         { k: 'wopick', n: '工单领料扣库与自动补货联动' },
       ]}
     />
-    {tab === 'reconcile' && <ReconcileTab />}
-    {tab === 'duallock' && <DualLockTab />}
-    {tab === 'wopick' && <WoPickTab />}
+    {tab === 'reconcile' && <ReconcileTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'duallock' && <DualLockTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'wopick' && <WoPickTab canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
 // ============================================================================
 // Tab 1：药剂有效含量折纯与四维对账
 // ============================================================================
-function ReconcileTab() {
+function ReconcileTab({ canEdit, canApprove, focusId }) {
   const plants = usePlants()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
@@ -121,20 +145,23 @@ function ReconcileTab() {
         options={catalog.map(c => ({ v: c.code, n: `${c.name} (${c.defaultPurityPct}%)` }))} />
       <Select value={status} onChange={v => pickFilter({ status: v })} all="全部状态" options={RECONCILE_STATUS_OPTIONS} />
       <Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>
-      <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建四维对账</Btn>
+      {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建四维对账</Btn>}
     </>}>
       {!d && st.loading ? <Loading st={st} /> : st.error && !d ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
-          rowClass={r => r.varianceWarn && r.status !== 'reconciled' ? 'biz-row-over' : ''}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => [r.varianceWarn && r.status !== 'reconciled' && 'biz-row-over', focusId > 0 && Number(r.id) === focusId && 'biz-row-on'].filter(Boolean).join(' ') || undefined}
           empty="暂无药剂四维对账记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建四维对账</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建四维对账</Btn> : undefined}
           columns={[
             {
               k: 'periodMonth', t: '账期 / 厂站',
               r: r => <div>
-                <b>{r.periodMonth}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <b>{r.periodMonth}</b>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -179,11 +206,14 @@ function ReconcileTab() {
             },
             {
               k: 'op', t: '操作', fixed: 'right',
-              r: r => <div style={{ display: 'inline-flex', gap: 6 }}>
-                {r.status !== 'reconciled' && <Btn sm onClick={() => setEditRow(r)}>编辑</Btn>}
-                {r.status !== 'reconciled' && <Btn sm kind="pri" onClick={() => setConfirmRow(r)}>确认核销</Btn>}
-                {r.status === 'reconciled' && <span className="biz-muted" title={r.conclusion}>{r.conclusion ? '已核销' : '已完成'}</span>}
-              </div>,
+              r: r => r.status === 'reconciled'
+                ? <span className="biz-muted" title={r.conclusion}>{r.conclusion ? '已核销' : '已完成'}</span>
+                : (!canEdit && !canApprove)
+                  ? <span className="biz-muted">只读</span>
+                  : <div style={{ display: 'inline-flex', gap: 6 }}>
+                    {canEdit && <Btn sm onClick={() => setEditRow(r)}>编辑</Btn>}
+                    {canApprove && <Btn sm kind="pri" onClick={() => setConfirmRow(r)}>确认核销</Btn>}
+                  </div>,
             },
           ]}
         />
@@ -362,7 +392,7 @@ function ReconcileConfirmModal({ row, onClose, onSaved }) {
 // ============================================================================
 // Tab 2：危化品双人双锁领用
 // ============================================================================
-function DualLockTab() {
+function DualLockTab({ canEdit, canApprove, focusId }) {
   const { me } = useBiz()
   const plants = usePlants()
   const [qs, setQs] = useQS()
@@ -415,19 +445,23 @@ function DualLockTab() {
       <Select value={status} onChange={v => pickFilter({ dlStatus: v })} all="全部状态" options={DUALLOCK_STATUS_OPTIONS} />
       <Search value={kw} onChange={v => pickFilter({ dlKw: v })} placeholder="单号/危化品/申领人/复核人" />
       <Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>
-      <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>发起危化品领用</Btn>
+      {canEdit && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>发起危化品领用</Btn>}
     </>}>
       {!d && st.loading ? <Loading st={st} /> : st.error && !d ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无危化品双人双锁领用记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>发起危化品领用</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>发起危化品领用</Btn> : undefined}
           columns={[
             {
               k: 'lockNo', t: '双锁领用单号 / 厂站',
               r: r => <div>
-                <b>{r.lockNo}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <b>{r.lockNo}</b>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -459,7 +493,9 @@ function DualLockTab() {
             {
               k: 'op', t: '操作', fixed: 'right',
               r: r => r.status === 'pending_lock'
-                ? <Btn sm kind="pri" onClick={() => { setGateError(''); setReviewRow(r) }}>双锁复核</Btn>
+                ? (canApprove
+                  ? <Btn sm kind="pri" onClick={() => { setGateError(''); setReviewRow(r) }}>双锁复核</Btn>
+                  : <span className="biz-muted">只读</span>)
                 : <span className="biz-muted">已完结</span>,
             },
           ]}
@@ -590,7 +626,7 @@ function DualLockReviewModal({ row, currentActor, onClose, onGateError, onSaved 
 // ============================================================================
 // Tab 3：工单领料扣库与自动补货联动
 // ============================================================================
-function WoPickTab() {
+function WoPickTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
@@ -664,20 +700,23 @@ function WoPickTab() {
       <PlantSelect value={plantId} onChange={v => pickFilter({ plantId: v })} plants={plants} />
       <Search value={kw} onChange={v => pickFilter({ pkKw: v })} placeholder="领料单/工单号/物资/采购单号" />
       <Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>
-      <Btn kind="pri" icon="plus" onClick={() => { setPickError(''); setPicking(true) }}>发起工单领料扣库</Btn>
+      {canEdit && <Btn kind="pri" icon="plus" onClick={() => { setPickError(''); setPicking(true) }}>发起工单领料扣库</Btn>}
     </>}>
       {!d && st.loading ? <Loading st={st} /> : st.error && !d ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
-          rowClass={r => r.safeStock > 0 && r.stockAfter < r.safeStock ? 'biz-row-over' : ''}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => [r.safeStock > 0 && r.stockAfter < r.safeStock && 'biz-row-over', focusId > 0 && Number(r.id) === focusId && 'biz-row-on'].filter(Boolean).join(' ') || undefined}
           empty="暂无工单领料扣库记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setPicking(true)}>发起工单领料扣库</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setPicking(true)}>发起工单领料扣库</Btn> : undefined}
           columns={[
             {
               k: 'pickNo', t: '领料单号 / 厂站',
               r: r => <div>
-                <b>{r.pickNo}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <b>{r.pickNo}</b>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },

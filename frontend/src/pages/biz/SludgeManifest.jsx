@@ -1,9 +1,20 @@
 // T41-04：污泥过磅与五联单流转工作台（出厂过磅净重、绝干泥量、发运 GPS 追踪、处置场回执对比、>3% 三段平衡硬门禁与异常复核归档）
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Loading, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Loading, Table, Pager,
   Drawer, Modal, Field, Input, Area, Select, PlantSelect, Search, Steps, fmtN, fmtT, toast,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const SLUDGE_TYPE_OPTIONS = [
   { v: 'dewatered', n: '脱水污泥外运' },
@@ -80,6 +91,9 @@ function DiffBadge({ row }) {
 }
 
 export default function SludgeManifest() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('material.txn') || can('material.purchase.approve')
+  const canApprove = can('material.purchase.approve') || can('material.item.edit')
   const plants = usePlants()
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
@@ -87,6 +101,7 @@ export default function SludgeManifest() {
   const sludgeType = qs('sludgeType')
   const alertOnly = qs('alertOnly') === '1'
   const kw = qs('kw')
+  const focusId = Number(qs('id')) || null
 
   const [page, setPage] = useState(1)
   const [editRow, setEditRow] = useState(null)
@@ -152,6 +167,15 @@ export default function SludgeManifest() {
   }
 
   return <>
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
     {stats && <div className="biz-stats">
       <Stat k="五联单总数" icon="file" tone="blue" v={stats.total} unit="单"
         sub={`在途/待放行 ${stats.inTransit ?? '--'} 单 · 待核销 ${stats.pendingVerify ?? '--'} 单`} />
@@ -185,20 +209,23 @@ export default function SludgeManifest() {
       </Btn>
       <Search value={kw} onChange={v => pickFilter({ kw: v })} placeholder="联单号/车牌/GPS/处置单位" />
       <Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>
-      <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建五联单</Btn>
+      {canEdit && <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建五联单</Btn>}
     </>}>
       {!d && st.loading ? <Loading st={st} /> : st.error && !d ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
-          rowClass={r => r.diffAlert && !r.diffApproved ? 'biz-row-over' : ''}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => [r.diffAlert && !r.diffApproved && 'biz-row-over', focusId > 0 && Number(r.id) === focusId && 'biz-row-on'].filter(Boolean).join(' ') || undefined}
           empty="暂无污泥五联单记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建五联单</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setEditRow({})}>新建五联单</Btn> : undefined}
           columns={[
             {
               k: 'manifestNo', t: '五联单编号 / 厂站',
               r: r => <div>
-                <a onClick={() => setDetailRow(r)} style={{ fontWeight: 600 }}>{r.manifestNo}</a>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <a onClick={() => setDetailRow(r)} style={{ fontWeight: 600 }}>{r.manifestNo}</a>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -260,18 +287,18 @@ export default function SludgeManifest() {
               k: 'op', t: '操作', fixed: 'right',
               r: r => <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
                 <Btn sm onClick={() => setDetailRow(r)}>详情</Btn>
-                {r.status !== 'archived' && <Btn sm onClick={() => setEditRow(r)}>编辑</Btn>}
-                {r.status === 'created' && <Btn sm kind="pri" disabled={busy} onClick={() => handleDispatch(r)}>发运放行</Btn>}
-                {(r.status === 'dispatched' || r.status === 'created') && (
+                {canEdit && r.status !== 'archived' && <Btn sm onClick={() => setEditRow(r)}>编辑</Btn>}
+                {canEdit && r.status === 'created' && <Btn sm kind="pri" disabled={busy} onClick={() => handleDispatch(r)}>发运放行</Btn>}
+                {canEdit && (r.status === 'dispatched' || r.status === 'created') && (
                   <Btn sm kind="soft" onClick={() => setReceiveRow(r)}>录入回执</Btn>
                 )}
-                {r.status === 'received' && r.diffAlert && !r.diffApproved && (
+                {canApprove && r.status === 'received' && r.diffAlert && !r.diffApproved && (
                   <Btn sm kind="danger" onClick={() => setDiffRow(r)}>异常复核</Btn>
                 )}
-                {r.status === 'received' && (
+                {canApprove && r.status === 'received' && (
                   <Btn sm kind="pri" disabled={busy} onClick={() => handleVerify(r)}>核销确认</Btn>
                 )}
-                {(r.status === 'verified' || r.status === 'received') && (
+                {canApprove && (r.status === 'verified' || r.status === 'received') && (
                   <Btn sm kind="ok" disabled={busy} onClick={() => handleArchive(r)}>归档</Btn>
                 )}
               </div>,
@@ -312,6 +339,8 @@ export default function SludgeManifest() {
       <SludgeDetailDrawer
         row={detailRow}
         busy={busy}
+        canEdit={canEdit}
+        canApprove={canApprove}
         onClose={() => setDetailRow(null)}
         onDispatch={() => handleDispatch(detailRow)}
         onReceive={() => setReceiveRow(detailRow)}
@@ -518,7 +547,7 @@ function SludgeDiffApproveModal({ row, onClose, onSaved }) {
   )
 }
 
-function SludgeDetailDrawer({ row, busy, onClose, onDispatch, onReceive, onDiffApprove, onVerify, onArchive }) {
+function SludgeDetailDrawer({ row, busy, canEdit, canApprove, onClose, onDispatch, onReceive, onDiffApprove, onVerify, onArchive }) {
   const stp = manifestSteps(row.status)
   return (
     <Drawer
@@ -528,11 +557,11 @@ function SludgeDetailDrawer({ row, busy, onClose, onDispatch, onReceive, onDiffA
       onClose={onClose}
       ext={<Tag c={STATUS_COLOR[row.status] || 'gray'}>{row.statusName || row.status}</Tag>}
       footer={<>
-        {row.status === 'created' && <Btn kind="pri" disabled={busy} onClick={onDispatch}>发运放行</Btn>}
-        {(row.status === 'dispatched' || row.status === 'created') && <Btn kind="soft" onClick={onReceive}>录入处置回执</Btn>}
-        {row.status === 'received' && row.diffAlert && !row.diffApproved && <Btn kind="danger" onClick={onDiffApprove}>异常复核审批</Btn>}
-        {row.status === 'received' && <Btn kind="pri" disabled={busy} onClick={onVerify}>核销确认</Btn>}
-        {(row.status === 'verified' || row.status === 'received') && <Btn kind="ok" disabled={busy} onClick={onArchive}>归档闭环</Btn>}
+        {canEdit && row.status === 'created' && <Btn kind="pri" disabled={busy} onClick={onDispatch}>发运放行</Btn>}
+        {canEdit && (row.status === 'dispatched' || row.status === 'created') && <Btn kind="soft" onClick={onReceive}>录入处置回执</Btn>}
+        {canApprove && row.status === 'received' && row.diffAlert && !row.diffApproved && <Btn kind="danger" onClick={onDiffApprove}>异常复核审批</Btn>}
+        {canApprove && row.status === 'received' && <Btn kind="pri" disabled={busy} onClick={onVerify}>核销确认</Btn>}
+        {canApprove && (row.status === 'verified' || row.status === 'received') && <Btn kind="ok" disabled={busy} onClick={onArchive}>归档闭环</Btn>}
         <Btn onClick={onClose}>关闭</Btn>
       </>}
     >

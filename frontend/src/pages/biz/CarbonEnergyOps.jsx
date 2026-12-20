@@ -2,11 +2,22 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
-  biz, useLoad, useQS, useAct, usePlants,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer, Modal,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
   BizChart, toast, fmtN, fmtT, thisMonth,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 10
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
@@ -81,10 +92,14 @@ function parseOptionalNum(raw) {
 }
 
 export default function CarbonEnergyOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('finance.edit') || can('finance.approve') || can('assess.score')
+  const canApprove = can('finance.approve') || can('assess.score')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const validTabs = ['inventories', 'green', 'factors', 'projects']
   const tab = validTabs.includes(rawTab) ? rawTab : 'inventories'
+  const focusId = Number(qs('id')) || null
 
   return <>
     <div className="biz-page-hd">
@@ -95,6 +110,16 @@ export default function CarbonEnergyOps() {
         </div>
       </div>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -107,16 +132,16 @@ export default function CarbonEnergyOps() {
       ]}
     />
 
-    {tab === 'inventories' && <InventoryTab />}
-    {tab === 'green' && <GreenEnergyTab />}
-    {tab === 'factors' && <FactorTab />}
-    {tab === 'projects' && <ProjectMrvTab />}
+    {tab === 'inventories' && <InventoryTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'green' && <GreenEnergyTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'factors' && <FactorTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'projects' && <ProjectMrvTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：月度碳盘查与碳中和率
 
-function InventoryTab() {
+function InventoryTab({ canEdit, canApprove, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [month, setMonth] = useState(() => thisMonth())
@@ -287,7 +312,7 @@ function InventoryTab() {
       right={<>
         <Btn icon="file" onClick={handleExportCsv}>导出 CSV</Btn>
         <Btn icon="refresh" onClick={() => { ovSt.reload(); listSt.reload() }}>刷新</Btn>
-        <Btn kind="pri" icon="plus" onClick={openCalc}>一键月度碳核算</Btn>
+        {canEdit && <Btn kind="pri" icon="plus" onClick={openCalc}>一键月度碳核算</Btn>}
       </>}
     >
       <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
@@ -344,11 +369,12 @@ function InventoryTab() {
 
     <Card title="月度碳盘查核算单台账" flush>
       <Table
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         loading={listSt.loading}
         empty="暂无月度碳盘查报告，可点击右上角一键核算"
         columns={[
-          { k: 'invCode', t: '盘查单号', w: 155, r: r => <span style={NUM_STYLE}>{r.invCode}</span> },
+          { k: 'invCode', t: '盘查单号', w: 185, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.invCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'plantName', t: '厂站', r: r => r.plantName || `厂站#${r.plantId}` },
           { k: 'month', t: '月份', w: 88 },
           { k: 'grossTco2e', t: '总排放(t)', num: true, r: r => <span style={NUM_STYLE}>{fmtOpt(r.grossTco2e, 2)}</span> },
@@ -368,8 +394,8 @@ function InventoryTab() {
             r: r => (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
                 <Btn sm onClick={() => setSnapTarget(r)}>口径快照</Btn>
-                {r.status === 'draft' && <Btn sm kind="pri" loading={busy} onClick={() => doSubmit(r)}>提交</Btn>}
-                {r.status === 'submitted' && <Btn sm kind="ok" loading={busy} onClick={() => doCertify(r)}>异人签发</Btn>}
+                {canEdit && r.status === 'draft' && <Btn sm kind="pri" loading={busy} onClick={() => doSubmit(r)}>提交</Btn>}
+                {canApprove && r.status === 'submitted' && <Btn sm kind="ok" loading={busy} onClick={() => doCertify(r)}>异人签发</Btn>}
               </div>
             ),
           },
@@ -505,7 +531,7 @@ function InventoryTab() {
 
 // ---------------------------------------------------------------- Tab 2：绿电/沼气/热泵核证抵扣
 
-function GreenEnergyTab() {
+function GreenEnergyTab({ canEdit, canApprove, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [month, setMonth] = useState('')
@@ -590,7 +616,7 @@ function GreenEnergyTab() {
     <FilterBar
       right={<>
         <Btn icon="refresh" onClick={st.reload}>刷新</Btn>
-        <Btn kind="pri" icon="plus" onClick={openCreate}>登记绿电/热泵台账</Btn>
+        {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>登记绿电/热泵台账</Btn>}
       </>}
     >
       <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
@@ -605,11 +631,12 @@ function GreenEnergyTab() {
 
     <Card title="分布式光伏 / 沼气 CHP / 污水源热泵核证抵扣台账" flush>
       <Table
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         loading={st.loading}
         empty="暂无绿电台账记录"
         columns={[
-          { k: 'ledgerCode', t: '台账编号', w: 150, r: r => <span style={NUM_STYLE}>{r.ledgerCode}</span> },
+          { k: 'ledgerCode', t: '台账编号', w: 175, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.ledgerCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'plantName', t: '厂站', r: r => r.plantName || `厂站#${r.plantId}` },
           { k: 'month', t: '月份', w: 86 },
           {
@@ -634,7 +661,9 @@ function GreenEnergyTab() {
           {
             k: 'op', t: '操作', w: 100, fixed: 'right',
             r: r => r.status === 'draft'
-              ? <Btn sm kind="ok" loading={busy} onClick={() => openVerify(r)}>核证签发</Btn>
+              ? (canApprove
+                ? <Btn sm kind="ok" loading={busy} onClick={() => openVerify(r)}>核证签发</Btn>
+                : <span className="biz-muted">只读</span>)
               : <span className="biz-muted">{r.verifiedBy || '已核证'}</span>,
           },
         ]}
@@ -703,7 +732,7 @@ function GreenEnergyTab() {
 
 // ---------------------------------------------------------------- Tab 3：排放因子版本库（锁定与派生）
 
-function FactorTab() {
+function FactorTab({ canEdit, canApprove, focusId }) {
   const [catFilter, setCatFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -794,7 +823,7 @@ function FactorTab() {
     <FilterBar
       right={<>
         <Btn icon="refresh" onClick={st.reload}>刷新</Btn>
-        <Btn kind="pri" icon="plus" onClick={openCreate}>新建因子草稿</Btn>
+        {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新建因子草稿</Btn>}
       </>}
     >
       <Select value={catFilter} onChange={setCatFilter} all="全部因子类别" options={FACTOR_CATS} />
@@ -817,11 +846,12 @@ function FactorTab() {
 
     <Card title={`碳排放因子版本库（生效中 ${st.data?.lockedCount ?? '--'} 项）`} flush>
       <Table
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         loading={st.loading}
         empty="暂无排放因子记录"
         columns={[
-          { k: 'factorCode', t: '因子编码', w: 130, r: r => <span style={NUM_STYLE}>{r.factorCode}</span> },
+          { k: 'factorCode', t: '因子编码', w: 165, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.factorCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'versionTag', t: '版本', w: 80, r: r => <Tag c={r.status === 'locked' ? 'green' : 'gray'}>{r.versionTag}</Tag> },
           { k: 'categoryName', t: '类别', w: 150 },
           { k: 'name', t: '名称' },
@@ -837,11 +867,13 @@ function FactorTab() {
           },
           {
             k: 'op', t: '操作', w: 195, fixed: 'right',
-            r: r => (
+            r: r => (!canEdit && !(canApprove && r.status === 'draft')) ? (
+              <span className="biz-muted">只读</span>
+            ) : (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
-                {r.status === 'draft' && <Btn sm onClick={() => openEdit(r)}>编辑</Btn>}
-                {r.status === 'draft' && <Btn sm kind="ok" loading={busy} onClick={() => doLock(r)}>锁定生效</Btn>}
-                <Btn sm onClick={() => openFork(r)}>派生新版</Btn>
+                {canEdit && r.status === 'draft' && <Btn sm onClick={() => openEdit(r)}>编辑</Btn>}
+                {canApprove && r.status === 'draft' && <Btn sm kind="ok" loading={busy} onClick={() => doLock(r)}>锁定生效</Btn>}
+                {canEdit && <Btn sm onClick={() => openFork(r)}>派生新版</Btn>}
               </div>
             ),
           },
@@ -890,7 +922,7 @@ function FactorTab() {
 
 // ---------------------------------------------------------------- Tab 4：节能降碳技改 MRV 核验
 
-function ProjectMrvTab() {
+function ProjectMrvTab({ canEdit, canApprove, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [catFilter, setCatFilter] = useState('')
@@ -986,7 +1018,7 @@ function ProjectMrvTab() {
     <FilterBar
       right={<>
         <Btn icon="refresh" onClick={st.reload}>刷新</Btn>
-        <Btn kind="pri" icon="plus" onClick={openCreate}>新增技改项目</Btn>
+        {canEdit && <Btn kind="pri" icon="plus" onClick={openCreate}>新增技改项目</Btn>}
       </>}
     >
       <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} plants={plants} />
@@ -1007,11 +1039,12 @@ function ProjectMrvTab() {
 
     <Card title="节能降碳技改项目与 MRV（测量-报告-核证）台账" flush>
       <Table
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         loading={st.loading}
         empty="暂无节能降碳技改项目"
         columns={[
-          { k: 'projCode', t: '项目编号', w: 140, r: r => <span style={NUM_STYLE}>{r.projCode}</span> },
+          { k: 'projCode', t: '项目编号', w: 165, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span style={NUM_STYLE}>{r.projCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'plantName', t: '厂站', w: 110, r: r => r.plantName || `厂站#${r.plantId}` },
           { k: 'projName', t: '项目名称' },
           { k: 'category', t: '类别', w: 118, r: r => <Tag c="blue">{r.category}</Tag> },
@@ -1027,17 +1060,18 @@ function ProjectMrvTab() {
           },
           {
             k: 'op', t: '操作', w: 145, fixed: 'right',
-            r: r => (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
-                {(r.status === 'planned' || r.status === 'implementing') && (
-                  <Btn sm kind="pri" loading={busy} onClick={() => doAdvance(r)}>推进阶段</Btn>
-                )}
-                {r.status === 'verifying' && (
-                  <Btn sm kind="ok" loading={busy} onClick={() => openMrv(r)}>MRV 核验</Btn>
-                )}
-                {r.status === 'verified' && <span className="biz-muted">{r.verifiedBy || '已核验'}</span>}
-              </div>
-            ),
+            r: r => {
+              if (r.status === 'verified') return <span className="biz-muted">{r.verifiedBy || '已核验'}</span>
+              const showAdv = canEdit && (r.status === 'planned' || r.status === 'implementing')
+              const showMrv = canApprove && r.status === 'verifying'
+              if (!showAdv && !showMrv) return <span className="biz-muted">只读</span>
+              return (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
+                  {showAdv && <Btn sm kind="pri" loading={busy} onClick={() => doAdvance(r)}>推进阶段</Btn>}
+                  {showMrv && <Btn sm kind="ok" loading={busy} onClick={() => openMrv(r)}>MRV 核验</Btn>}
+                </div>
+              )
+            },
           },
         ]}
       />

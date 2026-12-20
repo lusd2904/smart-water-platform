@@ -3,9 +3,20 @@
 // 2. 苏州现网管道工程画像与更新改造：多年代/多材质/埋深与老旧风险分台账，支持高风险管段一键派发改造工单
 import React, { useMemo, useRef, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer,
+  biz, useLoad, useQS, useAct, useBiz, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer,
   Field, Input, Area, Select, Check, PlantSelect, Search, FilterBar, BizChart, toast, fmtN, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 15
 const MAX_PREVIEW_LINES = 2000
@@ -86,8 +97,11 @@ function buildBarOption(title, items, color, unit = '段') {
 }
 
 export default function PipeGisQuality() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('archive.household.edit') || can('data.quality.fix')
   const [qs, setQs] = useQS()
   const tab = qs('tab') === 'profiles' ? 'profiles' : 'inspect'
+  const focusId = Number(qs('id')) || null
 
   return <>
     <div className="biz-page-hd">
@@ -96,6 +110,16 @@ export default function PipeGisQuality() {
         <div className="biz-page-s">外部 GIS CSV 质检对标 · 跨省坐标防污染硬门禁（119.8~121.5°E / 30.7~32.1°N）· 苏州现网管龄材质埋深画像与改造派单</div>
       </div>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -106,13 +130,13 @@ export default function PipeGisQuality() {
       ]}
     />
 
-    {tab === 'inspect' ? <InspectWorkbenchTab /> : <ProfilesTab />}
+    {tab === 'inspect' ? <InspectWorkbenchTab canEdit={canEdit} focusId={focusId} /> : <ProfilesTab canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：外部 GIS CSV 质检工作台
 
-function InspectWorkbenchTab() {
+function InspectWorkbenchTab({ canEdit, focusId }) {
   const fileRef = useRef(null)
   const [page, setPage] = useState(1)
   const [modeFilter, setModeFilter] = useState('')
@@ -310,9 +334,11 @@ function InspectWorkbenchTab() {
         <span className="biz-muted" style={{ fontSize: 12 }}>
           说明：关闭导入开关时按「质检对标模式」归档统计报告；开启导入开关且坐标超出 119.8~121.5°E / 30.7~32.1°N 时服务端直接拒绝并留痕 blocked 审计记录。
         </span>
-        <Btn kind="pri" icon="shield" loading={submitting} onClick={runInspect}>
-          {importToMap ? '校验并尝试导入现网' : '执行 GIS CSV 质检'}
-        </Btn>
+        {canEdit ? (
+          <Btn kind="pri" icon="shield" loading={submitting} onClick={runInspect}>
+            {importToMap ? '校验并尝试导入现网' : '执行 GIS CSV 质检'}
+          </Btn>
+        ) : <span className="biz-muted">只读</span>}
       </div>
     </Card>
 
@@ -357,12 +383,13 @@ function InspectWorkbenchTab() {
       </FilterBar>
       <Table
         loading={st.loading}
-        rows={rows}
-        selected={activeBatch?.id}
+        rows={sortFocusTop(rows, focusId)}
+        selected={focusId || activeBatch?.id}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         onRow={r => setSelectedBatchId(r.id)}
         empty="暂无 GIS 质检批次记录"
         columns={[
-          { k: 'batchCode', t: '批次编号', w: 170 },
+          { k: 'batchCode', t: '批次编号', w: 195, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.batchCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'sourceName', t: '数据来源', w: 230 },
           { k: 'mode', t: '模式', w: 96, r: r => { const x = MODE_META[r.mode] || ['gray', r.mode]; return <Tag c={x[0]}>{x[1]}</Tag> } },
           { k: 'activeRows', t: '有效段/总行', num: true, w: 120, r: r => `${fmtN(r.activeRows, 0)} / ${fmtN(r.totalRows, 0)}` },
@@ -380,7 +407,7 @@ function InspectWorkbenchTab() {
 
 // ---------------------------------------------------------------- Tab 2：苏州现网管道工程画像与更新改造
 
-function ProfilesTab() {
+function ProfilesTab({ canEdit, focusId }) {
   const [plantId, setPlantId] = useState('')
   const [material, setMaterial] = useState('')
   const [riskFilter, setRiskFilter] = useState('')
@@ -461,7 +488,7 @@ function ProfilesTab() {
     <Card title="苏州现网管道工程画像台账" sub="按工程风险分降序排列，支持高风险管段一键派发改造维修工单" icon="list">
       <FilterBar right={<>
         <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-        <Btn sm kind="pri" icon="shield" loading={busy} onClick={calibrate}>校准现网工程画像</Btn>
+        {canEdit && <Btn sm kind="pri" icon="shield" loading={busy} onClick={calibrate}>校准现网工程画像</Btn>}
       </>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
         <Select
@@ -487,10 +514,11 @@ function ProfilesTab() {
       {st.error && !st.data && <div className="biz-alert biz-err">加载失败：{st.error}</div>}
       <Table
         loading={st.loading}
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         empty="暂无管道工程画像，可点击右上角「校准现网工程画像」生成"
         columns={[
-          { k: 'pipeCode', t: '管段编号', w: 105 },
+          { k: 'pipeCode', t: '管段编号', w: 135, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.pipeCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'pipeName', t: '管段名称', w: 175 },
           { k: 'plantName', t: '所属厂站', w: 110 },
           { k: 'diameter', t: '管径', num: true, w: 80, r: r => `DN${r.diameter}` },
@@ -503,7 +531,9 @@ function ProfilesTab() {
           { k: 'renovateAdvice', t: '改造建议', w: 220 },
           { k: 'workOrderCode', t: '改造工单', w: 150, r: r => r.workOrderCode ? <Tag c="blue">{r.workOrderCode}</Tag> : <span className="biz-muted">未派单</span> },
           {
-            k: 'op', t: '操作', w: 185, r: r => <div style={{ display: 'flex', gap: 6 }}>
+            k: 'op', t: '操作', w: 185, r: r => !canEdit ? (
+              r.workOrderId > 0 ? <Tag c="green">已派单</Tag> : <span className="biz-muted">只读</span>
+            ) : <div style={{ display: 'flex', gap: 6 }}>
               <Btn sm kind="soft" onClick={() => setEditing({ ...r, burialDepthM: String(r.burialDepthM ?? '') })}>编辑</Btn>
               {r.workOrderId > 0
                 ? <Tag c="green">已派单</Tag>

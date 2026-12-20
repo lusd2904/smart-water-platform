@@ -1,10 +1,21 @@
 // T42-01 供水 CIS 营业、96xxx 客服热线与报装接水业扩闭环
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
   Drawer, Modal, Field, Input, Area, Select, Check, PlantSelect, Search, FilterBar,
   Steps, Stars, BizChart, toast, fmtN, fmtT, thisMonth,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 20
 
@@ -64,9 +75,12 @@ function fmtDateTime(v) {
 }
 
 export default function SupplyCisOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('public.appeal.handle') || can('public.appeal.visit')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = ['accounts', 'readings', 'install', 'hotline'].includes(rawTab) ? rawTab : 'accounts'
+  const focusId = Number(qs('id')) || null
 
   return <>
     <div className="biz-page-hd">
@@ -75,6 +89,16 @@ export default function SupplyCisOps() {
         <div className="biz-page-s">户表强绑定档案 · 倒走/暴增抄表复核硬拦截出账 · 报装 7 步流程与验收自动开户 · 96xxx 派单与低分转督办闭环</div>
       </div>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -87,15 +111,15 @@ export default function SupplyCisOps() {
       ]}
     />
 
-    {tab === 'accounts' && <AccountsTab />}
-    {tab === 'readings' && <ReadingsTab />}
-    {tab === 'install' && <InstallTab />}
-    {tab === 'hotline' && <HotlineTab />}
+    {tab === 'accounts' && <AccountsTab canEdit={canEdit} focusId={focusId} />}
+    {tab === 'readings' && <ReadingsTab canEdit={canEdit} focusId={focusId} />}
+    {tab === 'install' && <InstallTab canEdit={canEdit} focusId={focusId} />}
+    {tab === 'hotline' && <HotlineTab canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：户表强绑定台账
-function AccountsTab() {
+function AccountsTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [customerType, setCustomerType] = useState('')
@@ -148,8 +172,11 @@ function AccountsTab() {
   }
 
   const cols = [
-    { k: 'accountCode', t: '户号 / 绑定日期', w: 148, r: r => <div>
-      <b>{r.accountCode}</b>
+    { k: 'accountCode', t: '户号 / 绑定日期', w: 168, r: r => <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <b>{r.accountCode}</b>
+        <FocusBadge id={r.id} focusId={focusId} />
+      </div>
       <div className="biz-muted" style={{ fontSize: 12 }}>{fmtDateTime(r.boundAt).slice(0, 10)}</div>
     </div> },
     { k: 'customerName', t: '用水户 / 所属水厂', r: r => <div>
@@ -167,7 +194,7 @@ function AccountsTab() {
     </b> },
     { k: 'arrearsDays', t: '欠费天数', num: true, w: 88, r: r => Number(r.arrearsDays) > 0 ? <Tag c="red">{r.arrearsDays} 天</Tag> : <span className="biz-muted">0</span> },
     { k: 'status', t: '状态', w: 108, r: r => <Tag c={ACCT_STATUS[r.status]?.[0] ?? 'gray'} dot>{ACCT_STATUS[r.status]?.[1] ?? r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <Btn sm onClick={() => openEdit(r)}>编辑</Btn> },
+    { k: 'op', t: '操作', fixed: 'right', r: r => canEdit ? <Btn sm onClick={() => openEdit(r)}>编辑</Btn> : <span className="biz-muted">只读</span> },
   ]
 
   return <>
@@ -183,7 +210,7 @@ function AccountsTab() {
 
     <Card title="供水户表强绑定台账" icon="users" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={openCreate}>新建户表档案</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreate}>新建户表档案</Btn>}
     </>}>
       <FilterBar>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -194,7 +221,9 @@ function AccountsTab() {
         {(plantId || customerType || status || kw) && <Btn sm onClick={() => { setPlantId(''); setCustomerType(''); setStatus(''); setKw(''); setPage(1) }}>清除</Btn>}
       </FilterBar>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无供水户表档案" emptyAct={<Btn sm kind="pri" onClick={openCreate}>立即开户</Btn>} />
+        <Table columns={cols} rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+          empty="暂无供水户表档案" emptyAct={canEdit ? <Btn sm kind="pri" onClick={openCreate}>立即开户</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>
@@ -262,7 +291,7 @@ function AccountModal({ init, plants, busy, onClose, onSave }) {
 }
 
 // ---------------------------------------------------------------- Tab 2：抄表与异常复核出账
-function ReadingsTab() {
+function ReadingsTab({ canEdit, focusId }) {
   const [plantId, setPlantId] = useState('')
   const [periodMonth, setPeriodMonth] = useState('')
   const [status, setStatus] = useState('')
@@ -299,8 +328,11 @@ function ReadingsTab() {
   }
 
   const cols = [
-    { k: 'readCode', t: '抄表流水 / 月份', w: 148, r: r => <div>
-      <b>{r.readCode}</b>
+    { k: 'readCode', t: '抄表流水 / 月份', w: 168, r: r => <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <b>{r.readCode}</b>
+        <FocusBadge id={r.id} focusId={focusId} />
+      </div>
       <div className="biz-muted" style={{ fontSize: 12 }}>{r.periodMonth} · {r.reader || '--'}</div>
     </div> },
     { k: 'customer', t: '户号 / 户名', r: r => <div>
@@ -334,7 +366,9 @@ function ReadingsTab() {
     } },
     { k: 'waterFeeYuan', t: '水费(元)', num: true, w: 96, r: r => <b>{fmtN(r.waterFeeYuan, 2)}</b> },
     { k: 'status', t: '状态', w: 115, r: r => <Tag c={READ_STATUS[r.status]?.[0] ?? 'gray'} dot>{READ_STATUS[r.status]?.[1] ?? r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6 }}>
+    { k: 'op', t: '操作', fixed: 'right', r: r => !canEdit ? (
+      <span className="biz-muted">{r.status === 'billed' ? '已出账' : '只读'}</span>
+    ) : <div style={{ display: 'flex', gap: 6 }}>
       {(r.needVerify || r.status === 'pending_verify') && (
         <Btn sm kind="danger" onClick={() => { setGateErr(''); setVerifying(r) }}>人工复核</Btn>
       )}
@@ -365,7 +399,7 @@ function ReadingsTab() {
 
     <Card title="抄表流水与异常复核出账" icon="gauge" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={() => { setGateErr(''); setCreating(true) }}>录入抄表</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={() => { setGateErr(''); setCreating(true) }}>录入抄表</Btn>}
     </>}>
       <FilterBar>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -381,10 +415,10 @@ function ReadingsTab() {
       {st.loading && !rows.length ? <Loading st={st} /> : <>
         <Table
           columns={cols}
-          rows={rows}
-          rowClass={r => (r.needVerify || r.status === 'pending_verify') ? 'biz-row-over' : ''}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => [(r.needVerify || r.status === 'pending_verify') && 'biz-row-over', focusId > 0 && Number(r.id) === focusId && 'biz-row-on'].filter(Boolean).join(' ') || undefined}
           empty="暂无抄表流水"
-          emptyAct={<Btn sm kind="pri" onClick={() => setCreating(true)}>立即录入抄表</Btn>}
+          emptyAct={canEdit ? <Btn sm kind="pri" onClick={() => setCreating(true)}>立即录入抄表</Btn> : undefined}
         />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
@@ -503,7 +537,7 @@ function VerifyModal({ item, busy, onClose, onSave }) {
 }
 
 // ---------------------------------------------------------------- Tab 3：报装接水业扩全周期
-function InstallTab() {
+function InstallTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [status, setStatus] = useState('')
@@ -525,8 +559,11 @@ function InstallTab() {
   const constructMeter = (cnts.constructed ?? 0) + (cnts.meter_installed ?? 0)
 
   const cols = [
-    { k: 'appCode', t: '报装单号 / 受理日', w: 145, r: r => <div>
-      <b>{r.appCode}</b>
+    { k: 'appCode', t: '报装单号 / 受理日', w: 168, r: r => <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <b>{r.appCode}</b>
+        <FocusBadge id={r.id} focusId={focusId} />
+      </div>
       <div className="biz-muted" style={{ fontSize: 12 }}>{fmtDateTime(r.appliedAt).slice(0, 10)}</div>
     </div> },
     { k: 'applicant', t: '申报单位/个人', r: r => <div>
@@ -544,8 +581,8 @@ function InstallTab() {
       ? <Tag c="green" dot>{r.accountCode}</Tag>
       : <span className="biz-muted">验收后自动开户</span> },
     { k: 'status', t: '当前阶段', w: 110, r: r => <Tag c={INSTALL_STATUS[r.status]?.[0] ?? 'gray'} dot>{INSTALL_STATUS[r.status]?.[1] ?? r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <Btn sm kind={r.status === 'accepted' ? 'soft' : 'pri'} onClick={() => setActive(r)}>
-      {r.status === 'accepted' ? '验收档案' : '推进流程'}
+    { k: 'op', t: '操作', fixed: 'right', r: r => <Btn sm kind={r.status === 'accepted' || !canEdit ? 'soft' : 'pri'} onClick={() => setActive(r)}>
+      {r.status === 'accepted' ? '验收档案' : (canEdit ? '推进流程' : '查看详情')}
     </Btn> },
   ]
 
@@ -559,7 +596,7 @@ function InstallTab() {
 
     <Card title="报装接水业扩 7 步全周期台账" icon="wrench" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记报装申请</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记报装申请</Btn>}
     </>}>
       <FilterBar>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -569,12 +606,14 @@ function InstallTab() {
         {(plantId || status || kw) && <Btn sm onClick={() => { setPlantId(''); setStatus(''); setKw(''); setPage(1) }}>清除</Btn>}
       </FilterBar>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} onRow={setActive} empty="暂无报装接水申请" emptyAct={<Btn sm kind="pri" onClick={() => setCreating(true)}>新增报装</Btn>} />
+        <Table columns={cols} rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+          onRow={setActive} empty="暂无报装接水申请" emptyAct={canEdit ? <Btn sm kind="pri" onClick={() => setCreating(true)}>新增报装</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>
 
-    {creating && <InstallCreateModal
+    {creating && canEdit && <InstallCreateModal
       plants={plants}
       defaultPlant={plantId}
       busy={busy}
@@ -585,6 +624,7 @@ function InstallTab() {
 
     {active && <InstallDrawer
       item={active}
+      canEdit={canEdit}
       onClose={() => setActive(null)}
       onUpdated={updated => { setActive(updated); st.reload() }}
     />}
@@ -635,7 +675,7 @@ function InstallCreateModal({ plants, defaultPlant, busy, onClose, onSave }) {
   </Modal>
 }
 
-function InstallDrawer({ item, onClose, onUpdated }) {
+function InstallDrawer({ item, canEdit, onClose, onUpdated }) {
   const curIdx = INSTALL_STEPS.findIndex(s => s.k === item.status)
   const nextStep = curIdx >= 0 && curIdx < INSTALL_STEPS.length - 1 ? INSTALL_STEPS[curIdx + 1] : null
 
@@ -706,7 +746,7 @@ function InstallDrawer({ item, onClose, onUpdated }) {
       <div><dt>绑定户号</dt><dd>{item.accountCode ? <Tag c="green">{item.accountCode}</Tag> : '--'}</dd></div>
     </dl>
 
-    {nextStep && (
+    {nextStep && canEdit && (
       <Card title={`阶段推进：下一步 → ${nextStep.n}`} icon="arrowRight">
         <div className="biz-form biz-one">
           {nextStep.k === 'surveyed' && (
@@ -741,7 +781,7 @@ function InstallDrawer({ item, onClose, onUpdated }) {
 }
 
 // ---------------------------------------------------------------- Tab 4：96xxx 客服热线与回访督办
-function HotlineTab() {
+function HotlineTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [category, setCategory] = useState('')
@@ -791,8 +831,11 @@ function HotlineTab() {
   }
 
   const cols = [
-    { k: 'ticketCode', t: '热线单号 / 热线', w: 148, r: r => <div>
-      <b>{r.ticketCode}</b>
+    { k: 'ticketCode', t: '热线单号 / 热线', w: 168, r: r => <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <b>{r.ticketCode}</b>
+        <FocusBadge id={r.id} focusId={focusId} />
+      </div>
       <div className="biz-muted" style={{ fontSize: 12 }}><Tag c="aqua">{r.hotlineNo || '96011'}</Tag> {r.plantName || ''}</div>
     </div> },
     { k: 'caller', t: '来电人 / 电话', w: 138, r: r => <div>
@@ -814,7 +857,9 @@ function HotlineTab() {
       ? <Stars n={r.satisfyScore} />
       : <span className="biz-muted">未评分</span> },
     { k: 'status', t: '状态', w: 118, r: r => <Tag c={TICKET_STATUS[r.status]?.[0] ?? 'gray'} dot>{TICKET_STATUS[r.status]?.[1] ?? r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6 }}>
+    { k: 'op', t: '操作', fixed: 'right', r: r => !canEdit ? (
+      <span className="biz-muted">{r.status === 'closed' ? '已结案' : '只读'}</span>
+    ) : <div style={{ display: 'flex', gap: 6 }}>
       {r.status !== 'closed' && !r.workOrderId && !r.workOrderCode && (
         <Btn sm kind="soft" disabled={busy} onClick={() => dispatchWO(r)}>派工单</Btn>
       )}
@@ -846,7 +891,7 @@ function HotlineTab() {
 
     <Card title="96xxx 客服热线工单与满意度闭环" icon="phone" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记 96xxx 热线</Btn>
+      {canEdit && <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>登记 96xxx 热线</Btn>}
     </>}>
       <FilterBar>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -860,7 +905,9 @@ function HotlineTab() {
         }}>清除</Btn>}
       </FilterBar>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无 96xxx 热线工单" emptyAct={<Btn sm kind="pri" onClick={() => setCreating(true)}>登记来电</Btn>} />
+        <Table columns={cols} rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+          empty="暂无 96xxx 热线工单" emptyAct={canEdit ? <Btn sm kind="pri" onClick={() => setCreating(true)}>登记来电</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>

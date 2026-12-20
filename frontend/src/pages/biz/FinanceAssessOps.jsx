@@ -1,9 +1,22 @@
 // 按效业财与 EAM：水费结算、峰谷平电费、多表绩效取数、特种设备三模预防性维护扫描。
 import { useState } from 'react'
 import {
-  biz, useLoad, useAct, Card, Stat, Tag, Btn, Loading, Table, Drawer, Field, Input, Select, PlantSelect,
+  biz, useLoad, useAct, useBiz, useQS, BizIcon, Card, Stat, Tag, Btn, Loading, Table, Drawer, Field, Input, Select, PlantSelect,
   Tabs, fmtN, fmtT, thisMonth,
 } from './kit'
+
+const VALID_TABS = ['settle', 'power', 'assess', 'pm']
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const SETTLE_NAME = { draft: '草稿', confirmed: '已确认', settled: '已办结' }
 const BILL_NAME = { draft: '草稿', checked: '已对账' }
@@ -58,23 +71,38 @@ function previewPower(form) {
 }
 
 export default function FinanceAssessOps() {
-  const [tab, setTab] = useState('settle')
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('finance.edit') || can('finance.approve') || can('assess.score')
+  const canApprove = can('finance.approve') || can('assess.score')
+  const [get, set] = useQS()
+  const tabParam = get('tab')
+  const tab = VALID_TABS.includes(tabParam) ? tabParam : 'settle'
+  const focusId = Number(get('id')) || null
   return <>
     <div className="biz-alert">实付水费、吨水电耗和绩效得分都在服务端核算。缺测项显示「缺测」，不按 0 分计入。预防性维护扫描对已有进行中保养工单的目标只跳过、不重复发单。</div>
-    <Tabs value={tab} onChange={setTab} items={[
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+    <Tabs value={tab} onChange={k => set({ tab: k })} items={[
       { k: 'settle', n: '按效水费结算', icon: 'clipboard' },
       { k: 'power', n: '峰谷平电费与吨水电耗', icon: 'zap' },
       { k: 'assess', n: '多表绩效自动取数', icon: 'chart' },
       { k: 'pm', n: '特种设备与 PM 扫描', icon: 'wrench' },
     ]} />
-    {tab === 'settle' && <SettlePane />}
-    {tab === 'power' && <PowerPane />}
-    {tab === 'assess' && <AssessPane />}
-    {tab === 'pm' && <PmPane />}
+    {tab === 'settle' && <SettlePane canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'power' && <PowerPane canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'assess' && <AssessPane canApprove={canApprove} />}
+    {tab === 'pm' && <PmPane canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
-function SettlePane() {
+function SettlePane({ canEdit, canApprove, focusId }) {
   const list = useLoad(() => biz.get('/t41-group/settlements'), [])
   const [creating, setCreating] = useState(false)
   const [run, busy] = useAct()
@@ -86,9 +114,9 @@ function SettlePane() {
   }
   return <>
     <div className="biz-alert biz-warn">{list.data?.formula || '实付万元 = (处理水量万吨 × 10000 × 基准单价 × 水质绩效系数 − 扣款) / 10000'}</div>
-    {!list.data ? <Loading st={list} /> : <Card flush title="按效水费结算单" sub="处理量 × 单价 × 绩效系数 − 扣款" ext={<Btn kind="pri" onClick={() => setCreating(true)}>+ 生成结算单</Btn>}>
-      <Table rows={rows} empty="还没有结算单" columns={[
-        { k: 'settleCode', t: '结算单号', w: 160 },
+    {!list.data ? <Loading st={list} /> : <Card flush title="按效水费结算单" sub="处理量 × 单价 × 绩效系数 − 扣款" ext={canEdit ? <Btn kind="pri" onClick={() => setCreating(true)}>+ 生成结算单</Btn> : null}>
+      <Table rows={sortFocusTop(rows, focusId)} rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined} empty="还没有结算单" columns={[
+        { k: 'settleCode', t: '结算单号', w: 185, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.settleCode}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
         { k: 'periodMonth', t: '月份', w: 90 },
         { k: 'volumeWanT', t: '处理水量', w: 110, num: true, r: row => `${fmtN(row.volumeWanT, 4)} 万吨` },
         { k: 'basePriceYuan', t: '基准单价', w: 100, num: true, r: row => `${fmtN(row.basePriceYuan, 4)} 元/吨` },
@@ -96,10 +124,10 @@ function SettlePane() {
         { k: 'penaltyYuan', t: '扣款', w: 100, num: true, r: row => `${fmtN(row.penaltyYuan)} 元` },
         { k: 'totalFeeWan', t: '实付', w: 110, num: true, r: row => `${fmtN(row.totalFeeWan, 4)} 万元` },
         { k: 'status', t: '状态', w: 90, r: row => <Tag c={row.status === 'settled' ? 'green' : row.status === 'confirmed' ? 'blue' : 'gray'}>{SETTLE_NAME[row.status] || row.status}</Tag> },
-        { k: 'op', t: '办理', w: 110, r: row => row.status === 'settled' ? <span className="biz-muted">{row.confirmer || '已办结'}</span> : <Btn sm kind="pri" disabled={busy} onClick={e => { e.stopPropagation(); advance(row) }}>{row.status === 'draft' ? '确认' : '办结'}</Btn> },
+        { k: 'op', t: '办理', w: 110, r: row => row.status === 'settled' ? <span className="biz-muted">{row.confirmer || '已办结'}</span> : (canApprove ? <Btn sm kind="pri" disabled={busy} onClick={e => { e.stopPropagation(); advance(row) }}>{row.status === 'draft' ? '确认' : '办结'}</Btn> : <span className="biz-muted">只读</span>) },
       ]} />
     </Card>}
-    {creating && <SettleForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
+    {creating && canEdit && <SettleForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
   </>
 }
 
@@ -137,7 +165,7 @@ function SettleForm({ onClose, onDone }) {
   </Drawer>
 }
 
-function PowerPane() {
+function PowerPane({ canEdit, canApprove, focusId }) {
   const list = useLoad(() => biz.get('/t41-group/power-bills'), [])
   const [creating, setCreating] = useState(false)
   const [run, busy] = useAct()
@@ -145,9 +173,9 @@ function PowerPane() {
   const check = row => run(() => biz.put(`/t41-group/power-bills/${row.id}`, {}).then(() => list.reload()), '电费已对账')
   return <>
     <div className="biz-alert biz-warn">{list.data?.formula || '吨水电耗 = 峰谷平电量合计 / (处理水量万吨 × 10000)'}</div>
-    {!list.data ? <Loading st={list} /> : <Card flush title="峰谷平电费对账" sub="处理水量为 0 时拒绝入库，避免把缺测写成 0" ext={<Btn kind="pri" onClick={() => setCreating(true)}>+ 登记电费</Btn>}>
-      <Table rows={rows} empty="还没有电费单" columns={[
-        { k: 'periodMonth', t: '月份', w: 90 },
+    {!list.data ? <Loading st={list} /> : <Card flush title="峰谷平电费对账" sub="处理水量为 0 时拒绝入库，避免把缺测写成 0" ext={canEdit ? <Btn kind="pri" onClick={() => setCreating(true)}>+ 登记电费</Btn> : null}>
+      <Table rows={sortFocusTop(rows, focusId)} rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined} empty="还没有电费单" columns={[
+        { k: 'periodMonth', t: '月份', w: 140, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.periodMonth}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
         { k: 'peakKwh', t: '峰电量', w: 90, num: true, r: row => fmtN(row.peakKwh, 1) },
         { k: 'flatKwh', t: '平电量', w: 90, num: true, r: row => fmtN(row.flatKwh, 1) },
         { k: 'valleyKwh', t: '谷电量', w: 90, num: true, r: row => fmtN(row.valleyKwh, 1) },
@@ -157,10 +185,10 @@ function PowerPane() {
         { k: 'unitKwhPerT', t: '吨水电耗', w: 110, num: true, r: row => row.unitKwhPerT == null ? '缺测' : `${fmtN(row.unitKwhPerT, 4)} kWh/t` },
         { k: 'unitCostYuanPerT', t: '吨水费用', w: 110, num: true, r: row => row.unitCostYuanPerT == null ? '缺测' : `${fmtN(row.unitCostYuanPerT, 4)} 元/t` },
         { k: 'status', t: '状态', w: 90, r: row => <Tag c={row.status === 'checked' ? 'green' : 'gray'}>{BILL_NAME[row.status] || row.status}</Tag> },
-        { k: 'op', t: '办理', w: 90, r: row => row.status === 'checked' ? <span className="biz-muted">已对账</span> : <Btn sm kind="pri" disabled={busy} onClick={e => { e.stopPropagation(); check(row) }}>对账</Btn> },
+        { k: 'op', t: '办理', w: 90, r: row => row.status === 'checked' ? <span className="biz-muted">已对账</span> : (canApprove ? <Btn sm kind="pri" disabled={busy} onClick={e => { e.stopPropagation(); check(row) }}>对账</Btn> : <span className="biz-muted">只读</span>) },
       ]} />
     </Card>}
-    {creating && <PowerForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
+    {creating && canEdit && <PowerForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
   </>
 }
 
@@ -201,7 +229,7 @@ function PowerForm({ onClose, onDone }) {
   </Drawer>
 }
 
-function AssessPane() {
+function AssessPane({ canApprove }) {
   const board = useLoad(() => biz.get('/t41-group/assess-autofill'), [])
   const [run, busy] = useAct()
   const refresh = () => run(() => biz.post('/t41-group/assess-autofill', {}).then(() => board.reload()), '已按当前库表重新取数')
@@ -209,7 +237,7 @@ function AssessPane() {
   return <>
     <div className="biz-alert">{board.data?.basis || '工单闭环、报警响应与闭环、水质合格、吨水电耗五项加权。缺测不按 0 分。'}</div>
     {!board.data ? <Loading st={board} /> : <>
-      <Card title="多表绩效自动取数" sub="工单、报警、化验、电费四张表" icon="chart" ext={<Btn kind="pri" disabled={busy} onClick={refresh}>重新取数</Btn>}>
+      <Card title="多表绩效自动取数" sub="工单、报警、化验、电费四张表" icon="chart" ext={canApprove ? <Btn kind="pri" disabled={busy} onClick={refresh}>重新取数</Btn> : null}>
         {!plants.length && <div className="biz-muted">当前账号没有可考核厂站。</div>}
         {plants.map(p => <PlantScore key={p.plantId} plant={p} />)}
       </Card>
@@ -240,7 +268,7 @@ function PlantScore({ plant }) {
   </div>
 }
 
-function PmPane() {
+function PmPane({ canEdit, focusId }) {
   const list = useLoad(() => biz.get('/t41-group/special-equips'), [])
   const [creating, setCreating] = useState(false)
   const [scan, setScan] = useState(null)
@@ -261,12 +289,12 @@ function PmPane() {
         <Stat k="本次新发工单" v={scan ? scan.createdCount : '--'} unit={scan ? '张' : ''} icon="clipboard" tone="green" />
         <Stat k="本次跳过" v={scan ? scan.skippedCount : '--'} unit={scan ? '张' : ''} icon="checkCircle" tone="gray" />
       </div>
-      <Card flush title="特种设备定检台账" ext={<>
+      <Card flush title="特种设备定检台账" ext={canEdit ? <>
         <Btn disabled={busy} onClick={runScan}>一键运行 PM 扫描</Btn>
         <Btn kind="pri" onClick={() => setCreating(true)}>+ 登记设备</Btn>
-      </>}>
-        <Table rows={rows} empty="还没有特种设备" columns={[
-          { k: 'equipCode', t: '设备编号', w: 120 },
+      </> : <span className="biz-muted">只读</span>}>
+        <Table rows={sortFocusTop(rows, focusId)} rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined} empty="还没有特种设备" columns={[
+          { k: 'equipCode', t: '设备编号', w: 165, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.equipCode}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
           { k: 'equipName', t: '名称', w: 160 },
           { k: 'specCategory', t: '类别', w: 110 },
           { k: 'certNo', t: '证书号', w: 140 },
@@ -278,7 +306,7 @@ function PmPane() {
       </Card>
       {scan && <ScanResult scan={scan} />}
     </>}
-    {creating && <EquipForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
+    {creating && canEdit && <EquipForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
   </>
 }
 

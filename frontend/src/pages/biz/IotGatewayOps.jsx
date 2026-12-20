@@ -2,10 +2,21 @@
 // 严格遵循 kit.jsx 契约，所有接口仅使用 GET / POST / PUT，禁止 DELETE / PATCH。
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, useQS, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Pager,
+  biz, useLoad, useAct, useBiz, useQS, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Pager,
   Modal, Field, Input, Area, Select, PlantSelect, Search, FilterBar, BizChart, BizIcon,
   toast, fmtN, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 12
 
@@ -81,9 +92,12 @@ function tamperSampleFrame(protocol, raw) {
 }
 
 export default function IotGatewayOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('iot.bind.edit')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'storm' || rawTab === 'offline' ? rawTab : 'gateways'
+  const focusId = Number(qs('id')) || null
   const [plantId, setPlantId] = useState('')
   const plants = usePlants()
   const [run, busy] = useAct()
@@ -109,9 +123,19 @@ export default function IotGatewayOps() {
         </div>
         <span className="biz-sp" />
         <PlantSelect value={plantId} onChange={v => setPlantId(v)} />
-        <Btn sm kind="soft" icon="cpu" loading={busy} onClick={calibrateDemo}>校准演示样本</Btn>
+        {canEdit && <Btn sm kind="soft" icon="cpu" loading={busy} onClick={calibrateDemo}>校准演示样本</Btn>}
         <Btn sm icon="refresh" loading={overview.loading} onClick={overview.reload}>刷新总览</Btn>
       </div>
+
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BizIcon n="pin" s={15} c="#1677ff" />
+            当前定位单据 <b>#{focusId}</b>
+          </span>
+          <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
 
       <div className="biz-stats">
         <Stat
@@ -163,13 +187,13 @@ export default function IotGatewayOps() {
       />
 
       {tab === 'gateways' && (
-        <GatewaysTab plantId={plantId} plants={plants} ov={ov} onChanged={overview.reload} />
+        <GatewaysTab plantId={plantId} plants={plants} ov={ov} onChanged={overview.reload} canEdit={canEdit} focusId={focusId} />
       )}
       {tab === 'storm' && (
-        <StormTab plantId={plantId} plants={plants} ov={ov} onChanged={overview.reload} />
+        <StormTab plantId={plantId} plants={plants} ov={ov} onChanged={overview.reload} canEdit={canEdit} focusId={focusId} />
       )}
       {tab === 'offline' && (
-        <OfflineTab plantId={plantId} onChanged={overview.reload} />
+        <OfflineTab plantId={plantId} onChanged={overview.reload} canEdit={canEdit} focusId={focusId} />
       )}
     </>
   )
@@ -177,7 +201,7 @@ export default function IotGatewayOps() {
 
 // ---------------------------------------------------------------- Tab 1：多协议网关与报文解码沙箱
 
-function GatewaysTab({ plantId, plants, ov, onChanged }) {
+function GatewaysTab({ plantId, plants, ov, onChanged, canEdit, focusId }) {
   const [protoFilter, setProtoFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -347,7 +371,7 @@ function GatewaysTab({ plantId, plants, ov, onChanged }) {
                 <span className="biz-muted" style={{ fontSize: 12 }}>
                   校验失败将严格返回 HTTP 400 并累加网关错帧计数
                 </span>
-                <Btn sm kind="pri" icon="play" loading={decoding} onClick={executeDecode}>执行真解码校验</Btn>
+                {canEdit ? <Btn sm kind="pri" icon="play" loading={decoding} onClick={executeDecode}>执行真解码校验</Btn> : <span className="biz-muted">只读</span>}
               </div>
 
               {decodeErr && (
@@ -387,7 +411,7 @@ function GatewaysTab({ plantId, plants, ov, onChanged }) {
           right={
             <>
               <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-              <Btn sm kind="pri" icon="plus" onClick={openCreateModal}>+ 新建网关</Btn>
+              {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreateModal}>+ 新建网关</Btn>}
             </>
           }
         >
@@ -413,12 +437,13 @@ function GatewaysTab({ plantId, plants, ov, onChanged }) {
         {st.error && !st.data && <div className="biz-alert biz-err">加载失败：{st.error}</div>}
         <Table
           loading={st.loading}
-          rows={rows}
-          selected={selectedGw?.id}
+          rows={sortFocusTop(rows, focusId)}
+          selected={focusId || selectedGw?.id}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           onRow={r => { setSelectedGwId(r.id); setDecodeErr('') }}
           empty="暂无多协议网关，可点击右上角「+ 新建网关」或顶部「校准演示样本」"
           columns={[
-            { k: 'gatewayCode', t: '网关编码', w: 145 },
+            { k: 'gatewayCode', t: '网关编码', w: 170, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.gatewayCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'name', t: '网关名称', w: 175 },
             { k: 'plantName', t: '所属厂站', w: 110 },
             { k: 'protocol', t: '协议类型', w: 115, r: r => <Tag c="blue">{r.protocol}</Tag> },
@@ -494,7 +519,7 @@ function GatewaysTab({ plantId, plants, ov, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 2：维护屏蔽窗与风暴抑制演练
 
-function StormTab({ plantId, plants, ov, onChanged }) {
+function StormTab({ plantId, plants, ov, onChanged, canEdit, focusId }) {
   const [mwPage, setMwPage] = useState(1)
   const [evPage, setEvPage] = useState(1)
   const [evAction, setEvAction] = useState('')
@@ -678,7 +703,7 @@ function StormTab({ plantId, plants, ov, onChanged }) {
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-            <Btn sm kind="pri" icon="play" loading={busy} onClick={runStormDrill}>触发风暴抑制演练</Btn>
+            {canEdit ? <Btn sm kind="pri" icon="play" loading={busy} onClick={runStormDrill}>触发风暴抑制演练</Btn> : <span className="biz-muted">只读</span>}
           </div>
 
           {lastStormRes && (
@@ -708,7 +733,7 @@ function StormTab({ plantId, plants, ov, onChanged }) {
           right={
             <>
               <Btn sm icon="refresh" onClick={mwSt.reload}>刷新</Btn>
-              <Btn sm kind="pri" icon="plus" onClick={openCreateMw}>+ 新建维护屏蔽窗</Btn>
+              {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreateMw}>+ 新建维护屏蔽窗</Btn>}
             </>
           }
         >
@@ -718,10 +743,11 @@ function StormTab({ plantId, plants, ov, onChanged }) {
         </FilterBar>
         <Table
           loading={mwSt.loading}
-          rows={mwSt.data?.list || []}
+          rows={sortFocusTop(mwSt.data?.list || [], focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无维护屏蔽窗口"
           columns={[
-            { k: 'windowCode', t: '窗口编号', w: 145 },
+            { k: 'windowCode', t: '窗口编号', w: 170, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.windowCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'plantName', t: '厂站', w: 110 },
             { k: 'windowType', t: '维护类型', w: 96, r: r => <Tag c="purple">{r.windowType}</Tag> },
             { k: 'deviceCode', t: '屏蔽设备码', w: 135, r: r => r.deviceCode || <span className="biz-muted">整站/网关</span> },
@@ -734,7 +760,9 @@ function StormTab({ plantId, plants, ov, onChanged }) {
               t: '操作',
               w: 100,
               r: r => r.status === 'active'
-                ? <Btn sm kind="danger" loading={busy} onClick={() => cancelMw(r)}>取消屏蔽</Btn>
+                ? (canEdit
+                  ? <Btn sm kind="danger" loading={busy} onClick={() => cancelMw(r)}>取消屏蔽</Btn>
+                  : <span className="biz-muted">只读</span>)
                 : <span className="biz-muted">--</span>,
             },
           ]}
@@ -834,7 +862,7 @@ function StormTab({ plantId, plants, ov, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 3：持续离线扫描与自动派单
 
-function OfflineTab({ plantId, onChanged }) {
+function OfflineTab({ plantId, onChanged, canEdit, focusId }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
@@ -887,7 +915,7 @@ function OfflineTab({ plantId, onChanged }) {
               value={thresholdHours}
               onChange={setThresholdHours}
             />
-            <Btn sm kind="pri" icon="zap" loading={busy} onClick={runScan}>扫描持续离线设备</Btn>
+            {canEdit && <Btn sm kind="pri" icon="zap" loading={busy} onClick={runScan}>扫描持续离线设备</Btn>}
             <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
           </div>
         }
@@ -917,10 +945,11 @@ function OfflineTab({ plantId, onChanged }) {
       {st.error && !st.data && <div className="biz-alert biz-err">加载失败：{st.error}</div>}
       <Table
         loading={st.loading}
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         empty="暂无持续离线待办任务，可点击右上角「扫描持续离线设备」"
         columns={[
-          { k: 'taskCode', t: '任务编号', w: 145 },
+          { k: 'taskCode', t: '任务编号', w: 170, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.taskCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'plantName', t: '所属厂站', w: 110 },
           { k: 'iotCode', t: '设备编码', w: 145 },
           { k: 'deviceName', t: '设备名称', w: 175 },
@@ -935,7 +964,9 @@ function OfflineTab({ plantId, onChanged }) {
             t: '操作',
             w: 145,
             r: r => (r.status === 'open' && !(r.workOrderId > 0))
-              ? <Btn sm kind="pri" loading={busy} onClick={() => dispatchWO(r)}>一键派发维修工单</Btn>
+              ? (canEdit
+                ? <Btn sm kind="pri" loading={busy} onClick={() => dispatchWO(r)}>一键派发维修工单</Btn>
+                : <span className="biz-muted">只读</span>)
               : <Tag c={r.status === 'recovered' ? 'gray' : 'green'}>{r.status === 'recovered' ? '已恢复' : '已派单'}</Tag>,
           },
         ]}

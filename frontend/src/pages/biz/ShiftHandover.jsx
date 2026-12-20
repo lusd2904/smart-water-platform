@@ -1,9 +1,22 @@
 // 生产电子交接班、工艺调整 24 小时追踪和环保异常专报。工况数字只展示服务端快照，缺测不补 0。
 import React, { useEffect, useState } from 'react'
 import {
-  biz, useLoad, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
+  biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
   Drawer, Modal, Field, Input, Area, Select, PlantSelect, fmtT, today,
 } from './kit'
+
+const VALID_TABS = ['handover', 'adjust', 'env']
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const TABS = [
   { k: 'handover', n: '电子交接班与工况快照', icon: 'clipboard' },
@@ -39,8 +52,13 @@ function parseRequiredNumber(raw, label) {
 }
 
 export default function ShiftHandover({ sub }) {
-  const initial = sub === 'adjust' ? 'adjust' : sub === 'env' ? 'env' : 'handover'
-  const [tab, setTab] = useState(initial)
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('safety.hazard.handle') || can('safety.hazard.accept') || can('report.daily.edit')
+  const [get, set] = useQS()
+  const tabParam = get('tab')
+  const fallback = sub === 'adjust' ? 'adjust' : sub === 'env' ? 'env' : 'handover'
+  const tab = VALID_TABS.includes(tabParam) ? tabParam : fallback
+  const focusId = Number(get('id')) || null
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [tick, setTick] = useState(0)
@@ -49,14 +67,23 @@ export default function ShiftHandover({ sub }) {
     if (plantId === '' && plants.length > 0) setPlantId(String(plants[0].id))
   }, [plants, plantId])
   return <>
-    <Tabs value={tab} onChange={setTab} items={TABS} />
-    {tab === 'handover' && <HandoverBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
-    {tab === 'adjust' && <AdjustBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
-    {tab === 'env' && <EnvBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+    <Tabs value={tab} onChange={k => set({ tab: k })} items={TABS} />
+    {tab === 'handover' && <HandoverBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'adjust' && <AdjustBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'env' && <EnvBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
-function HandoverBoard({ plantId, setPlantId, plants, tick, reload }) {
+function HandoverBoard({ plantId, setPlantId, plants, tick, reload, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState(null)
@@ -74,11 +101,13 @@ function HandoverBoard({ plantId, setPlantId, plants, tick, reload }) {
     </div>
     <Card title="当前厂站实时工况" icon="activity" sub="新建交班时由服务端抓取，页面不补缺测">
       {preview.loading && !preview.data ? <Loading st={preview} /> : <SnapshotBody snapshot={snap} carryover={carry} />}
-      <div style={{ marginTop: 12 }}><Btn kind="pri" icon="plus" disabled={!plantId} onClick={() => setCreating(true)}>按此工况新建交班</Btn></div>
+      {canEdit && <div style={{ marginTop: 12 }}><Btn kind="pri" icon="plus" disabled={!plantId} onClick={() => setCreating(true)}>按此工况新建交班</Btn></div>}
     </Card>
     <Card title="交接班记录" icon="clipboard">
-      <Table rows={list.data?.list || []} loading={list.loading} empty="还没有交接班记录" onRow={row => setOpenId(row.id)} columns={[
-        { k: 'shiftDate', t: '日期', w: 120 },
+      <Table rows={sortFocusTop(list.data?.list || [], focusId)} loading={list.loading}
+        rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有交接班记录" onRow={row => setOpenId(row.id)} columns={[
+        { k: 'shiftDate', t: '日期', w: 170, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.shiftDate}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
         { k: 'shiftName', t: '班次', w: 80 },
         { k: 'handoverFrom', t: '交班人', w: 120 },
         { k: 'handoverTo', t: '接班人', w: 120 },
@@ -87,8 +116,8 @@ function HandoverBoard({ plantId, setPlantId, plants, tick, reload }) {
       ]} />
       <Pager page={page} size={20} total={list.data?.total} onChange={setPage} />
     </Card>
-    {creating && <HandoverEditor plantId={plantId} preview={preview.data} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
-    {openId && <HandoverDrawer id={openId} tick={tick} onClose={() => setOpenId(null)} onChanged={reload} />}
+    {creating && canEdit && <HandoverEditor plantId={plantId} preview={preview.data} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
+    {openId && <HandoverDrawer id={openId} tick={tick} canEdit={canEdit} onClose={() => setOpenId(null)} onChanged={reload} />}
   </>
 }
 
@@ -133,14 +162,14 @@ function HandoverEditor({ plantId, preview, onClose, onSaved }) {
   </Modal>
 }
 
-function HandoverDrawer({ id, tick, onClose, onChanged }) {
+function HandoverDrawer({ id, tick, canEdit, onClose, onChanged }) {
   const detail = useLoad(() => biz.get(`/t41-ops/handovers/${id}`), [id, tick])
   const [run, busy] = useAct()
   const row = detail.data
   // 同人接班会被服务端拒绝，useAct 用 toast.err 展示 400 原因。
   const confirm = () => run(() => biz.post(`/t41-ops/handovers/${id}/confirm`, {}), '接班已确认').then(saved => { if (saved) onChanged() })
   return <Drawer title={row ? `${row.shiftDate} ${row.shiftName}` : '交接班'} sub={row ? `${row.handoverFrom || '--'} → ${row.handoverTo || '--'}` : ''} onClose={onClose} width={760}
-    footer={<><Btn onClick={onClose}>关闭</Btn>{row?.status === 'pending' && <Btn kind="pri" loading={busy} onClick={confirm}>异人接班确认</Btn>}</>}>
+    footer={<><Btn onClick={onClose}>关闭</Btn>{row?.status === 'pending' && (canEdit ? <Btn kind="pri" loading={busy} onClick={confirm}>异人接班确认</Btn> : <span className="biz-muted">只读</span>)}</>}>
     {detail.loading && !row ? <Loading st={detail} /> : row && <>
       <div className="biz-bar" style={{ marginBottom: 12 }}>{tagOf(HANDOVER_STATUS, row.status)}<span className="biz-muted">{row.plantName || '厂站'} · {row.confirmedAt ? `确认于 ${fmtT(row.confirmedAt, true)}` : '待接班人确认'}</span></div>
       {row.handoverFrom && row.handoverFrom === row.handoverTo && <div className="biz-alert biz-err">交班人与接班人相同，确认时将被拒绝。</div>}
@@ -150,15 +179,17 @@ function HandoverDrawer({ id, tick, onClose, onChanged }) {
   </Drawer>
 }
 
-function AdjustBoard({ plantId, setPlantId, plants, tick, reload }) {
+function AdjustBoard({ plantId, setPlantId, plants, tick, reload, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [current, setCurrent] = useState(null)
   const list = useLoad(() => biz.get('/t41-ops/adjusts', { plantId, page, size: 20 }), [plantId, page, tick])
   return <>
-    <Card title="工艺调整指令" icon="activity" ext={<><PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} /><Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>下达调整</Btn></>}>
-      <Table rows={list.data?.list || []} loading={list.loading} empty="还没有工艺调整" onRow={setCurrent} columns={[
-        { k: 'unitName', t: '工艺单元', w: 120 },
+    <Card title="工艺调整指令" icon="activity" ext={<><PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} />{canEdit && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>下达调整</Btn>}</>}>
+      <Table rows={sortFocusTop(list.data?.list || [], focusId)} loading={list.loading}
+        rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有工艺调整" onRow={setCurrent} columns={[
+        { k: 'unitName', t: '工艺单元', w: 170, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.unitName}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
         { k: 'paramName', t: '参数', w: 120 },
         { k: 'beforeVal', t: '调整前', num: true, w: 90 },
         { k: 'targetVal', t: '目标', num: true, w: 90 },
@@ -169,8 +200,8 @@ function AdjustBoard({ plantId, setPlantId, plants, tick, reload }) {
       ]} />
       <Pager page={page} size={20} total={list.data?.total} onChange={setPage} />
     </Card>
-    {creating && <AdjustEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
-    {current && <AdjustDrawer row={current} onClose={() => setCurrent(null)} onChanged={() => { setCurrent(null); reload() }} />}
+    {creating && canEdit && <AdjustEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
+    {current && <AdjustDrawer row={current} canEdit={canEdit} onClose={() => setCurrent(null)} onChanged={() => { setCurrent(null); reload() }} />}
   </>
 }
 
@@ -201,7 +232,7 @@ function AdjustEditor({ plantId, plants, onClose, onSaved }) {
   </Modal>
 }
 
-function AdjustDrawer({ row, onClose, onChanged }) {
+function AdjustDrawer({ row, canEdit, onClose, onChanged }) {
   const [note, setNote] = useState(row.track24hResult || '')
   const [verdict, setVerdict] = useState(row.effectVerdict || '有效')
   const [run, busy] = useAct()
@@ -211,34 +242,37 @@ function AdjustDrawer({ row, onClose, onChanged }) {
   return <Drawer title={`${row.unitName} · ${row.paramName}`} sub={`${row.beforeVal} → ${row.targetVal}`} onClose={onClose} width={680}
     footer={<>
       <Btn onClick={onClose}>关闭</Btn>
-      {row.status !== 'verified' && <Btn loading={busy} onClick={track}>登记追踪</Btn>}
-      {row.status !== 'verified' && <Btn kind="pri" loading={busy} onClick={verify}>核验效果</Btn>}
+      {row.status !== 'verified' && (canEdit ? <>
+        <Btn loading={busy} onClick={track}>登记追踪</Btn>
+        <Btn kind="pri" loading={busy} onClick={verify}>核验效果</Btn>
+      </> : <span className="biz-muted">只读</span>)}
     </>}>
     <div className="biz-bar" style={{ marginBottom: 12 }}>{tagOf(ADJUST_STATUS, row.status)}<span className="biz-muted">下达人 {row.operator || '--'} · {row.issuedAt ? fmtT(row.issuedAt, true) : '--'}</span></div>
     <div className={hours != null && hours < 24 ? 'biz-alert biz-warn' : 'biz-alert'}>
       {hours == null ? '下达时间缺失，无法计算已追踪时长。' : `自下达已过 ${hours} 小时。${hours < 24 ? '未满 24 小时也可以先登记过程，结论仍以现场复核为准。' : '已满 24 小时，可填写效果结论。'}`}
     </div>
     <Field label="调整原因" full><div>{row.reason || '--'}</div></Field>
-    {row.status !== 'verified' && <>
+    {row.status !== 'verified' && canEdit ? <>
       <Field label="24 小时效果说明" full><Area value={note} onChange={setNote} placeholder="水质、污泥、能耗或设备侧的变化" /></Field>
       <Field label="效果结论"><Select value={verdict} onChange={setVerdict} options={VERDICTS} /></Field>
-    </>}
-    {row.status === 'verified' && <>
+    </> : <>
       <Field label="效果结论"><div>{row.effectVerdict || '--'}</div></Field>
       <Field label="核验说明" full><div style={{ whiteSpace: 'pre-wrap' }}>{row.track24hResult || '--'}</div></Field>
     </>}
   </Drawer>
 }
 
-function EnvBoard({ plantId, setPlantId, plants, tick, reload }) {
+function EnvBoard({ plantId, setPlantId, plants, tick, reload, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [current, setCurrent] = useState(null)
   const list = useLoad(() => biz.get('/t41-ops/env-reports', { plantId, page, size: 20 }), [plantId, page, tick])
   return <>
-    <Card title="环保异常专报" icon="leaf" ext={<><PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} /><Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记专报</Btn></>}>
-      <Table rows={list.data?.list || []} loading={list.loading} empty="还没有环保异常专报" onRow={setCurrent} columns={[
-        { k: 'reportCode', t: '专报编号', w: 170 },
+    <Card title="环保异常专报" icon="leaf" ext={<><PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} />{canEdit && <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>登记专报</Btn>}</>}>
+      <Table rows={sortFocusTop(list.data?.list || [], focusId)} loading={list.loading}
+        rowClass={row => focusId > 0 && Number(row.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有环保异常专报" onRow={setCurrent} columns={[
+        { k: 'reportCode', t: '专报编号', w: 210, r: row => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{row.reportCode}</span><FocusBadge id={row.id} focusId={focusId} /></div> },
         { k: 'eventType', t: '事件', w: 120 },
         { k: 'metricName', t: '指标', w: 120 },
         { k: 'measuredVal', t: '实测', num: true, w: 90 },
@@ -249,8 +283,8 @@ function EnvBoard({ plantId, setPlantId, plants, tick, reload }) {
       ]} />
       <Pager page={page} size={20} total={list.data?.total} onChange={setPage} />
     </Card>
-    {creating && <EnvEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
-    {current && <EnvDrawer row={current} onClose={() => setCurrent(null)} onChanged={() => { setCurrent(null); reload() }} />}
+    {creating && canEdit && <EnvEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
+    {current && <EnvDrawer row={current} canEdit={canEdit} onClose={() => setCurrent(null)} onChanged={() => { setCurrent(null); reload() }} />}
   </>
 }
 
@@ -285,7 +319,7 @@ function EnvEditor({ plantId, plants, onClose, onSaved }) {
   </Modal>
 }
 
-function EnvDrawer({ row, onClose, onChanged }) {
+function EnvDrawer({ row, canEdit, onClose, onChanged }) {
   const [target, setTarget] = useState(row.reportTarget || '')
   const [measure, setMeasure] = useState(row.measureTaken || '')
   const [run, busy] = useAct()
@@ -294,8 +328,8 @@ function EnvDrawer({ row, onClose, onChanged }) {
   return <Drawer title={row.reportCode} sub={row.eventType} onClose={onClose} width={680}
     footer={<>
       <Btn onClick={onClose}>关闭</Btn>
-      {row.status === 'draft' && <Btn kind="pri" loading={busy} onClick={report}>上报</Btn>}
-      {row.status === 'reported' && <Btn kind="ok" loading={busy} onClick={close}>闭环</Btn>}
+      {row.status === 'draft' && (canEdit ? <Btn kind="pri" loading={busy} onClick={report}>上报</Btn> : <span className="biz-muted">只读</span>)}
+      {row.status === 'reported' && (canEdit ? <Btn kind="ok" loading={busy} onClick={close}>闭环</Btn> : <span className="biz-muted">只读</span>)}
     </>}>
     <div className="biz-bar" style={{ marginBottom: 12 }}>{tagOf(ENV_STATUS, row.status)}<span className="biz-muted">报告人 {row.reporter || '--'}</span></div>
     <div className="biz-form">
@@ -303,7 +337,7 @@ function EnvDrawer({ row, onClose, onChanged }) {
       <Field label="实测 / 限值"><div>{row.measuredVal} / {row.standardLimit}</div></Field>
       <Field label="发生时间"><div>{row.occurredAt ? fmtT(row.occurredAt, true) : '--'}</div></Field>
     </div>
-    {row.status === 'draft' ? <>
+    {row.status === 'draft' && canEdit ? <>
       <Field label="报备对象" req><Input value={target} onChange={setTarget} /></Field>
       <Field label="已采取措施" full req><Area value={measure} onChange={setMeasure} /></Field>
     </> : <>

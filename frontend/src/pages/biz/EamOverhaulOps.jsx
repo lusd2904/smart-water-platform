@@ -1,10 +1,21 @@
 // T42-02：EAM 大中小修预算决算 + 备件 ABC 盘点 + 特种设备超期锁票联动工作台
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
   Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Steps, Check,
   BizChart, fmtN, fmtT, toast,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const TABS = [
   { k: 'overhaul', n: '大中小修预算决算管理', icon: 'wrench' },
@@ -119,27 +130,40 @@ function VarianceTag({ row }) {
 }
 
 export default function EamOverhaulOps({ sub }) {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('equip.spare.txn') || can('equip.inspect.edit')
+  const canApprove = can('equip.inspect.edit') || can('finance.approve')
   const [qs, setQs] = useQS()
   const plants = usePlants()
   const rawTab = qs('tab') || (sub === 'abc' || sub === 'locks' ? sub : 'overhaul')
   const tab = ['overhaul', 'abc', 'locks'].includes(rawTab) ? rawTab : 'overhaul'
+  const focusId = Number(qs('id')) || null
 
   return <>
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
     <Tabs
       value={tab}
       onChange={k => setQs({ tab: k === 'overhaul' ? '' : k })}
       items={TABS}
     />
-    {tab === 'overhaul' && <OverhaulTab plants={plants} />}
-    {tab === 'abc' && <AbcInventoryTab plants={plants} />}
-    {tab === 'locks' && <SpecialLockTab plants={plants} />}
+    {tab === 'overhaul' && <OverhaulTab plants={plants} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'abc' && <AbcInventoryTab plants={plants} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'locks' && <SpecialLockTab plants={plants} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
   </>
 }
 
 // ============================================================================
 // 页签 1：大中小修预算决算管理
 // ============================================================================
-function OverhaulTab({ plants }) {
+function OverhaulTab({ plants, canEdit, canApprove, focusId }) {
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
   const repairLevel = qs('repairLevel')
@@ -231,7 +255,7 @@ function OverhaulTab({ plants }) {
       <BizChart option={chartOption} height={220} />
     </Card>
 
-    <Card flush title="大中小修预算决算台账" ext={<Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建维修工程</Btn>}>
+    <Card flush title="大中小修预算决算台账" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建维修工程</Btn> : null}>
       <FilterBar right={<Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => pickFilter({ plantId: v })} plants={plants} />
         <Select value={repairLevel} onChange={v => pickFilter({ repairLevel: v })} all="全部修别" options={REPAIR_LEVEL_OPTIONS} />
@@ -241,15 +265,19 @@ function OverhaulTab({ plants }) {
       {!d && st.loading ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无大中小修工程记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建维修工程</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建维修工程</Btn> : undefined}
           onRow={row => setDetailRow(row)}
           columns={[
             {
-              k: 'orderCode', t: '工程单号 / 厂站', w: 170,
+              k: 'orderCode', t: '工程单号 / 厂站', w: 190,
               r: r => <div>
-                <a onClick={e => { e.stopPropagation(); setDetailRow(r) }} style={{ fontWeight: 600 }}>{r.orderCode}</a>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <a onClick={e => { e.stopPropagation(); setDetailRow(r) }} style={{ fontWeight: 600 }}>{r.orderCode}</a>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -278,14 +306,14 @@ function OverhaulTab({ plants }) {
               k: 'op', t: '流转操作', fixed: 'right', w: 260,
               r: r => <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
                 <Btn sm onClick={() => setDetailRow(r)}>进度/步骤</Btn>
-                {r.status === 'draft' && <Btn sm kind="pri" disabled={busy} onClick={() => setBudgetRow(r)}>提交预算</Btn>}
-                {r.status === 'budgeted' && <Btn sm kind="pri" disabled={busy} onClick={() => callAction(r, '/approve', {}, '预算审批已通过')}>审批</Btn>}
-                {r.status === 'approved' && <Btn sm kind="pri" disabled={busy} onClick={() => callAction(r, '/start', {}, '已通过特检门禁并开工')}>开工</Btn>}
-                {r.status === 'executing' && <Btn sm kind="pri" disabled={busy} onClick={() => setSettleModal({ mode: 'accept', row: r })}>竣工验收</Btn>}
-                {r.status !== 'settled' && !r.overBudgetApproved && (
+                {canEdit && r.status === 'draft' && <Btn sm kind="pri" disabled={busy} onClick={() => setBudgetRow(r)}>提交预算</Btn>}
+                {canApprove && r.status === 'budgeted' && <Btn sm kind="pri" disabled={busy} onClick={() => callAction(r, '/approve', {}, '预算审批已通过')}>审批</Btn>}
+                {canEdit && r.status === 'approved' && <Btn sm kind="pri" disabled={busy} onClick={() => callAction(r, '/start', {}, '已通过特检门禁并开工')}>开工</Btn>}
+                {canEdit && r.status === 'executing' && <Btn sm kind="pri" disabled={busy} onClick={() => setSettleModal({ mode: 'accept', row: r })}>竣工验收</Btn>}
+                {canApprove && r.status !== 'settled' && !r.overBudgetApproved && (
                   <Btn sm kind="soft" disabled={busy} onClick={() => setOverApproveRow(r)}>超概放行</Btn>
                 )}
-                {r.status === 'accepted' && <Btn sm kind="ok" disabled={busy} onClick={() => setSettleModal({ mode: 'settle', row: r })}>决算结算</Btn>}
+                {canApprove && r.status === 'accepted' && <Btn sm kind="ok" disabled={busy} onClick={() => setSettleModal({ mode: 'settle', row: r })}>决算结算</Btn>}
               </div>,
             },
           ]}
@@ -307,6 +335,8 @@ function OverhaulTab({ plants }) {
       <OverhaulDetailDrawer
         row={detailRow}
         busy={busy}
+        canEdit={canEdit}
+        canApprove={canApprove}
         onClose={() => setDetailRow(null)}
         onAction={(suffix, body, msg) => callAction(detailRow, suffix, body, msg)}
         onOpenBudget={() => setBudgetRow(detailRow)}
@@ -343,7 +373,7 @@ function OverhaulTab({ plants }) {
   </>
 }
 
-function OverhaulDetailDrawer({ row, busy, onClose, onAction, onOpenBudget, onOpenOverApprove, onOpenSettle }) {
+function OverhaulDetailDrawer({ row, busy, canEdit, canApprove, onClose, onAction, onOpenBudget, onOpenOverApprove, onOpenSettle }) {
   return <Drawer
     title={`${row.orderCode} · ${row.title}`}
     sub={`${row.repairLevel} · ${row.plantName || `厂站#${row.plantId}`}`}
@@ -351,12 +381,12 @@ function OverhaulDetailDrawer({ row, busy, onClose, onAction, onOpenBudget, onOp
     width={760}
     footer={<>
       <Btn onClick={onClose}>关闭</Btn>
-      {row.status === 'draft' && <Btn kind="pri" disabled={busy} onClick={onOpenBudget}>提交预算</Btn>}
-      {row.status === 'budgeted' && <Btn kind="pri" disabled={busy} onClick={() => onAction('/approve', {}, '预算审批通过')}>审批通过</Btn>}
-      {row.status === 'approved' && <Btn kind="pri" disabled={busy} onClick={() => onAction('/start', {}, '已通过特种设备检验并开工')}>推进开工</Btn>}
-      {row.status === 'executing' && <Btn kind="pri" disabled={busy} onClick={() => onOpenSettle('accept')}>竣工验收</Btn>}
-      {row.status !== 'settled' && !row.overBudgetApproved && <Btn kind="soft" disabled={busy} onClick={onOpenOverApprove}>超概审批放行</Btn>}
-      {row.status === 'accepted' && <Btn kind="ok" disabled={busy} onClick={() => onOpenSettle('settle')}>决算结算</Btn>}
+      {canEdit && row.status === 'draft' && <Btn kind="pri" disabled={busy} onClick={onOpenBudget}>提交预算</Btn>}
+      {canApprove && row.status === 'budgeted' && <Btn kind="pri" disabled={busy} onClick={() => onAction('/approve', {}, '预算审批通过')}>审批通过</Btn>}
+      {canEdit && row.status === 'approved' && <Btn kind="pri" disabled={busy} onClick={() => onAction('/start', {}, '已通过特种设备检验并开工')}>推进开工</Btn>}
+      {canEdit && row.status === 'executing' && <Btn kind="pri" disabled={busy} onClick={() => onOpenSettle('accept')}>竣工验收</Btn>}
+      {canApprove && row.status !== 'settled' && !row.overBudgetApproved && <Btn kind="soft" disabled={busy} onClick={onOpenOverApprove}>超概审批放行</Btn>}
+      {canApprove && row.status === 'accepted' && <Btn kind="ok" disabled={busy} onClick={() => onOpenSettle('settle')}>决算结算</Btn>}
     </>}
   >
     <Card title="全周期流转状态机" icon="activity" style={{ marginBottom: 14 }}>
@@ -519,7 +549,7 @@ function OverhaulSettleModal({ mode, row, onClose, onSaved, onGateError }) {
 // ============================================================================
 // 页签 2：备件 ABC 分类盘点调库
 // ============================================================================
-function AbcInventoryTab({ plants }) {
+function AbcInventoryTab({ plants, canEdit, canApprove, focusId }) {
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
   const abcClass = qs('abcClass')
@@ -585,7 +615,7 @@ function AbcInventoryTab({ plants }) {
       <BizChart option={abcChartOption} height={220} />
     </Card>
 
-    <Card flush title="备件 ABC 盘点调账台账" ext={<Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建 ABC 盘点单</Btn>}>
+    <Card flush title="备件 ABC 盘点调账台账" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建 ABC 盘点单</Btn> : null}>
       <FilterBar right={<Btn icon="refresh" onClick={() => st.reload()}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => pickFilter({ plantId: v })} plants={plants} />
         <Select value={abcClass} onChange={v => pickFilter({ abcClass: v })} all="全部 ABC 分类" options={ABC_CLASS_OPTIONS} />
@@ -595,14 +625,18 @@ function AbcInventoryTab({ plants }) {
       {!d && st.loading ? <Loading st={st} /> : <>
         <Table
           loading={st.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无备件 ABC 盘点记录"
-          emptyAct={<Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建 ABC 盘点单</Btn>}
+          emptyAct={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建 ABC 盘点单</Btn> : undefined}
           columns={[
             {
-              k: 'countCode', t: '盘点单号 / 厂站', w: 170,
+              k: 'countCode', t: '盘点单号 / 厂站', w: 190,
               r: r => <div>
-                <b>{r.countCode}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <b>{r.countCode}</b>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -643,10 +677,12 @@ function AbcInventoryTab({ plants }) {
               k: 'op', t: '操作', fixed: 'right', w: 180,
               r: r => r.status === 'applied'
                 ? <span className="biz-muted">{r.appliedBy || '已调库'} · {fmtT(r.appliedAt)}</span>
-                : <div style={{ display: 'inline-flex', gap: 6 }}>
-                  <Btn sm onClick={() => setCountRow(r)}>录入实盘</Btn>
-                  <Btn sm kind="pri" disabled={busy} onClick={() => applyCount(r)}>过账调库</Btn>
-                </div>,
+                : (!canEdit && !canApprove)
+                  ? <span className="biz-muted">只读</span>
+                  : <div style={{ display: 'inline-flex', gap: 6 }}>
+                    {canEdit && <Btn sm onClick={() => setCountRow(r)}>录入实盘</Btn>}
+                    {canApprove && <Btn sm kind="pri" disabled={busy} onClick={() => applyCount(r)}>过账调库</Btn>}
+                  </div>,
             },
           ]}
         />
@@ -753,7 +789,7 @@ function AbcCountModal({ row, onClose, onSaved }) {
 // ============================================================================
 // 页签 3：特种设备超期锁票联动台账
 // ============================================================================
-function SpecialLockTab({ plants }) {
+function SpecialLockTab({ plants, canEdit, canApprove, focusId }) {
   const [qs, setQs] = useQS()
   const plantId = qs('plantId')
   const status = qs('status')
@@ -851,10 +887,10 @@ function SpecialLockTab({ plants }) {
           <Input value={testForm.permitCode} onChange={v => setTestForm(s => ({ ...s, permitCode: v }))} placeholder="例如：PT-2026-001" />
         </Field>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
+      {(canEdit || canApprove) && <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
         <Btn kind="pri" icon="shield" loading={checking} onClick={runPrecheck}>执行联锁 Precheck 测验</Btn>
         <span className="biz-muted">提示：若命中超期特种设备，接口将返回 400 并自动追加一条锁票审计日志到下方台账。</span>
-      </div>
+      </div>}
       {checkResult && (
         <div className={'biz-alert ' + (checkResult.ok ? 'biz-ok' : 'biz-err')} style={{ marginTop: 12, marginBottom: 0 }}>
           {checkResult.ok ? '放行通过：' : '锁票拦截（HTTP 400）：'}{checkResult.msg}
@@ -893,13 +929,17 @@ function SpecialLockTab({ plants }) {
       {!d && lockLoad.loading ? <Loading st={lockLoad} /> : <>
         <Table
           loading={lockLoad.loading}
-          rows={rows}
+          rows={sortFocusTop(rows, focusId)}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无特种设备锁票拦截审计日志"
           columns={[
             {
-              k: 'lockCode', t: '锁票单号 / 厂站', w: 170,
+              k: 'lockCode', t: '锁票单号 / 厂站', w: 190,
               r: r => <div>
-                <b>{r.lockCode}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <b>{r.lockCode}</b>
+                  <FocusBadge id={r.id} focusId={focusId} />
+                </div>
                 <div className="biz-muted" style={{ fontSize: 12 }}>{r.plantName || `厂站#${r.plantId}`}</div>
               </div>,
             },
@@ -922,7 +962,9 @@ function SpecialLockTab({ plants }) {
             {
               k: 'op', t: '操作', fixed: 'right', w: 105,
               r: r => r.status === 'locked'
-                ? <Btn sm kind="pri" disabled={busy} onClick={() => unlockRow(r)}>复核解锁</Btn>
+                ? (canApprove
+                  ? <Btn sm kind="pri" disabled={busy} onClick={() => unlockRow(r)}>复核解锁</Btn>
+                  : <span className="biz-muted">只读</span>)
                 : <span className="biz-muted">已解锁</span>,
             },
           ]}

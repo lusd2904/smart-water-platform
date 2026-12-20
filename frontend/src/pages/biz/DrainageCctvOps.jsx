@@ -2,9 +2,20 @@
 // 指数、管段等级和修复概算全部来自服务端，页面只展示接口返回值。
 import React, { useState } from 'react'
 import {
-  biz, useLoad, useAct, Tabs, Table, Card, Stat, Tag, Btn, Field, Input, Select,
+  biz, useLoad, useAct, useBiz, useQS, BizIcon, Tabs, Table, Card, Stat, Tag, Btn, Field, Input, Select,
   Drawer, FilterBar, Pager, PlantSelect, fmtN, fmtT, today, toast,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const QA_TYPE = {
   reverse_slope: '逆坡',
@@ -25,20 +36,34 @@ function numText(v, n) {
 }
 
 export default function DrainageCctvOps() {
-  const [tab, setTab] = useState('qa')
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('archive.household.edit') || can('safety.hazard.accept')
+  const [get, set] = useQS()
+  const tabParam = get('tab')
+  const tab = tabParam === 'cctv' ? 'cctv' : 'qa'
+  const focusId = Number(get('id')) || null
   const [plantId, setPlantId] = useState('')
   return <div>
-    <Tabs value={tab} onChange={setTab} items={[
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+    <Tabs value={tab} onChange={k => set({ tab: k })} items={[
       { k: 'qa', n: '一管一档拓扑质检（含一键全网扫描与派单）', icon: 'map' },
       { k: 'cctv', n: 'CCTV 管段检测与 CJJ 181 修复决策', icon: 'video' },
     ]} />
     {tab === 'qa'
-      ? <QaPane plantId={plantId} setPlantId={setPlantId} />
-      : <CctvPane plantId={plantId} setPlantId={setPlantId} />}
+      ? <QaPane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />
+      : <CctvPane plantId={plantId} setPlantId={setPlantId} canEdit={canEdit} focusId={focusId} />}
   </div>
 }
 
-function QaPane({ plantId, setPlantId }) {
+function QaPane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
   const [issueType, setIssueType] = useState('')
@@ -75,7 +100,7 @@ function QaPane({ plantId, setPlantId }) {
       <Stat k="扫描规则" v="逆坡 / 管径 / 孤立井 / 混接" sub="同类未闭环不重复建账" icon="shield" tone="orange" />
     </div>
     <Card title="一管一档拓扑质检" sub="扫描真实管段与检查井，派发整改工单" icon="map" ext={
-      <Btn kind="pri" icon="search" loading={busy} onClick={scan}>一键全网扫描</Btn>
+      canEdit ? <Btn kind="pri" icon="search" loading={busy} onClick={scan}>一键全网扫描</Btn> : null
     }>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -89,15 +114,17 @@ function QaPane({ plantId, setPlantId }) {
       </FilterBar>
       {scanNote && <div className="biz-alert" style={{ marginTop: 8 }}>{scanNote}</div>}
       {q.error && !q.data && <div className="biz-alert biz-err">加载失败：{q.error}</div>}
-      <Table loading={q.loading} rows={list} empty="还没有质检问题，可先做一次全网扫描" columns={[
-        { k: 'issueCode', t: '问题编号', w: 180 },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        empty="还没有质检问题，可先做一次全网扫描" columns={[
+        { k: 'issueCode', t: '问题编号', w: 200, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.issueCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'pipeCode', t: '管段 / 井', w: 120 },
         { k: 'issueType', t: '类型', w: 100, r: r => QA_TYPE[r.issueType] || r.issueType },
         { k: 'severity', t: '程度', w: 72, r: r => { const x = QA_SEV[r.severity] || ['--', 'gray']; return <Tag c={x[1]}>{x[0]}</Tag> } },
         { k: 'detail', t: '说明' },
         { k: 'status', t: '状态', w: 88, r: r => { const x = QA_ST[r.status] || ['--', 'gray']; return <Tag c={x[1]}>{x[0]}</Tag> } },
         { k: 'foundAt', t: '发现时间', w: 150, r: r => fmtT(r.foundAt) },
-        { k: 'op', t: '操作', w: 160, r: r => <span onClick={e => e.stopPropagation()}>
+        { k: 'op', t: '操作', w: 160, r: r => !canEdit ? <span className="biz-muted">只读</span> : <span onClick={e => e.stopPropagation()}>
           {r.status === 'open' && !r.workOrderId && <Btn sm kind="pri" onClick={() => dispatch(r)}>派单</Btn>}
           {r.status !== 'resolved' && <Btn sm onClick={() => resolve(r)}>销项</Btn>}
         </span> },
@@ -107,7 +134,7 @@ function QaPane({ plantId, setPlantId }) {
   </>
 }
 
-function CctvPane({ plantId, setPlantId }) {
+function CctvPane({ plantId, setPlantId, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [openId, setOpenId] = useState(null)
   const [creating, setCreating] = useState(false)
@@ -122,14 +149,16 @@ function CctvPane({ plantId, setPlantId }) {
       <Stat k="评定标准" v="CJJ 181-2012" sub="单点 1～4 级，管段 Ⅰ～Ⅳ 级" icon="file" tone="purple" />
     </div>
     <Card title="CCTV 管段检测与修复决策" sub="录入单点缺陷后，由服务端重算修复指数、养护指数、管段等级和概算" icon="video" ext={
-      <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>新增检测</Btn>
+      canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>新增检测</Btn> : null
     }>
       <FilterBar right={<Btn sm icon="refresh" onClick={q.reload}>刷新</Btn>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
       </FilterBar>
       {q.error && !q.data && <div className="biz-alert biz-err">加载失败：{q.error}</div>}
-      <Table loading={q.loading} rows={list} onRow={r => setOpenId(r.id)} empty="还没有 CCTV 检测单" columns={[
-        { k: 'inspectCode', t: '检测单号', w: 180 },
+      <Table loading={q.loading} rows={sortFocusTop(list, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
+        onRow={r => setOpenId(r.id)} empty="还没有 CCTV 检测单" columns={[
+        { k: 'inspectCode', t: '检测单号', w: 200, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.inspectCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
         { k: 'pipeCode', t: '管段', w: 110 },
         { k: 'diameterMm', t: '管径 mm', w: 90, num: true, r: r => numText(r.diameterMm, 0) },
         { k: 'lengthM', t: '长度 m', w: 90, num: true, r: r => numText(r.lengthM, 1) },
@@ -141,8 +170,8 @@ function CctvPane({ plantId, setPlantId }) {
       ]} />
       <Pager page={page} size={10} total={total == null ? 0 : total} onChange={setPage} />
     </Card>
-    {creating && <CreateCctv plantId={plantId} onClose={() => setCreating(false)} onDone={id => { setCreating(false); setOpenId(id); q.reload() }} />}
-    {openId != null && <CctvDetail id={openId} onClose={() => setOpenId(null)} onChanged={q.reload} />}
+    {creating && canEdit && <CreateCctv plantId={plantId} onClose={() => setCreating(false)} onDone={id => { setCreating(false); setOpenId(id); q.reload() }} />}
+    {openId != null && <CctvDetail id={openId} canEdit={canEdit} onClose={() => setOpenId(null)} onChanged={q.reload} />}
   </>
 }
 
@@ -171,7 +200,7 @@ function CreateCctv({ plantId, onClose, onDone }) {
   </Drawer>
 }
 
-function CctvDetail({ id, onClose, onChanged }) {
+function CctvDetail({ id, canEdit, onClose, onChanged }) {
   const pack = useLoad(() => biz.get('/t41-drainage/cctv/' + id), [id])
   const cat = useLoad(() => biz.get('/t41-drainage/cctv/catalog'), [])
   const [run, busy] = useAct()
@@ -233,9 +262,9 @@ function CctvDetail({ id, onClose, onChanged }) {
 
   return <Drawer title={ins ? ins.inspectCode : '检测单'} sub={ins ? `${ins.pipeCode} · ${ins.material || '材质未填'} · DN${ins.diameterMm} · ${numText(ins.lengthM, 1)} m` : ''} onClose={onClose} width={860} footer={<>
     <Btn onClick={onClose}>关闭</Btn>
-    {ins && ins.status === 'draft' && <Btn loading={busy} onClick={evaluate}>评估结算</Btn>}
-    {canDispatch && <Btn kind="pri" loading={busy} onClick={dispatch}>Ⅲ/Ⅳ 级一键派发维修工单</Btn>}
-    {ins && (ins.status === 'dispatched' || ins.status === 'evaluated') && <Btn kind="ok" loading={busy} onClick={markRepaired}>标记已修复</Btn>}
+    {canEdit && ins && ins.status === 'draft' && <Btn loading={busy} onClick={evaluate}>评估结算</Btn>}
+    {canEdit && canDispatch && <Btn kind="pri" loading={busy} onClick={dispatch}>Ⅲ/Ⅳ 级一键派发维修工单</Btn>}
+    {canEdit && ins && (ins.status === 'dispatched' || ins.status === 'evaluated') && <Btn kind="ok" loading={busy} onClick={markRepaired}>标记已修复</Btn>}
   </>}>
     {pack.error && !pack.data && <div className="biz-alert biz-err">加载失败：{pack.error}</div>}
     {ins && <>
@@ -256,9 +285,9 @@ function CctvDetail({ id, onClose, onChanged }) {
         { k: 'defectLevel', t: '单点等级', w: 88, r: r => <Tag c={r.defectLevel >= 4 ? 'red' : r.defectLevel === 3 ? 'orange' : 'blue'}>{r.defectLevel} 级</Tag> },
         { k: 'clockPos', t: '时钟', w: 70 },
         { k: 'remark', t: '备注' },
-        { k: 'op', t: '操作', w: 80, r: r => ins.status === 'repaired' ? null : <Btn sm onClick={() => removeDefect(r)}>删除</Btn> },
+        { k: 'op', t: '操作', w: 80, r: r => (ins.status === 'repaired' || !canEdit) ? <span className="biz-muted">{canEdit ? '' : '只读'}</span> : <Btn sm onClick={() => removeDefect(r)}>删除</Btn> },
       ]} />
-      {ins.status !== 'repaired' && <div className="biz-form" style={{ marginTop: 12 }}>
+      {canEdit && ins.status !== 'repaired' && <div className="biz-form" style={{ marginTop: 12 }}>
         <Field label="缺陷代码" req>
           <Select value={code} onChange={v => { setCode(v); setLevel('1') }} options={specs.map(s => ({ v: s.code, n: `${s.kind === 'structural' ? '结构' : '功能'} ${s.code} ${s.name}` }))} />
         </Field>

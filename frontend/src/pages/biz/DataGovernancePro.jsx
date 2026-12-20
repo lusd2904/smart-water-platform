@@ -1,11 +1,22 @@
 // T43-02 数据治理增强闭环：元数据血缘影响分析 · 指标语义版本发布锁定 · 质量巡检调度与月报反向解锁门禁
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct, usePlants,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer, Modal,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
   BizChart, toast, fmtN, fmtT, thisMonth,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const PAGE_SIZE = 12
 
@@ -48,9 +59,12 @@ function safeParseList(raw) {
 }
 
 export default function DataGovernancePro() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('data.quality.fix') || can('data.share.approve')
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
   const tab = rawTab === 'metrics' || rawTab === 'quality' ? rawTab : 'lineage'
+  const focusId = Number(qs('id')) || null
 
   return <>
     <div className="biz-page-hd">
@@ -59,6 +73,16 @@ export default function DataGovernancePro() {
         <div className="biz-page-s">元数据上下游血缘影响评估 · 指标语义版本发布与 HTTP 400 防篡改硬门禁 · 数据质量扣分反向锁定运行月报审核</div>
       </div>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          当前定位单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -70,15 +94,15 @@ export default function DataGovernancePro() {
       ]}
     />
 
-    {tab === 'lineage' && <LineageImpactTab />}
-    {tab === 'metrics' && <MetricVersionTab />}
-    {tab === 'quality' && <QualityGateTab />}
+    {tab === 'lineage' && <LineageImpactTab canEdit={canEdit} focusId={focusId} />}
+    {tab === 'metrics' && <MetricVersionTab canEdit={canEdit} focusId={focusId} />}
+    {tab === 'quality' && <QualityGateTab canEdit={canEdit} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：元数据血缘影响分析
 
-function LineageImpactTab() {
+function LineageImpactTab({ canEdit, focusId }) {
   const [layer, setLayer] = useState('')
   const [assetKw, setAssetKw] = useState('')
   const [selectedCode, setSelectedCode] = useState('')
@@ -267,18 +291,20 @@ function LineageImpactTab() {
             ) : <span className="biz-muted" style={{ fontSize: 12 }}>未匹配到直接依赖指标</span>}
           </div>
 
-          <div className="biz-form biz-one" style={{ borderTop: '1px solid #eef2f6', paddingTop: 10 }}>
-            <Field label="拟变更内容说明（用于留痕评审）">
-              <Input
-                value={changeDesc}
-                onChange={setChangeDesc}
-                placeholder="例如：修改 dwd_wq_hour 氨氮超量程剔除规则并重算日汇总"
-              />
-            </Field>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <Btn kind="pri" icon="file" loading={busy} onClick={saveAssess}>保存血缘影响评审单</Btn>
+          {canEdit && (
+            <div className="biz-form biz-one" style={{ borderTop: '1px solid #eef2f6', paddingTop: 10 }}>
+              <Field label="拟变更内容说明（用于留痕评审）">
+                <Input
+                  value={changeDesc}
+                  onChange={setChangeDesc}
+                  placeholder="例如：修改 dwd_wq_hour 氨氮超量程剔除规则并重算日汇总"
+                />
+              </Field>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Btn kind="pri" icon="file" loading={busy} onClick={saveAssess}>保存血缘影响评审单</Btn>
+              </div>
             </div>
-          </div>
+          )}
         </>}
       </Card>
     </div>
@@ -298,11 +324,12 @@ function LineageImpactTab() {
       </FilterBar>
       <Table
         loading={histSt.loading}
-        rows={histRows}
+        rows={sortFocusTop(histRows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         empty="暂无血缘影响评审单"
         onRow={r => setHistDetail(r)}
         columns={[
-          { k: 'assessCode', t: '评审单号', w: 175 },
+          { k: 'assessCode', t: '评审单号', w: 195, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.assessCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'rootAssetCode', t: '根资产编码', w: 145 },
           { k: 'rootAssetName', t: '资产名称', w: 165 },
           { k: 'riskLevel', t: '风险等级', w: 120, r: r => { const m = RISK_META[r.riskLevel] || ['gray', r.riskLevel]; return <Tag c={m[0]}>{m[1]}</Tag> } },
@@ -359,7 +386,7 @@ function LineageImpactTab() {
 
 // ---------------------------------------------------------------- Tab 2：指标语义版本发布锁定
 
-function MetricVersionTab() {
+function MetricVersionTab({ canEdit, focusId }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
@@ -457,7 +484,7 @@ function MetricVersionTab() {
     >
       <FilterBar right={<>
         <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-        <Btn sm kind="pri" icon="plus" onClick={openCreate}>新建版本草稿</Btn>
+        {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreate}>新建版本草稿</Btn>}
       </>}>
         <Select
           value={statusFilter}
@@ -474,10 +501,11 @@ function MetricVersionTab() {
 
       <Table
         loading={st.loading}
-        rows={rows}
+        rows={sortFocusTop(rows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         empty="暂无指标版本记录，可点击右上角「新建版本草稿」"
         columns={[
-          { k: 'metricCode', t: '指标编码', w: 135 },
+          { k: 'metricCode', t: '指标编码', w: 165, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.metricCode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'metricName', t: '指标名称', w: 145 },
           { k: 'versionTag', t: '版本号', w: 80, r: r => <Tag c="purple">{r.versionTag}</Tag> },
           {
@@ -494,7 +522,9 @@ function MetricVersionTab() {
           { k: 'lockedBy', t: '锁定人/时间', w: 155, r: r => r.lockedBy ? `${r.lockedBy} · ${fmtT(r.lockedAt)}` : <span className="biz-muted">未锁定</span> },
           {
             k: 'op', t: '操作', w: 225,
-            r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            r: r => !canEdit ? (
+              <span className="biz-muted">只读</span>
+            ) : <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {r.status === 'draft' ? <>
                 <Btn sm kind="soft" onClick={() => { setGateErr(''); setEditing({ ...r }) }}>编辑</Btn>
                 <Btn sm kind="pri" loading={busy} onClick={() => lockVersion(r)}>锁定发布</Btn>
@@ -605,7 +635,7 @@ function MetricVersionTab() {
 
 // ---------------------------------------------------------------- Tab 3：质量巡检调度与月报解锁门禁
 
-function QualityGateTab() {
+function QualityGateTab({ canEdit, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [month, setMonth] = useState(() => thisMonth())
@@ -772,7 +802,7 @@ function QualityGateTab() {
           <span className="biz-muted" style={{ fontSize: 12 }}>
             扣分口径：存在未闭环严重问题（Level-1）每条扣 8 分，其余每条扣 2 分；综合分低于阈值或严重问题数 &gt; 0 时自动锁定对应月报。
           </span>
-          <Btn kind="pri" icon="play" loading={busy} onClick={triggerQualityRun}>运行质量巡检</Btn>
+          {canEdit && <Btn kind="pri" icon="play" loading={busy} onClick={triggerQualityRun}>运行质量巡检</Btn>}
         </div>
       </Card>
 
@@ -792,10 +822,11 @@ function QualityGateTab() {
       </FilterBar>
       <Table
         loading={locksSt.loading}
-        rows={lockRows}
+        rows={sortFocusTop(lockRows, focusId)}
+        rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
         empty="暂无月报质量锁定记录，请先执行一次质量巡检"
         columns={[
-          { k: 'plantName', t: '厂站', w: 120 },
+          { k: 'plantName', t: '厂站', w: 145, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.plantName}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
           { k: 'month', t: '月份', w: 88 },
           { k: 'compositeScore', t: '质量得分', num: true, w: 92, r: r => fmtN(r.compositeScore, 1) },
           { k: 'thresholdScore', t: '合格线', num: true, w: 82, r: r => fmtN(r.thresholdScore, 1) },
@@ -806,7 +837,9 @@ function QualityGateTab() {
           {
             k: 'op', t: '操作', w: 135,
             r: r => r.status === 'locked'
-              ? <Btn sm kind="pri" onClick={() => { setUnlockTarget(r); setUnlockForm({ approvalDocNo: '', overrideReason: '' }); setUnlockGateErr('') }}>解锁门禁</Btn>
+              ? (canEdit
+                ? <Btn sm kind="pri" onClick={() => { setUnlockTarget(r); setUnlockForm({ approvalDocNo: '', overrideReason: '' }); setUnlockGateErr('') }}>解锁门禁</Btn>
+                : <span className="biz-muted">只读</span>)
               : <Tag c="green">已放行</Tag>,
           },
         ]}
@@ -828,12 +861,12 @@ function QualityGateTab() {
             { k: 'status', t: '状态', w: 86, r: r => { const m = ISSUE_ST_META[r.status] || ['gray', r.status]; return <Tag c={m[0]}>{m[1]}</Tag> } },
             {
               k: 'op', t: '联动操作', w: 180,
-              r: r => <div style={{ display: 'flex', gap: 6 }}>
+              r: r => canEdit ? <div style={{ display: 'flex', gap: 6 }}>
                 <Btn sm kind="soft" loading={busy} onClick={() => dispatchIssueWo(r)}>
                   {r.dispatched ? `重派校验 (${r.workOrderCode})` : '派整改工单'}
                 </Btn>
                 <Btn sm kind="ok" loading={busy} onClick={() => closeIssue(r)}>闭环</Btn>
-              </div>,
+              </div> : <span className="biz-muted">只读</span>,
             },
           ]}
         />

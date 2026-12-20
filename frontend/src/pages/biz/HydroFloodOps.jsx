@@ -1,10 +1,21 @@
 // 水利局“四预”防洪调度令与“三个一”偏差核算、山洪灾害“叫应”五要素闭环专属后台
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, useQS, Card, Stat, Tag, Btn, Tabs, Loading, Table,
+  biz, useLoad, useAct, useBiz, useQS, Card, Stat, Tag, Btn, Tabs, Loading, Table,
   Drawer, Modal, Field, Input, Area, Select, FilterBar, Search, Steps,
   BizChart, BizIcon, toast, fmtN, fmtT,
 } from './kit'
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
 
@@ -98,8 +109,12 @@ const EMPTY_ALERT_FORM = {
 }
 
 export default function HydroFloodOps() {
+  const { can } = useBiz() || { can: () => true }
+  const canExec = can('order.dispatch.exec') || can('order.dispatch.edit')
+  const canApprove = can('order.dispatch.edit') || can('safety.levee.close')
   const [qs, setQs] = useQS()
   const activeTab = qs('tab') === 'mountain' ? 'mountain' : 'dispatch'
+  const focusId = Number(qs('id')) || null
   const [run, busy] = useAct()
 
   const overview = useLoad(() => biz.get('/t41-hydro/overview'), [])
@@ -118,8 +133,8 @@ export default function HydroFloodOps() {
   const ordRows = dispatches.data?.list || []
   const mtnRows = alerts.data?.list || []
 
-  const canManage = ov?.canManage ?? false
-  const canRegionManage = ov?.canRegionManage ?? false
+  const canManage = (ov?.canManage ?? false) && canExec
+  const canRegionManage = (ov?.canRegionManage ?? false) && canApprove
 
   const timeoutPending = useMemo(
     () => mtnRows.filter(a => a.isTimeout && a.status !== 'closed'),
@@ -136,6 +151,16 @@ export default function HydroFloodOps() {
         <span className="biz-sp" />
         <Btn sm icon="refresh" loading={overview.loading || dispatches.loading || alerts.loading} onClick={reloadAll}>刷新联动</Btn>
       </div>
+
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BizIcon n="pin" s={15} c="#1677ff" />
+            当前定位单据 <b>#{focusId}</b>
+          </span>
+          <Btn sm icon="x" onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
 
       <div className="biz-stats">
         <Stat k="防洪调度令总数" v={ov ? ov.dispatchTotal : null} unit="份" icon="dispatch" tone="blue"
@@ -180,6 +205,7 @@ export default function HydroFloodOps() {
           error={dispatches.error}
           canManage={canManage}
           canRegionManage={canRegionManage}
+          focusId={focusId}
           busy={busy}
           run={run}
           onChanged={reloadAll}
@@ -191,6 +217,7 @@ export default function HydroFloodOps() {
           error={alerts.error}
           canManage={canManage}
           canRegionManage={canRegionManage}
+          focusId={focusId}
           busy={busy}
           run={run}
           onChanged={reloadAll}
@@ -202,7 +229,7 @@ export default function HydroFloodOps() {
 
 // ---------------------------------------------------------------- Tab 1：防洪调度令与“三个一”偏差
 
-function DispatchTab({ rows, reservoirs, loading, error, canManage, canRegionManage, busy, run, onChanged }) {
+function DispatchTab({ rows, reservoirs, loading, error, canManage, canRegionManage, focusId, busy, run, onChanged }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -213,13 +240,13 @@ function DispatchTab({ rows, reservoirs, loading, error, canManage, canRegionMan
 
   const filtered = useMemo(() => {
     const k = kw.trim().toLowerCase()
-    return rows.filter(r => {
+    return sortFocusTop(rows.filter(r => {
       if (statusFilter && r.status !== statusFilter) return false
       if (typeFilter && r.dispatchType !== typeFilter) return false
       if (k && ![r.orderCode, r.reservoirName, r.remark, r.issuer].some(s => String(s || '').toLowerCase().includes(k))) return false
       return true
-    })
-  }, [rows, statusFilter, typeFilter, kw])
+    }), focusId)
+  }, [rows, statusFilter, typeFilter, kw, focusId])
 
   const measuredOrders = useMemo(
     () => rows.filter(r => r.devFlowM3s != null || r.devStorageM3 != null || r.devLevelCm != null),
@@ -384,14 +411,18 @@ function DispatchTab({ rows, reservoirs, loading, error, canManage, canRegionMan
         {loading && !rows.length ? <Loading /> : (
           <Table
             rows={filtered}
+            rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
             onRow={openDetail}
             empty="暂无防洪调度令"
             columns={[
               {
-                k: 'orderCode', t: '调度令编号 / 水库', w: 200,
+                k: 'orderCode', t: '调度令编号 / 水库', w: 220,
                 r: r => (
                   <div>
-                    <div style={{ fontWeight: 600, ...NUM_STYLE }}>{r.orderCode}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 600, ...NUM_STYLE }}>{r.orderCode}</span>
+                      <FocusBadge id={r.id} focusId={focusId} />
+                    </div>
                     <div className="biz-muted" style={{ fontSize: 12 }}>{r.reservoirName}</div>
                   </div>
                 ),
@@ -561,7 +592,7 @@ function DispatchTab({ rows, reservoirs, loading, error, canManage, canRegionMan
 
 // ---------------------------------------------------------------- Tab 2：山洪灾害“叫应”五要素与超时督办
 
-function MountainAlertTab({ rows, loading, error, canManage, canRegionManage, busy, run, onChanged }) {
+function MountainAlertTab({ rows, loading, error, canManage, canRegionManage, focusId, busy, run, onChanged }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [timeoutOnly, setTimeoutOnly] = useState(false)
   const [kw, setKw] = useState('')
@@ -575,13 +606,13 @@ function MountainAlertTab({ rows, loading, error, canManage, canRegionManage, bu
 
   const filtered = useMemo(() => {
     const k = kw.trim().toLowerCase()
-    return rows.filter(r => {
+    return sortFocusTop(rows.filter(r => {
       if (statusFilter && r.status !== statusFilter) return false
       if (timeoutOnly && !r.isTimeout) return false
       if (k && ![r.alertCode, r.townName, r.villageName, r.whoOrganize, r.whereToGo].some(s => String(s || '').toLowerCase().includes(k))) return false
       return true
-    })
-  }, [rows, statusFilter, timeoutOnly, kw])
+    }), focusId)
+  }, [rows, statusFilter, timeoutOnly, kw, focusId])
 
   const fiveReady = [
     form.whoOrganize, form.whoEvacuate, form.whenEvacuate, form.whereToGo, form.noReturnRule,
@@ -720,15 +751,18 @@ function MountainAlertTab({ rows, loading, error, canManage, canRegionManage, bu
         {loading && !rows.length ? <Loading /> : (
           <Table
             rows={filtered}
-            rowClass={r => r.isTimeout && r.status !== 'closed' ? 'biz-row-over' : undefined}
+            rowClass={r => [r.isTimeout && r.status !== 'closed' && 'biz-row-over', focusId > 0 && Number(r.id) === focusId && 'biz-row-on'].filter(Boolean).join(' ') || undefined}
             onRow={setDetail}
             empty="暂无山洪叫应单"
             columns={[
               {
-                k: 'alertCode', t: '叫应单号 / 村组', w: 185,
+                k: 'alertCode', t: '叫应单号 / 村组', w: 205,
                 r: r => (
                   <div>
-                    <div style={{ fontWeight: 600, ...NUM_STYLE }}>{r.alertCode}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 600, ...NUM_STYLE }}>{r.alertCode}</span>
+                      <FocusBadge id={r.id} focusId={focusId} />
+                    </div>
                     <div style={{ fontSize: 12.5 }}>{r.townName} · {r.villageName}</div>
                   </div>
                 ),

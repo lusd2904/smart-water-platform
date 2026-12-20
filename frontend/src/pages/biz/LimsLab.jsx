@@ -1,9 +1,22 @@
 import React, { useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, usePlants, Card, Stat, Tabs, Table, Drawer,
+  biz, useLoad, useAct, useBiz, useQS, usePlants, BizIcon, Card, Stat, Tabs, Table, Drawer,
   Field, Input, Select, PlantSelect, Tag, Btn, Search, FilterBar, Steps,
   Loading, askText, fmtN, fmtT,
 } from './kit'
+
+const VALID_TABS = ['samples', 'worksheets', 'compare', 'hazwaste']
+
+function sortFocusTop(list, focusId) {
+  if (!focusId || !Array.isArray(list) || !list.length) return list || []
+  const hit = list.filter(x => Number(x?.id) === focusId)
+  if (!hit.length) return list
+  return [...hit, ...list.filter(x => Number(x?.id) !== focusId)]
+}
+
+function FocusBadge({ id, focusId }) {
+  return focusId > 0 && Number(id) === focusId ? <Tag c="blue" dot>当前定位</Tag> : null
+}
 
 const TABS = [
   { k: 'samples', n: '采样计划与留样条码' },
@@ -69,8 +82,14 @@ function numVal(v) {
 }
 
 export default function LimsLab() {
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('report.lab.edit') || can('report.env.approve')
+  const canApprove = can('report.daily.approve') || can('report.env.approve')
+  const [get, set] = useQS()
+  const tabParam = get('tab')
+  const tab = VALID_TABS.includes(tabParam) ? tabParam : 'samples'
+  const focusId = Number(get('id')) || null
   const plants = usePlants()
-  const [tab, setTab] = useState('samples')
   const [plantId, setPlantId] = useState('')
   const [q, setQ] = useState('')
   const st = useLoad(() => biz.get('/t41-lims/' + tab, { plantId }), [tab, plantId])
@@ -86,23 +105,33 @@ export default function LimsLab() {
         <PlantSelect value={plantId} onChange={setPlantId} plants={plants} />
       </div>
 
-      <Tabs items={TABS} value={tab} onChange={setTab} />
+      {focusId > 0 && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BizIcon n="pin" s={15} c="#1677ff" />
+            当前定位单据 <b>#{focusId}</b>
+          </span>
+          <Btn sm icon="x" onClick={() => set({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
+
+      <Tabs items={TABS} value={tab} onChange={k => set({ tab: k })} />
       <FilterBar>
         <Search value={q} onChange={setQ} placeholder="按条码、点位、项目、仪表或批次搜索" />
         <Btn icon="refresh" onClick={st.reload}>刷新</Btn>
       </FilterBar>
 
       {st.loading && !st.data ? <Loading st={st} /> : (
-        tab === 'samples' ? <SamplesPanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} />
-          : tab === 'worksheets' ? <WorksheetsPanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} />
-            : tab === 'compare' ? <ComparePanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} />
-              : <HazwastePanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} />
+        tab === 'samples' ? <SamplesPanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} canEdit={canEdit} focusId={focusId} />
+          : tab === 'worksheets' ? <WorksheetsPanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />
+            : tab === 'compare' ? <ComparePanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} canEdit={canEdit} focusId={focusId} />
+              : <HazwastePanel rows={rows} plants={plants} plantId={plantId} q={q} reload={st.reload} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />
       )}
     </div>
   )
 }
 
-function SamplesPanel({ rows, plants, plantId, q, reload }) {
+function SamplesPanel({ rows, plants, plantId, q, reload, canEdit, focusId }) {
   const [run, busy] = useAct()
   const [open, setOpen] = useState(false)
   const defaultPid = plantId || (plants[0]?.id ? String(plants[0].id) : '')
@@ -116,9 +145,9 @@ function SamplesPanel({ rows, plants, plantId, q, reload }) {
     retainLocation: '',
   })
 
-  const filtered = useMemo(() => rows.filter(x => !q || [
+  const filtered = useMemo(() => sortFocusTop(rows.filter(x => !q || [
     x.barcode, x.pointName, SAMPLE_TYPE_LABEL[x.sampleType], x.stdCode, x.collector,
-  ].join(' ').toLowerCase().includes(q.toLowerCase())), [rows, q])
+  ].join(' ').toLowerCase().includes(q.toLowerCase())), focusId), [rows, q, focusId])
 
   const openNew = () => {
     setForm({
@@ -142,12 +171,13 @@ function SamplesPanel({ rows, plants, plantId, q, reload }) {
         <Stat k="已处置留样" v={rows.filter(x => x.status === 'disposed').length} tone="gray" />
       </div>
 
-      <Card title="采样计划与留样条码台账" ext={<Btn kind="pri" icon="plus" onClick={openNew}>新建采样单</Btn>}>
+      <Card title="采样计划与留样条码台账" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={openNew}>新建采样单</Btn> : null}>
         <Table
           rows={filtered}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无符合条件的采样单"
           columns={[
-            { k: 'barcode', t: '留样条码' },
+            { k: 'barcode', t: '留样条码', r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.barcode}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'plantId', t: '所属厂站', r: r => plantNameOf(plants, r.plantId) },
             { k: 'sampleType', t: '水样类型', r: r => SAMPLE_TYPE_LABEL[r.sampleType] || r.sampleType },
             { k: 'stdCode', t: '执行标准' },
@@ -160,9 +190,11 @@ function SamplesPanel({ rows, plants, plantId, q, reload }) {
               k: 'op',
               t: '操作',
               r: r => r.status === 'planned' ? (
-                <Btn sm kind="ok" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/samples/${r.id}/collect`, {}), '采收状态已确认').then(ok => ok && reload())}>
-                  确认采收
-                </Btn>
+                canEdit ? (
+                  <Btn sm kind="ok" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/samples/${r.id}/collect`, {}), '采收状态已确认').then(ok => ok && reload())}>
+                    确认采收
+                  </Btn>
+                ) : <span className="biz-muted">只读</span>
               ) : <span className="biz-muted">已采收归档</span>,
             },
           ]}
@@ -234,7 +266,7 @@ function previewCalc(f) {
   return { calc, rpd, rec }
 }
 
-function WorksheetsPanel({ rows, plants, plantId, q, reload }) {
+function WorksheetsPanel({ rows, plants, plantId, q, reload, canEdit, canApprove, focusId }) {
   const [run, busy] = useAct()
   const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState(null)
@@ -257,9 +289,9 @@ function WorksheetsPanel({ rows, plants, plantId, q, reload }) {
     corpInnerLimit: '30',
   })
 
-  const filtered = useMemo(() => rows.filter(x => !q || [
+  const filtered = useMemo(() => sortFocusTop(rows.filter(x => !q || [
     x.itemName, x.itemCode, x.methodCode, x.analyst, x.reviewer, x.approver,
-  ].join(' ').toLowerCase().includes(q.toLowerCase())), [rows, q])
+  ].join(' ').toLowerCase().includes(q.toLowerCase())), focusId), [rows, q, focusId])
 
   const live = useMemo(() => previewCalc(form), [form])
 
@@ -290,15 +322,16 @@ function WorksheetsPanel({ rows, plants, plantId, q, reload }) {
       <Card
         title="化验原始测定与质控三级审核台账"
         sub="硬门禁：平行样 RPD > 10% 或加标回收率超出 80%~120% 拒绝提交初审；复核/发布防同人"
-        ext={<Btn kind="pri" icon="plus" onClick={openNew}>新增原始测定</Btn>}
+        ext={canEdit ? <Btn kind="pri" icon="plus" onClick={openNew}>新增原始测定</Btn> : null}
       >
         <Table
           rows={filtered}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无化验原始记录"
           onRow={r => setDetail(r)}
           columns={[
             { k: 'plantId', t: '厂站', r: r => plantNameOf(plants, r.plantId) },
-            { k: 'itemName', t: '检测项目', r: r => <>{r.itemName} <span className="biz-muted">({r.itemCode})</span></> },
+            { k: 'itemName', t: '检测项目', r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.itemName} <span className="biz-muted">({r.itemCode})</span></span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'methodCode', t: '检验方法' },
             { k: 'calcResult', t: '测定值', num: true, r: r => `${fmtN(r.calcResult, 3)} ${r.unit || ''}` },
             {
@@ -319,29 +352,38 @@ function WorksheetsPanel({ rows, plants, plantId, q, reload }) {
             {
               k: 'op',
               t: '流程操作',
-              r: r => (
-                <div className="biz-row-ops" onClick={e => e.stopPropagation()}>
-                  {(r.status === 'draft' || r.status === 'rejected') && (
-                    <Btn sm kind="pri" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/submit`, {}), '质控通过，已提交初审').then(ok => ok && reload())}>
-                      提交初审
-                    </Btn>
-                  )}
-                  {r.status === 'reviewed' && (
-                    <Btn sm kind="ok" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/review`, {}), '异人复核通过').then(ok => ok && reload())}>
-                      复核通过
-                    </Btn>
-                  )}
-                  {r.status === 'approved' && (
-                    <Btn sm kind="pri" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/publish`, {}), '已审签发布并回写正式化验台账').then(ok => ok && reload())}>
-                      审签发布
-                    </Btn>
-                  )}
-                  {r.status !== 'published' && r.status !== 'rejected' && (
-                    <Btn sm kind="danger" loading={busy} onClick={() => doReject(r)}>退回</Btn>
-                  )}
-                  {r.status === 'published' && <span className="biz-muted">台账 #{r.labRecordId || '--'}</span>}
-                </div>
-              ),
+              r: r => {
+                const showSubmit = canEdit && (r.status === 'draft' || r.status === 'rejected')
+                const showReview = canApprove && r.status === 'reviewed'
+                const showPublish = canApprove && r.status === 'approved'
+                const showReject = canApprove && r.status !== 'published' && r.status !== 'rejected'
+                if (r.status === 'published') return <span className="biz-muted">台账 #{r.labRecordId || '--'}</span>
+                if (!showSubmit && !showReview && !showPublish && !showReject) {
+                  return <span className="biz-muted">只读</span>
+                }
+                return (
+                  <div className="biz-row-ops" onClick={e => e.stopPropagation()}>
+                    {showSubmit && (
+                      <Btn sm kind="pri" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/submit`, {}), '质控通过，已提交初审').then(ok => ok && reload())}>
+                        提交初审
+                      </Btn>
+                    )}
+                    {showReview && (
+                      <Btn sm kind="ok" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/review`, {}), '异人复核通过').then(ok => ok && reload())}>
+                        复核通过
+                      </Btn>
+                    )}
+                    {showPublish && (
+                      <Btn sm kind="pri" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/worksheets/${r.id}/publish`, {}), '已审签发布并回写正式化验台账').then(ok => ok && reload())}>
+                        审签发布
+                      </Btn>
+                    )}
+                    {showReject && (
+                      <Btn sm kind="danger" loading={busy} onClick={() => doReject(r)}>退回</Btn>
+                    )}
+                  </div>
+                )
+              },
             },
           ]}
         />
@@ -442,7 +484,7 @@ function WorksheetsPanel({ rows, plants, plantId, q, reload }) {
   )
 }
 
-function ComparePanel({ rows, plants, plantId, q, reload }) {
+function ComparePanel({ rows, plants, plantId, q, reload, canEdit, focusId }) {
   const [run, busy] = useAct()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
@@ -454,9 +496,9 @@ function ComparePanel({ rows, plants, plantId, q, reload }) {
     thresholdPct: '10',
   })
 
-  const filtered = useMemo(() => rows.filter(x => !q || [
+  const filtered = useMemo(() => sortFocusTop(rows.filter(x => !q || [
     x.instrumentName, x.itemName, x.workOrderCode, x.creator,
-  ].join(' ').toLowerCase().includes(q.toLowerCase())), [rows, q])
+  ].join(' ').toLowerCase().includes(q.toLowerCase())), focusId), [rows, q, focusId])
 
   return (
     <>
@@ -468,14 +510,15 @@ function ComparePanel({ rows, plants, plantId, q, reload }) {
 
       <Card
         title="在线监测仪表手工比对与自动派修"
-        ext={<Btn kind="pri" icon="plus" onClick={() => setOpen(true)}>新增手工比对</Btn>}
+        ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setOpen(true)}>新增手工比对</Btn> : null}
       >
         <Table
           rows={filtered}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无仪表比对记录"
           columns={[
             { k: 'plantId', t: '厂站', r: r => plantNameOf(plants, r.plantId) },
-            { k: 'instrumentName', t: '在线仪表名称' },
+            { k: 'instrumentName', t: '在线仪表名称', r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.instrumentName}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'itemName', t: '比对因子' },
             { k: 'onlineVal', t: '在线示值', num: true, r: r => fmtN(r.onlineVal, 3) },
             { k: 'labVal', t: '实验实测', num: true, r: r => fmtN(r.labVal, 3) },
@@ -493,7 +536,9 @@ function ComparePanel({ rows, plants, plantId, q, reload }) {
               r: r => r.workOrderCode
                 ? <Tag c="blue">已派修 {r.workOrderCode}</Tag>
                 : r.isOverDiff
-                  ? <Btn sm kind="danger" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/compare/${r.id}/to-wo`, {}), '已生成仪表校准维修工单').then(ok => ok && reload())}>超差派单校准</Btn>
+                  ? (canEdit
+                    ? <Btn sm kind="danger" loading={busy} onClick={() => run(() => biz.post(`/t41-lims/compare/${r.id}/to-wo`, {}), '已生成仪表校准维修工单').then(ok => ok && reload())}>超差派单校准</Btn>
+                    : <span className="biz-muted">只读</span>)
                   : <span className="biz-muted">比对合格</span>,
             },
           ]}
@@ -541,7 +586,7 @@ function ComparePanel({ rows, plants, plantId, q, reload }) {
   )
 }
 
-function HazwastePanel({ rows, plants, plantId, q, reload }) {
+function HazwastePanel({ rows, plants, plantId, q, reload, canEdit, canApprove, focusId }) {
   const [run, busy] = useAct()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
@@ -554,9 +599,9 @@ function HazwastePanel({ rows, plants, plantId, q, reload }) {
     disposalUnit: '市危废集中处置中心',
   })
 
-  const filtered = useMemo(() => rows.filter(x => !q || [
+  const filtered = useMemo(() => sortFocusTop(rows.filter(x => !q || [
     x.batchNo, x.chemicalName, x.wasteCode, x.manifestNo, x.disposalUnit,
-  ].join(' ').toLowerCase().includes(q.toLowerCase())), [rows, q])
+  ].join(' ').toLowerCase().includes(q.toLowerCase())), focusId), [rows, q, focusId])
 
   const advance = async r => {
     const nextStatus = r.status === 'stored' ? 'transferred' : 'disposed'
@@ -574,12 +619,13 @@ function HazwastePanel({ rows, plants, plantId, q, reload }) {
         <Stat k="已转运/处置" v={rows.filter(x => x.status !== 'stored').length} tone="green" />
       </div>
 
-      <Card title="HW49 实验室危废暂存与合规转运台账" ext={<Btn kind="pri" icon="plus" onClick={() => setOpen(true)}>入库登记</Btn>}>
+      <Card title="HW49 实验室危废暂存与合规转运台账" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setOpen(true)}>入库登记</Btn> : null}>
         <Table
           rows={filtered}
+          rowClass={r => focusId > 0 && Number(r.id) === focusId ? 'biz-row-on' : undefined}
           empty="暂无危废暂存记录"
           columns={[
-            { k: 'batchNo', t: '批次编号' },
+            { k: 'batchNo', t: '批次编号', r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span>{r.batchNo}</span><FocusBadge id={r.id} focusId={focusId} /></div> },
             { k: 'plantId', t: '厂站', r: r => plantNameOf(plants, r.plantId) },
             { k: 'wasteCode', t: '危废代码' },
             { k: 'chemicalName', t: '废液名称与成分' },
@@ -592,9 +638,11 @@ function HazwastePanel({ rows, plants, plantId, q, reload }) {
               k: 'op',
               t: '操作',
               r: r => r.status !== 'disposed' ? (
-                <Btn sm kind="ok" loading={busy} onClick={() => advance(r)}>
-                  {r.status === 'stored' ? '填报联单转运' : '确认处置销号'}
-                </Btn>
+                (r.status === 'stored' ? canEdit : canApprove) ? (
+                  <Btn sm kind="ok" loading={busy} onClick={() => advance(r)}>
+                    {r.status === 'stored' ? '填报联单转运' : '确认处置销号'}
+                  </Btn>
+                ) : <span className="biz-muted">只读</span>
               ) : <span className="biz-muted">已销号</span>,
             },
           ]}
