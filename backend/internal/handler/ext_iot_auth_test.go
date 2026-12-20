@@ -6,10 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -256,4 +259,110 @@ func TestValidateIotAuthConfig(t *testing.T) {
 			t.Fatalf("使用 SW_IOT_MQTT_PASS 时不应报错: %v", err)
 		}
 	})
+}
+
+func TestIotAuthCacheHitInvalidationAndDBIsolation(t *testing.T) {
+	t.Setenv("SW_IOT_AUTH_MODE", "enforce")
+	const code = "AUTH-CACHE-T54"
+	db, secret, now := iotAuthTestSetup(t, code)
+	t.Cleanup(func() { iotAuthInvalidateCache(code) })
+	topic := "sw/v1/P07/pump/" + code + "/telemetry"
+
+	var dbQueries atomic.Int32
+	if err := db.Callback().Query().Before("gorm:query").Register("t54_count_iot_device_query", func(tx *gorm.DB) {
+		if tx.Statement.Table == "iot_device" {
+			dbQueries.Add(1)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hitsBefore := iotAuthCacheHits.Load()
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, secret, topic, code, now, "cache-n1"), now); err != nil {
+		t.Fatalf("首次鉴权应通过: %v", err)
+	}
+	if dbQueries.Load() != 1 {
+		t.Fatalf("首次鉴权应查询 DB 1 次，实际 %d", dbQueries.Load())
+	}
+
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, secret, topic, code, now, "cache-n2"), now); err != nil {
+		t.Fatalf("二次鉴权应命中缓存通过: %v", err)
+	}
+	if dbQueries.Load() != 1 {
+		t.Fatalf("二次鉴权应跳过 DB 查询，实际查询次数 %d", dbQueries.Load())
+	}
+	if got := iotAuthCacheHits.Load() - hitsBefore; got < 2 {
+		t.Fatalf("二次鉴权应至少命中设备与密钥缓存 2 次，实际 %d", got)
+	}
+
+	// 验证独立 *gorm.DB 实例之间缓存完全隔离。
+	db2, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.AutoMigrate(&IotDevice{}); err != nil {
+		t.Fatal(err)
+	}
+	conn2, err := db2.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn2.Close() })
+	if err := iotAuthenticate(db2, topic, iotAuthTestPayload(t, secret, topic, code, now, "cache-db2"), now); err == nil {
+		t.Fatal("未录入设备的独立内存库不应串用其他 DB 实例的缓存")
+	}
+
+	// 密钥轮换（Stage + Commit）后应自动失效缓存并切换为新密钥。
+	newSecret := strings.Repeat("a", 64)
+	staged, newVerifier, err := t29i3StageDeviceKey(code, newSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Commit(); err != nil {
+		staged.Rollback()
+		t.Fatal(err)
+	}
+	staged.Finalize()
+	if err := db.Model(&IotDevice{}).Where("iot_code = ?", code).Update("secret_hash", newVerifier).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, secret, topic, code, now, "cache-old"), now); err == nil {
+		t.Fatal("密钥轮换后旧密钥应被拒绝")
+	}
+	if dbQueries.Load() < 2 {
+		t.Fatalf("缓存失效后应重新查询 DB，实际 %d", dbQueries.Load())
+	}
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, newSecret, topic, code, now, "cache-new"), now); err != nil {
+		t.Fatalf("密钥轮换后新密钥应通过鉴权: %v", err)
+	}
+
+	// 直接修改磁盘密钥文件 mtime/内容时，应通过 os.Lstat 自动检测并失效密钥缓存。
+	dir, err := t29i3KeyDir(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := t29i3KeyPath(dir, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskSecret := strings.Repeat("b", 64)
+	if err := os.WriteFile(path, []byte(diskSecret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	diskVerifier, err := t29i3KeyVerifier(code, diskSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&IotDevice{}).Where("iot_code = ?", code).Update("secret_hash", diskVerifier).Error; err != nil {
+		t.Fatal(err)
+	}
+	iotAuthInvalidateCache(code)
+	if err := iotAuthenticate(db, topic, iotAuthTestPayload(t, diskSecret, topic, code, now, "cache-disk"), now); err != nil {
+		t.Fatalf("磁盘密钥更新后应通过鉴权: %v", err)
+	}
+	iotSetNonceStore(nil)
 }

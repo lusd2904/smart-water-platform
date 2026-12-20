@@ -162,8 +162,61 @@ type iotAdapterHBRec struct {
 	recv      time.Time
 }
 
+type iotMetBatchItem struct {
+	key     string
+	acc     iotMetAcc
+	publish bool
+}
+
+// iotFlushBatch 表示从内存缓冲区快照剥离出的待落库批次，仅由持有 flushMu 的单次刷盘独占消费。
+type iotFlushBatch struct {
+	pending          []iotPend
+	stat             map[string]*iotStatAcc
+	met              []iotMetBatchItem
+	shadow           map[string]string
+	shadowAt         map[string]time.Time
+	live             map[string]iotLive
+	adp              map[string]time.Time
+	adpHB            map[string]iotAdapterHBRec
+	tsw              ts.Writer
+	tsBuf            []ts.Point
+	t29i7LatestReady bool
+}
+
+func (b *iotFlushBatch) empty() bool {
+	return len(b.pending) == 0 && len(b.stat) == 0 && len(b.met) == 0 &&
+		len(b.shadow) == 0 && len(b.live) == 0 && len(b.adp) == 0 &&
+		len(b.adpHB) == 0 && len(b.tsBuf) == 0
+}
+
+func (b *iotFlushBatch) addStat(code string, hour time.Time, c iotCounts, expected int) {
+	if code == "" || hour.IsZero() {
+		return
+	}
+	if c.Received == 0 && c.Valid == 0 && c.Dup == 0 && c.Late == 0 && expected <= 0 {
+		return
+	}
+	if b.stat == nil {
+		b.stat = map[string]*iotStatAcc{}
+	}
+	key := fmt.Sprintf("%s\x00%d", code, hour.Unix())
+	a := b.stat[key]
+	if a == nil {
+		a = &iotStatAcc{Code: code, Hour: hour}
+		b.stat[key] = a
+	}
+	if expected > a.Expected {
+		a.Expected = expected
+	}
+	a.Received += c.Received
+	a.Valid += c.Valid
+	a.Dup += c.Dup
+	a.Late += c.Late
+}
+
 type iotIngest struct {
 	mu                 sync.Mutex
+	flushMu            sync.Mutex // 独立于 mu 的刷盘互斥锁；加锁顺序恒为 flushMu -> mu
 	synchronous        bool
 	db                 *gorm.DB
 	ch                 chan iotMsg
@@ -336,14 +389,7 @@ func (g *iotIngest) loop() {
 		case msg := <-g.ch:
 			g.handle(msg)
 		case now := <-flush.C:
-			g.mu.Lock()
-			g.rollMetrics(now)
-			g.touchExpected(now)
-			g.flushLocked()
-			g.checkAdapterOffline(now)
-			g.maybePrune(now)
-			g.maybeLog(now)
-			g.mu.Unlock()
+			g.flushWithTick(now)
 		case <-reload.C:
 			if err := g.reload(); err != nil {
 				log.Printf("[iot] 刷新缓存: %v", err)
@@ -352,13 +398,14 @@ func (g *iotIngest) loop() {
 	}
 }
 
-// handle 与 Flush 共用互斥锁，允许多个调用方并发提交且保持质量判定顺序。
+// handle 与 Flush 共用内存锁 mu；慢 DB 写入在独立的 flushMu 下两段式完成，避免阻塞入队与质量判定。
 func (g *iotIngest) handle(msg iotMsg) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.handleLocked(msg)
-	if g.db != nil && (g.synchronous || len(g.pending) >= iotBatchMax || len(g.live) >= iotBatchMax) {
-		g.flushLocked()
+	needFlush := g.db != nil && (g.synchronous || len(g.pending) >= iotBatchMax || len(g.live) >= iotBatchMax)
+	g.mu.Unlock()
+	if needFlush {
+		g.flushBatch()
 	}
 }
 
@@ -560,17 +607,23 @@ func (g *iotIngest) hitAlarms(dev *iotDevInfo, list []iotBindInfo, val float64, 
 // SetSynchronous 开启后每次 handle 返回前刷盘，供同步调用及测试使用。
 func (g *iotIngest) SetSynchronous(enabled bool) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.synchronous = enabled
-	if enabled && g.db != nil {
-		g.flushLocked()
+	needFlush := enabled && g.db != nil
+	g.mu.Unlock()
+	if needFlush {
+		g.Flush()
 	}
 }
 
 // Flush 同步排空调用时已入队的报文与缓冲；停机时先停止生产者，再调用本方法。
+// 两段式无锁刷盘：先在 mu 内快速 swap 批次并立即释放 mu，再在 flushMu 下执行 DB 批量写入。
 func (g *iotIngest) Flush() {
+	if g == nil {
+		return
+	}
+	g.flushMu.Lock()
+	defer g.flushMu.Unlock()
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	for n := len(g.ch); n > 0; n-- {
 		select {
 		case msg := <-g.ch:
@@ -578,31 +631,127 @@ func (g *iotIngest) Flush() {
 		default:
 		}
 	}
+	var batch *iotFlushBatch
 	if g.db != nil {
-		g.flushLocked()
+		batch = g.takeFlushBatchLocked(time.Now(), false)
 	}
+	g.mu.Unlock()
+	if batch != nil && !batch.empty() {
+		g.writeFlushBatch(batch)
+	}
+}
+
+func (g *iotIngest) flushBatch() {
+	if g == nil || g.db == nil {
+		return
+	}
+	g.flushMu.Lock()
+	defer g.flushMu.Unlock()
+	g.mu.Lock()
+	batch := g.takeFlushBatchLocked(time.Now(), false)
+	g.mu.Unlock()
+	if !batch.empty() {
+		g.writeFlushBatch(batch)
+	}
+}
+
+func (g *iotIngest) flushWithTick(now time.Time) {
+	if g == nil {
+		return
+	}
+	g.flushMu.Lock()
+	defer g.flushMu.Unlock()
+	g.mu.Lock()
+	g.touchExpected(now)
+	var batch *iotFlushBatch
+	if g.db != nil {
+		batch = g.takeFlushBatchLocked(now, true)
+	}
+	g.mu.Unlock()
+	if batch != nil && !batch.empty() {
+		g.writeFlushBatch(batch)
+	}
+	g.mu.Lock()
+	g.checkAdapterOffline(now)
+	g.maybePrune(now)
+	g.maybeLog(now)
+	g.mu.Unlock()
 }
 
 func (g *iotIngest) flush() { g.Flush() }
 
-func (g *iotIngest) flushLocked() {
-	g.flushRows()
-	g.flushMetrics()
-	g.flushStats()
-	g.flushShadow()
-	g.flushDevices()
-	g.flushAdapters()
-	g.flushAdapterHeartbeats()
-	g.flushTS()
+func (g *iotIngest) takeFlushBatchLocked(now time.Time, roll bool) *iotFlushBatch {
+	batch := &iotFlushBatch{
+		tsw:              g.tsw,
+		t29i7LatestReady: g.t29i7LatestReady,
+	}
+	if len(g.pending) > 0 {
+		batch.pending = g.pending
+		g.pending = nil
+	}
+	if len(g.stat) > 0 {
+		batch.stat = g.stat
+		g.stat = map[string]*iotStatAcc{}
+	}
+	cur := now.Truncate(time.Hour)
+	for k, acc := range g.met {
+		rollPublish := roll && !acc.Written && acc.Hour.Before(cur)
+		if len(acc.Vals) > 0 || rollPublish {
+			copied := *acc
+			copied.Vals = acc.Vals
+			acc.Vals = nil
+			publish := acc.Written || acc.Hour.Before(cur)
+			if rollPublish {
+				publish = true
+			}
+			batch.met = append(batch.met, iotMetBatchItem{key: k, acc: copied, publish: publish})
+		} else if roll && len(acc.Vals) == 0 && acc.Written && acc.Hour.Before(cur.Add(-24*time.Hour)) {
+			delete(g.met, k)
+		}
+	}
+	if len(g.shadow) > 0 {
+		batch.shadow = g.shadow
+		batch.shadowAt = g.shadowAt
+		g.shadow = map[string]string{}
+		g.shadowAt = map[string]time.Time{}
+	}
+	if len(g.live) > 0 {
+		batch.live = g.live
+		g.live = map[string]iotLive{}
+	}
+	if len(g.adp) > 0 {
+		batch.adp = g.adp
+		g.adp = map[string]time.Time{}
+	}
+	if len(g.adpHB) > 0 {
+		batch.adpHB = g.adpHB
+		g.adpHB = map[string]iotAdapterHBRec{}
+	}
+	if len(g.tsBuf) > 0 {
+		batch.tsBuf = g.tsBuf
+		g.tsBuf = nil
+	}
+	return batch
 }
 
-func (g *iotIngest) flushRows() {
-	if len(g.pending) == 0 {
+func (g *iotIngest) writeFlushBatch(batch *iotFlushBatch) {
+	g.flushRowsBatch(batch)
+	g.flushMetricsBatch(batch)
+	g.flushStatsBatch(batch)
+	g.flushShadowBatch(batch)
+	g.flushDevicesBatch(batch)
+	g.flushAdaptersBatch(batch)
+	g.flushAdapterHeartbeatsBatch(batch)
+	g.flushTSBatch(batch)
+}
+
+func (g *iotIngest) flushRowsBatch(batch *iotFlushBatch) {
+	if len(batch.pending) == 0 {
 		return
 	}
 	var mons []IotMonReading
 	var devs []IotDevReading
-	for _, p := range g.pending {
+	for _, p := range batch.pending {
 		if p.mon {
 			mons = append(mons, p.monRow)
 		}
@@ -631,7 +780,7 @@ func (g *iotIngest) flushRows() {
 		}
 		groups := map[string]*iotMetAcc{}
 		mi, di := 0, 0
-		for _, p := range g.pending {
+		for _, p := range batch.pending {
 			raw, dups := 0, 0
 			if p.mon {
 				raw++
@@ -650,7 +799,7 @@ func (g *iotIngest) flushRows() {
 			if raw > 0 && dups >= raw {
 				continue
 			}
-			if g.t29i7LatestReady {
+			if batch.t29i7LatestReady {
 				latestRows = append(latestRows, p.t29i7Latest...)
 			}
 			if p.q != iotQOK || p.t29i7Source != "mqtt" {
@@ -688,7 +837,7 @@ func (g *iotIngest) flushRows() {
 			acc.Written = publish
 			merged = append(merged, acc)
 		}
-		if g.t29i7LatestReady {
+		if batch.t29i7LatestReady {
 			if err := t29i7UpsertLatest(tx, latestRows); err != nil {
 				return err
 			}
@@ -697,17 +846,20 @@ func (g *iotIngest) flushRows() {
 	})
 	if err != nil {
 		log.Printf("[iot] 读数批量写入，保留缓冲等待重试: %v", err)
+		g.mu.Lock()
+		g.pending = append(batch.pending, g.pending...)
+		g.mu.Unlock()
 		return
 	}
 	mi, di := 0, 0
-	for _, p := range g.pending {
+	for _, p := range batch.pending {
 		raw, dups := 0, 0
 		if p.mon {
 			raw++
 			if monDup[mi] {
 				dups++
-			} else {
-				g.noteTS(ts.Point{Kind: "monitor", PlantID: p.plant, PointID: p.monRow.PointID, Code: p.prop, TS: p.monRow.TS, Value: p.monRow.Value, Q: p.monRow.Q})
+			} else if batch.tsw != nil {
+				batch.tsBuf = append(batch.tsBuf, ts.Point{Kind: "monitor", PlantID: p.plant, PointID: p.monRow.PointID, Code: p.prop, TS: p.monRow.TS, Value: p.monRow.Value, Q: p.monRow.Q})
 			}
 			mi++
 		}
@@ -715,12 +867,41 @@ func (g *iotIngest) flushRows() {
 			raw++
 			if devDup[di] {
 				dups++
-			} else {
-				g.noteTS(ts.Point{Kind: "device", PlantID: p.plant, DeviceID: p.devRow.DeviceID, Code: p.devRow.Code, TS: p.devRow.TS, Value: p.devRow.Value, Q: p.devRow.Q})
+			} else if batch.tsw != nil {
+				batch.tsBuf = append(batch.tsBuf, ts.Point{Kind: "device", PlantID: p.plant, DeviceID: p.devRow.DeviceID, Code: p.devRow.Code, TS: p.devRow.TS, Value: p.devRow.Value, Q: p.devRow.Q})
 			}
 			di++
 		}
-		g.addStat(p.code, p.hour, iotTally(raw, dups, p.q, p.late), 0)
+		batch.addStat(p.code, p.hour, iotTally(raw, dups, p.q, p.late), 0)
+	}
+	if batch.tsw != nil {
+		for _, point := range metricPoints {
+			batch.tsBuf = append(batch.tsBuf, ts.Point{Kind: "metric", PlantID: point.PlantID, Code: point.Code, TS: point.TS, Value: point.Value})
+		}
+	}
+	// 短暂重新加锁写回内存状态（指标 Written 标记与告警/质量状态机）
+	g.mu.Lock()
+	for _, acc := range merged {
+		tracked := g.metricAcc(iotMetPut{Plant: acc.PlantID, Code: acc.Code, Agg: acc.Agg, Sec: acc.Sec, Hour: acc.Hour})
+		tracked.Written = tracked.Written || acc.Written
+	}
+	mi, di = 0, 0
+	for _, p := range batch.pending {
+		raw, dups := 0, 0
+		if p.mon {
+			raw++
+			if monDup[mi] {
+				dups++
+			}
+			mi++
+		}
+		if p.devOK {
+			raw++
+			if devDup[di] {
+				dups++
+			}
+			di++
+		}
 		if raw > 0 && dups >= raw {
 			continue
 		}
@@ -741,14 +922,7 @@ func (g *iotIngest) flushRows() {
 			)
 		}
 	}
-	for _, acc := range merged {
-		tracked := g.metricAcc(iotMetPut{Plant: acc.PlantID, Code: acc.Code, Agg: acc.Agg, Sec: acc.Sec, Hour: acc.Hour})
-		tracked.Written = tracked.Written || acc.Written
-	}
-	for _, point := range metricPoints {
-		g.noteMetricTS(point)
-	}
-	g.pending = g.pending[:0]
+	g.mu.Unlock()
 }
 
 // iotInsertReadings 用联合唯一索引批量判断重报，保留逐报文统计语义。
@@ -828,12 +1002,12 @@ func iotIncoming(db *gorm.DB, column string) string {
 	return "excluded." + column
 }
 
-func (g *iotIngest) flushStats() {
-	if len(g.stat) == 0 {
+func (g *iotIngest) flushStatsBatch(batch *iotFlushBatch) {
+	if len(batch.stat) == 0 {
 		return
 	}
-	rows := make([]IotStatsHour, 0, len(g.stat))
-	for _, a := range g.stat {
+	rows := make([]IotStatsHour, 0, len(batch.stat))
+	for _, a := range batch.stat {
 		rows = append(rows, IotStatsHour{IotCode: a.Code, Hour: a.Hour, Expected: a.Expected,
 			Received: a.Received, Valid: a.Valid, Dup: a.Dup, Late: a.Late})
 	}
@@ -849,9 +1023,12 @@ func (g *iotIngest) flushStats() {
 		DoUpdates: clause.Assignments(updates)}).CreateInBatches(&rows, 100)
 	if r.Error != nil {
 		log.Printf("[iot] 小时统计: %v", r.Error)
-		return
+		g.mu.Lock()
+		for _, a := range batch.stat {
+			g.addStat(a.Code, a.Hour, a.iotCounts, a.Expected)
+		}
+		g.mu.Unlock()
 	}
-	clear(g.stat)
 }
 
 func iotMetricKey(plant uint, code string, hour time.Time) string {
@@ -884,10 +1061,31 @@ func (g *iotIngest) addMetric(m iotMetPut) {
 	acc.Vals = append(acc.Vals, iotTimed{At: m.At, V: m.Value, Source: m.Source})
 }
 
-func (g *iotIngest) flushMetrics() {
-	for _, acc := range g.met {
-		if len(acc.Vals) > 0 {
-			g.writeMetric(acc, acc.Written || acc.Hour.Before(time.Now().Truncate(time.Hour)))
+func (g *iotIngest) flushMetricsBatch(batch *iotFlushBatch) {
+	for i := range batch.met {
+		item := &batch.met[i]
+		acc := &item.acc
+		var point *model.MetricPoint
+		err := g.db.Transaction(func(tx *gorm.DB) (err error) {
+			point, err = iotMergeMetric(tx, acc, item.publish)
+			return err
+		})
+		if err != nil {
+			log.Printf("[iot] 小时指标合并失败，保留缓冲等待重试: %v", err)
+			if len(acc.Vals) > 0 {
+				g.mu.Lock()
+				tracked := g.metricAcc(iotMetPut{Plant: acc.PlantID, Code: acc.Code, Agg: acc.Agg, Sec: acc.Sec, Hour: acc.Hour})
+				tracked.Vals = append(acc.Vals, tracked.Vals...)
+				g.mu.Unlock()
+			}
+			continue
+		}
+		g.mu.Lock()
+		tracked := g.metricAcc(iotMetPut{Plant: acc.PlantID, Code: acc.Code, Agg: acc.Agg, Sec: acc.Sec, Hour: acc.Hour})
+		tracked.Written = tracked.Written || item.publish
+		g.mu.Unlock()
+		if point != nil && batch.tsw != nil {
+			batch.tsBuf = append(batch.tsBuf, ts.Point{Kind: "metric", PlantID: point.PlantID, Code: point.Code, TS: point.TS, Value: point.Value})
 		}
 	}
 }
@@ -1023,13 +1221,11 @@ func (g *iotIngest) noteTS(p ts.Point) {
 	g.tsBuf = append(g.tsBuf, p)
 }
 
-func (g *iotIngest) flushTS() {
-	if g == nil || g.tsw == nil || len(g.tsBuf) == 0 {
+func (g *iotIngest) flushTSBatch(batch *iotFlushBatch) {
+	if batch.tsw == nil || len(batch.tsBuf) == 0 {
 		return
 	}
-	pts := g.tsBuf
-	g.tsBuf = nil
-	if err := g.tsw.WritePoints(pts); err != nil {
+	if err := batch.tsw.WritePoints(batch.tsBuf); err != nil {
 		log.Printf("[iot] TDengine 写入: %v", err)
 	}
 }
@@ -1189,13 +1385,13 @@ func (g *iotIngest) t29i7CloseAlarm(evidence string) {
 	delete(g.t29i7AlarmLevels, evidence)
 }
 
-func (g *iotIngest) flushShadow() {
-	if len(g.shadow) == 0 {
+func (g *iotIngest) flushShadowBatch(batch *iotFlushBatch) {
+	if len(batch.shadow) == 0 {
 		return
 	}
-	rows := make([]IotShadow, 0, len(g.shadow))
-	for code, body := range g.shadow {
-		rows = append(rows, IotShadow{IotCode: code, Reported: body, Desired: "{}", Version: 1, UpdatedAt: g.shadowAt[code]})
+	rows := make([]IotShadow, 0, len(batch.shadow))
+	for code, body := range batch.shadow {
+		rows = append(rows, IotShadow{IotCode: code, Reported: body, Desired: "{}", Version: 1, UpdatedAt: batch.shadowAt[code]})
 	}
 	newer := "iot_shadow.updated_at IS NULL OR iot_shadow.updated_at <= " + iotIncoming(g.db, "updated_at")
 	r := g.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "iot_code"}}, DoUpdates: clause.Set{
@@ -1206,25 +1402,34 @@ func (g *iotIngest) flushShadow() {
 	}}).CreateInBatches(&rows, 100)
 	if r.Error != nil {
 		log.Printf("[iot] 影子写入: %v", r.Error)
-		return
+		g.mu.Lock()
+		for code, body := range batch.shadow {
+			oldAt := batch.shadowAt[code]
+			if curAt, ok := g.shadowAt[code]; !ok || curAt.Before(oldAt) {
+				g.shadow[code] = body
+				g.shadowAt[code] = oldAt
+			}
+		}
+		g.mu.Unlock()
 	}
-	clear(g.shadow)
-	clear(g.shadowAt)
 }
 
-// flushDevices 每百台设备一条 UPDATE，不创建不存在的台账；旧报文不得回退持久状态。
-func (g *iotIngest) flushDevices() {
-	keys := make([]string, 0, len(g.live))
-	for k := range g.live {
+// flushDevicesBatch 每百台设备一条 UPDATE，不创建不存在的台账；旧报文不得回退持久状态。
+func (g *iotIngest) flushDevicesBatch(batch *iotFlushBatch) {
+	if len(batch.live) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(batch.live))
+	for k := range batch.live {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for start := 0; start < len(keys); start += 100 {
-		batch := keys[start:min(start+100, len(keys))]
+		slice := keys[start:min(start+100, len(keys))]
 		online, seen := "CASE", "CASE"
 		var onlineArgs, seenArgs []any
-		for _, code := range batch {
-			lv := g.live[code]
+		for _, code := range slice {
+			lv := batch.live[code]
 			condition := " WHEN iot_code = ? AND (last_seen IS NULL OR last_seen <= ?) THEN ?"
 			online += condition
 			seen += condition
@@ -1234,35 +1439,42 @@ func (g *iotIngest) flushDevices() {
 		// MySQL 从左向右赋值：先判定 online，再更新 last_seen。
 		q := "UPDATE iot_device SET online = " + online + " ELSE online END, last_seen = " + seen + " ELSE last_seen END WHERE iot_code IN ?"
 		args := append(onlineArgs, seenArgs...)
-		args = append(args, batch)
+		args = append(args, slice)
 		if err := g.db.Exec(q, args...).Error; err != nil {
 			log.Printf("[iot] 批量更新在线状态: %v", err)
-			continue
-		}
-		for _, code := range batch {
-			delete(g.live, code)
+			g.mu.Lock()
+			for _, code := range slice {
+				lv := batch.live[code]
+				if cur, ok := g.live[code]; !ok || cur.At.Before(lv.At) {
+					g.live[code] = lv
+				}
+			}
+			g.mu.Unlock()
 		}
 	}
 }
 
-// flushAdapters 相同厂站及协议在内存取最大接收时间，批量更新已有适配器。
-func (g *iotIngest) flushAdapters() {
-	keys := make([]string, 0, len(g.adp))
-	for k := range g.adp {
+// flushAdaptersBatch 相同厂站及协议在内存取最大接收时间，批量更新已有适配器。
+func (g *iotIngest) flushAdaptersBatch(batch *iotFlushBatch) {
+	if len(batch.adp) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(batch.adp))
+	for k := range batch.adp {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for start := 0; start < len(keys); start += 100 {
-		batch := keys[start:min(start+100, len(keys))]
+		slice := keys[start:min(start+100, len(keys))]
 		status, seen := "CASE", "CASE"
 		var statusArgs, seenArgs []any
 		var tuples [][]any
-		for _, key := range batch {
+		for _, key := range slice {
 			plant, proto, ok := strings.Cut(key, "\x00")
 			if !ok {
 				continue
 			}
-			at := g.adp[key]
+			at := batch.adp[key]
 			condition := " WHEN plant_id = ? AND protocol = ? AND (last_msg_at IS NULL OR last_msg_at <= ?) THEN ?"
 			status += condition
 			seen += condition
@@ -1278,10 +1490,14 @@ func (g *iotIngest) flushAdapters() {
 		args = append(args, tuples)
 		if err := g.db.Exec(q, args...).Error; err != nil {
 			log.Printf("[iot] 批量更新适配器: %v", err)
-			continue
-		}
-		for _, key := range batch {
-			delete(g.adp, key)
+			g.mu.Lock()
+			for _, key := range slice {
+				at := batch.adp[key]
+				if cur, ok := g.adp[key]; !ok || cur.Before(at) {
+					g.adp[key] = at
+				}
+			}
+			g.mu.Unlock()
 		}
 	}
 }
@@ -1304,20 +1520,42 @@ func (g *iotIngest) handleAdapterHeartbeatLocked(topicName string, body []byte, 
 }
 
 func (g *iotIngest) flushAdapterHeartbeats() {
+	g.mu.Lock()
 	if len(g.adpHB) == 0 {
+		g.mu.Unlock()
 		return
 	}
-	for k, rec := range g.adpHB {
+	batch := &iotFlushBatch{adpHB: g.adpHB}
+	g.adpHB = map[string]iotAdapterHBRec{}
+	g.mu.Unlock()
+	g.flushAdapterHeartbeatsBatch(batch)
+}
+
+func (g *iotIngest) flushAdapterHeartbeatsBatch(batch *iotFlushBatch) {
+	if len(batch.adpHB) == 0 {
+		return
+	}
+	for k, rec := range batch.adpHB {
 		hb := rec.hb
 		var row IotAdapter
 		err := g.db.Where("name = ?", hb.Adapter).Limit(1).Find(&row).Error
 		if err != nil {
 			log.Printf("[iot] 查询适配器心跳目标: %v", err)
+			g.mu.Lock()
+			if old, ok := g.adpHB[k]; !ok || old.recv.Before(rec.recv) {
+				g.adpHB[k] = rec
+			}
+			g.mu.Unlock()
 			continue
 		}
 		if row.ID == 0 && rec.topicName != "" {
 			if err := g.db.Where("REPLACE(name, ' ', '-') = ?", rec.topicName).Limit(1).Find(&row).Error; err != nil {
 				log.Printf("[iot] 查询适配器心跳别名: %v", err)
+				g.mu.Lock()
+				if old, ok := g.adpHB[k]; !ok || old.recv.Before(rec.recv) {
+					g.adpHB[k] = rec
+				}
+				g.mu.Unlock()
 				continue
 			}
 		}
@@ -1335,13 +1573,15 @@ func (g *iotIngest) flushAdapterHeartbeats() {
 			}
 			if err := g.db.Model(&IotAdapter{}).Where("id = ?", row.ID).Updates(upd).Error; err != nil {
 				log.Printf("[iot] 更新适配器心跳: %v", err)
-				continue
+				g.mu.Lock()
+				if old, ok := g.adpHB[k]; !ok || old.recv.Before(rec.recv) {
+					g.adpHB[k] = rec
+				}
+				g.mu.Unlock()
 			}
-			delete(g.adpHB, k)
 			continue
 		}
 		if hb.Protocol == "" {
-			delete(g.adpHB, k)
 			continue
 		}
 		sec := hb.SampleSec
@@ -1361,9 +1601,12 @@ func (g *iotIngest) flushAdapterHeartbeats() {
 		}
 		if err := g.db.Create(&newRow).Error; err != nil {
 			log.Printf("[iot] 新增适配器心跳记录: %v", err)
-			continue
+			g.mu.Lock()
+			if old, ok := g.adpHB[k]; !ok || old.recv.Before(rec.recv) {
+				g.adpHB[k] = rec
+			}
+			g.mu.Unlock()
 		}
-		delete(g.adpHB, k)
 	}
 }
 

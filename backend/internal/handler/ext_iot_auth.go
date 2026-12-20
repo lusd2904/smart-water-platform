@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,9 +20,16 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"swplatform/internal/cache"
 )
 
-const iotAuthWindow = 5 * time.Minute
+const (
+	iotAuthWindow       = 5 * time.Minute
+	iotAuthCacheTTL     = 60 * time.Second
+	iotAuthNonceTTL     = 6 * time.Minute
+	iotAuthCacheMaxSize = 10000
+)
 
 type iotAuthClaims struct {
 	TS    int64  `json:"ts"`
@@ -36,6 +44,190 @@ var iotAuthReplay = struct {
 }{seen: make(map[string]time.Time)}
 var iotAuthRejected atomic.Uint64
 var iotAuthLegacy atomic.Uint64
+
+// iotAuthDevCacheKey 以数据库实例指针和设备编码共同作为键，避免独立内存 SQLite 单测间串缓存。
+type iotAuthDevCacheKey struct {
+	db   *gorm.DB
+	code string
+}
+
+type iotAuthDevCacheEntry struct {
+	dev       IotDevice
+	cbs       any
+	expiresAt time.Time
+}
+
+type iotAuthKeyCacheEntry struct {
+	path       string
+	modTime    time.Time
+	size       int64
+	credential string
+	verifier   string
+	expiresAt  time.Time
+}
+
+var iotAuthCache = struct {
+	mu   sync.RWMutex
+	devs map[iotAuthDevCacheKey]iotAuthDevCacheEntry
+	keys map[string]iotAuthKeyCacheEntry
+}{
+	devs: make(map[iotAuthDevCacheKey]iotAuthDevCacheEntry),
+	keys: make(map[string]iotAuthKeyCacheEntry),
+}
+
+// iotAuthCacheHits 记录鉴权元数据与密钥缓存命中总数，供观测与单测校验。
+var iotAuthCacheHits atomic.Uint64
+
+// iotNonceStore 持有可选的分布式缓存实例（Redis 模式下用于跨实例防重放）。
+var iotNonceStore atomic.Pointer[cache.Store]
+var iotNonceRedisWarnAt atomic.Int64
+var iotAuthHookedDB sync.Map
+
+func iotAuthInvalidateByCallbacks(cbs any) {
+	if cbs == nil {
+		return
+	}
+	iotAuthCache.mu.Lock()
+	for k, v := range iotAuthCache.devs {
+		if v.cbs == cbs {
+			delete(iotAuthCache.devs, k)
+		}
+	}
+	iotAuthCache.mu.Unlock()
+}
+
+func iotAuthRegisterInvalidation(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	cbs := db.Callback()
+	if cbs == nil {
+		return
+	}
+	if _, loaded := iotAuthHookedDB.LoadOrStore(cbs, struct{}{}); loaded {
+		return
+	}
+	invalidate := func(tx *gorm.DB) {
+		if tx == nil || tx.Statement == nil {
+			return
+		}
+		if tx.Statement.Table != "iot_device" && tx.Statement.Table != "" {
+			return
+		}
+		if tx.Statement.Table == "" {
+			return
+		}
+		iotAuthInvalidateByCallbacks(tx.Callback())
+	}
+	_ = cbs.Update().After("gorm:update").Register("sw:iot_auth_cache_inv_update", invalidate)
+	_ = cbs.Delete().After("gorm:delete").Register("sw:iot_auth_cache_inv_delete", invalidate)
+}
+
+// iotSetNonceStore 注入用于物联网防重放 nonce 的缓存存储。
+func iotSetNonceStore(store *cache.Store) {
+	iotNonceStore.Store(store)
+}
+
+// iotAuthInvalidateCache 主动失效鉴权缓存；code 为空时清空全部设备与密钥缓存。
+func iotAuthInvalidateCache(code string) {
+	iotAuthCache.mu.Lock()
+	defer iotAuthCache.mu.Unlock()
+	if code == "" {
+		clear(iotAuthCache.devs)
+		clear(iotAuthCache.keys)
+		return
+	}
+	delete(iotAuthCache.keys, code)
+	for k := range iotAuthCache.devs {
+		if k.code == code {
+			delete(iotAuthCache.devs, k)
+		}
+	}
+}
+
+func iotAuthLookupDevice(db *gorm.DB, code string, now time.Time) (IotDevice, bool) {
+	if db == nil {
+		return IotDevice{}, false
+	}
+	iotAuthRegisterInvalidation(db)
+	key := iotAuthDevCacheKey{db: db, code: code}
+	iotAuthCache.mu.RLock()
+	entry, ok := iotAuthCache.devs[key]
+	iotAuthCache.mu.RUnlock()
+	if ok && now.Before(entry.expiresAt) {
+		iotAuthCacheHits.Add(1)
+		return entry.dev, true
+	}
+	var dev IotDevice
+	if db.Select("plant_id", "product_key", "iot_code", "secret_hash").Where("iot_code = ?", code).Take(&dev).Error != nil {
+		return IotDevice{}, false
+	}
+	iotAuthCache.mu.Lock()
+	if len(iotAuthCache.devs) >= iotAuthCacheMaxSize {
+		for k, v := range iotAuthCache.devs {
+			if !now.Before(v.expiresAt) {
+				delete(iotAuthCache.devs, k)
+			}
+		}
+	}
+	iotAuthCache.devs[key] = iotAuthDevCacheEntry{dev: dev, cbs: db.Callback(), expiresAt: now.Add(iotAuthCacheTTL)}
+	iotAuthCache.mu.Unlock()
+	return dev, true
+}
+
+func iotAuthLookupKey(code string, now time.Time) (string, string, error) {
+	dir, err := t29i3KeyDir(false)
+	if err != nil {
+		return "", "", err
+	}
+	path, err := t29i3KeyPath(dir, code)
+	if err != nil {
+		return "", "", err
+	}
+	info, statErr := os.Lstat(path)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return "", "", os.ErrNotExist
+		}
+		return "", "", errors.New("device key unavailable")
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != sha256.Size*2 {
+		return "", "", errors.New("device key must be a 0600 regular file with 256-bit hex data")
+	}
+	iotAuthCache.mu.RLock()
+	entry, ok := iotAuthCache.keys[code]
+	iotAuthCache.mu.RUnlock()
+	if ok && entry.path == path && entry.size == info.Size() && entry.modTime.Equal(info.ModTime()) && now.Before(entry.expiresAt) {
+		iotAuthCacheHits.Add(1)
+		return entry.credential, entry.verifier, nil
+	}
+	credential, err := t29i3ReadKey(path)
+	if err != nil {
+		return "", "", err
+	}
+	verifier, err := t29i3KeyVerifier(code, credential)
+	if err != nil {
+		return "", "", err
+	}
+	iotAuthCache.mu.Lock()
+	if len(iotAuthCache.keys) >= iotAuthCacheMaxSize {
+		for k, v := range iotAuthCache.keys {
+			if !now.Before(v.expiresAt) {
+				delete(iotAuthCache.keys, k)
+			}
+		}
+	}
+	iotAuthCache.keys[code] = iotAuthKeyCacheEntry{
+		path:       path,
+		modTime:    info.ModTime(),
+		size:       info.Size(),
+		credential: credential,
+		verifier:   verifier,
+		expiresAt:  now.Add(iotAuthCacheTTL),
+	}
+	iotAuthCache.mu.Unlock()
+	return credential, verifier, nil
+}
 
 // ValidateIotAuthConfig 校验已启用 MQTT 时的 Broker 凭据配置，由服务启动阶段显式调用。
 func ValidateIotAuthConfig() error {
@@ -89,8 +281,8 @@ func iotAuthenticate(db *gorm.DB, topic string, payload []byte, now time.Time) e
 	if !ok {
 		return iotAuthReject("topic_invalid")
 	}
-	var dev IotDevice
-	if db == nil || db.Where("iot_code = ?", code).Take(&dev).Error != nil {
+	dev, ok := iotAuthLookupDevice(db, code, now)
+	if !ok {
 		return iotAuthReject("device_unknown")
 	}
 	if iotPlantCode(dev.PlantID) != plant || dev.ProductKey != product || dev.IotCode != code {
@@ -130,12 +322,11 @@ func iotAuthenticate(db *gorm.DB, topic string, payload []byte, now time.Time) e
 	if delta := now.Sub(ts); delta > iotAuthWindow || delta < -iotAuthWindow {
 		return iotAuthReject("auth_expired")
 	}
-	credential, err := t29i3DeviceKey(code, false)
+	credential, verifier, err := iotAuthLookupKey(code, now)
 	if err != nil {
 		return iotAuthReject("credential_unavailable")
 	}
-	verifier, err := t29i3KeyVerifier(code, credential)
-	if err != nil || !hmac.Equal([]byte(dev.SecretHash), []byte(verifier)) {
+	if !hmac.Equal([]byte(dev.SecretHash), []byte(verifier)) {
 		return iotAuthReject("credential_invalid")
 	}
 	want, err := iotAuthSign(credential, topic, payload, auth.TS, auth.Nonce)
@@ -159,6 +350,24 @@ func iotAuthReject(reason string) error {
 }
 
 func iotAuthClaimNonce(device, nonce string, now, expires time.Time) error {
+	if store := iotNonceStore.Load(); store != nil && store.Mode() == "redis" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ok, err := store.SetNX(ctx, "iot:nonce:"+device+":"+nonce, "1", iotAuthNonceTTL)
+		cancel()
+		if err == nil {
+			if !ok {
+				return iotAuthReject("auth_replay")
+			}
+			return nil
+		}
+		ms := now.UnixMilli()
+		last := iotNonceRedisWarnAt.Load()
+		if last == 0 || ms-last >= 30000 {
+			if iotNonceRedisWarnAt.CompareAndSwap(last, ms) {
+				log.Printf("[iot-auth] Redis 分布式 nonce 校验失败，已回退本地内存防重放: %v", err)
+			}
+		}
+	}
 	iotAuthReplay.Lock()
 	defer iotAuthReplay.Unlock()
 	if !now.Before(iotAuthReplay.nextPrune) {
@@ -287,6 +496,7 @@ func t29i3DeviceKey(code string, create bool) (string, error) {
 	if err := os.Link(f.Name(), path); err != nil && !os.IsExist(err) {
 		return "", errors.New("cannot publish device key")
 	}
+	iotAuthInvalidateCache(code)
 	return t29i3ReadKey(path)
 }
 
@@ -305,6 +515,7 @@ func t29i3KeyVerifier(code, credential string) (string, error) {
 // t29i3StagedKey 表示已落盘同步但尚未原子替换正式路径的设备密钥句柄，用于与数据库事务协调。
 // 支持在 DB COMMIT 失败后无损还原旧密钥文件，或在新建/导入回滚时清理新文件。
 type t29i3StagedKey struct {
+	code      string
 	tmp       string
 	path      string
 	backup    string
@@ -321,6 +532,7 @@ func (s *t29i3StagedKey) Commit() error {
 		return errors.New("cannot publish device key")
 	}
 	s.committed = true
+	iotAuthInvalidateCache(s.code)
 	return nil
 }
 
@@ -359,6 +571,7 @@ func (s *t29i3StagedKey) Rollback() {
 		_ = os.Remove(s.path)
 	}
 	s.committed = false
+	iotAuthInvalidateCache(s.code)
 }
 
 // t29i3StageDeviceKey 准备写入设备密钥文件（仅当 SW_IOT_DEVICE_KEY_DIR 已配置）并返回句柄与派生 verifier。
@@ -448,5 +661,5 @@ func t29i3StageDeviceKey(code, rawSecret string) (*t29i3StagedKey, string, error
 		cleanup()
 		return nil, "", errors.New("cannot close device key")
 	}
-	return &t29i3StagedKey{tmp: tmp, path: path, backup: backupPath, hadOld: hadOld}, verifier, nil
+	return &t29i3StagedKey{code: code, tmp: tmp, path: path, backup: backupPath, hadOld: hadOld}, verifier, nil
 }

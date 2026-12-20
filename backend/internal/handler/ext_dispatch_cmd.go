@@ -22,6 +22,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const dispatchCmdAuditAction = "调度命令事件"
@@ -113,7 +114,164 @@ func init() {
 	})
 }
 
+// DispatchCommandRecord 持久化调度命令当前状态与上下文，避免进程重启丢失命令与回执时间线。
+type DispatchCommandRecord struct {
+	ID             uint   `gorm:"primaryKey"`
+	CommandID      string `gorm:"size:64;uniqueIndex"`
+	OrderID        string `gorm:"size:64;index"`
+	Source         string `gorm:"size:32"`
+	PlantID        uint   `gorm:"index"`
+	TargetType     string `gorm:"size:32"`
+	TargetID       uint
+	TargetName     string `gorm:"size:128"`
+	DeviceCode     string `gorm:"size:64"`
+	DeviceName     string `gorm:"size:128"`
+	ProductKey     string `gorm:"size:64"`
+	PointCode      string `gorm:"size:64"`
+	Action         string `gorm:"size:64"`
+	ParametersJSON string `gorm:"type:text"`
+	IssuedBy       string `gorm:"size:64"`
+	IssuedAt       *time.Time
+	AckAt          *time.Time
+	DeadlineAt     *time.Time
+	Status         string `gorm:"size:32;index"`
+	AckSource      string `gorm:"size:32"`
+	Result         string `gorm:"type:text"`
+	Remark         string `gorm:"type:text"`
+	ActorJSON      string `gorm:"type:text"`
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+func (DispatchCommandRecord) TableName() string { return "dispatch_commands" }
+
+func dispatchCmdToRecord(cmd dispatchCommand) DispatchCommandRecord {
+	paramBytes, err := json.Marshal(cmd.Parameters)
+	if err != nil || string(paramBytes) == "null" {
+		paramBytes = []byte("{}")
+	}
+	actorBytes, err := json.Marshal(cmd.actor)
+	if err != nil {
+		actorBytes = []byte("{}")
+	}
+	updatedAt := cmd.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = time.Now()
+	}
+	return DispatchCommandRecord{
+		CommandID:      cmd.CommandID,
+		OrderID:        cmd.OrderID,
+		Source:         cmd.Source,
+		PlantID:        cmd.PlantID,
+		TargetType:     cmd.TargetType,
+		TargetID:       cmd.TargetID,
+		TargetName:     cmd.TargetName,
+		DeviceCode:     cmd.DeviceCode,
+		DeviceName:     cmd.DeviceName,
+		ProductKey:     cmd.ProductKey,
+		PointCode:      cmd.PointCode,
+		Action:         cmd.Action,
+		ParametersJSON: string(paramBytes),
+		IssuedBy:       cmd.IssuedBy,
+		IssuedAt:       cmd.IssuedAt,
+		AckAt:          cmd.AckAt,
+		DeadlineAt:     cmd.DeadlineAt,
+		Status:         cmd.Status,
+		AckSource:      cmd.AckSource,
+		Result:         cmd.Result,
+		Remark:         cmd.Remark,
+		ActorJSON:      string(actorBytes),
+		UpdatedAt:      updatedAt,
+	}
+}
+
+func dispatchCmdFromRecord(rec DispatchCommandRecord) dispatchCommand {
+	params := map[string]any{}
+	if strings.TrimSpace(rec.ParametersJSON) != "" {
+		_ = json.Unmarshal([]byte(rec.ParametersJSON), &params)
+	}
+	var actor dispatchCmdActor
+	if strings.TrimSpace(rec.ActorJSON) != "" {
+		_ = json.Unmarshal([]byte(rec.ActorJSON), &actor)
+	}
+	timeoutSec := 0
+	if rec.IssuedAt != nil && rec.DeadlineAt != nil {
+		if d := int(rec.DeadlineAt.Sub(*rec.IssuedAt).Seconds()); d > 0 {
+			timeoutSec = d
+		}
+	}
+	return dispatchCommand{
+		Remark:         rec.Remark,
+		CommandID:      rec.CommandID,
+		OrderID:        rec.OrderID,
+		Source:         rec.Source,
+		PlantID:        rec.PlantID,
+		TargetType:     rec.TargetType,
+		TargetID:       rec.TargetID,
+		TargetName:     rec.TargetName,
+		DeviceCode:     rec.DeviceCode,
+		DeviceName:     rec.DeviceName,
+		ProductKey:     rec.ProductKey,
+		PointCode:      rec.PointCode,
+		Action:         rec.Action,
+		Parameters:     params,
+		IssuedBy:       rec.IssuedBy,
+		IssuedAt:       rec.IssuedAt,
+		AckAt:          rec.AckAt,
+		UpdatedAt:      rec.UpdatedAt,
+		TimeoutSeconds: timeoutSec,
+		DeadlineAt:     rec.DeadlineAt,
+		Status:         rec.Status,
+		AckSource:      rec.AckSource,
+		Result:         rec.Result,
+		actor:          actor,
+	}
+}
+
+func dispatchCmdPersist(db *gorm.DB, cmd dispatchCommand) error {
+	if db == nil || cmd.CommandID == "" || !db.Migrator().HasTable(&DispatchCommandRecord{}) {
+		return nil
+	}
+	rec := dispatchCmdToRecord(cmd)
+	return db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "command_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"order_id", "source", "plant_id", "target_type", "target_id", "target_name",
+			"device_code", "device_name", "product_key", "point_code", "action",
+			"parameters_json", "issued_by", "issued_at", "ack_at", "deadline_at",
+			"status", "ack_source", "result", "remark", "actor_json", "updated_at",
+		}),
+	}).Create(&rec).Error
+}
+
+func dispatchCmdLoadPersisted(db *gorm.DB, commandID string) (dispatchCommand, bool) {
+	if db == nil || commandID == "" || !db.Migrator().HasTable(&DispatchCommandRecord{}) {
+		return dispatchCommand{}, false
+	}
+	var rec DispatchCommandRecord
+	if err := db.Where("command_id = ?", commandID).Limit(1).Take(&rec).Error; err != nil {
+		return dispatchCommand{}, false
+	}
+	return dispatchCmdFromRecord(rec), true
+}
+
+func dispatchCmdLoadOrderPersisted(db *gorm.DB, orderID string) (dispatchCommand, bool) {
+	if db == nil || orderID == "" || !db.Migrator().HasTable(&DispatchCommandRecord{}) {
+		return dispatchCommand{}, false
+	}
+	var rec DispatchCommandRecord
+	if err := db.Where("order_id = ?", orderID).Order("updated_at desc, id desc").Limit(1).Take(&rec).Error; err != nil {
+		return dispatchCommand{}, false
+	}
+	return dispatchCmdFromRecord(rec), true
+}
+
 func (h *H) dispatchCmdRegister(a *gin.RouterGroup) {
+	if h != nil && h.DB != nil {
+		if err := h.DB.AutoMigrate(&DispatchCommandRecord{}); err != nil {
+			log.Printf("[dispatch] 调度命令持久化表初始化失败: %v", err)
+		}
+	}
 	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
 	g := b.Group("/order", bizMenuGuard("order"))
 	bizR(g, http.MethodGet, "/dispatch/command-channel", "调度命令通道状态", h.t29cmdChannel)
@@ -188,7 +346,15 @@ func dispatchCmdStart(h *H) {
 	RegisterShutdown(func() { client.Disconnect(250) })
 }
 
+func dispatchCmdIsProdEnv() bool {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("SW_ENV")))
+	return env == "prod" || env == "production"
+}
+
 func dispatchCmdSimulated() bool {
+	if dispatchCmdIsProdEnv() {
+		return false
+	}
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("SW_DISPATCH_CMD_SIMULATE")), "true")
 }
 
@@ -214,6 +380,9 @@ func (h *H) t29cmdChannel(c *gin.Context) {
 func (h *H) dispatchCmdIssue(c *gin.Context) {
 	if !bizCheckBtn(c, "order.dispatch.exec") {
 		return
+	}
+	if dispatchCmdIsProdEnv() && strings.EqualFold(strings.TrimSpace(os.Getenv("SW_DISPATCH_CMD_SIMULATE")), "true") {
+		log.Printf("[dispatch] 安全警告：生产环境（SW_ENV=%s）配置了 SW_DISPATCH_CMD_SIMULATE=true，已强制禁用模拟 ACK", strings.TrimSpace(os.Getenv("SW_ENV")))
 	}
 	var in dispatchCmdRequest
 	if c.ShouldBindJSON(&in) != nil || !dispatchCmdToken.MatchString(strings.TrimSpace(in.PointCode)) {
@@ -427,6 +596,13 @@ func dispatchCmdMarkOrderIssued(h *H, order dispatchCmdOrder, username string) e
 }
 
 func dispatchCmdPublish(cmd dispatchCommand) error {
+	if iotPlatformBaseURL() != "" && !dispatchCmdSimulated() {
+		if err := iotPlatformPublishCommand(cmd); err == nil {
+			return nil
+		} else {
+			log.Printf("[dispatch] Rust 物联网平台命令下发失败（command_id=%s），平滑回落本地 MQTT: %v", cmd.CommandID, err)
+		}
+	}
 	dispatchCmdState.Lock()
 	client := dispatchCmdState.client
 	dispatchCmdState.Unlock()
@@ -511,6 +687,9 @@ func dispatchCmdSave(h *H, cmd dispatchCommand, event, source, note string, at t
 		if event == "rejected" {
 			reason = note
 		}
+		if err := dispatchCmdPersist(tx, cmd); err != nil {
+			return err
+		}
 		return t29cmdAppendDispatchReviewEvent(tx, t29cmdDispatchReviewEvent{PlantID: cmd.PlantID, Source: cmd.Source, OrderID: uint(orderID), CommandID: cmd.CommandID, EventKey: &key,
 			Event: event, Status: cmd.Status, EventSource: source, ActorID: cmd.actor.UserID, ActorName: cmd.IssuedBy, Note: note, Remark: cmd.Remark, Reason: reason, OccurredAt: at})
 	})
@@ -562,13 +741,21 @@ func dispatchCmdApply(h *H, id, status, source, note string, at time.Time) {
 	t29cmdTransitionMu.Lock()
 	defer t29cmdTransitionMu.Unlock()
 	cmd := dispatchCmdGet(id)
+	if cmd.CommandID == "" {
+		if persisted, ok := dispatchCmdLoadPersisted(h.DB, id); ok {
+			cmd = persisted
+			dispatchCmdPut(cmd)
+		}
+	}
 	var rows []BizAuditLog
 	h.DB.Where("action = ? AND body LIKE ?", dispatchCmdAuditAction, "%\"commandId\":\""+id+"\"%").Order("id desc").Limit(20).Find(&rows)
 	for _, row := range rows {
 		var envelope dispatchCmdAuditEnvelope
 		if json.Unmarshal([]byte(row.Body), &envelope) == nil && envelope.Command.CommandID == id {
-			cmd = envelope.Command
-			cmd.actor = envelope.Actor
+			if cmd.CommandID == "" || !envelope.Command.UpdatedAt.Before(cmd.UpdatedAt) {
+				cmd = envelope.Command
+				cmd.actor = envelope.Actor
+			}
 			break
 		}
 	}
@@ -670,6 +857,12 @@ func (h *H) dispatchCmdTimeline(c *gin.Context) {
 			latest, found = current, true
 		}
 	}
+	if persisted, ok := dispatchCmdLoadOrderPersisted(h.DB, orderID); ok {
+		if !found || persisted.UpdatedAt.After(latest.UpdatedAt) || latest.Status == "drafted" {
+			latest, found = persisted, true
+			dispatchCmdPut(persisted)
+		}
+	}
 	if !found {
 		id, idErr := dispatchCmdID()
 		if idErr != nil {
@@ -679,6 +872,17 @@ func (h *H) dispatchCmdTimeline(c *gin.Context) {
 		latest = dispatchCommand{CommandID: id, OrderID: orderID, Source: order.Source, PlantID: order.PlantID, TargetType: order.TargetType, TargetID: order.TargetID,
 			TargetName: order.TargetName, Action: "dispatch", Parameters: map[string]any{"commandText": order.Command}, IssuedBy: order.Issuer, UpdatedAt: order.CreatedAt, Status: "drafted"}
 		dispatchCmdPut(latest)
+	}
+	if len(events) == 0 && latest.Status != "" && latest.Status != "drafted" {
+		if latest.IssuedAt != nil {
+			events = append(events, dispatchCmdTimelineEvent{Event: "issued", Status: "issued", Source: "manual", Label: dispatchCmdEventLabel("issued", "manual"), At: *latest.IssuedAt, Note: latest.Remark, CommandID: latest.CommandID})
+		}
+		if latest.AckAt != nil && latest.Status != "issued" {
+			events = append(events, dispatchCmdTimelineEvent{Event: "acked", Status: "acked", Source: latest.AckSource, Label: dispatchCmdEventLabel("acked", latest.AckSource), At: *latest.AckAt, CommandID: latest.CommandID})
+		}
+		if latest.Status != "issued" && latest.Status != "acked" {
+			events = append(events, dispatchCmdTimelineEvent{Event: latest.Status, Status: latest.Status, Source: latest.AckSource, Label: dispatchCmdEventLabel(latest.Status, latest.AckSource), At: latest.UpdatedAt, Note: latest.Result, CommandID: latest.CommandID})
+		}
 	}
 	if len(events) == 0 || events[0].Event != "drafted" {
 		events = append([]dispatchCmdTimelineEvent{{Event: "drafted", Status: "drafted", Source: "manual", Label: "人工起草", At: order.CreatedAt, CommandID: latest.CommandID}}, events...)
@@ -770,6 +974,12 @@ func dispatchCmdHandleAck(h *H, topic string, payload []byte) {
 		return
 	}
 	cmd := dispatchCmdGet(in.CommandID)
+	if cmd.CommandID == "" {
+		if persisted, ok := dispatchCmdLoadPersisted(h.DB, in.CommandID); ok {
+			cmd = persisted
+			dispatchCmdPut(cmd)
+		}
+	}
 	if cmd.CommandID == "" {
 		var rows []BizAuditLog
 		h.DB.Where("action = ? AND body LIKE ?", dispatchCmdAuditAction, "%\"commandId\":\""+in.CommandID+"\"%").Order("ts desc, id desc").Limit(20).Find(&rows)

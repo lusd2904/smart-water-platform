@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"os"
@@ -636,7 +637,7 @@ func (h *H) iotDeviceDetail(c *gin.Context) {
 	}
 	var shadow IotShadow
 	h.DB.Where("iot_code = ?", code).Limit(1).Find(&shadow)
-	resp.OK(c, gin.H{
+	out := gin.H{
 		"device": gin.H{
 			"id": dev.ID, "iotCode": dev.IotCode, "name": dev.Name,
 			"productKey": dev.ProductKey, "productName": prod.Name,
@@ -655,7 +656,13 @@ func (h *H) iotDeviceDetail(c *gin.Context) {
 		"hours":      iotDeviceHours(h.DB, code, sec, dev, now),
 		"basis":      iotBasis("24h"),
 		"iotEnabled": iotEnabled(),
-	})
+	}
+	if iotPlatformBaseURL() != "" {
+		if ps, err := iotPlatformGetShadow(code); err == nil && ps != nil {
+			out["platformShadow"] = iotScrub(ps)
+		}
+	}
+	resp.OK(c, out)
 }
 
 func iotJSONAny(s string) any {
@@ -1247,6 +1254,14 @@ func (h *H) iotDesiredUpdate(c *gin.Context) {
 		resp.Fail(c, http.StatusInternalServerError, "保存期望值或监测点阈值失败")
 		h.iotWriteAudit(c, "修改设备阈值", json.RawMessage(raw))
 		return
+	}
+	if iotPlatformBaseURL() != "" {
+		var desiredMap map[string]any
+		if json.Unmarshal(buf, &desiredMap) == nil && desiredMap != nil {
+			if syncErr := iotPlatformPutDesired(code, desiredMap); syncErr != nil {
+				log.Printf("[iot] 同步期望值至 Rust 物联网平台失败（code=%s）: %v", code, syncErr)
+			}
+		}
 	}
 	delivery := "disabled"
 	deliveryMessage := "未接入，不可下发"

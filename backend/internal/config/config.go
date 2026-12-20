@@ -9,29 +9,31 @@ import (
 )
 
 type Config struct {
-	Addr           string
-	DBDriver       string
-	DSN            string
-	JWTSecret      string
-	SeedDemo       bool
-	AllowProdDemo  bool
-	CORSOrigins    string
-	Env            string
-	RedisAddr      string
-	RedisPassword  string
-	RedisDB        int
-	LLMDisplayName string
-	LLMBaseURL     string
-	LLMAPIKey      string
-	LLMModel       string
-	LLMAllowNoKey  bool
-	LoginMaxFails  int
-	LoginLockMin   int
-	LoginIPPer5Min int
-	AIRatePerMin   int
-	AIRatePerHour  int
-	MaxBodyMB      int
-	TileCacheMaxMB int
+	Addr             string
+	DBDriver         string
+	DSN              string
+	JWTSecret        string
+	SeedDemo         bool
+	AllowProdDemo    bool
+	CORSOrigins      string
+	Env              string
+	RedisAddr        string
+	RedisPassword    string
+	RedisDB          int
+	LLMDisplayName   string
+	LLMBaseURL       string
+	LLMAPIKey        string
+	LLMModel         string
+	LLMAllowNoKey    bool
+	LoginMaxFails    int
+	LoginLockMin     int
+	LoginIPPer5Min   int
+	AIRatePerMin     int
+	AIRatePerHour    int
+	MaxBodyMB        int
+	TileCacheMaxMB   int
+	IotPlatformURL   string
+	IotInternalToken string
 }
 
 // MaxBodyBytes 返回普通接口请求体上限（字节），未配置或非正数时按 10MB 兜底。
@@ -109,13 +111,15 @@ func Load() Config {
 		RedisDB:        envInt("SW_REDIS_DB", 0, true),
 		LLMDisplayName: env("SW_LLM_DISPLAY_NAME", "苏水智脑·水务大模型"), LLMBaseURL: env("SW_LLM_BASE_URL", ""),
 		LLMAPIKey: env("SW_LLM_API_KEY", ""), LLMModel: env("SW_LLM_MODEL", ""),
-		LLMAllowNoKey:  envBool("SW_LLM_ALLOW_NO_KEY", false),
-		LoginMaxFails:  envInt("SW_LOGIN_MAX_FAILS", 10, false),
-		LoginLockMin:   envInt("SW_LOGIN_LOCK_MIN", 10, false),
-		LoginIPPer5Min: envInt("SW_LOGIN_IP_PER_5MIN", 30, false),
-		AIRatePerMin:   envInt("SW_AI_RATE_PER_MIN", 30, false),
-		AIRatePerHour:  envInt("SW_AI_RATE_PER_HOUR", 300, false),
-		MaxBodyMB:      envInt("SW_MAX_BODY_MB", 10, false),
-		TileCacheMaxMB: envInt("SW_TILE_CACHE_MAX_MB", 256, false),
+		LLMAllowNoKey:    envBool("SW_LLM_ALLOW_NO_KEY", false),
+		LoginMaxFails:    envInt("SW_LOGIN_MAX_FAILS", 10, false),
+		LoginLockMin:     envInt("SW_LOGIN_LOCK_MIN", 10, false),
+		LoginIPPer5Min:   envInt("SW_LOGIN_IP_PER_5MIN", 30, false),
+		AIRatePerMin:     envInt("SW_AI_RATE_PER_MIN", 30, false),
+		AIRatePerHour:    envInt("SW_AI_RATE_PER_HOUR", 300, false),
+		MaxBodyMB:        envInt("SW_MAX_BODY_MB", 10, false),
+		TileCacheMaxMB:   envInt("SW_TILE_CACHE_MAX_MB", 256, false),
+		IotPlatformURL:   strings.TrimRight(strings.TrimSpace(env("SW_IOT_PLATFORM_URL", "")), "/"),
+		IotInternalToken: strings.TrimSpace(env("SW_IOT_INTERNAL_TOKEN", "")),
 	}
 }

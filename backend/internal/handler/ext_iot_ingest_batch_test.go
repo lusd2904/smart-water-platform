@@ -271,3 +271,70 @@ func TestIotBatchRollbackRetainsPending(t *testing.T) {
 		t.Fatal("成功重试后未清空缓冲")
 	}
 }
+
+func TestIotBatchLockFreeFlushDoesNotBlockHandle(t *testing.T) {
+	g := iotBatchTestIngest(t)
+	base := time.Now().Truncate(time.Second)
+	g.handle(iotBatchMsg("P01-BATCH-A", base, base, 1, true))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	const callback = "t54_slow_monitor_create"
+	if err := g.db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "monitor_readings" {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	flushDone := make(chan struct{})
+	go func() {
+		defer close(flushDone)
+		g.Flush()
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("刷盘未进入 DB 写入事务")
+	}
+
+	// DB 慢写入期间 g.mu 不得被占用，且不依赖单连接 SQLite 的入队/心跳处理应立即完成。
+	if !g.mu.TryLock() {
+		close(release)
+		t.Fatal("慢刷盘期间 g.mu 仍被持有")
+	}
+	g.mu.Unlock()
+
+	hbDone := make(chan struct{})
+	go func() {
+		defer close(hbDone)
+		g.handleAdapterHeartbeat("P01-MQTT", []byte(`{"ts":"2026-12-20T08:00:00+08:00","adapter":"批量接入","protocol":"mqtt","plant_id":1,"status":"online"}`), base.Add(time.Second))
+	}()
+	select {
+	case <-hbDone:
+	case <-time.After(1 * time.Second):
+		close(release)
+		t.Fatal("慢刷盘期间内存锁被阻塞")
+	}
+
+	close(release)
+	select {
+	case <-flushDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("释放阻塞后刷盘未完成")
+	}
+	if err := g.db.Callback().Create().Remove(callback); err != nil {
+		t.Fatal(err)
+	}
+	g.handle(iotBatchMsg("P01-BATCH-B", base.Add(time.Second), base.Add(time.Second), 2, true))
+	g.Flush()
+	iotBatchCount(t, g, "monitor_readings", 2)
+	iotBatchCount(t, g, "device_readings", 2)
+}
