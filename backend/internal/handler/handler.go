@@ -201,11 +201,24 @@ func (h *H) groupDashboard(c *gin.Context) {
 	sc := mw.Get(c)
 	ids := sc.PlantIDs
 	var plants []model.Plant
-	h.DB.Where("id IN ?", ids).Find(&plants)
+	wwtpIDs := make([]uint, 0, len(ids))
+	wwtpOrgIDs := make([]uint, 0, len(ids))
+	if len(ids) > 0 {
+		pq := h.DB.Where("id IN ?", ids)
+		if h.DB.Migrator().HasColumn(&model.Plant{}, "biz_type") {
+			pq = pq.Where("biz_type = '' OR biz_type = 'wwtp' OR biz_type IS NULL")
+		}
+		pq.Find(&plants)
+	}
 	var cap float64
 	for _, p := range plants {
 		cap += p.Capacity
+		wwtpIDs = append(wwtpIDs, p.ID)
+		if p.OrgID > 0 {
+			wwtpOrgIDs = append(wwtpOrgIDs, p.OrgID)
+		}
 	}
+	ids = wwtpIDs
 	yd, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "pac", "carbon", "sludge"}, TimeRange: dsl.TimeRange{Preset: "yesterday"}}, ids)
 	if yd != nil {
 		yd.Columns = append(yd.Columns, dsl.Column{Key: "kwhPerKt", Name: "吨水电耗（千吨口径）", Unit: "kWh/千吨"})
@@ -383,7 +396,11 @@ func (h *H) groupDashboard(c *gin.Context) {
 	h.DB.Model(&model.Alarm{}).Where("plant_id IN ? AND status <> 'closed' AND source = 'ai'", ids).Count(&aiAlarms)
 	h.DB.Model(&model.WorkOrder{}).Where("plant_id IN ? AND status <> 'done'", ids).Count(&woPending)
 	var orgs []model.Org
-	h.DB.Where("path LIKE ? AND type = 'plant'", sc.Org.Path+"%").Find(&orgs)
+	if len(wwtpOrgIDs) > 0 {
+		h.DB.Where("path LIKE ? AND type = 'plant' AND id IN ?", sc.Org.Path+"%", wwtpOrgIDs).Find(&orgs)
+	} else {
+		orgs = []model.Org{}
+	}
 	resp.OK(c, gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend, "live": t29i13Live,
 		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs})
 }
@@ -401,10 +418,26 @@ func (h *H) plantID(c *gin.Context) (uint, bool) {
 }
 
 func (h *H) plants(c *gin.Context) {
+	sc := mw.Get(c)
 	var ps []model.Plant
-	h.DB.Where("id IN ?", mw.Get(c).PlantIDs).Find(&ps)
+	if len(sc.PlantIDs) > 0 {
+		q := h.DB.Where("id IN ?", sc.PlantIDs)
+		if bt := strings.TrimSpace(c.Query("bizType")); bt != "" && h.DB.Migrator().HasColumn(&model.Plant{}, "biz_type") {
+			if bt == "wwtp" {
+				q = q.Where("biz_type = '' OR biz_type = 'wwtp' OR biz_type IS NULL")
+			} else {
+				q = q.Where("biz_type = ?", bt)
+			}
+		}
+		q.Order("id ASC").Find(&ps)
+	}
 	for i := range ps {
-		ps[i].Process = seed.ProcessName[ps[i].Process]
+		if name, ok := seed.ProcessName[ps[i].Process]; ok {
+			ps[i].Process = name
+		}
+		if ps[i].BizType == "" {
+			ps[i].BizType = "wwtp"
+		}
 	}
 	resp.OK(c, ps)
 }

@@ -96,7 +96,11 @@ func PolishT47DataSync(db *gorm.DB) error {
 		return nil
 	}
 	var plants []model.Plant
-	if err := db.Order("id ASC").Find(&plants).Error; err != nil {
+	pq := db.Order("id ASC")
+	if db.Migrator().HasColumn(&model.Plant{}, "biz_type") {
+		pq = pq.Where("biz_type = '' OR biz_type = 'wwtp' OR biz_type IS NULL")
+	}
+	if err := pq.Find(&plants).Error; err != nil {
 		return err
 	}
 	if len(plants) == 0 {
@@ -556,7 +560,10 @@ func t47SyncMonthlyReports(db *gorm.DB, plants []model.Plant, now time.Time) err
 	if !db.Migrator().HasTable(&T29b4MonthlyReport{}) || !db.Migrator().HasTable(&BizDailyReport{}) {
 		return nil
 	}
-	_ = plants
+	wwtpSet := make(map[uint]bool, len(plants))
+	for _, pl := range plants {
+		wwtpSet[pl.ID] = true
+	}
 	curMonth := now.Format("2006-01")
 	hasLab := db.Migrator().HasTable(&BizLabRecord{})
 	labLimits := map[string]float64{"cod_out": 30, "nh3_out": 1.5, "tn_out": 10, "tp_out": 0.3}
@@ -588,7 +595,7 @@ func t47SyncMonthlyReports(db *gorm.DB, plants []model.Plant, now time.Time) err
 	}
 	aggMap := map[pmKey]*pmAgg{}
 	for _, d := range dailies {
-		if len(d.Day) < 7 {
+		if len(d.Day) < 7 || (len(wwtpSet) > 0 && !wwtpSet[d.PlantID]) {
 			continue
 		}
 		k := pmKey{PlantID: d.PlantID, Month: d.Day[:7]}
@@ -617,7 +624,7 @@ func t47SyncMonthlyReports(db *gorm.DB, plants []model.Plant, now time.Time) err
 			return err
 		}
 		for _, l := range labs {
-			if len(l.Day) < 7 {
+			if len(l.Day) < 7 || (len(wwtpSet) > 0 && !wwtpSet[l.PlantID]) {
 				continue
 			}
 			k := pmKey{PlantID: l.PlantID, Month: l.Day[:7]}

@@ -27,6 +27,7 @@ type Org struct {
 type Plant struct {
 	Base
 	OrgID       uint    `gorm:"uniqueIndex" json:"orgId"`
+	BizType     string  `gorm:"size:24;index" json:"bizType"` // 业务类型：wwtp|water_supply|hydro|rural（空值兼容按 wwtp）
 	Name        string  `gorm:"size:128" json:"name"`
 	ShortName   string  `gorm:"size:64" json:"shortName"`
 	Capacity    float64 `json:"capacity"`                // 设计规模 万m³/d
