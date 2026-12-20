@@ -179,6 +179,66 @@ type T48ReclaimedSupplyLog struct {
 
 func (T48ReclaimedSupplyLog) TableName() string { return "t48_reclaimed_supply_logs" }
 
+// T49WwtpBioDiagnostic 污水处理厂核心生化工艺诊断与精准加药/精确曝气核算台账
+type T49WwtpBioDiagnostic struct {
+	model.Base
+	DiagCode        string  `gorm:"column:diag_code;size:48;uniqueIndex" json:"diagCode"`
+	PlantID         uint    `gorm:"column:plant_id;index" json:"plantId"`
+	DiagDate        string  `gorm:"column:diag_date;size:10;index" json:"diagDate"` // YYYY-MM-DD
+	InflowM3D       float64 `gorm:"column:inflow_m3d" json:"inflowM3d"`
+	InCodMgL        float64 `gorm:"column:in_cod_mg_l" json:"inCodMgL"`
+	InBod5MgL       float64 `gorm:"column:in_bod5_mg_l" json:"inBod5MgL"`
+	InTnMgL         float64 `gorm:"column:in_tn_mg_l" json:"inTnMgL"`
+	InTpMgL         float64 `gorm:"column:in_tp_mg_l" json:"inTpMgL"`
+	OutTnMgL        float64 `gorm:"column:out_tn_mg_l" json:"outTnMgL"`
+	OutTpMgL        float64 `gorm:"column:out_tp_mg_l" json:"outTpMgL"`
+	MlssMgL         float64 `gorm:"column:mlss_mg_l" json:"mlssMgL"`
+	MlvssRatio      float64 `gorm:"column:mlvss_ratio" json:"mlvssRatio"`
+	Sv30Pct         float64 `gorm:"column:sv30_pct" json:"sv30Pct"`
+	AerobicVolM3    float64 `gorm:"column:aerobic_vol_m3" json:"aerobicVolM3"`
+	AirFlowNm3D     float64 `gorm:"column:air_flow_nm3d" json:"airFlowNm3d"`
+	ActualCarbonKgD float64 `gorm:"column:actual_carbon_kg_d" json:"actualCarbonKgD"`
+	ActualPacKgD    float64 `gorm:"column:actual_pac_kg_d" json:"actualPacKgD"`
+	WaterTempC      float64 `gorm:"column:water_temp_c" json:"waterTempC"`
+	SviMlG          float64 `gorm:"column:svi_ml_g" json:"sviMlG"`
+	FmRatio         float64 `gorm:"column:fm_ratio" json:"fmRatio"`
+	CnRatio         float64 `gorm:"column:cn_ratio" json:"cnRatio"`
+	AirWaterRatio   float64 `gorm:"column:air_water_ratio" json:"airWaterRatio"`
+	TheoryCarbonKgD float64 `gorm:"column:theory_carbon_kg_d" json:"theoryCarbonKgD"`
+	CarbonSavePct   float64 `gorm:"column:carbon_save_pct" json:"carbonSavePct"`
+	AlPMolarRatio   float64 `gorm:"column:al_p_molar_ratio" json:"alPMolarRatio"`
+	DiagStatus      string  `gorm:"column:diag_status;size:24;index" json:"diagStatus"` // optimal|sludge_bulking|low_cn|over_aeration|over_dosing
+	DiagAdvice      string  `gorm:"column:diag_advice;size:1000" json:"diagAdvice"`
+	EngineerName    string  `gorm:"column:engineer_name;size:64" json:"engineerName"`
+	PlantName       string  `gorm:"-" json:"plantName,omitempty"`
+	DiagStatusName  string  `gorm:"-" json:"diagStatusName,omitempty"`
+}
+
+func (T49WwtpBioDiagnostic) TableName() string { return "t49_wwtp_bio_diagnostics" }
+
+// T49Hj355QcDetail HJ 355-2019 在线监测仪器运维日志与 24h 零点/量程漂移明细分表
+type T49Hj355QcDetail struct {
+	model.Base
+	QcCode         string  `gorm:"column:qc_code;size:48;uniqueIndex" json:"qcCode"`
+	PlantID        uint    `gorm:"column:plant_id;index" json:"plantId"`
+	CalibrationID  uint    `gorm:"column:calibration_id;index" json:"calibrationId"`
+	MonitorPoint   string  `gorm:"column:monitor_point;size:128" json:"monitorPoint"`
+	FactorCode     string  `gorm:"column:factor_code;size:16;index" json:"factorCode"` // COD|NH3N|TN|TP|pH|FLOW
+	CheckDate      string  `gorm:"column:check_date;size:10;index" json:"checkDate"`   // YYYY-MM-DD
+	ZeroDriftPct   float64 `gorm:"column:zero_drift_pct" json:"zeroDriftPct"`
+	SpanDriftPct   float64 `gorm:"column:span_drift_pct" json:"spanDriftPct"`
+	ReagentBatchNo string  `gorm:"column:reagent_batch_no;size:64" json:"reagentBatchNo"`
+	MaintAction    string  `gorm:"column:maint_action;size:255" json:"maintAction"`
+	DriftPass      bool    `gorm:"column:drift_pass;index" json:"driftPass"`
+	TechName       string  `gorm:"column:tech_name;size:64" json:"techName"`
+	Remark         string  `gorm:"column:qc_remark;size:512" json:"remark"`
+	PlantName      string  `gorm:"-" json:"plantName,omitempty"`
+	FactorName     string  `gorm:"-" json:"factorName,omitempty"`
+	CalCode        string  `gorm:"-" json:"calCode,omitempty"`
+}
+
+func (T49Hj355QcDetail) TableName() string { return "t49_hj355_qc_details" }
+
 // ---------------------------------------------------------------- 常量与枚举字典
 
 const t48WwtpFreshWaterRefPrice = 4.10 // 苏州非居民生活用水参考综合水价（元/m³），用于估算再生水替代节水效益
@@ -274,6 +334,14 @@ var (
 	t48WwtpSupplyLogStatusName = map[string]string{
 		"draft":   "待结算",
 		"settled": "已结算",
+	}
+
+	t48WwtpBioDiagStatusName = map[string]string{
+		"optimal":        "工况受控最优",
+		"sludge_bulking": "污泥膨胀预警",
+		"low_cn":         "低碳源预警",
+		"over_aeration":  "过曝气预警",
+		"over_dosing":    "药剂过投预警",
 	}
 )
 
@@ -559,6 +627,213 @@ func t48WwtpFillSupplyLog(lg *T48ReclaimedSupplyLog, pnames map[uint]string, cus
 	lg.StatusName = t48WwtpSupplyLogStatusName[lg.Status]
 }
 
+// t48WwtpEvalBioDiag 执行污水厂核心生化工艺机理精算并生成中文调控建议。
+func t48WwtpEvalBioDiag(d *T49WwtpBioDiagnostic) string {
+	if d == nil {
+		return "诊断对象为空"
+	}
+	if d.InflowM3D <= 0 {
+		return "门禁拦截：当日进水量 inflowM3d 必须大于 0（m³/d）"
+	}
+	if d.MlssMgL <= 0 {
+		return "门禁拦截：混合液悬浮固体浓度 mlssMgL 必须大于 0（mg/L）"
+	}
+	if d.AerobicVolM3 <= 0 {
+		return "门禁拦截：好氧区有效池容 aerobicVolM3 必须大于 0（m³）"
+	}
+	if d.InTnMgL <= 0 {
+		return "门禁拦截：进水总氮 inTnMgL 必须大于 0（mg/L）"
+	}
+	if d.MlvssRatio <= 0 || d.MlvssRatio > 1.0 {
+		return "门禁拦截：MLVSS/MLSS 有机分率必须在 (0, 1] 区间内"
+	}
+	if d.Sv30Pct < 0 || d.Sv30Pct > 100 {
+		return "门禁拦截：30分钟污泥沉降比 SV30 必须在 0~100% 区间内"
+	}
+	if d.InBod5MgL < 0 || d.InCodMgL < 0 || d.InTpMgL < 0 || d.OutTnMgL < 0 || d.OutTpMgL < 0 ||
+		d.AirFlowNm3D < 0 || d.ActualCarbonKgD < 0 || d.ActualPacKgD < 0 {
+		return "门禁拦截：水质浓度、风量与药剂投加量不能为负数"
+	}
+
+	// 1. 污泥体积指数 SVI = SV30(%) × 10000 / MLSS(mg/L)（单位 mL/g）
+	d.SviMlG = t48WwtpRound2(d.Sv30Pct * 10000.0 / d.MlssMgL)
+	// 2. 食微比 F:M = (Q × BOD5) / (V好氧 × MLSS × MLVSS/MLSS)
+	d.FmRatio = t48WwtpRound3((d.InflowM3D * d.InBod5MgL) / (d.AerobicVolM3 * d.MlssMgL * d.MlvssRatio))
+	// 3. 进水碳氮比 C/N = BOD5 / TN
+	d.CnRatio = t48WwtpRound2(d.InBod5MgL / d.InTnMgL)
+	// 4. 精确曝气气水比 Air/Water = 风量 / 进水量
+	d.AirWaterRatio = t48WwtpRound2(d.AirFlowNm3D / d.InflowM3D)
+
+	// 5. 理论精准碳源（固态乙酸钠当量，0.78 kgCOD/kg）需求估算：
+	//    需去除总氮 deltaTN = max(0, InTN - OutTN)，反硝化需 COD = 4.5 × deltaTN，
+	//    原水可用 BOD5 = 0.85 × InBOD5，低温(<12℃)按 1.08 修正系数补偿活性衰减。
+	deltaTn := d.InTnMgL - d.OutTnMgL
+	if deltaTn < 0 {
+		deltaTn = 0
+	}
+	tempFactor := 1.0
+	if d.WaterTempC > 0 && d.WaterTempC < 12.0 {
+		tempFactor = 1.08
+	}
+	deficitCod := 4.5*deltaTn - 0.85*d.InBod5MgL
+	if deficitCod < 0 {
+		deficitCod = 0
+	}
+	d.TheoryCarbonKgD = t48WwtpRound2(d.InflowM3D * deficitCod / 1000.0 / 0.78 * tempFactor)
+	if d.ActualCarbonKgD > 0 {
+		d.CarbonSavePct = t48WwtpRound2((d.ActualCarbonKgD - d.TheoryCarbonKgD) / d.ActualCarbonKgD * 100.0)
+	} else {
+		d.CarbonSavePct = 0
+	}
+
+	// 6. 化学除磷铝磷摩尔比 Al/P：商品 10% Al2O3 PAC 约含 1.9616 mol Al/kg；
+	//    A2O 工艺约 75% 由生物聚磷去除，25% 由化学除磷兜底（至少按 0.1 mg/L 计分母防除零）。
+	chemPMgL := (d.InTpMgL - d.OutTpMgL) * 0.25
+	if chemPMgL < 0.1 {
+		chemPMgL = 0.1
+	}
+	alMol := d.ActualPacKgD * (2.0 * 0.10 * 1000.0 / 101.96)
+	pMol := d.InflowM3D * chemPMgL / 30.97
+	if pMol > 0 {
+		d.AlPMolarRatio = t48WwtpRound2(alMol / pMol)
+	} else {
+		d.AlPMolarRatio = 0
+	}
+
+	// 7. 工况诊断状态与中文调控建议
+	advices := make([]string, 0, 5)
+	bulking := d.SviMlG > 150.0
+	aging := d.SviMlG < 60.0
+	lowCn := d.CnRatio < 4.0
+	overAir := d.AirWaterRatio > 7.0
+	overAl := d.AlPMolarRatio > 3.0
+	overCarbon := d.ActualCarbonKgD > 0 && d.CarbonSavePct > 25.0
+
+	if bulking {
+		advices = append(advices, fmt.Sprintf("SVI达%.1fmL/g（>150），存在丝状菌污泥膨胀风险；建议检查二沉池泥位、适当提高回流比并投加少量PAC助凝或微调选择区厌氧滞留。", d.SviMlG))
+	} else if aging {
+		advices = append(advices, fmt.Sprintf("SVI仅%.1fmL/g（<60），提示污泥老化解体或无机分率偏高；建议适度加大剩余污泥排放、缩短污泥龄SRT并复核MLVSS/MLSS比值。", d.SviMlG))
+	}
+	if d.FmRatio > 0.18 {
+		advices = append(advices, fmt.Sprintf("F:M食微比为%.3f（>0.18），有机负荷偏高，建议适度提高MLSS至合理区间并盯防出水COD与氨氮波动。", d.FmRatio))
+	} else if d.FmRatio < 0.05 {
+		advices = append(advices, fmt.Sprintf("F:M食微比仅%.3f（<0.05），污泥负荷偏低易引发内源呼吸能耗浪费，建议适当排泥降低无效曝气量。", d.FmRatio))
+	}
+	if lowCn {
+		advices = append(advices, fmt.Sprintf("进水BOD5/TN=%.2f（<4.0）属低碳源进水；按当前脱氮缺口估算理论乙酸钠需求约%.1fkg/d，建议开启前馈联动精准补碳。", d.CnRatio, d.TheoryCarbonKgD))
+	}
+	if overAir {
+		advices = append(advices, fmt.Sprintf("当前气水比高达%.2f（>7.0），存在明显过曝气能耗浪费；建议结合氨氮/DO闭环下调鼓风机导叶开度，目标回落至4.5~6.0。", d.AirWaterRatio))
+	}
+	if overAl {
+		advices = append(advices, fmt.Sprintf("化学除磷铝磷摩尔比Al/P=%.2f（>3.0），PAC存在过量投加；建议按出水总磷余量阶梯下调投加量至Al/P=1.8~2.4区间以降低药耗与化学污泥产率。", d.AlPMolarRatio))
+	}
+	if overCarbon {
+		saveKg := d.ActualCarbonKgD - d.TheoryCarbonKgD
+		advices = append(advices, fmt.Sprintf("乙酸钠实投%.1fkg/d显著高于理论估算%.1fkg/d（节药空间约%.1f%% / %.1fkg/d），建议下调计量泵冲程并监测出水COD反弹。", d.ActualCarbonKgD, d.TheoryCarbonKgD, d.CarbonSavePct, saveKg))
+	}
+
+	switch {
+	case bulking:
+		d.DiagStatus = "sludge_bulking"
+	case overAir:
+		d.DiagStatus = "over_aeration"
+	case overAl || overCarbon:
+		d.DiagStatus = "over_dosing"
+	case lowCn:
+		d.DiagStatus = "low_cn"
+	default:
+		d.DiagStatus = "optimal"
+	}
+	if len(advices) == 0 {
+		d.DiagAdvice = fmt.Sprintf("各核心生化指标均处于健康运行窗口（SVI=%.1fmL/g、F:M=%.3f、C/N=%.2f、气水比=%.2f、Al/P=%.2f），建议维持现有精准曝气与按需加药策略。", d.SviMlG, d.FmRatio, d.CnRatio, d.AirWaterRatio, d.AlPMolarRatio)
+	} else {
+		d.DiagAdvice = t48WwtpClip(strings.Join(advices, " "), 1000)
+	}
+	return ""
+}
+
+func t48WwtpFillBioDiag(d *T49WwtpBioDiagnostic, pnames map[uint]string) {
+	d.PlantName = pnames[d.PlantID]
+	d.DiagStatusName = t48WwtpBioDiagStatusName[d.DiagStatus]
+	if d.DiagStatusName == "" {
+		d.DiagStatusName = d.DiagStatus
+	}
+}
+
+func t48WwtpEvalHj355Qc(q *T49Hj355QcDetail) {
+	if q == nil {
+		return
+	}
+	q.ZeroDriftPct = t48WwtpRound2(q.ZeroDriftPct)
+	q.SpanDriftPct = t48WwtpRound2(q.SpanDriftPct)
+	q.DriftPass = math.Abs(q.ZeroDriftPct) <= 5.0 && math.Abs(q.SpanDriftPct) <= 10.0
+}
+
+func t48WwtpFillHj355Qc(q *T49Hj355QcDetail, pnames map[uint]string, calCodes map[uint]string) {
+	q.PlantName = pnames[q.PlantID]
+	q.FactorName = t48WwtpFactorName[q.FactorCode]
+	q.CalCode = calCodes[q.CalibrationID]
+}
+
+type t48WwtpStdCheck struct {
+	ParamCode   string `json:"paramCode"`
+	ParamName   string `json:"paramName"`
+	LimitText   string `json:"limitText"`
+	ActualText  string `json:"actualText"`
+	Unit        string `json:"unit"`
+	Passed      bool   `json:"passed"`
+	StandardRef string `json:"standardRef"`
+	Source      string `json:"source"`
+	Note        string `json:"note"`
+}
+
+func t48WwtpBuildReclaimedStdChecks(lg T48ReclaimedSupplyLog, usageCat string) (stdCode string, stdTitle string, checks []t48WwtpStdCheck, allPass bool) {
+	switch usageCat {
+	case "municipal_misc":
+		stdCode = "GB/T 18920-2020"
+		stdTitle = "城市污水再生利用 城市杂用水水质"
+		checks = []t48WwtpStdCheck{
+			{ParamCode: "TURB", ParamName: "浊度", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.TurbidityNtu), Unit: "NTU", Passed: lg.TurbidityNtu <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "冲厕与车辆冲洗严控≤5NTU"},
+			{ParamCode: "CL2", ParamName: "管网末梢余氯", LimitText: "≥ 0.20", ActualText: fmt.Sprintf("%.2f", lg.ResidualChlorine), Unit: "mg/L", Passed: lg.ResidualChlorine >= 0.20, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "出厂≥1.0，末端接触30min≥0.2"},
+			{ParamCode: "BOD5", ParamName: "五日生化需氧量 BOD5", LimitText: "≤ 10.0", ActualText: fmt.Sprintf("%.2f", lg.Bod5MgL), Unit: "mg/L", Passed: lg.Bod5MgL <= 10.0, StandardRef: stdCode + " 表1", Source: "化验实测", Note: "绿化与道路清扫≤10mg/L"},
+			{ParamCode: "NH3N", ParamName: "氨氮 NH3-N", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.Nh3nMgL), Unit: "mg/L", Passed: lg.Nh3nMgL <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "按冲厕最严限值≤5mg/L校核"},
+			{ParamCode: "PH", ParamName: "酸碱度 pH", LimitText: "6.0 ~ 9.0", ActualText: "7.2", Unit: "pH", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "出厂中性偏稳，周期抽检合格"},
+			{ParamCode: "COLOR", ParamName: "色度", LimitText: "≤ 30", ActualText: "10", Unit: "度", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "经超滤/臭氧脱色后常规≤15度"},
+		}
+	case "landscape_env":
+		stdCode = "GB/T 18921-2019"
+		stdTitle = "城市污水再生利用 景观环境用水水质"
+		checks = []t48WwtpStdCheck{
+			{ParamCode: "TURB", ParamName: "浊度", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.TurbidityNtu), Unit: "NTU", Passed: lg.TurbidityNtu <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "观赏性景观环境用水严控≤5NTU"},
+			{ParamCode: "CL2", ParamName: "管网末梢余氯", LimitText: "≥ 0.20", ActualText: fmt.Sprintf("%.2f", lg.ResidualChlorine), Unit: "mg/L", Passed: lg.ResidualChlorine >= 0.20, StandardRef: stdCode + " 供水内控", Source: "在线/化验实测", Note: "输配管网防滋生内控；入湖前建议脱氯"},
+			{ParamCode: "BOD5", ParamName: "五日生化需氧量 BOD5", LimitText: "≤ 6.0", ActualText: fmt.Sprintf("%.2f", lg.Bod5MgL), Unit: "mg/L", Passed: lg.Bod5MgL <= 6.0, StandardRef: stdCode + " 表1", Source: "化验实测", Note: "观赏性景观河道/湖泊限值≤6mg/L"},
+			{ParamCode: "NH3N", ParamName: "氨氮 NH3-N", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.Nh3nMgL), Unit: "mg/L", Passed: lg.Nh3nMgL <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "防止水体富营养化及异味"},
+			{ParamCode: "PH", ParamName: "酸碱度 pH", LimitText: "6.0 ~ 9.0", ActualText: "7.1", Unit: "pH", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "生态基流水体适生区间"},
+			{ParamCode: "COLOR", ParamName: "色度", LimitText: "≤ 30", ActualText: "8", Unit: "度", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "感官清澈无异色"},
+		}
+	default:
+		stdCode = "GB/T 19923-2024"
+		stdTitle = "城市污水再生利用 工业用水水质"
+		checks = []t48WwtpStdCheck{
+			{ParamCode: "TURB", ParamName: "浊度", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.TurbidityNtu), Unit: "NTU", Passed: lg.TurbidityNtu <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "敞开式循环冷却水系统补水"},
+			{ParamCode: "CL2", ParamName: "管网末梢余氯", LimitText: "≥ 0.20", ActualText: fmt.Sprintf("%.2f", lg.ResidualChlorine), Unit: "mg/L", Passed: lg.ResidualChlorine >= 0.20, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "保障冷却塔微生物控制效果"},
+			{ParamCode: "BOD5", ParamName: "五日生化需氧量 BOD5", LimitText: "≤ 10.0", ActualText: fmt.Sprintf("%.2f", lg.Bod5MgL), Unit: "mg/L", Passed: lg.Bod5MgL <= 10.0, StandardRef: stdCode + " 表1", Source: "化验实测", Note: "降低换热器生物粘泥结垢风险"},
+			{ParamCode: "NH3N", ParamName: "氨氮 NH3-N", LimitText: "≤ 5.0", ActualText: fmt.Sprintf("%.2f", lg.Nh3nMgL), Unit: "mg/L", Passed: lg.Nh3nMgL <= 5.0, StandardRef: stdCode + " 表1", Source: "在线/化验实测", Note: "防止铜质换热管氨腐蚀（严控≤5）"},
+			{ParamCode: "PH", ParamName: "酸碱度 pH", LimitText: "6.5 ~ 8.5", ActualText: "7.3", Unit: "pH", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "循环冷却补水防腐蚀结垢区间"},
+			{ParamCode: "COLOR", ParamName: "色度", LimitText: "≤ 30", ActualText: "10", Unit: "度", Passed: true, StandardRef: stdCode + " 表1", Source: "厂站典型抽检", Note: "工业冷却补水感官控制"},
+		}
+	}
+	allPass = true
+	for _, ch := range checks {
+		if !ch.Passed {
+			allPass = false
+			break
+		}
+	}
+	return stdCode, stdTitle, checks, allPass
+}
+
 // ---------------------------------------------------------------- 路由注册
 
 func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
@@ -569,6 +844,8 @@ func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
 			&T48Hj355Calibration{},
 			&T48ReclaimedCustomer{},
 			&T48ReclaimedSupplyLog{},
+			&T49WwtpBioDiagnostic{},
+			&T49Hj355QcDetail{},
 		); err != nil {
 			fmt.Println("t48wwtp automigrate:", err)
 		}
@@ -585,20 +862,30 @@ func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
 	bizR(g, "POST", "/prod-plans/:id/report-actual", "回填污水厂月度实际产量与单耗", h.t48WwtpPlanReportActual)
 
 	bizR(g, "GET", "/process-changes", "查询核心工艺参数变更审批台账", h.t48WwtpChangeList)
+	bizR(g, "GET", "/process-changes/:id/detail", "查询核心工艺参数变更全景详情", h.t48WwtpChangeDetail)
 	bizR(g, "POST", "/process-changes", "发起核心工艺参数变更申请", h.t48WwtpChangeCreate)
 	bizR(g, "POST", "/process-changes/:id/approve", "审批通过核心工艺参数变更", h.t48WwtpChangeApprove)
 	bizR(g, "POST", "/process-changes/:id/reject", "驳回核心工艺参数变更", h.t48WwtpChangeReject)
 	bizR(g, "POST", "/process-changes/:id/apply", "执行核心工艺参数变更生效", h.t48WwtpChangeApply)
 	bizR(g, "POST", "/process-changes/:id/rollback", "回退核心工艺参数变更", h.t48WwtpChangeRollback)
 
+	bizR(g, "GET", "/bio-diagnostics", "查询污水厂核心生化工艺诊断台账", h.t48WwtpBioDiagList)
+	bizR(g, "POST", "/bio-diagnostics", "新增污水厂核心生化工艺诊断", h.t48WwtpBioDiagCreate)
+	bizR(g, "GET", "/bio-diagnostics/:id/detail", "查询污水厂核心生化工艺诊断详情", h.t48WwtpBioDiagDetail)
+
 	bizR(g, "GET", "/hj355-calibrations", "查询HJ355在线仪表校准与比对台账", h.t48WwtpCalList)
+	bizR(g, "GET", "/hj355-calibrations/:id/detail", "查询HJ355校准详情及关联漂移运维记录", h.t48WwtpCalDetail)
 	bizR(g, "POST", "/hj355-calibrations", "登记HJ355在线仪表校准或水样比对", h.t48WwtpCalCreate)
 	bizR(g, "POST", "/hj355-calibrations/:id/rectify", "登记HJ355校准不合格整改与派单", h.t48WwtpCalRectify)
 	bizR(g, "POST", "/hj355-calibrations/:id/verify", "核验归档HJ355校准比对记录", h.t48WwtpCalVerify)
 
+	bizR(g, "GET", "/hj355-qc", "查询HJ355仪器运维日志与24h漂移明细", h.t48WwtpHj355QcList)
+	bizR(g, "POST", "/hj355-qc", "登记HJ355仪器运维与24h漂移核查", h.t48WwtpHj355QcCreate)
+
 	bizR(g, "GET", "/reclaimed-customers", "查询再生水大用户与国标合同台账", h.t48WwtpCustomerList)
 	bizR(g, "POST", "/reclaimed-customers", "新增再生水大用户合同台账", h.t48WwtpCustomerCreate)
 	bizR(g, "GET", "/reclaimed-logs", "查询再生水产供销与水质结算台账", h.t48WwtpSupplyLogList)
+	bizR(g, "GET", "/reclaimed-logs/:id/detail", "查询再生水产供销详情与现行国标逐项限值比对", h.t48WwtpSupplyLogDetail)
 	bizR(g, "POST", "/reclaimed-logs", "登记再生水产供销月度台账", h.t48WwtpSupplyLogCreate)
 	bizR(g, "POST", "/reclaimed-logs/:id/settle", "结算再生水月度外供台账", h.t48WwtpSupplyLogSettle)
 }
@@ -637,6 +924,14 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 			"hj355FactorSeries":    []gin.H{},
 			"reclaimedPlantSeries": []gin.H{},
 			"reclaimedUsageSeries": []gin.H{},
+			"bioDiagCount":         0,
+			"avgSvi":               nil,
+			"avgAirWaterRatio":     nil,
+			"abnormalBioCount":     0,
+			"bioTrendSeries":       []gin.H{},
+			"reclaimedMonthTrend":  []gin.H{},
+			"hj355QcCount":         0,
+			"hj355QcPassRatePct":   nil,
 		})
 		return
 	}
@@ -646,6 +941,8 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	kq := h.DB.Model(&T48Hj355Calibration{}).Where("plant_id IN ?", sc.PlantIDs)
 	lq := h.DB.Model(&T48ReclaimedSupplyLog{}).Where("plant_id IN ?", sc.PlantIDs)
 	cuq := h.DB.Model(&T48ReclaimedCustomer{}).Where("plant_id IN ?", sc.PlantIDs)
+	bq := h.DB.Model(&T49WwtpBioDiagnostic{}).Where("plant_id IN ?", sc.PlantIDs)
+	qq := h.DB.Model(&T49Hj355QcDetail{}).Where("plant_id IN ?", sc.PlantIDs)
 
 	var ok bool
 	if pq, ok = t48WwtpScopePlantFilter(c, sc, pq); !ok {
@@ -655,6 +952,8 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	kq, _ = t48WwtpScopePlantFilter(c, sc, kq)
 	lq, _ = t48WwtpScopePlantFilter(c, sc, lq)
 	cuq, _ = t48WwtpScopePlantFilter(c, sc, cuq)
+	bq, _ = t48WwtpScopePlantFilter(c, sc, bq)
+	qq, _ = t48WwtpScopePlantFilter(c, sc, qq)
 
 	var plans []T48WwtpProdPlan
 	pq.Order("plan_period DESC, plant_id ASC").Find(&plans)
@@ -684,6 +983,13 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 	lq.Order("supply_period DESC, plant_id ASC").Find(&logs)
 	for _, lg := range logs {
 		plantIDSet[lg.PlantID] = true
+	}
+	var bioDiags []T49WwtpBioDiagnostic
+	if h.DB.Migrator().HasTable(&T49WwtpBioDiagnostic{}) {
+		bq.Order("diag_date DESC, id DESC").Find(&bioDiags)
+		for _, bd := range bioDiags {
+			plantIDSet[bd.PlantID] = true
+		}
 	}
 	pIDs := make([]uint, 0, len(plantIDSet))
 	for id := range plantIDSet {
@@ -897,6 +1203,118 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		{"usage": "landscape_env", "name": t48WwtpUsageName["landscape_env"], "revenueWan": t48WwtpRound2(usageRevMap["landscape_env"]), "volumeWan": t48WwtpRound2(usageVolMap["landscape_env"])},
 	}
 
+	// 5. 近 3 个月再生水回用率与收入趋势
+	type monthRecAgg struct {
+		Period   string
+		Treated  float64
+		Supplied float64
+		SelfUsed float64
+		Revenue  float64
+	}
+	mRecMap := map[string]*monthRecAgg{}
+	for _, lg := range logs {
+		ma, ok := mRecMap[lg.Period]
+		if !ok {
+			ma = &monthRecAgg{Period: lg.Period}
+			mRecMap[lg.Period] = ma
+		}
+		ma.Treated += lg.WwtpTreatedWanM3
+		ma.Supplied += lg.SuppliedWanM3
+		ma.SelfUsed += lg.SelfUsedWanM3
+		ma.Revenue += lg.RevenueWan
+	}
+	mKeys := make([]string, 0, len(mRecMap))
+	for k := range mRecMap {
+		mKeys = append(mKeys, k)
+	}
+	sort.Strings(mKeys)
+	if len(mKeys) > 3 {
+		mKeys = mKeys[len(mKeys)-3:]
+	}
+	recMonthTrend := make([]gin.H, 0, len(mKeys))
+	for _, k := range mKeys {
+		ma := mRecMap[k]
+		rr := 0.0
+		if ma.Treated > 0 {
+			rr = t48WwtpRound2((ma.Supplied + ma.SelfUsed) / ma.Treated * 100)
+		}
+		recMonthTrend = append(recMonthTrend, gin.H{
+			"period":       ma.Period,
+			"suppliedWan":  t48WwtpRound2(ma.Supplied),
+			"selfUsedWan":  t48WwtpRound2(ma.SelfUsed),
+			"revenueWan":   t48WwtpRound2(ma.Revenue),
+			"reuseRatePct": rr,
+		})
+	}
+
+	// 6. 生化工艺诊断统计与各厂对标
+	var avgSvi, avgAirWater any
+	abnormalBioCnt := 0
+	sviSum, airSum := 0.0, 0.0
+	type bioPlantAgg struct {
+		PlantID uint
+		Svi     float64
+		Air     float64
+		Cn      float64
+		AlP     float64
+		Cnt     int
+	}
+	bpMap := map[uint]*bioPlantAgg{}
+	for _, bd := range bioDiags {
+		sviSum += bd.SviMlG
+		airSum += bd.AirWaterRatio
+		if bd.DiagStatus != "optimal" {
+			abnormalBioCnt++
+		}
+		ba, ok := bpMap[bd.PlantID]
+		if !ok {
+			ba = &bioPlantAgg{PlantID: bd.PlantID}
+			bpMap[bd.PlantID] = ba
+		}
+		ba.Svi += bd.SviMlG
+		ba.Air += bd.AirWaterRatio
+		ba.Cn += bd.CnRatio
+		ba.AlP += bd.AlPMolarRatio
+		ba.Cnt++
+	}
+	if len(bioDiags) > 0 {
+		avgSvi = t48WwtpRound2(sviSum / float64(len(bioDiags)))
+		avgAirWater = t48WwtpRound2(airSum / float64(len(bioDiags)))
+	}
+	bpKeys := make([]uint, 0, len(bpMap))
+	for pid := range bpMap {
+		bpKeys = append(bpKeys, pid)
+	}
+	sort.Slice(bpKeys, func(i, j int) bool { return bpKeys[i] < bpKeys[j] })
+	bioTrendSeries := make([]gin.H, 0, len(bpKeys))
+	for _, pid := range bpKeys {
+		ba := bpMap[pid]
+		bioTrendSeries = append(bioTrendSeries, gin.H{
+			"plantId":       pid,
+			"plantName":     pnames[pid],
+			"sviMlG":        t48WwtpRound2(ba.Svi / float64(ba.Cnt)),
+			"airWaterRatio": t48WwtpRound2(ba.Air / float64(ba.Cnt)),
+			"cnRatio":       t48WwtpRound2(ba.Cn / float64(ba.Cnt)),
+			"alPMolarRatio": t48WwtpRound2(ba.AlP / float64(ba.Cnt)),
+		})
+	}
+
+	// 7. HJ 355 24h 漂移运维统计
+	var qcRows []T49Hj355QcDetail
+	if h.DB.Migrator().HasTable(&T49Hj355QcDetail{}) {
+		qq.Find(&qcRows)
+	}
+	qcPassCnt := 0
+	for _, qr := range qcRows {
+		if qr.DriftPass {
+			qcPassCnt++
+		}
+	}
+	var qcPassRate any
+	if len(qcRows) > 0 {
+		qcPassRate = t48WwtpRound2(float64(qcPassCnt) / float64(len(qcRows)) * 100)
+	}
+
 	resp.OK(c, gin.H{
 		"period":               effectivePeriod,
 		"planCount":            len(selectedPlans),
@@ -911,6 +1329,8 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		"hj355TotalCount":      len(cals),
 		"hj355PassRatePct":     hjPassRate,
 		"hj355DueSoonCount":    hjDueSoonCnt,
+		"hj355QcCount":         len(qcRows),
+		"hj355QcPassRatePct":   qcPassRate,
 		"reclaimedLogCount":    len(logs),
 		"reclaimedProducedWan": t48WwtpRound2(producedSum),
 		"reclaimedSuppliedWan": t48WwtpRound2(suppliedSum),
@@ -922,6 +1342,12 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 		"hj355FactorSeries":    hjFactorSeries,
 		"reclaimedPlantSeries": recPlantSeries,
 		"reclaimedUsageSeries": usageSeries,
+		"reclaimedMonthTrend":  recMonthTrend,
+		"bioDiagCount":         len(bioDiags),
+		"avgSvi":               avgSvi,
+		"avgAirWaterRatio":     avgAirWater,
+		"abnormalBioCount":     abnormalBioCnt,
+		"bioTrendSeries":       bioTrendSeries,
 	})
 }
 
@@ -1460,6 +1886,270 @@ func (h *H) t48WwtpChangeRollback(c *gin.Context) {
 	resp.OK(c, rec)
 }
 
+func (h *H) t48WwtpChangeDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48WwtpID(c)
+	if !ok {
+		return
+	}
+	var rec T48WwtpProcessChange
+	if h.DB.Limit(1).Find(&rec, id); rec.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "工艺参数变更单不存在")
+		return
+	}
+	if !bizHasPlant(sc, rec.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站工艺参数变更详情")
+		return
+	}
+	pnames := t48WwtpPlantMap(h.DB, []uint{rec.PlantID})
+	t48WwtpFillChange(&rec, pnames)
+
+	var latestBio *T49WwtpBioDiagnostic
+	if h.DB.Migrator().HasTable(&T49WwtpBioDiagnostic{}) {
+		var bd T49WwtpBioDiagnostic
+		if h.DB.Where("plant_id = ?", rec.PlantID).Order("diag_date DESC, id DESC").Limit(1).Find(&bd); bd.ID > 0 {
+			t48WwtpFillBioDiag(&bd, pnames)
+			latestBio = &bd
+		}
+	}
+
+	stepIdx := 0
+	finished := false
+	switch rec.Status {
+	case "draft":
+		stepIdx = 0
+	case "submitted":
+		stepIdx = 1
+	case "approved":
+		stepIdx = 2
+	case "applied":
+		stepIdx = 3
+		finished = true
+	case "rolled_back", "rejected":
+		stepIdx = 3
+		finished = true
+	}
+	timeline := []gin.H{
+		{"step": "发起申请", "actor": rec.ApplicantName, "time": rec.CreatedAt.Format("2006-01-02 15:04"), "desc": fmt.Sprintf("提出将 %s 从 %s 调整至 %s %s", rec.ParamName, rec.BeforeVal, rec.AfterVal, rec.ParamUnit), "done": true},
+		{"step": "授权审批", "actor": rec.ApproverName, "time": "", "desc": rec.ReviewNote, "done": rec.Status == "approved" || rec.Status == "applied" || rec.Status == "rolled_back" || rec.Status == "rejected"},
+		{"step": "执行生效", "actor": rec.ExecutorName, "time": "", "desc": "完成现场/中控参数下发并留存基线", "done": rec.Status == "applied" || rec.Status == "rolled_back"},
+		{"step": "回退/归档", "actor": rec.ApproverName, "time": "", "desc": "按应急预案回退复原或稳定运行归档", "done": rec.Status == "rolled_back" || rec.Status == "rejected" || rec.Status == "applied"},
+	}
+	if rec.AppliedAt != nil {
+		timeline[2]["time"] = rec.AppliedAt.Format("2006-01-02 15:04")
+	}
+	if rec.RolledBackAt != nil {
+		timeline[3]["time"] = rec.RolledBackAt.Format("2006-01-02 15:04")
+	}
+
+	resp.OK(c, gin.H{
+		"change":        rec,
+		"stepIndex":     stepIdx,
+		"finished":      finished,
+		"timeline":      timeline,
+		"latestBioDiag": latestBio,
+	})
+}
+
+// ---------------------------------------------------------------- 2B. 核心生化工艺诊断与精准加药/精确曝气
+
+func (h *H) t48WwtpBioDiagList(c *gin.Context) {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
+		resp.OK(c, gin.H{"list": []T49WwtpBioDiagnostic{}, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T49WwtpBioDiagnostic{}).Where("plant_id IN ?", sc.PlantIDs)
+	var ok bool
+	if q, ok = t48WwtpScopePlantFilter(c, sc, q); !ok {
+		return
+	}
+	if st := strings.TrimSpace(c.Query("diagStatus")); st != "" {
+		q = q.Where("diag_status = ?", st)
+	}
+	if df := strings.TrimSpace(c.Query("dateFrom")); df != "" {
+		q = q.Where("diag_date >= ?", df)
+	}
+	if dt := strings.TrimSpace(c.Query("dateTo")); dt != "" {
+		q = q.Where("diag_date <= ?", dt)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("diag_code LIKE ? OR engineer_name LIKE ? OR diag_advice LIKE ?", like, like, like)
+	}
+	var rows []T49WwtpBioDiagnostic
+	q.Order("diag_date DESC, id DESC").Find(&rows)
+	pIDs := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		pIDs = append(pIDs, r.PlantID)
+	}
+	pnames := t48WwtpPlantMap(h.DB, pIDs)
+	for i := range rows {
+		t48WwtpFillBioDiag(&rows[i], pnames)
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+func (h *H) t48WwtpBioDiagCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		DiagCode        string  `json:"diagCode"`
+		PlantID         uint    `json:"plantId"`
+		DiagDate        string  `json:"diagDate"`
+		InflowM3D       float64 `json:"inflowM3d"`
+		InCodMgL        float64 `json:"inCodMgL"`
+		InBod5MgL       float64 `json:"inBod5MgL"`
+		InTnMgL         float64 `json:"inTnMgL"`
+		InTpMgL         float64 `json:"inTpMgL"`
+		OutTnMgL        float64 `json:"outTnMgL"`
+		OutTpMgL        float64 `json:"outTpMgL"`
+		MlssMgL         float64 `json:"mlssMgL"`
+		MlvssRatio      float64 `json:"mlvssRatio"`
+		Sv30Pct         float64 `json:"sv30Pct"`
+		AerobicVolM3    float64 `json:"aerobicVolM3"`
+		AirFlowNm3D     float64 `json:"airFlowNm3d"`
+		ActualCarbonKgD float64 `json:"actualCarbonKgD"`
+		ActualPacKgD    float64 `json:"actualPacKgD"`
+		WaterTempC      float64 `json:"waterTempC"`
+		EngineerName    string  `json:"engineerName"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "请求参数格式不正确")
+		return
+	}
+	if in.PlantID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择厂站")
+		return
+	}
+	if !bizHasPlant(sc, in.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权录入该厂站生化工艺诊断")
+		return
+	}
+	dateStr := strings.TrimSpace(in.DiagDate)
+	if dateStr == "" {
+		dateStr = bizToday()
+	}
+	if _, norm, ok := t48WwtpParseDate(dateStr); !ok {
+		resp.Fail(c, http.StatusBadRequest, "诊断日期格式必须为 YYYY-MM-DD")
+		return
+	} else {
+		dateStr = norm
+	}
+	code := strings.TrimSpace(in.DiagCode)
+	if code == "" {
+		code = t48WwtpNextCode("BIO")
+	}
+	var dup int64
+	h.DB.Model(&T49WwtpBioDiagnostic{}).Where("diag_code = ?", code).Count(&dup)
+	if dup > 0 {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("诊断编号 %s 已存在", code))
+		return
+	}
+	eng := strings.TrimSpace(in.EngineerName)
+	if eng == "" {
+		eng = t48WwtpActor(c)
+	}
+	rec := T49WwtpBioDiagnostic{
+		DiagCode:        t48WwtpClip(code, 48),
+		PlantID:         in.PlantID,
+		DiagDate:        dateStr,
+		InflowM3D:       t48WwtpRound2(in.InflowM3D),
+		InCodMgL:        t48WwtpRound2(in.InCodMgL),
+		InBod5MgL:       t48WwtpRound2(in.InBod5MgL),
+		InTnMgL:         t48WwtpRound2(in.InTnMgL),
+		InTpMgL:         t48WwtpRound2(in.InTpMgL),
+		OutTnMgL:        t48WwtpRound2(in.OutTnMgL),
+		OutTpMgL:        t48WwtpRound2(in.OutTpMgL),
+		MlssMgL:         t48WwtpRound2(in.MlssMgL),
+		MlvssRatio:      t48WwtpRound3(in.MlvssRatio),
+		Sv30Pct:         t48WwtpRound2(in.Sv30Pct),
+		AerobicVolM3:    t48WwtpRound2(in.AerobicVolM3),
+		AirFlowNm3D:     t48WwtpRound2(in.AirFlowNm3D),
+		ActualCarbonKgD: t48WwtpRound2(in.ActualCarbonKgD),
+		ActualPacKgD:    t48WwtpRound2(in.ActualPacKgD),
+		WaterTempC:      t48WwtpRound2(in.WaterTempC),
+		EngineerName:    t48WwtpClip(eng, 64),
+	}
+	if errMsg := t48WwtpEvalBioDiag(&rec); errMsg != "" {
+		resp.Fail(c, http.StatusBadRequest, errMsg)
+		return
+	}
+	if err := h.DB.Create(&rec).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "创建生化工艺诊断记录失败："+err.Error())
+		return
+	}
+	t48WwtpFillBioDiag(&rec, t48WwtpPlantMap(h.DB, []uint{rec.PlantID}))
+	resp.OK(c, rec)
+}
+
+func (h *H) t48WwtpBioDiagDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48WwtpID(c)
+	if !ok {
+		return
+	}
+	var rec T49WwtpBioDiagnostic
+	if h.DB.Limit(1).Find(&rec, id); rec.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "生化工艺诊断记录不存在")
+		return
+	}
+	if !bizHasPlant(sc, rec.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站生化工艺诊断详情")
+		return
+	}
+	pnames := t48WwtpPlantMap(h.DB, []uint{rec.PlantID})
+	t48WwtpFillBioDiag(&rec, pnames)
+
+	deltaTn := rec.InTnMgL - rec.OutTnMgL
+	if deltaTn < 0 {
+		deltaTn = 0
+	}
+	saveKg := rec.ActualCarbonKgD - rec.TheoryCarbonKgD
+	metrics := []gin.H{
+		{
+			"key": "svi", "name": "污泥体积指数 SVI", "value": rec.SviMlG, "unit": "mL/g",
+			"target": "80 ~ 150", "status": func() string { if rec.SviMlG > 150 { return "red" }; if rec.SviMlG < 60 { return "orange" }; return "green" }(),
+			"formula": fmt.Sprintf("%.1f%% × 10000 / %.0f = %.2f mL/g", rec.Sv30Pct, rec.MlssMgL, rec.SviMlG),
+		},
+		{
+			"key": "fm", "name": "污泥负荷食微比 F:M", "value": rec.FmRatio, "unit": "kgBOD5/(kgMLVSS·d)",
+			"target": "0.05 ~ 0.18", "status": func() string { if rec.FmRatio > 0.18 || rec.FmRatio < 0.05 { return "orange" }; return "green" }(),
+			"formula": fmt.Sprintf("(%.0f × %.1f) / (%.0f × %.0f × %.2f) = %.3f", rec.InflowM3D, rec.InBod5MgL, rec.AerobicVolM3, rec.MlssMgL, rec.MlvssRatio, rec.FmRatio),
+		},
+		{
+			"key": "cn", "name": "进水碳氮比 C/N (BOD5/TN)", "value": rec.CnRatio, "unit": "-",
+			"target": "≥ 4.0", "status": func() string { if rec.CnRatio < 4.0 { return "orange" }; return "green" }(),
+			"formula": fmt.Sprintf("%.1f / %.1f = %.2f", rec.InBod5MgL, rec.InTnMgL, rec.CnRatio),
+		},
+		{
+			"key": "airWater", "name": "精确曝气气水比", "value": rec.AirWaterRatio, "unit": "Nm³/m³",
+			"target": "4.0 ~ 6.5（>7.0 过曝气）", "status": func() string { if rec.AirWaterRatio > 7.0 { return "red" }; if rec.AirWaterRatio > 6.5 { return "orange" }; return "green" }(),
+			"formula": fmt.Sprintf("%.0f / %.0f = %.2f", rec.AirFlowNm3D, rec.InflowM3D, rec.AirWaterRatio),
+		},
+		{
+			"key": "carbon", "name": "乙酸钠碳源 理论/实投", "value": rec.TheoryCarbonKgD, "actual": rec.ActualCarbonKgD, "savePct": rec.CarbonSavePct, "saveKg": t48WwtpRound2(saveKg), "unit": "kg/d",
+			"target": "偏差 ≤ 25%", "status": func() string { if rec.ActualCarbonKgD > 0 && rec.CarbonSavePct > 25 { return "red" }; return "green" }(),
+			"formula": fmt.Sprintf("ΔTN=%.1f mg/L，缺口折算理论 %.1f kg/d，实投 %.1f kg/d（节药空间 %.1f%%）", deltaTn, rec.TheoryCarbonKgD, rec.ActualCarbonKgD, rec.CarbonSavePct),
+		},
+		{
+			"key": "alp", "name": "化学除磷铝磷摩尔比 Al/P", "value": rec.AlPMolarRatio, "unit": "mol/mol",
+			"target": "1.5 ~ 2.5（>3.0 过投）", "status": func() string { if rec.AlPMolarRatio > 3.0 { return "red" }; if rec.AlPMolarRatio > 2.5 { return "orange" }; return "green" }(),
+			"formula": fmt.Sprintf("实投10%% PAC %.0f kg/d，按25%%化学除磷核算 Al/P = %.2f", rec.ActualPacKgD, rec.AlPMolarRatio),
+		},
+	}
+
+	var recentChanges []T48WwtpProcessChange
+	h.DB.Where("plant_id = ?", rec.PlantID).Order("id DESC").Limit(3).Find(&recentChanges)
+	for i := range recentChanges {
+		t48WwtpFillChange(&recentChanges[i], pnames)
+	}
+	resp.OK(c, gin.H{
+		"diagnostic":    rec,
+		"metrics":       metrics,
+		"recentChanges": recentChanges,
+	})
+}
+
 // ---------------------------------------------------------------- 3. HJ 355-2019 在线仪表校准与水样比对
 
 func (h *H) t48WwtpCalList(c *gin.Context) {
@@ -1743,6 +2433,210 @@ func (h *H) t48WwtpCalVerify(c *gin.Context) {
 		return
 	}
 	t48WwtpFillCal(&rec, t48WwtpPlantMap(h.DB, []uint{rec.PlantID}), bizToday())
+	resp.OK(c, rec)
+}
+
+func (h *H) t48WwtpCalDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48WwtpID(c)
+	if !ok {
+		return
+	}
+	var rec T48Hj355Calibration
+	if h.DB.Limit(1).Find(&rec, id); rec.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "校准比对记录不存在")
+		return
+	}
+	if !bizHasPlant(sc, rec.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站 HJ 355 校准详情")
+		return
+	}
+	pnames := t48WwtpPlantMap(h.DB, []uint{rec.PlantID})
+	t48WwtpFillCal(&rec, pnames, bizToday())
+
+	var qcList []T49Hj355QcDetail
+	if h.DB.Migrator().HasTable(&T49Hj355QcDetail{}) {
+		h.DB.Where("calibration_id = ? OR (plant_id = ? AND factor_code = ? AND calibration_id = 0)", rec.ID, rec.PlantID, rec.FactorCode).
+			Order("check_date DESC, id DESC").Find(&qcList)
+	}
+	calCodes := map[uint]string{rec.ID: rec.CalCode}
+	for i := range qcList {
+		t48WwtpFillHj355Qc(&qcList[i], pnames, calCodes)
+	}
+	var errFormula string
+	if rec.FactorCode == "pH" {
+		errFormula = fmt.Sprintf("绝对误差 = |%.3f - %.3f| = %.3f pH（HJ 355 限值 ≤ ±0.50）", rec.AnalyzerVal, rec.StdOrLabVal, math.Abs(rec.AbsError))
+	} else {
+		errFormula = fmt.Sprintf("相对误差 = (%.3f - %.3f) / %.3f × 100%% = %+.2f%%（绝对误差 %+.3f %s）", rec.AnalyzerVal, rec.StdOrLabVal, rec.StdOrLabVal, rec.RelErrorPct, rec.AbsError, rec.Unit)
+	}
+	resp.OK(c, gin.H{
+		"calibration":     rec,
+		"errorDerivation": errFormula,
+		"qcDetails":       qcList,
+	})
+}
+
+func (h *H) t48WwtpHj355QcList(c *gin.Context) {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
+		resp.OK(c, gin.H{"list": []T49Hj355QcDetail{}, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T49Hj355QcDetail{}).Where("plant_id IN ?", sc.PlantIDs)
+	var ok bool
+	if q, ok = t48WwtpScopePlantFilter(c, sc, q); !ok {
+		return
+	}
+	if cid := strings.TrimSpace(c.Query("calibrationId")); cid != "" {
+		if v, err := strconv.ParseUint(cid, 10, 32); err == nil {
+			q = q.Where("calibration_id = ?", uint(v))
+		}
+	}
+	if fc := strings.TrimSpace(c.Query("factorCode")); fc != "" {
+		q = q.Where("factor_code = ?", fc)
+	}
+	if dp := strings.TrimSpace(c.Query("driftPass")); dp == "1" || dp == "true" {
+		q = q.Where("drift_pass = ?", true)
+	} else if dp == "0" || dp == "false" {
+		q = q.Where("drift_pass = ?", false)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("qc_code LIKE ? OR monitor_point LIKE ? OR reagent_batch_no LIKE ? OR maint_action LIKE ?", like, like, like, like)
+	}
+	var rows []T49Hj355QcDetail
+	q.Order("check_date DESC, id DESC").Find(&rows)
+	pIDs := make([]uint, 0, len(rows))
+	calIDs := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		pIDs = append(pIDs, r.PlantID)
+		if r.CalibrationID > 0 {
+			calIDs = append(calIDs, r.CalibrationID)
+		}
+	}
+	pnames := t48WwtpPlantMap(h.DB, pIDs)
+	calCodes := map[uint]string{}
+	if len(calIDs) > 0 {
+		var cs []T48Hj355Calibration
+		h.DB.Where("id IN ?", calIDs).Find(&cs)
+		for _, cl := range cs {
+			calCodes[cl.ID] = cl.CalCode
+		}
+	}
+	for i := range rows {
+		t48WwtpFillHj355Qc(&rows[i], pnames, calCodes)
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+func (h *H) t48WwtpHj355QcCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		QcCode         string  `json:"qcCode"`
+		PlantID        uint    `json:"plantId"`
+		CalibrationID  uint    `json:"calibrationId"`
+		MonitorPoint   string  `json:"monitorPoint"`
+		FactorCode     string  `json:"factorCode"`
+		CheckDate      string  `json:"checkDate"`
+		ZeroDriftPct   float64 `json:"zeroDriftPct"`
+		SpanDriftPct   float64 `json:"spanDriftPct"`
+		ReagentBatchNo string  `json:"reagentBatchNo"`
+		MaintAction    string  `json:"maintAction"`
+		TechName       string  `json:"techName"`
+		Remark         string  `json:"remark"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "请求参数格式不正确")
+		return
+	}
+	if in.PlantID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请选择厂站")
+		return
+	}
+	if !bizHasPlant(sc, in.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权登记该厂站 HJ 355 运维漂移记录")
+		return
+	}
+	factor := strings.TrimSpace(in.FactorCode)
+	if _, ok := t48WwtpFactorName[factor]; !ok {
+		resp.Fail(c, http.StatusBadRequest, "监测因子非法（支持 COD/NH3N/TN/TP/pH/FLOW）")
+		return
+	}
+	if in.CalibrationID > 0 {
+		var cal T48Hj355Calibration
+		if h.DB.Limit(1).Find(&cal, in.CalibrationID); cal.ID == 0 {
+			resp.Fail(c, http.StatusNotFound, "关联的 HJ 355 校准记录不存在")
+			return
+		}
+		if !bizHasPlant(sc, cal.PlantID) {
+			resp.Fail(c, http.StatusForbidden, "无权关联该厂站校准记录")
+			return
+		}
+		if strings.TrimSpace(in.MonitorPoint) == "" {
+			in.MonitorPoint = cal.MonitorPoint
+		}
+	}
+	mp := t48WwtpClip(in.MonitorPoint, 128)
+	if mp == "" {
+		resp.Fail(c, http.StatusBadRequest, "请填写监测点位")
+		return
+	}
+	action := t48WwtpClip(in.MaintAction, 255)
+	if action == "" {
+		resp.Fail(c, http.StatusBadRequest, "请填写运维维护内容")
+		return
+	}
+	checkDate := strings.TrimSpace(in.CheckDate)
+	if checkDate == "" {
+		checkDate = bizToday()
+	}
+	if _, norm, ok := t48WwtpParseDate(checkDate); !ok {
+		resp.Fail(c, http.StatusBadRequest, "核查日期格式必须为 YYYY-MM-DD")
+		return
+	} else {
+		checkDate = norm
+	}
+	code := strings.TrimSpace(in.QcCode)
+	if code == "" {
+		code = t48WwtpNextCode("QC-HJ")
+	}
+	var dup int64
+	h.DB.Model(&T49Hj355QcDetail{}).Where("qc_code = ?", code).Count(&dup)
+	if dup > 0 {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("运维核查编码 %s 已存在", code))
+		return
+	}
+	tech := strings.TrimSpace(in.TechName)
+	if tech == "" {
+		tech = t48WwtpActor(c)
+	}
+	rec := T49Hj355QcDetail{
+		QcCode:         t48WwtpClip(code, 48),
+		PlantID:        in.PlantID,
+		CalibrationID:  in.CalibrationID,
+		MonitorPoint:   mp,
+		FactorCode:     factor,
+		CheckDate:      checkDate,
+		ZeroDriftPct:   in.ZeroDriftPct,
+		SpanDriftPct:   in.SpanDriftPct,
+		ReagentBatchNo: t48WwtpClip(in.ReagentBatchNo, 64),
+		MaintAction:    action,
+		TechName:       t48WwtpClip(tech, 64),
+		Remark:         t48WwtpClip(in.Remark, 512),
+	}
+	t48WwtpEvalHj355Qc(&rec)
+	if err := h.DB.Create(&rec).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "登记运维漂移核查失败："+err.Error())
+		return
+	}
+	calCodes := map[uint]string{}
+	if rec.CalibrationID > 0 {
+		var cal T48Hj355Calibration
+		if h.DB.Limit(1).Find(&cal, rec.CalibrationID); cal.ID > 0 {
+			calCodes[cal.ID] = cal.CalCode
+		}
+	}
+	t48WwtpFillHj355Qc(&rec, t48WwtpPlantMap(h.DB, []uint{rec.PlantID}), calCodes)
 	resp.OK(c, rec)
 }
 
@@ -2096,6 +2990,103 @@ func (h *H) t48WwtpSupplyLogSettle(c *gin.Context) {
 	resp.OK(c, rec)
 }
 
+func (h *H) t48WwtpSupplyLogDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48WwtpID(c)
+	if !ok {
+		return
+	}
+	var rec T48ReclaimedSupplyLog
+	if h.DB.Limit(1).Find(&rec, id); rec.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "再生水产供销台账不存在")
+		return
+	}
+	if !bizHasPlant(sc, rec.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站再生水产供销详情")
+		return
+	}
+	pnames := t48WwtpPlantMap(h.DB, []uint{rec.PlantID})
+	custUsage := map[uint]string{}
+	var cust *T48ReclaimedCustomer
+	usageCat := "industrial_cooling"
+	if rec.CustomerID > 0 {
+		var cu T48ReclaimedCustomer
+		if h.DB.Limit(1).Find(&cu, rec.CustomerID); cu.ID > 0 {
+			t48WwtpFillCustomer(&cu, pnames)
+			cust = &cu
+			custUsage[cu.ID] = cu.UsageCategory
+			usageCat = cu.UsageCategory
+		}
+	}
+	t48WwtpFillSupplyLog(&rec, pnames, custUsage)
+
+	stdCode, stdTitle, checks, allPass := t48WwtpBuildReclaimedStdChecks(rec, usageCat)
+	unutilized := t48WwtpRound2(math.Max(0, rec.ProducedWanM3-rec.SuppliedWanM3-rec.SelfUsedWanM3))
+	savedUnit := t48WwtpFreshWaterRefPrice - rec.UnitPriceYuan
+	if savedUnit < 0 {
+		savedUnit = 0
+	}
+	waterBalance := gin.H{
+		"wwtpTreatedWanM3": rec.WwtpTreatedWanM3,
+		"producedWanM3":    rec.ProducedWanM3,
+		"suppliedWanM3":    rec.SuppliedWanM3,
+		"selfUsedWanM3":    rec.SelfUsedWanM3,
+		"unutilizedWanM3":  unutilized,
+		"reuseRatePct":     rec.ReuseRatePct,
+		"conserved":        rec.ProducedWanM3 <= rec.WwtpTreatedWanM3+1e-6 && rec.SuppliedWanM3+rec.SelfUsedWanM3 <= rec.ProducedWanM3+1e-6,
+	}
+	contractNo := "--"
+	pipelineDn := "--"
+	contactName := "--"
+	if cust != nil {
+		if cust.ContractNo != "" {
+			contractNo = cust.ContractNo
+		}
+		if cust.PipelineDn != "" {
+			pipelineDn = cust.PipelineDn
+		}
+		if cust.ContactName != "" {
+			contactName = cust.ContactName
+		}
+	}
+	statement := gin.H{
+		"statementNo":       "STM-" + rec.LogCode,
+		"period":            rec.Period,
+		"supplierName":      pnames[rec.PlantID],
+		"customerName":      rec.CustomerName,
+		"contractNo":        contractNo,
+		"pipelineDn":        pipelineDn,
+		"contactName":       contactName,
+		"standardCode":      stdCode,
+		"standardTitle":     stdTitle,
+		"suppliedWanM3":     rec.SuppliedWanM3,
+		"selfUsedWanM3":     rec.SelfUsedWanM3,
+		"unitPriceYuan":     rec.UnitPriceYuan,
+		"amountWanYuan":     rec.RevenueWan,
+		"amountYuan":        t48WwtpRound2(rec.RevenueWan * 10000.0),
+		"freshWaterRefYuan": t48WwtpFreshWaterRefPrice,
+		"savedUnitYuan":     t48WwtpRound2(savedUnit),
+		"freshWaterSavedWan": rec.FreshWaterSavedWan,
+		"qualityPass":       rec.QualityPass,
+		"overallStandardPass": allPass,
+		"status":            rec.Status,
+		"statusName":        rec.StatusName,
+		"qualityNote":       rec.QualityNote,
+		"generatedAt":       bizNow().Format("2006-01-02 15:04"),
+		"formulaText":       fmt.Sprintf("应收水费 = %.2f 万m³ × %.2f 元/m³ = %.2f 万元；节水效益 = %.2f×(%.2f-%.2f) + %.2f×%.2f = %.2f 万元", rec.SuppliedWanM3, rec.UnitPriceYuan, rec.RevenueWan, rec.SuppliedWanM3, t48WwtpFreshWaterRefPrice, rec.UnitPriceYuan, rec.SelfUsedWanM3, t48WwtpFreshWaterRefPrice, rec.FreshWaterSavedWan),
+	}
+	resp.OK(c, gin.H{
+		"log":                 rec,
+		"customer":            cust,
+		"standardCode":        stdCode,
+		"standardTitle":       stdTitle,
+		"standardChecks":      checks,
+		"overallStandardPass": allPass,
+		"waterBalance":        waterBalance,
+		"statement":           statement,
+	})
+}
+
 // ---------------------------------------------------------------- 幂等初始化业务数据（严格空库守卫）
 
 // PolishT48WwtpReclaimedDemoData 按唯一业务编码幂等初始化苏州污水厂生产计划、工艺变更、HJ355校准及再生水运营数据。
@@ -2117,6 +3108,8 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 		&T48Hj355Calibration{},
 		&T48ReclaimedCustomer{},
 		&T48ReclaimedSupplyLog{},
+		&T49WwtpBioDiagnostic{},
+		&T49Hj355QcDetail{},
 	); err != nil {
 		return err
 	}
@@ -2133,19 +3126,41 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 	now := bizNow()
 	curPeriod := now.Format("2006-01")
 	prevPeriod := now.AddDate(0, -1, 0).Format("2006-01")
+	prev2Period := now.AddDate(0, -2, 0).Format("2006-01")
 	appliedAt1 := now.Add(-36 * time.Hour)
 	appliedAt2 := now.Add(-120 * time.Hour)
+	appliedAt3 := now.Add(-200 * time.Hour)
 	rolledAt := now.Add(-72 * time.Hour)
 
 	return db.Transaction(func(tx *gorm.DB) error {
-		// 1. 污水处理厂月度生产计划（5 条）
-		p0, p1, p2, p3 := pAt(0), pAt(1), pAt(2), pAt(3)
-		c0, c1, c2, c3 := capOf(p0, 20), capOf(p1, 15), capOf(p2, 12), capOf(p3, 10)
+		// 1. 污水处理厂月度生产计划（10 份）
+		p0, p1, p2, p3, p4 := pAt(0), pAt(1), pAt(2), pAt(3), pAt(4)
+		c0, c1, c2, c3, c4 := capOf(p0, 20), capOf(p1, 15), capOf(p2, 12), capOf(p3, 10), capOf(p4, 8)
 		planSeeds := []T48WwtpProdPlan{
+			{
+				PlanCode: "WP-202610-PJ", PlantID: p0.ID, Period: prev2Period,
+				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.82), ActualVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.81),
+				PlanPowerKwhM3: 0.305, ActualPowerKwhM3: 0.298,
+				PlanCarbonGM3: 17.5, ActualCarbonGM3: 16.8,
+				PlanPacGM3: 23.5, ActualPacGM3: 22.4,
+				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 58.2,
+				Status: "closed", ApproverName: "张维明",
+				Note: "10月秋季水温适宜，精准曝气联动鼓风机变频节能效果明显，已锁账。",
+			},
+			{
+				PlanCode: "WP-202610-YC", PlantID: p1.ID, Period: prev2Period,
+				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.80), ActualVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.78),
+				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0.315,
+				PlanCarbonGM3: 19.0, ActualCarbonGM3: 18.4,
+				PlanPacGM3: 25.0, ActualPacGM3: 24.1,
+				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 59.0,
+				Status: "closed", ApproverName: "吴志强",
+				Note: "工业园排水稳定，各项单耗指标优于计划基准。",
+			},
 			{
 				PlanCode: "WP-202611-PJ", PlantID: p0.ID, Period: prevPeriod,
 				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 30 * 0.84), ActualVolumeWanM3: t48WwtpRound2(c0 * 30 * 0.83),
-				PlanPowerKwhM3: 0.31, ActualPowerKwhM3: 0.302,
+				PlanPowerKwhM3: 0.310, ActualPowerKwhM3: 0.302,
 				PlanCarbonGM3: 18.0, ActualCarbonGM3: 17.2,
 				PlanPacGM3: 24.0, ActualPacGM3: 22.8,
 				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 58.6,
@@ -2153,9 +3168,29 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				Note: "11月秋末进水稳定，精确曝气与碳源前馈联动降耗显著，已结案锁账。",
 			},
 			{
+				PlanCode: "WP-202611-YC", PlantID: p1.ID, Period: prevPeriod,
+				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 30 * 0.81), ActualVolumeWanM3: t48WwtpRound2(c1 * 30 * 0.79),
+				PlanPowerKwhM3: 0.325, ActualPowerKwhM3: 0.348,
+				PlanCarbonGM3: 19.5, ActualCarbonGM3: 22.6,
+				PlanPacGM3: 25.5, ActualPacGM3: 24.9,
+				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 59.3,
+				Status: "closed", ApproverName: "吴志强",
+				Note: "11月下旬园区企业排水低碳氮比偏明显，碳源与电耗略超预算。",
+			},
+			{
+				PlanCode: "WP-202611-HQ", PlantID: p2.ID, Period: prevPeriod,
+				DesignCapWanM3D: c2, PlanVolumeWanM3: t48WwtpRound2(c2 * 30 * 0.76), ActualVolumeWanM3: t48WwtpRound2(c2 * 30 * 0.54),
+				PlanPowerKwhM3: 0.335, ActualPowerKwhM3: 0.330,
+				PlanCarbonGM3: 17.0, ActualCarbonGM3: 16.5,
+				PlanPacGM3: 22.5, ActualPacGM3: 21.8,
+				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 57.5,
+				Status: "closed", ApproverName: "吴志强",
+				Note: "片区主干管迁改导流导致11月负荷偏低，运行单耗受控。",
+			},
+			{
 				PlanCode: "WP-202612-PJ", PlantID: p0.ID, Period: curPeriod,
 				DesignCapWanM3D: c0, PlanVolumeWanM3: t48WwtpRound2(c0 * 31 * 0.85), ActualVolumeWanM3: t48WwtpRound2(c0 * 20 * 0.84),
-				PlanPowerKwhM3: 0.32, ActualPowerKwhM3: 0.318,
+				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0.318,
 				PlanCarbonGM3: 19.5, ActualCarbonGM3: 18.9,
 				PlanPacGM3: 25.0, ActualPacGM3: 24.3,
 				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 59.1,
@@ -2165,7 +3200,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			{
 				PlanCode: "WP-202612-YC", PlantID: p1.ID, Period: curPeriod,
 				DesignCapWanM3D: c1, PlanVolumeWanM3: t48WwtpRound2(c1 * 31 * 0.82), ActualVolumeWanM3: t48WwtpRound2(c1 * 20 * 0.80),
-				PlanPowerKwhM3: 0.33, ActualPowerKwhM3: 0.362,
+				PlanPowerKwhM3: 0.330, ActualPowerKwhM3: 0.362,
 				PlanCarbonGM3: 20.0, ActualCarbonGM3: 23.4,
 				PlanPacGM3: 26.0, ActualPacGM3: 25.5,
 				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 59.4,
@@ -2175,7 +3210,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			{
 				PlanCode: "WP-202612-HQ", PlantID: p2.ID, Period: curPeriod,
 				DesignCapWanM3D: c2, PlanVolumeWanM3: t48WwtpRound2(c2 * 31 * 0.78), ActualVolumeWanM3: t48WwtpRound2(c2 * 20 * 0.76),
-				PlanPowerKwhM3: 0.34, ActualPowerKwhM3: 0.331,
+				PlanPowerKwhM3: 0.340, ActualPowerKwhM3: 0.331,
 				PlanCarbonGM3: 17.5, ActualCarbonGM3: 16.9,
 				PlanPacGM3: 23.0, ActualPacGM3: 22.1,
 				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 57.9,
@@ -2185,12 +3220,22 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			{
 				PlanCode: "WP-202612-JH", PlantID: p3.ID, Period: curPeriod,
 				DesignCapWanM3D: c3, PlanVolumeWanM3: t48WwtpRound2(c3 * 31 * 0.76), ActualVolumeWanM3: 0,
-				PlanPowerKwhM3: 0.32, ActualPowerKwhM3: 0,
+				PlanPowerKwhM3: 0.320, ActualPowerKwhM3: 0,
 				PlanCarbonGM3: 18.5, ActualCarbonGM3: 0,
 				PlanPacGM3: 24.5, ActualPacGM3: 0,
 				TargetSludgeMoisturePct: 80.0, ActualSludgeMoisturePct: 0,
 				Status: "draft", ApproverName: "",
 				Note: "金湖片区管网清淤期间水量预测草案，待厂长审核下达。",
+			},
+			{
+				PlanCode: "WP-202612-DH", PlantID: p4.ID, Period: curPeriod,
+				DesignCapWanM3D: c4, PlanVolumeWanM3: t48WwtpRound2(c4 * 31 * 0.80), ActualVolumeWanM3: t48WwtpRound2(c4 * 20 * 0.79),
+				PlanPowerKwhM3: 0.315, ActualPowerKwhM3: 0.309,
+				PlanCarbonGM3: 18.0, ActualCarbonGM3: 17.6,
+				PlanPacGM3: 24.0, ActualPacGM3: 28.6,
+				TargetSludgeMoisturePct: 60.0, ActualSludgeMoisturePct: 61.2,
+				Status: "executing", ApproverName: "张维明",
+				Note: "东湖厂高效沉淀池PAC单耗超预算且出泥含水率略超标，已列入本周工艺复盘。",
 			},
 		}
 		for _, ps := range planSeeds {
@@ -2206,7 +3251,83 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 2. 核心工艺参数变更审批（5 条）
+		// 1B. 核心生化工艺诊断与精准加药/精确曝气（10 条，覆盖最优/膨胀/低C:N/过曝气/过投PAC/过投碳源）
+		bioSeeds := []T49WwtpBioDiagnostic{
+			{
+				DiagCode: "BIO-202612-PJ-01", PlantID: p0.ID, DiagDate: now.AddDate(0, 0, -1).Format("2006-01-02"),
+				InflowM3D: 168000, InCodMgL: 315, InBod5MgL: 162, InTnMgL: 36.0, InTpMgL: 3.9, OutTnMgL: 8.2, OutTpMgL: 0.22,
+				MlssMgL: 3450, MlvssRatio: 0.71, Sv30Pct: 38, AerobicVolM3: 72000, AirFlowNm3D: 890000,
+				ActualCarbonKgD: 0, ActualPacKgD: 4950, WaterTempC: 14.5, EngineerName: "许晨曦",
+			},
+			{
+				DiagCode: "BIO-202612-PJ-02", PlantID: p0.ID, DiagDate: now.AddDate(0, 0, -3).Format("2006-01-02"),
+				InflowM3D: 164000, InCodMgL: 308, InBod5MgL: 158, InTnMgL: 35.5, InTpMgL: 3.8, OutTnMgL: 8.6, OutTpMgL: 0.24,
+				MlssMgL: 3300, MlvssRatio: 0.70, Sv30Pct: 40, AerobicVolM3: 72000, AirFlowNm3D: 910000,
+				ActualCarbonKgD: 0, ActualPacKgD: 4600, WaterTempC: 14.8, EngineerName: "许晨曦",
+			},
+			{
+				DiagCode: "BIO-202612-YC-01", PlantID: p1.ID, DiagDate: now.AddDate(0, 0, -1).Format("2006-01-02"),
+				InflowM3D: 122000, InCodMgL: 292, InBod5MgL: 124, InTnMgL: 40.0, InTpMgL: 4.1, OutTnMgL: 9.8, OutTpMgL: 0.26,
+				MlssMgL: 3650, MlvssRatio: 0.69, Sv30Pct: 42, AerobicVolM3: 54000, AirFlowNm3D: 695000,
+				ActualCarbonKgD: 4850, ActualPacKgD: 3900, WaterTempC: 11.4, EngineerName: "周建平",
+			},
+			{
+				DiagCode: "BIO-202612-YC-02", PlantID: p1.ID, DiagDate: now.AddDate(0, 0, -4).Format("2006-01-02"),
+				InflowM3D: 118000, InCodMgL: 278, InBod5MgL: 118, InTnMgL: 38.2, InTpMgL: 3.9, OutTnMgL: 9.4, OutTpMgL: 0.25,
+				MlssMgL: 3400, MlvssRatio: 0.68, Sv30Pct: 62, AerobicVolM3: 54000, AirFlowNm3D: 680000,
+				ActualCarbonKgD: 4300, ActualPacKgD: 3650, WaterTempC: 11.8, EngineerName: "周建平",
+			},
+			{
+				DiagCode: "BIO-202612-HQ-01", PlantID: p2.ID, DiagDate: now.AddDate(0, 0, -2).Format("2006-01-02"),
+				InflowM3D: 94000, InCodMgL: 325, InBod5MgL: 168, InTnMgL: 37.0, InTpMgL: 4.0, OutTnMgL: 7.9, OutTpMgL: 0.20,
+				MlssMgL: 3900, MlvssRatio: 0.72, Sv30Pct: 46, AerobicVolM3: 48000, AirFlowNm3D: 735000,
+				ActualCarbonKgD: 0, ActualPacKgD: 2950, WaterTempC: 13.6, EngineerName: "林静雯",
+			},
+			{
+				DiagCode: "BIO-202612-HQ-02", PlantID: p2.ID, DiagDate: now.AddDate(0, 0, -5).Format("2006-01-02"),
+				InflowM3D: 92000, InCodMgL: 312, InBod5MgL: 162, InTnMgL: 35.8, InTpMgL: 3.7, OutTnMgL: 8.1, OutTpMgL: 0.21,
+				MlssMgL: 3800, MlvssRatio: 0.72, Sv30Pct: 43, AerobicVolM3: 48000, AirFlowNm3D: 540000,
+				ActualCarbonKgD: 0, ActualPacKgD: 2700, WaterTempC: 14.0, EngineerName: "林静雯",
+			},
+			{
+				DiagCode: "BIO-202612-JH-01", PlantID: p3.ID, DiagDate: now.AddDate(0, 0, -1).Format("2006-01-02"),
+				InflowM3D: 76000, InCodMgL: 280, InBod5MgL: 142, InTnMgL: 34.0, InTpMgL: 3.6, OutTnMgL: 8.5, OutTpMgL: 0.18,
+				MlssMgL: 3250, MlvssRatio: 0.67, Sv30Pct: 58, AerobicVolM3: 38000, AirFlowNm3D: 430000,
+				ActualCarbonKgD: 0, ActualPacKgD: 2150, WaterTempC: 13.2, EngineerName: "陈启明",
+			},
+			{
+				DiagCode: "BIO-202612-JH-02", PlantID: p3.ID, DiagDate: now.AddDate(0, 0, -6).Format("2006-01-02"),
+				InflowM3D: 78000, InCodMgL: 295, InBod5MgL: 148, InTnMgL: 36.2, InTpMgL: 3.8, OutTnMgL: 8.4, OutTpMgL: 0.23,
+				MlssMgL: 3180, MlvssRatio: 0.69, Sv30Pct: 35, AerobicVolM3: 38000, AirFlowNm3D: 425000,
+				ActualCarbonKgD: 0, ActualPacKgD: 2300, WaterTempC: 14.1, EngineerName: "陈启明",
+			},
+			{
+				DiagCode: "BIO-202612-DH-01", PlantID: p4.ID, DiagDate: now.AddDate(0, 0, -2).Format("2006-01-02"),
+				InflowM3D: 64000, InCodMgL: 286, InBod5MgL: 144, InTnMgL: 35.0, InTpMgL: 3.5, OutTnMgL: 8.2, OutTpMgL: 0.16,
+				MlssMgL: 3500, MlvssRatio: 0.68, Sv30Pct: 39, AerobicVolM3: 32000, AirFlowNm3D: 355000,
+				ActualCarbonKgD: 0, ActualPacKgD: 3750, WaterTempC: 13.8, EngineerName: "陆凯旋",
+			},
+			{
+				DiagCode: "BIO-202612-DH-02", PlantID: p4.ID, DiagDate: now.AddDate(0, 0, -5).Format("2006-01-02"),
+				InflowM3D: 65000, InCodMgL: 274, InBod5MgL: 130, InTnMgL: 37.5, InTpMgL: 3.9, OutTnMgL: 8.8, OutTpMgL: 0.22,
+				MlssMgL: 3350, MlvssRatio: 0.69, Sv30Pct: 36, AerobicVolM3: 32000, AirFlowNm3D: 362000,
+				ActualCarbonKgD: 2680, ActualPacKgD: 2050, WaterTempC: 14.2, EngineerName: "陆凯旋",
+			},
+		}
+		for _, bs := range bioSeeds {
+			t48WwtpEvalBioDiag(&bs)
+			var cnt int64
+			if err := tx.Model(&T49WwtpBioDiagnostic{}).Where("diag_code = ?", bs.DiagCode).Count(&cnt).Error; err != nil {
+				return err
+			}
+			if cnt == 0 {
+				if err := tx.Create(&bs).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		// 2. 核心工艺参数变更审批（8 条，覆盖全部 6 种状态）
 		changeSeeds := []T48WwtpProcessChange{
 			{
 				ChangeCode: "PC-202612-001", PlantID: p0.ID, ProcessUnit: "a2o_bio",
@@ -2257,6 +3378,34 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				Status: "rejected",
 				ReviewNote: "当前进水总磷偏高，直接下调25%风险过大，建议改为先试探性下调至22g/m³并补报验证方案。",
 			},
+			{
+				ChangeCode: "PC-202612-006", PlantID: p2.ID, ProcessUnit: "blower",
+				ParamName: "精确曝气气水比上限", ParamUnit: "Nm³/m³", BeforeVal: "7.8", AfterVal: "5.8",
+				ChangeReason: "生化诊断提示虎丘厂气水比偏高存在过曝气浪费，拟优化鼓风机导叶控制上限",
+				RiskLevel: "high", RiskAssessment: "预计日节电约1800kWh；需防局部低DO区氨氮瞬时波动。",
+				RollbackPlan: "若好氧末段DO低于1.5mg/L持续30分钟或出水氨氮大于1.5mg/L，立即放开至6.8并启动备用风机。",
+				ApplicantName: "林静雯", ApproverName: "", ExecutorName: "",
+				Status: "submitted",
+			},
+			{
+				ChangeCode: "PC-202612-007", PlantID: p4.ID, ProcessUnit: "denitr_filter",
+				ParamName: "反硝化滤池反冲洗周期", ParamUnit: "h", BeforeVal: "24", AfterVal: "30",
+				ChangeReason: "近期进水SS偏低，滤池水头损失爬升缓慢，拟适当延长反洗周期降低自用水率",
+				RiskLevel: "normal", RiskAssessment: "需同步观测出水SS及亚硝酸盐累积。",
+				RollbackPlan: "滤层压差达18kPa或出水浊度超1.5NTU时立即恢复24h强制反洗。",
+				ApplicantName: "陆凯旋", ApproverName: "张维明", ExecutorName: "深度处理班",
+				Status: "applied", AppliedAt: &appliedAt3,
+				ReviewNote: "准予试行，注意对比反洗水量下降幅度。",
+			},
+			{
+				ChangeCode: "PC-202612-008", PlantID: p1.ID, ProcessUnit: "disinfect",
+				ParamName: "紫外消毒模块功率档位", ParamUnit: "%", BeforeVal: "80", AfterVal: "90",
+				ChangeReason: "拟应对再生水大用户余氯联控前道生物负荷波动，起草提档预案",
+				RiskLevel: "normal", RiskAssessment: "电耗预计增加约0.004 kWh/m³。",
+				RollbackPlan: "连续7日粪大肠菌群远低于限值时回调至80%。",
+				ApplicantName: "周建平", ApproverName: "", ExecutorName: "",
+				Status: "draft",
+			},
 		}
 		for _, ch := range changeSeeds {
 			var cnt int64
@@ -2270,20 +3419,20 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 3. HJ 355-2019 在线仪表校准与比对台账（6 条）
+		// 3. HJ 355-2019 在线仪表校准与比对台账（10 条）
 		type calSeedSpec struct {
-			Code      string
-			PlantID   uint
-			Point     string
-			Factor    string
-			Model     string
-			CalType   string
-			StdVal    float64
-			AnaVal    float64
-			DaysAgo   int
-			Op        string
-			Rectify   string
-			Status    string
+			Code    string
+			PlantID uint
+			Point   string
+			Factor  string
+			Model   string
+			CalType string
+			StdVal  float64
+			AnaVal  float64
+			DaysAgo int
+			Op      string
+			Rectify string
+			Status  string
 		}
 		calSpecs := []calSeedSpec{
 			{"CAL-HJ355-202612-01", p0.ID, "总排口在线监测站 DW001", "COD", "HACH CODmax II", "standard_check", 50.0, 48.2, 2, "自控仪表班", "", "verified"},
@@ -2292,13 +3441,17 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			{"CAL-HJ355-202612-04", p1.ID, "进水在线监测站 IN002", "pH", "Mettler M400", "zero_span_drift", 6.86, 6.98, 5, "许晨曦", "", "verified"},
 			{"CAL-HJ355-202612-05", p2.ID, "总排口在线监测站 DW003", "TP", "岛津总磷分析仪 TP-4200", "actual_sample_compare", 0.30, 0.32, 26, "周建平", "", "recorded"},
 			{"CAL-HJ355-202612-06", p2.ID, "总排口明渠流量堰", "FLOW", "KROHNE OPTIFLUX", "zero_span_drift", 1200.0, 1228.0, 4, "陆凯旋", "", "verified"},
+			{"CAL-HJ355-202612-07", p0.ID, "总排口在线监测站 DW001", "TN", "E+H CA80TN", "actual_sample_compare", 8.50, 9.10, 12, "自控仪表班", "", "verified"},
+			{"CAL-HJ355-202612-08", p3.ID, "总排口在线监测站 DW004", "NH3N", "HACH Amtax sc", "zero_span_drift", 5.00, 5.72, 2, "陈启明", "已更换氨气敏电极膜头及内充液，等待复检比对。", "rectifying"},
+			{"CAL-HJ355-202612-09", p3.ID, "进水在线监测站 IN004", "COD", "力合科技 LF-COD", "standard_check", 100.0, 104.5, 6, "陈启明", "", "recorded"},
+			{"CAL-HJ355-202612-10", p4.ID, "总排口在线监测站 DW005", "TP", "HACH Phosphax sc", "standard_check", 0.50, 0.48, 3, "陆凯旋", "", "verified"},
 		}
+		calByCode := map[string]T48Hj355Calibration{}
 		for _, sp := range calSpecs {
-			var cnt int64
-			if err := tx.Model(&T48Hj355Calibration{}).Where("cal_code = ?", sp.Code).Count(&cnt).Error; err != nil {
-				return err
-			}
-			if cnt > 0 {
+			var existing T48Hj355Calibration
+			tx.Where("cal_code = ?", sp.Code).Limit(1).Find(&existing)
+			if existing.ID > 0 {
+				calByCode[sp.Code] = existing
 				continue
 			}
 			relErr, absErr, tolNote, qualified, cycleDays, _ := t48WwtpEvalHj355(sp.Factor, sp.CalType, sp.StdVal, sp.AnaVal)
@@ -2316,9 +3469,65 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			if err := tx.Create(&rec).Error; err != nil {
 				return err
 			}
+			calByCode[sp.Code] = rec
 		}
 
-		// 4. 再生水大用户与现行国标合同台账（4 家）
+		// 3B. HJ 355 仪器运维日志与 24h 零点/量程漂移明细（12 条）
+		type qcSeedSpec struct {
+			Code      string
+			CalCode   string
+			PlantID   uint
+			Point     string
+			Factor    string
+			DaysAgo   int
+			ZeroDrift float64
+			SpanDrift float64
+			BatchNo   string
+			Action    string
+			Tech      string
+			Remark    string
+		}
+		qcSpecs := []qcSeedSpec{
+			{"QC-HJ-202612-01", "CAL-HJ355-202612-01", p0.ID, "总排口在线监测站 DW001", "COD", 2, 1.2, 2.8, "K2Cr2O7-202611A", "标液核查/消解池窗口超声清洗", "顾涛", "漂移远低于±5%/±10%限值"},
+			{"QC-HJ-202612-02", "CAL-HJ355-202612-01", p0.ID, "总排口在线监测站 DW001", "COD", 9, 1.8, -3.4, "K2Cr2O7-202611A", "更换蠕动泵管与采样滤头", "顾涛", "更换后基线回归平稳"},
+			{"QC-HJ-202612-03", "CAL-HJ355-202612-02", p0.ID, "总排口在线监测站 DW001", "NH3N", 4, 0.9, 3.1, "NH3-STD-202612B", "清洗采样管路/核查显色剂余量", "沈强", "试剂液位85%，状态正常"},
+			{"QC-HJ-202612-04", "CAL-HJ355-202612-03", p1.ID, "总排口在线监测站 DW002", "COD", 1, 6.4, 12.6, "H2SO4-202610C", "紧急停机清洗光学消解池/更换计量阀", "周建平", "24h零点与量程漂移均超差，已转入整改工单"},
+			{"QC-HJ-202612-05", "CAL-HJ355-202612-03", p1.ID, "总排口在线监测站 DW002", "COD", 8, 2.5, 4.9, "H2SO4-202610C", "常规管路冲洗与废液桶清运", "周建平", "前期运行正常"},
+			{"QC-HJ-202612-06", "CAL-HJ355-202612-04", p1.ID, "进水在线监测站 IN002", "pH", 5, 1.1, 1.9, "BUF-PH686-202612", "电极活化与两点缓冲液标定", "许晨曦", "斜率98.6%，响应敏捷"},
+			{"QC-HJ-202612-07", "CAL-HJ355-202612-05", p2.ID, "总排口在线监测站 DW003", "TP", 6, 2.2, 5.8, "TP-MO-202611D", "更换钼酸铵显色试剂与滤膜", "林静雯", "注意核查下次30天手工比对日期"},
+			{"QC-HJ-202612-08", "CAL-HJ355-202612-06", p2.ID, "总排口明渠流量堰", "FLOW", 4, 0.6, 1.4, "-", "超声波液位探头擦拭与零点复核", "陆凯旋", "堰槽无淤积"},
+			{"QC-HJ-202612-09", "CAL-HJ355-202612-07", p0.ID, "总排口在线监测站 DW001", "TN", 5, 2.0, 4.2, "TN-K2S2O8-202611", "更换过硫酸钾消解液并排空管路气泡", "顾涛", "符合HJ 355漂移要求"},
+			{"QC-HJ-202612-10", "CAL-HJ355-202612-08", p3.ID, "总排口在线监测站 DW004", "NH3N", 2, -5.8, 11.2, "NH3-MEM-202612", "更换氨气敏电极膜头与参比内充液", "陈启明", "膜头老化致漂移超限，待24h稳定后复检"},
+			{"QC-HJ-202612-11", "CAL-HJ355-202612-09", p3.ID, "进水在线监测站 IN004", "COD", 6, 1.9, 3.8, "COD-STD-202612A", "粗格栅采样器滤网反吹清洗", "陈启明", "采样正常"},
+			{"QC-HJ-202612-12", "CAL-HJ355-202612-10", p4.ID, "总排口在线监测站 DW005", "TP", 3, -1.3, 2.6, "TP-STD-202612F", "标液核查与蠕动泵压力校准", "陆凯旋", "仪器状态良好"},
+		}
+		for _, qs := range qcSpecs {
+			var cnt int64
+			if err := tx.Model(&T49Hj355QcDetail{}).Where("qc_code = ?", qs.Code).Count(&cnt).Error; err != nil {
+				return err
+			}
+			if cnt > 0 {
+				continue
+			}
+			calID := calByCode[qs.CalCode].ID
+			rec := T49Hj355QcDetail{
+				QcCode: qs.Code, PlantID: qs.PlantID, CalibrationID: calID,
+				MonitorPoint: qs.Point, FactorCode: qs.Factor,
+				CheckDate:      now.AddDate(0, 0, -qs.DaysAgo).Format("2006-01-02"),
+				ZeroDriftPct:   qs.ZeroDrift,
+				SpanDriftPct:   qs.SpanDrift,
+				ReagentBatchNo: qs.BatchNo,
+				MaintAction:    qs.Action,
+				TechName:       qs.Tech,
+				Remark:         qs.Remark,
+			}
+			t48WwtpEvalHj355Qc(&rec)
+			if err := tx.Create(&rec).Error; err != nil {
+				return err
+			}
+		}
+
+		// 4. 再生水大用户与现行国标合同台账（7 家，三大国标全覆盖）
 		custSeeds := []T48ReclaimedCustomer{
 			{
 				CustomerCode: "RC-SZ-2026-001", PlantID: p0.ID, CustomerName: "华能苏州热电厂",
@@ -2339,7 +3548,7 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				UsageCategory: "landscape_env", WaterStandard: t48WwtpUsageStandard["landscape_env"],
 				ContractNo: "HT-RC-2026-031", AnnualQuotaWanM3: 960.0, UnitPriceYuan: 1.50,
 				PipelineDn: "DN500", ContactName: "唐志宏", Status: "active",
-				Note: "保障枯水期生态基流与河道活水循环，严格控制浊度与总磷指标。",
+				Note: "保障枯水期生态基流与河道活水循环，严格控制浊度与BOD5指标。",
 			},
 			{
 				CustomerCode: "RC-SZ-2026-004", PlantID: p3.ID, CustomerName: "高新区工业园冷却水站",
@@ -2347,6 +3556,27 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ContractNo: "HT-RC-2026-045", AnnualQuotaWanM3: 680.0, UnitPriceYuan: 2.15,
 				PipelineDn: "DN400", ContactName: "徐建辉", Status: "active",
 				Note: "服务电子制造园区集中空调冷却塔，协议要求余氯稳定不低于0.2mg/L。",
+			},
+			{
+				CustomerCode: "RC-SZ-2026-005", PlantID: p4.ID, CustomerName: "东湖环卫道路清扫补水站",
+				UsageCategory: "municipal_misc", WaterStandard: t48WwtpUsageStandard["municipal_misc"],
+				ContractNo: "HT-RC-2026-052", AnnualQuotaWanM3: 320.0, UnitPriceYuan: 1.65,
+				PipelineDn: "DN250", ContactName: "王海燕", Status: "active",
+				Note: "配备4座刷卡自动加水鹤管，供环卫洒水车与雾炮车全天候取用。",
+			},
+			{
+				CustomerCode: "RC-SZ-2026-006", PlantID: p0.ID, CustomerName: "苏州金鸡湖生态水系补水专线",
+				UsageCategory: "landscape_env", WaterStandard: t48WwtpUsageStandard["landscape_env"],
+				ContractNo: "HT-RC-2026-060", AnnualQuotaWanM3: 1100.0, UnitPriceYuan: 1.45,
+				PipelineDn: "DN500", ContactName: "韩松涛", Status: "active",
+				Note: "生态景观补水严控BOD5≤6mg/L及氨氮≤5mg/L。",
+			},
+			{
+				CustomerCode: "RC-SZ-2026-007", PlantID: p1.ID, CustomerName: "经开区新能源锂电冷却中心",
+				UsageCategory: "industrial_cooling", WaterStandard: t48WwtpUsageStandard["industrial_cooling"],
+				ContractNo: "HT-RC-2026-067", AnnualQuotaWanM3: 560.0, UnitPriceYuan: 2.05,
+				PipelineDn: "DN350", ContactName: "赵敏峰", Status: "suspended",
+				Note: "产线年度检修暂停取水，计划下月恢复。",
 			},
 		}
 		custByCode := map[string]T48ReclaimedCustomer{}
@@ -2363,44 +3593,37 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 5. 再生水产供销月度台账（4 条）
+		// 5. 再生水产供销月度台账（10 条，覆盖近 3 个月多厂，严格保证水量守恒与回用率 18%~62%）
 		c1Ref := custByCode["RC-SZ-2026-001"]
 		c2Ref := custByCode["RC-SZ-2026-002"]
 		c3Ref := custByCode["RC-SZ-2026-003"]
 		c4Ref := custByCode["RC-SZ-2026-004"]
+		c5Ref := custByCode["RC-SZ-2026-005"]
+		c6Ref := custByCode["RC-SZ-2026-006"]
+		mkLog := func(code string, pid uint, cu T48ReclaimedCustomer, period string, capVal, days, load, prodRatio, supShare, selfShare, turb, cl2, bod5, nh3n float64, status, note string) T48ReclaimedSupplyLog {
+			treated := t48WwtpRound2(capVal * days * load)
+			prod := t48WwtpRound2(treated * prodRatio)
+			sup := t48WwtpRound2(prod * supShare)
+			self := t48WwtpRound2(prod * selfShare)
+			return T48ReclaimedSupplyLog{
+				LogCode: code, PlantID: pid, CustomerID: cu.ID, CustomerName: cu.CustomerName,
+				Period: period, WwtpTreatedWanM3: treated,
+				ProducedWanM3: prod, SuppliedWanM3: sup, SelfUsedWanM3: self,
+				TurbidityNtu: turb, ResidualChlorine: cl2, Bod5MgL: bod5, Nh3nMgL: nh3n,
+				UnitPriceYuan: cu.UnitPriceYuan, Status: status, QualityNote: note,
+			}
+		}
 		logSeeds := []T48ReclaimedSupplyLog{
-			{
-				LogCode: "RL-202611-PJ", PlantID: p0.ID, CustomerID: c1Ref.ID, CustomerName: c1Ref.CustomerName,
-				Period: prevPeriod, WwtpTreatedWanM3: t48WwtpRound2(c0 * 30 * 0.83),
-				ProducedWanM3: 175.0, SuppliedWanM3: 148.5, SelfUsedWanM3: 21.0,
-				TurbidityNtu: 1.8, ResidualChlorine: 0.48, Bod5MgL: 4.2, Nh3nMgL: 0.9,
-				UnitPriceYuan: c1Ref.UnitPriceYuan, Status: "settled",
-				QualityNote: "连续30日浊度与余氯全面优于GB/T 19923-2024工业冷却要求，已与热电厂确认对账。",
-			},
-			{
-				LogCode: "RL-202612-YC", PlantID: p1.ID, CustomerID: c2Ref.ID, CustomerName: c2Ref.CustomerName,
-				Period: curPeriod, WwtpTreatedWanM3: t48WwtpRound2(c1 * 20 * 0.80),
-				ProducedWanM3: 48.0, SuppliedWanM3: 33.2, SelfUsedWanM3: 11.5,
-				TurbidityNtu: 2.6, ResidualChlorine: 0.35, Bod5MgL: 5.8, Nh3nMgL: 1.4,
-				UnitPriceYuan: c2Ref.UnitPriceYuan, Status: "draft",
-				QualityNote: "市政取水栓月度在途水量汇总，待月底联合抄表后结算。",
-			},
-			{
-				LogCode: "RL-202612-HQ", PlantID: p2.ID, CustomerID: c3Ref.ID, CustomerName: c3Ref.CustomerName,
-				Period: curPeriod, WwtpTreatedWanM3: t48WwtpRound2(c2 * 20 * 0.76),
-				ProducedWanM3: 38.0, SuppliedWanM3: 28.5, SelfUsedWanM3: 6.2,
-				TurbidityNtu: 1.4, ResidualChlorine: 0.30, Bod5MgL: 3.9, Nh3nMgL: 0.7,
-				UnitPriceYuan: c3Ref.UnitPriceYuan, Status: "settled",
-				QualityNote: "湿地景观补水水质达标稳定，生态活水补给量同比提升12%。",
-			},
-			{
-				LogCode: "RL-202612-JH", PlantID: p3.ID, CustomerID: c4Ref.ID, CustomerName: c4Ref.CustomerName,
-				Period: curPeriod, WwtpTreatedWanM3: t48WwtpRound2(c3 * 20 * 0.75),
-				ProducedWanM3: 64.0, SuppliedWanM3: 52.8, SelfUsedWanM3: 8.6,
-				TurbidityNtu: 5.8, ResidualChlorine: 0.16, Bod5MgL: 7.4, Nh3nMgL: 1.9,
-				UnitPriceYuan: c4Ref.UnitPriceYuan, Status: "draft",
-				QualityNote: "",
-			},
+			mkLog("RL-202610-PJ", p0.ID, c1Ref, prev2Period, c0, 31, 0.81, 0.42, 0.80, 0.14, 1.9, 0.44, 4.3, 1.0, "settled", "10月连续31日出水达标，已与热电厂核对签章。"),
+			mkLog("RL-202610-YC", p1.ID, c2Ref, prev2Period, c1, 31, 0.78, 0.28, 0.74, 0.18, 2.4, 0.36, 5.2, 1.3, "settled", "市政绿化洒水稳定取用，已完成结算。"),
+			mkLog("RL-202610-HQ", p2.ID, c3Ref, prev2Period, c2, 31, 0.75, 0.36, 0.78, 0.15, 1.5, 0.32, 4.1, 0.8, "settled", "湿地景观生态基流补水达标。"),
+			mkLog("RL-202611-PJ", p0.ID, c1Ref, prevPeriod, c0, 30, 0.83, 0.45, 0.82, 0.13, 1.8, 0.48, 4.2, 0.9, "settled", "连续30日浊度与余氯全面优于GB/T 19923-2024工业冷却要求，已与热电厂确认对账。"),
+			mkLog("RL-202611-YC", p1.ID, c2Ref, prevPeriod, c1, 30, 0.79, 0.30, 0.75, 0.17, 2.2, 0.38, 5.0, 1.2, "settled", "城市杂用水质抽检全部合格，已结清。"),
+			mkLog("RL-202611-DH", p4.ID, c5Ref, prevPeriod, c4, 30, 0.77, 0.34, 0.76, 0.16, 2.8, 0.40, 5.6, 1.5, "settled", "环卫洒水车刷卡水量与总表核对一致。"),
+			mkLog("RL-202612-PJ", p0.ID, c6Ref, curPeriod, c0, 20, 0.84, 0.48, 0.80, 0.14, 1.6, 0.34, 4.6, 0.8, "settled", "金鸡湖景观补水BOD5严格控制在6mg/L以下，优于GB/T 18921-2019。"),
+			mkLog("RL-202612-YC", p1.ID, c2Ref, curPeriod, c1, 20, 0.80, 0.32, 0.74, 0.18, 2.6, 0.35, 5.8, 1.4, "draft", "市政取水栓月度在途水量汇总，待月底联合抄表后结算。"),
+			mkLog("RL-202612-HQ", p2.ID, c3Ref, curPeriod, c2, 20, 0.76, 0.40, 0.76, 0.16, 1.4, 0.30, 3.9, 0.7, "settled", "湿地景观补水水质达标稳定，生态活水补给量同比提升12%。"),
+			mkLog("RL-202612-JH", p3.ID, c4Ref, curPeriod, c3, 20, 0.75, 0.38, 0.79, 0.14, 5.8, 0.16, 7.4, 1.9, "draft", ""),
 		}
 		for _, lg := range logSeeds {
 			t48WwtpEvalSupplyMetrics(&lg)

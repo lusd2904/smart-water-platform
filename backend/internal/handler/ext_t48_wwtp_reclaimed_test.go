@@ -87,6 +87,8 @@ func t48WwtpSetupTest(t *testing.T, seedDemo bool) *t48WwtpTestCtx {
 	})
 	ctx.h.registerT48WwtpReclaimed(api)
 	if !seedDemo {
+		db.Where("1 = 1").Delete(&T49Hj355QcDetail{})
+		db.Where("1 = 1").Delete(&T49WwtpBioDiagnostic{})
 		db.Where("1 = 1").Delete(&T48ReclaimedSupplyLog{})
 		db.Where("1 = 1").Delete(&T48ReclaimedCustomer{})
 		db.Where("1 = 1").Delete(&T48Hj355Calibration{})
@@ -515,14 +517,31 @@ func TestT48WwtpDemoDataEmptyGuardAndIdempotent(t *testing.T) {
 	if err := PolishT48WwtpReclaimedDemoData(ctx.h.DB); err != nil {
 		t.Fatalf("第二次调用幂等初始化失败: %v", err)
 	}
-	var cPlan, cChg, cCal, cCust, cLog int64
+	var cPlan, cBio, cChg, cCal, cQc, cCust, cLog int64
 	ctx.h.DB.Model(&T48WwtpProdPlan{}).Count(&cPlan)
+	ctx.h.DB.Model(&T49WwtpBioDiagnostic{}).Count(&cBio)
 	ctx.h.DB.Model(&T48WwtpProcessChange{}).Count(&cChg)
 	ctx.h.DB.Model(&T48Hj355Calibration{}).Count(&cCal)
+	ctx.h.DB.Model(&T49Hj355QcDetail{}).Count(&cQc)
 	ctx.h.DB.Model(&T48ReclaimedCustomer{}).Count(&cCust)
 	ctx.h.DB.Model(&T48ReclaimedSupplyLog{}).Count(&cLog)
-	if cPlan != 5 || cChg != 5 || cCal != 6 || cCust != 4 || cLog != 4 {
-		t.Fatalf("幂等行数异常: plans=%d changes=%d cals=%d customers=%d logs=%d", cPlan, cChg, cCal, cCust, cLog)
+	if cPlan != 10 || cBio != 10 || cChg != 8 || cCal != 10 || cQc != 12 || cCust != 7 || cLog != 10 {
+		t.Fatalf("幂等行数异常: plans=%d bios=%d changes=%d cals=%d qcs=%d customers=%d logs=%d", cPlan, cBio, cChg, cCal, cQc, cCust, cLog)
+	}
+
+	// 校验所有再生水种子严格满足水量守恒且回用率不超 100%
+	var allLogs []T48ReclaimedSupplyLog
+	ctx.h.DB.Find(&allLogs)
+	for _, lg := range allLogs {
+		if lg.ProducedWanM3 > lg.WwtpTreatedWanM3+1e-6 {
+			t.Fatalf("再生水种子 %s 违反产水量<=处理总量: prod=%.2f treated=%.2f", lg.LogCode, lg.ProducedWanM3, lg.WwtpTreatedWanM3)
+		}
+		if lg.SuppliedWanM3+lg.SelfUsedWanM3 > lg.ProducedWanM3+1e-6 {
+			t.Fatalf("再生水种子 %s 违反外供+自用<=产水量: sup=%.2f self=%.2f prod=%.2f", lg.LogCode, lg.SuppliedWanM3, lg.SelfUsedWanM3, lg.ProducedWanM3)
+		}
+		if lg.ReuseRatePct < 15 || lg.ReuseRatePct > 65 {
+			t.Fatalf("再生水种子 %s 回用率 %.2f%% 偏离合理区间 15%%~65%%", lg.LogCode, lg.ReuseRatePct)
+		}
 	}
 
 	// 校验总览返回
@@ -532,7 +551,168 @@ func TestT48WwtpDemoDataEmptyGuardAndIdempotent(t *testing.T) {
 		t.Fatalf("总览查询失败 (%d): %v", code, ov)
 	}
 	od := t48WwtpDataMap(t, ov)
-	if od["hj355TotalCount"].(float64) != 6 {
-		t.Fatalf("总览 hj355TotalCount 应为 6，实际 %v", od["hj355TotalCount"])
+	if od["hj355TotalCount"].(float64) != 10 {
+		t.Fatalf("总览 hj355TotalCount 应为 10，实际 %v", od["hj355TotalCount"])
+	}
+	if od["bioDiagCount"].(float64) != 10 {
+		t.Fatalf("总览 bioDiagCount 应为 10，实际 %v", od["bioDiagCount"])
+	}
+	if od["hj355QcCount"].(float64) != 12 {
+		t.Fatalf("总览 hj355QcCount 应为 12，实际 %v", od["hj355QcCount"])
+	}
+	if len(od["reclaimedMonthTrend"].([]any)) != 3 {
+		t.Fatalf("总览 reclaimedMonthTrend 应包含近 3 个月，实际 %v", od["reclaimedMonthTrend"])
+	}
+	if len(od["bioTrendSeries"].([]any)) == 0 {
+		t.Fatalf("总览 bioTrendSeries 不应为空")
+	}
+}
+
+func TestT49WwtpBioDiagHj355QcAndReclaimedDetail(t *testing.T) {
+	ctx := t48WwtpSetupTest(t, false)
+	ctx.plants = []uint{1, 2}
+
+	// 1. 生化工艺诊断参数门禁
+	badPayloads := []map[string]any{
+		{"plantId": 1, "inflowM3d": 0, "mlssMgL": 3200, "aerobicVolM3": 50000, "inTnMgL": 35, "mlvssRatio": 0.7},
+		{"plantId": 1, "inflowM3d": 100000, "mlssMgL": -100, "aerobicVolM3": 50000, "inTnMgL": 35, "mlvssRatio": 0.7},
+		{"plantId": 1, "inflowM3d": 100000, "mlssMgL": 3200, "aerobicVolM3": 0, "inTnMgL": 35, "mlvssRatio": 0.7},
+		{"plantId": 1, "inflowM3d": 100000, "mlssMgL": 3200, "aerobicVolM3": 50000, "inTnMgL": 0, "mlvssRatio": 0.7},
+		{"plantId": 1, "inflowM3d": 100000, "mlssMgL": 3200, "aerobicVolM3": 50000, "inTnMgL": 35, "mlvssRatio": 1.2},
+	}
+	for i, bp := range badPayloads {
+		code, _ := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/bio-diagnostics", bp)
+		if code != http.StatusBadRequest {
+			t.Fatalf("生化诊断门禁 #%d 应返回 400，实际 %d", i, code)
+		}
+	}
+
+	// 2. 丝状菌污泥膨胀自动识别：SV30=62, MLSS=3400 -> SVI=182.35 > 150
+	code, res := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/bio-diagnostics", map[string]any{
+		"diagCode": "BIO-T49-BULK", "plantId": 1, "diagDate": "2026-12-18",
+		"inflowM3d": 120000, "inCodMgL": 290, "inBod5MgL": 120, "inTnMgL": 40, "inTpMgL": 4.0,
+		"outTnMgL": 9.5, "outTpMgL": 0.25, "mlssMgL": 3400, "mlvssRatio": 0.70, "sv30Pct": 62,
+		"aerobicVolM3": 54000, "airFlowNm3d": 650000, "actualCarbonKgD": 3200, "actualPacKgD": 3600,
+		"waterTempC": 11.5,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("新增污泥膨胀诊断失败 (%d): %v", code, res)
+	}
+	bd := t48WwtpDataMap(t, res)
+	if !t48WwtpAlmost(bd["sviMlG"].(float64), 182.35, 0.05) {
+		t.Fatalf("SVI 应为 182.35 mL/g，实际 %v", bd["sviMlG"])
+	}
+	if bd["diagStatus"] != "sludge_bulking" {
+		t.Fatalf("SVI>150 应判 sludge_bulking，实际 %v", bd["diagStatus"])
+	}
+	if !t48WwtpAlmost(bd["cnRatio"].(float64), 3.0, 0.02) {
+		t.Fatalf("C/N 应为 3.0，实际 %v", bd["cnRatio"])
+	}
+	bulkID := uint(bd["id"].(float64))
+
+	// 生化详情接口
+	code, detRes := t48WwtpDoJSON(t, ctx.r, http.MethodGet, fmt.Sprintf("/api/biz/t48-wwtp/bio-diagnostics/%d/detail", bulkID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("查询生化诊断详情失败 (%d): %v", code, detRes)
+	}
+	if len(t48WwtpDataMap(t, detRes)["metrics"].([]any)) != 6 {
+		t.Fatalf("生化诊断详情应返回 6 项机理卡片")
+	}
+
+	// 3. 过曝气识别：气水比 = 780000/100000 = 7.8 > 7.0
+	code, airRes := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/bio-diagnostics", map[string]any{
+		"diagCode": "BIO-T49-AIR", "plantId": 1, "diagDate": "2026-12-19",
+		"inflowM3d": 100000, "inCodMgL": 310, "inBod5MgL": 160, "inTnMgL": 35, "inTpMgL": 3.8,
+		"outTnMgL": 8.0, "outTpMgL": 0.22, "mlssMgL": 3500, "mlvssRatio": 0.70, "sv30Pct": 38,
+		"aerobicVolM3": 50000, "airFlowNm3d": 780000, "actualCarbonKgD": 0, "actualPacKgD": 3000,
+		"waterTempC": 14.0,
+	})
+	if code != http.StatusOK || t48WwtpDataMap(t, airRes)["diagStatus"] != "over_aeration" {
+		t.Fatalf("气水比 7.8 应判 over_aeration，实际 (%d) %v", code, airRes)
+	}
+
+	// 4. 低碳源识别：C/N = 120/40 = 3.0 < 4.0
+	code, cnRes := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/bio-diagnostics", map[string]any{
+		"diagCode": "BIO-T49-LOWCN", "plantId": 1, "diagDate": "2026-12-19",
+		"inflowM3d": 100000, "inCodMgL": 260, "inBod5MgL": 120, "inTnMgL": 40, "inTpMgL": 3.8,
+		"outTnMgL": 9.0, "outTpMgL": 0.22, "mlssMgL": 3500, "mlvssRatio": 0.70, "sv30Pct": 38,
+		"aerobicVolM3": 50000, "airFlowNm3d": 540000, "actualCarbonKgD": 5400, "actualPacKgD": 3000,
+		"waterTempC": 11.0,
+	})
+	if code != http.StatusOK || t48WwtpDataMap(t, cnRes)["diagStatus"] != "low_cn" {
+		t.Fatalf("C/N=3.0 应判 low_cn，实际 (%d) %v", code, cnRes)
+	}
+
+	// 5. 工艺变更详情联动最新生化诊断基线
+	_, chgCreate := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/process-changes", map[string]any{
+		"changeCode": "PC-T49-D1", "plantId": 1, "processUnit": "blower",
+		"paramName": "气水比上限", "paramUnit": "Nm³/m³", "beforeVal": "7.8", "afterVal": "5.8",
+		"changeReason": "消除过曝气", "riskLevel": "high", "rollbackPlan": "末段DO<1.5恢复至6.8",
+	})
+	chgID := uint(t48WwtpDataMap(t, chgCreate)["id"].(float64))
+	code, chgDet := t48WwtpDoJSON(t, ctx.r, http.MethodGet, fmt.Sprintf("/api/biz/t48-wwtp/process-changes/%d/detail", chgID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("查询工艺变更详情失败 (%d): %v", code, chgDet)
+	}
+	if t48WwtpDataMap(t, chgDet)["latestBioDiag"] == nil {
+		t.Fatalf("工艺变更详情应关联厂站最新生化诊断基线")
+	}
+
+	// 6. HJ 355 24h 漂移子表：超差自动判不合格
+	_, calRes := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/hj355-calibrations", map[string]any{
+		"calCode": "CAL-T49-01", "plantId": 1, "monitorPoint": "总排口 DW001",
+		"factorCode": "COD", "calType": "standard_check", "stdOrLabVal": 50.0, "analyzerVal": 51.0,
+	})
+	calID := uint(t48WwtpDataMap(t, calRes)["id"].(float64))
+	code, qcBad := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/hj355-qc", map[string]any{
+		"qcCode": "QC-T49-BAD", "plantId": 1, "calibrationId": calID, "factorCode": "COD",
+		"zeroDriftPct": 6.2, "spanDriftPct": 4.0, "reagentBatchNo": "K2Cr-01", "maintAction": "清洗光学窗",
+	})
+	if code != http.StatusOK || t48WwtpDataMap(t, qcBad)["driftPass"] != false {
+		t.Fatalf("24h 零点漂移 6.2%% 应自动判 driftPass=false，实际 (%d) %v", code, qcBad)
+	}
+	code, qcOk := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/hj355-qc", map[string]any{
+		"qcCode": "QC-T49-OK", "plantId": 1, "calibrationId": calID, "factorCode": "COD",
+		"zeroDriftPct": 1.8, "spanDriftPct": -4.5, "reagentBatchNo": "K2Cr-02", "maintAction": "标液核查",
+	})
+	if code != http.StatusOK || t48WwtpDataMap(t, qcOk)["driftPass"] != true {
+		t.Fatalf("漂移 1.8%%/-4.5%% 应判 driftPass=true，实际 (%d) %v", code, qcOk)
+	}
+	code, calDet := t48WwtpDoJSON(t, ctx.r, http.MethodGet, fmt.Sprintf("/api/biz/t48-wwtp/hj355-calibrations/%d/detail", calID), nil)
+	if code != http.StatusOK || len(t48WwtpDataMap(t, calDet)["qcDetails"].([]any)) != 2 {
+		t.Fatalf("校准详情应关联 2 条 24h 漂移记录，实际 (%d) %v", code, calDet)
+	}
+
+	// 7. 再生水国标逐项限值比对（景观补水 GB/T 18921-2019 BOD5 限值 ≤6.0）
+	_, cuRes := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/reclaimed-customers", map[string]any{
+		"customerCode": "RC-T49-LAND", "plantId": 1, "customerName": "生态湿地补水站",
+		"usageCategory": "landscape_env", "contractNo": "HT-T49-01",
+		"annualQuotaWanM3": 500, "unitPriceYuan": 1.50,
+	})
+	cuID := uint(t48WwtpDataMap(t, cuRes)["id"].(float64))
+	_, lgRes := t48WwtpDoJSON(t, ctx.r, http.MethodPost, "/api/biz/t48-wwtp/reclaimed-logs", map[string]any{
+		"logCode": "RL-T49-LAND", "plantId": 1, "customerId": cuID, "period": "2026-12",
+		"wwtpTreatedWanM3": 400, "producedWanM3": 160, "suppliedWanM3": 120, "selfUsedWanM3": 20,
+		"turbidityNtu": 2.0, "residualChlorine": 0.30, "bod5MgL": 7.5, "nh3nMgL": 1.2, "unitPriceYuan": 1.50,
+	})
+	lgID := uint(t48WwtpDataMap(t, lgRes)["id"].(float64))
+	code, lgDet := t48WwtpDoJSON(t, ctx.r, http.MethodGet, fmt.Sprintf("/api/biz/t48-wwtp/reclaimed-logs/%d/detail", lgID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("查询再生水国标详情失败 (%d): %v", code, lgDet)
+	}
+	ld := t48WwtpDataMap(t, lgDet)
+	if ld["standardCode"] != "GB/T 18921-2019" {
+		t.Fatalf("景观补水应匹配 GB/T 18921-2019，实际 %v", ld["standardCode"])
+	}
+	if ld["overallStandardPass"] != false {
+		t.Fatalf("景观补水 BOD5=7.5>6.0 应判 overallStandardPass=false，实际 %v", ld["overallStandardPass"])
+	}
+	checks := ld["standardChecks"].([]any)
+	if len(checks) != 6 {
+		t.Fatalf("国标逐项比对表应含 6 项指标，实际 %d", len(checks))
+	}
+	stmt := ld["statement"].(map[string]any)
+	if stmt["statementNo"] != "STM-RL-T49-LAND" {
+		t.Fatalf("对账单号异常: %v", stmt["statementNo"])
 	}
 }
