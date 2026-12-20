@@ -1,7 +1,8 @@
 // 工程建设与转固总控台：概算红黄绿灯、设计变更超概拦截、进度款、竣工验收与一键转固。
 import { useState } from 'react'
+import { http } from '../../api'
 import {
-  biz, useLoad, useAct, Card, Stat, Tag, Btn, Loading, Table, Drawer, Field, Input, Area, Select, PlantSelect,
+  biz, useLoad, useAct, useQS, useBiz, Card, Stat, Tag, Btn, Loading, Table, Drawer, Field, Input, Area, Select, PlantSelect,
   Check, fmtN,
 } from './kit'
 
@@ -43,15 +44,27 @@ function previewRatio(project, amount) {
 }
 
 export default function ProjectLifecycle() {
+  const [qs, setQs] = useQS()
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('project.edit')
+  const focusId = Number(qs('id')) || null
   const list = useLoad(() => biz.get('/t41-group/projects'), [])
+  const legacySt = useLoad(() => http.get('/cockpit/projects').catch(() => null), [])
   const [pick, setPick] = useState(null)
   const [creating, setCreating] = useState(false)
-  const detail = useLoad(() => pick ? biz.get(`/t41-group/projects/${pick}`) : Promise.resolve(null), [pick])
-  const reload = () => { list.reload(); if (pick) detail.reload() }
+  const activeId = pick ?? focusId
+  const detail = useLoad(() => activeId ? biz.get(`/t41-group/projects/${activeId}`) : Promise.resolve(null), [activeId])
+  const reload = () => { list.reload(); legacySt.reload(); if (activeId) detail.reload() }
   const stats = list.data?.stats
   const project = detail.data?.project
   return <>
     <div className="biz-alert biz-warn">累计承诺（合同额 + 已批变更）超过批复概算 90% 亮黄灯；超过 100% 且没有集团超概批复文号时，批准会被拒绝并亮红灯。只有竣工验收合格的工程可以一键转固，已转固的不能再转。</div>
+    {focusId && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <span>已通过深链定位到工程记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+        <Btn sm onClick={() => { setQs({ id: '' }); if (pick === focusId) setPick(null) }}>清除定位</Btn>
+      </div>
+    )}
     {!list.data ? <Loading st={list} /> : <>
       <div className="biz-stats">
         <Stat k="工程总数" v={stats?.total} unit="项" icon="folder" tone="blue" />
@@ -61,8 +74,8 @@ export default function ProjectLifecycle() {
         <Stat k="批复概算" v={fmtN(stats?.budgetWan)} unit="万元" icon="chart" tone="aqua" />
         <Stat k="累计已付" v={fmtN(stats?.paidWan)} unit="万元" icon="clipboard" tone="purple" />
       </div>
-      <Card flush title="涉水工程台账" sub="承诺额 / 批复概算" ext={<Btn kind="pri" onClick={() => setCreating(true)}>+ 新建立项</Btn>}>
-        <Table rows={list.data.list || []} empty="还没有涉水工程" selected={pick} onRow={row => setPick(row.id)} columns={[
+      <Card flush title="涉水工程台账" sub="承诺额 / 批复概算" ext={canEdit ? <Btn kind="pri" onClick={() => setCreating(true)}>+ 新建立项</Btn> : null}>
+        <Table rows={list.data.list || []} empty="还没有涉水工程" selected={activeId} onRow={row => setPick(row.id)} columns={[
           { k: 'projCode', t: '工程编号', w: 130 },
           { k: 'projName', t: '工程名称', w: 180 },
           { k: 'projType', t: '类型', w: 100 },
@@ -76,12 +89,61 @@ export default function ProjectLifecycle() {
         ]} />
       </Card>
     </>}
-    {project && <ProjectDetail data={detail.data} reload={reload} loading={detail.loading} />}
-    {creating && <ProjectForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
+    {project && <ProjectDetail data={detail.data} reload={reload} loading={detail.loading} canEdit={canEdit} />}
+    <LegacyProjectsPanel st={legacySt} />
+    {creating && canEdit && <ProjectForm onClose={() => setCreating(false)} onDone={() => { setCreating(false); list.reload() }} />}
   </>
 }
 
-function ProjectDetail({ data, reload, loading }) {
+function LegacyProjectsPanel({ st }) {
+  const [expand, setExpand] = useState(false)
+  const d = st.data
+  const stats = d?.stats || {}
+  const list = d?.list || []
+  const shown = expand ? list : list.slice(0, 10)
+  return (
+    <Card
+      flush
+      style={{ marginTop: 16 }}
+      title="存量工程建设台账对照（只读 · 原驾驶舱 projects 表）"
+      sub="数据来源：GET /api/cockpit/projects（与新全生命周期项目台账 t41_water_projects 并排对照）"
+      icon="book"
+      ext={<>
+        {list.length > 10 && <Btn sm onClick={() => setExpand(v => !v)}>{expand ? '收起列表' : `展开全部 (${list.length})`}</Btn>}
+        <Btn sm icon="refresh" onClick={st.reload}>刷新对照</Btn>
+      </>}
+    >
+      <div style={{ padding: '12px 16px 0' }}>
+        <div className="biz-stats">
+          <Stat k="存量工程总数" v={d ? (stats.count ?? '--') : '--'} unit="项" icon="folder" tone="blue" />
+          <Stat k="总预算投资" v={d && stats.budget != null ? fmtN(stats.budget, 1) : '--'} unit="万元" icon="money" tone="aqua" />
+          <Stat k="累计已完成" v={d && stats.spent != null ? fmtN(stats.spent, 1) : '--'} unit="万元" icon="chart" tone="purple" />
+          <Stat k="按期推进率" v={d && stats.onTimeRate != null ? fmtN(stats.onTimeRate, 1) : '--'} unit="%" icon="checkCircle" tone="green" />
+          <Stat k="滞后/延期项" v={d ? (stats.delayed ?? '--') : '--'} unit="项" icon="alert" tone={(stats.delayed ?? 0) > 0 ? 'red' : 'green'} />
+        </div>
+      </div>
+      <Table
+        rows={shown}
+        loading={st.loading}
+        empty={d === null ? '暂未获取到存量工程台账（已优雅降级，不影响主业务）' : '暂无存量工程记录'}
+        columns={[
+          { k: 'code', t: '项目编号', w: 120, r: r => <b>{r.code || '--'}</b> },
+          { k: 'name', t: '项目名称', w: 210 },
+          { k: 'type', t: '工程类型', w: 100, r: r => r.type || '--' },
+          { k: 'plantName', t: '归属厂站', w: 115, r: r => r.plantName || '--' },
+          { k: 'budget', t: '预算(万元)', w: 102, num: true, r: r => r.budget == null ? '--' : fmtN(r.budget, 1) },
+          { k: 'spent', t: '已投(万元)', w: 102, num: true, r: r => r.spent == null ? '--' : fmtN(r.spent, 1) },
+          { k: 'spendRate', t: '支付率', w: 84, num: true, r: r => r.spendRate == null ? '--' : `${fmtN(r.spendRate, 1)}%` },
+          { k: 'progress', t: '实际/计划', w: 115, num: true, r: r => `${r.progress == null ? '--' : fmtN(r.progress, 0)}% / ${r.planProgress == null ? '--' : fmtN(r.planProgress, 0)}%` },
+          { k: 'owner', t: '负责人', w: 88, r: r => r.owner || '--' },
+          { k: 'status', t: '状态', w: 96, r: r => <Tag c={r.delayed ? 'red' : r.status === '完工' ? 'green' : r.status === '在建' ? 'blue' : 'gray'} dot>{r.status || '--'}</Tag> },
+        ]}
+      />
+    </Card>
+  )
+}
+
+function ProjectDetail({ data, reload, loading, canEdit }) {
   const project = data.project
   const [changeOn, setChangeOn] = useState(false)
   const [payOn, setPayOn] = useState(false)
@@ -99,32 +161,32 @@ function ProjectDetail({ data, reload, loading }) {
       <Stat k="已转固设备" v={project.transferredCount} unit="台" icon="cpu" tone={project.transferredToAsset ? 'green' : 'gray'} />
     </div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-      <Btn kind="pri" disabled={busy || project.status === 'accepted' || project.status === 'transferred'} onClick={accept}>竣工验收合格</Btn>
-      <Btn kind="ok" disabled={busy || !canTransfer} onClick={transfer}>一键转固生成设备资产</Btn>
+      {canEdit && <Btn kind="pri" disabled={busy || project.status === 'accepted' || project.status === 'transferred'} onClick={accept}>竣工验收合格</Btn>}
+      {canEdit && <Btn kind="ok" disabled={busy || !canTransfer} onClick={transfer}>一键转固生成设备资产</Btn>}
       {!canTransfer && <span className="biz-muted">{project.transferredToAsset ? '该工程已转固，不能重复生成资产。' : '需先竣工验收合格，才能转固。'}</span>}
     </div>
     <div className="biz-grid2">
-      <Card flush title="设计变更与超概审批" ext={<Btn sm onClick={() => setChangeOn(true)}>+ 登记变更</Btn>}>
+      <Card flush title="设计变更与超概审批" ext={canEdit ? <Btn sm onClick={() => setChangeOn(true)}>+ 登记变更</Btn> : null}>
         <Table rows={data.changes || []} empty="还没有设计变更" columns={[
           { k: 'changeCode', t: '变更单号', w: 150 },
           { k: 'reason', t: '原因', w: 180 },
           { k: 'amountWan', t: '金额(万元)', w: 110, num: true, r: row => fmtN(row.amountWan) },
           { k: 'groupApproveRef', t: '集团批复', w: 150, r: row => row.groupApproved ? (row.groupApproveRef || '已批复') : <span className="biz-muted">未附文号</span> },
           { k: 'status', t: '状态', w: 80, r: row => <Tag c={row.status === 'approved' ? 'green' : row.status === 'rejected' ? 'red' : 'orange'}>{CHANGE_NAME[row.status] || row.status}</Tag> },
-          { k: 'op', t: '操作', w: 120, r: row => row.status === 'pending' ? <span style={{ display: 'flex', gap: 6 }}>
+          { k: 'op', t: '操作', w: 120, r: row => row.status === 'pending' && canEdit ? <span style={{ display: 'flex', gap: 6 }}>
             <Btn sm kind="link" onClick={() => setApprove(row)}>审批</Btn>
             <Btn sm kind="link" onClick={() => run(() => biz.post(`/t41-group/changes/${row.id}/reject`), '已驳回变更').then(ok => ok && reload())}>驳回</Btn>
           </span> : (row.approver || '') },
         ]} />
       </Card>
-      <Card flush title="进度款台账" ext={<Btn sm onClick={() => setPayOn(true)}>+ 登记进度款</Btn>}>
+      <Card flush title="进度款台账" ext={canEdit ? <Btn sm onClick={() => setPayOn(true)}>+ 登记进度款</Btn> : null}>
         <Table rows={data.payments || []} empty="还没有进度款" columns={[
           { k: 'payCode', t: '支付单号', w: 150 },
           { k: 'milestone', t: '节点', w: 140 },
           { k: 'payAmountWan', t: '金额(万元)', w: 110, num: true, r: row => fmtN(row.payAmountWan) },
           { k: 'payRatioPct', t: '占合同', w: 90, num: true, r: row => row.payRatioPct == null ? '--' : `${fmtN(row.payRatioPct, 2)}%` },
           { k: 'status', t: '状态', w: 90, r: row => <Tag c={row.status === 'paid' ? 'green' : 'orange'}>{PAY_NAME[row.status] || row.status}</Tag> },
-          { k: 'op', t: '操作', w: 90, r: row => row.status === 'pending'
+          { k: 'op', t: '操作', w: 90, r: row => row.status === 'pending' && canEdit
             ? <Btn sm kind="link" onClick={() => run(() => biz.put(`/t41-group/payments/${row.id}`, { status: 'paid' }), '已确认支付').then(ok => ok && reload())}>确认支付</Btn>
             : (row.payDate || '') },
         ]} />

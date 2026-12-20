@@ -1,8 +1,8 @@
 // 八大高危作业票办理：签发、复工、关票的硬门禁由服务端判定，页面只展示倒计时和 400 原因。
 import React, { useEffect, useState } from 'react'
 import {
-  biz, useLoad, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
-  Drawer, Modal, Field, Input, Area, Select, PlantSelect, Check, fmtT,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager,
+  Drawer, Modal, Field, Input, Area, Select, PlantSelect, Check, fmtT, fmtN,
 } from './kit'
 
 const PERMIT_TYPES = [
@@ -37,6 +37,12 @@ const TABS = [
   { k: 'permits', n: '高危作业票办理与硬门禁监控', icon: 'shield' },
   { k: 'gas', n: '气体检测历史与现场复测', icon: 'activity' },
   { k: 'certs', n: '特种作业持证台账', icon: 'users' },
+  { k: 'legacy', n: '历史作业票归档', icon: 'folder' },
+]
+const LEGACY_STATUS_COLOR = { 待审批: 'orange', 作业中: 'blue', 已关闭: 'gray', 已完成: 'green', 已作废: 'red' }
+const LEGACY_SRC_OPTS = [
+  { v: 'plant', n: '厂站有限空间票 (ww_confined_permits)' },
+  { v: 'group', n: '集团高危作业票 (safety_permits)' },
 ]
 
 const needsGas = type => type === 'confined_space' || type === 'hot_work'
@@ -100,8 +106,15 @@ function defaultPhase(status) {
 }
 
 export default function HsePermitsOps({ sub }) {
-  const initial = sub === 'gas' ? 'gas' : sub === 'certs' ? 'certs' : 'permits'
-  const [tab, setTab] = useState(initial)
+  const [qs, setQs] = useQS()
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('safety.hazard.handle') || can('safety.hazard.accept') || can('report.daily.edit')
+  const canApprove = can('safety.permit.approve') || can('safety.hazard.accept')
+  const validTabs = ['permits', 'gas', 'certs', 'legacy']
+  const fallbackTab = validTabs.includes(sub) ? sub : 'permits'
+  const qTab = qs('tab')
+  const tab = validTabs.includes(qTab) ? qTab : fallbackTab
+  const focusId = Number(qs('id')) || null
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [tick, setTick] = useState(0)
@@ -109,18 +122,26 @@ export default function HsePermitsOps({ sub }) {
   useEffect(() => {
     if (plantId === '' && plants.length > 0) setPlantId(String(plants[0].id))
   }, [plants, plantId])
+  const clearFocus = () => setQs({ id: '' })
   return <>
-    <Tabs value={tab} onChange={setTab} items={TABS} />
+    <Tabs value={tab} onChange={k => setQs({ tab: k, id: '' })} items={TABS} />
     <div className="biz-alert">
       受限空间、动火作业按 GB 30871 服务端硬门禁：氧 19.5%～23.5%，可燃气体 &lt; 10%LEL，硫化氢 &lt; 10ppm，一氧化碳 &lt; 24ppm。签发须有 30 分钟内合格测气，作业中断超过 60 分钟须重测，关票或继续作业距上次合格测气不得超过 120 分钟。合格与否不接受页面传入。
     </div>
-    {tab === 'permits' && <PermitBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
-    {tab === 'gas' && <GasBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
-    {tab === 'certs' && <CertBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} />}
+    {focusId && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <span>已通过深链定位到记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+        <Btn sm onClick={clearFocus}>清除定位</Btn>
+      </div>
+    )}
+    {tab === 'permits' && <PermitBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'gas' && <GasBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} canApprove={canApprove} />}
+    {tab === 'certs' && <CertBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'legacy' && <LegacyPermitBoard plantId={plantId} setPlantId={setPlantId} plants={plants} tick={tick} reload={reload} canApprove={canApprove} focusId={focusId} />}
   </>
 }
 
-function PermitBoard({ plantId, setPlantId, plants, tick, reload }) {
+function PermitBoard({ plantId, setPlantId, plants, tick, reload, canEdit, canApprove, focusId }) {
   const [status, setStatus] = useState('')
   const [permitType, setPermitType] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -140,7 +161,7 @@ function PermitBoard({ plantId, setPlantId, plants, tick, reload }) {
       <Stat k="作业中" v={countText(s?.byStatus?.working)} onClick={() => pick({ status: 'working' })} />
       <Stat k="已暂停" v={countText(s?.byStatus?.suspended)} onClick={() => pick({ status: 'suspended' })} />
     </div>
-    <Card title="作业票台账" icon="file" ext={<Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>新建作业票</Btn>}>
+    <Card title="作业票台账" icon="file" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setCreating(true)}>新建作业票</Btn> : null}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} />
         <Select value={permitType} onChange={value => { setPermitType(value); setPage(1) }} all="全部类型" options={PERMIT_TYPES} />
@@ -150,6 +171,7 @@ function PermitBoard({ plantId, setPlantId, plants, tick, reload }) {
       </div>
       {list.loading && !list.data ? <Loading st={list} /> : <Table
         rows={list.data?.list || []}
+        selected={focusId}
         loading={list.loading}
         empty="当前筛选下没有作业票"
         onRow={row => setOpenId(row.id)}
@@ -167,8 +189,8 @@ function PermitBoard({ plantId, setPlantId, plants, tick, reload }) {
       />}
       <Pager page={page} size={20} total={list.data?.total} onChange={setPage} />
     </Card>
-    {creating && <PermitEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
-    {openId && <PermitDrawer id={openId} tick={tick} onClose={() => setOpenId(null)} onChanged={reload} />}
+    {creating && canEdit && <PermitEditor plantId={plantId} plants={plants} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); reload() }} />}
+    {openId && <PermitDrawer id={openId} tick={tick} onClose={() => setOpenId(null)} onChanged={reload} canEdit={canEdit} canApprove={canApprove} />}
   </>
 }
 
@@ -217,7 +239,7 @@ function PermitEditor({ plantId, plants, onClose, onSaved }) {
   </Modal>
 }
 
-function PermitDrawer({ id, tick, onClose, onChanged, embedded }) {
+function PermitDrawer({ id, tick, onClose, onChanged, embedded, canEdit, canApprove }) {
   const [run, busy] = useAct()
   const detail = useLoad(() => biz.get(`/t41-hse/permits/${id}`), [id, tick])
   const gases = useLoad(() => biz.get('/t41-hse/gas-logs', { permitId: id, size: 50 }), [id, tick])
@@ -242,12 +264,12 @@ function PermitDrawer({ id, tick, onClose, onChanged, embedded }) {
   const actions = permit?.actions || []
   const footer = <>
     {!embedded && <Btn onClick={onClose}>关闭</Btn>}
-    {actions.includes('approve') && <Btn kind="pri" loading={busy} onClick={() => act('/approve', {}, '已签发')}>审批签发</Btn>}
-    {actions.includes('start') && <Btn kind="pri" loading={busy} onClick={() => act('/start', {}, '已开工')}>开工</Btn>}
-    {actions.includes('suspend') && <Btn kind="danger" loading={busy} onClick={() => act('/suspend', {}, '已暂停')}>暂停</Btn>}
-    {actions.includes('resume') && <Btn kind="pri" loading={busy} onClick={() => act('/resume', {}, '已复工')}>复工</Btn>}
-    {actions.includes('reject') && <Btn loading={busy} onClick={() => act('/reject', {}, '已驳回')}>驳回</Btn>}
-    {actions.includes('close') && <Btn kind="ok" loading={busy} onClick={() => act('/close', { closeSummary: summary }, '已关票')}>关票</Btn>}
+    {canApprove && actions.includes('approve') && <Btn kind="pri" loading={busy} onClick={() => act('/approve', {}, '已签发')}>审批签发</Btn>}
+    {canApprove && actions.includes('start') && <Btn kind="pri" loading={busy} onClick={() => act('/start', {}, '已开工')}>开工</Btn>}
+    {canApprove && actions.includes('suspend') && <Btn kind="danger" loading={busy} onClick={() => act('/suspend', {}, '已暂停')}>暂停</Btn>}
+    {canApprove && actions.includes('resume') && <Btn kind="pri" loading={busy} onClick={() => act('/resume', {}, '已复工')}>复工</Btn>}
+    {canApprove && actions.includes('reject') && <Btn loading={busy} onClick={() => act('/reject', {}, '已驳回')}>驳回</Btn>}
+    {canApprove && actions.includes('close') && <Btn kind="ok" loading={busy} onClick={() => act('/close', { closeSummary: summary }, '已关票')}>关票</Btn>}
   </>
   const title = permit ? `${permit.code} · ${permit.title}` : '作业票'
   const sub = permit ? `${TYPE_NAME[permit.permitType] || permit.permitTypeName || ''} · ${permit.plantName || ''}` : ''
@@ -260,7 +282,7 @@ function PermitDrawer({ id, tick, onClose, onChanged, embedded }) {
       <Field label="上次结论"><div>{permit.lastGasAt ? (permit.lastGasPass ? '合格' : '不合格') : '无检测记录'}</div></Field>
       <Field label="关联证书"><div>{certIdList(permit.workerCertIds).length ? certIdList(permit.workerCertIds).join('、') : '未关联'}</div></Field>
     </div>
-    {actions.includes('gas') && gas && <Card title="录入四合一气体" icon="activity" style={{ marginTop: 12 }}>
+    {canEdit && actions.includes('gas') && gas && <Card title="录入四合一气体" icon="activity" style={{ marginTop: 12 }}>
       <div className="biz-form biz-three">
         <Field label="氧气 %" req><Input value={gas.o2Pct} onChange={value => setGas(prev => ({ ...prev, o2Pct: value }))} placeholder="19.5～23.5" /></Field>
         <Field label="可燃气体 %LEL" req><Input value={gas.lelPct} onChange={value => setGas(prev => ({ ...prev, lelPct: value }))} placeholder="须小于 10" /></Field>
@@ -271,7 +293,7 @@ function PermitDrawer({ id, tick, onClose, onChanged, embedded }) {
       </div>
       <div style={{ marginTop: 8 }}><Btn kind="pri" loading={busy} onClick={submitGas}>提交实测</Btn></div>
     </Card>}
-    {actions.includes('close') && <Field label="关票说明" full><Area value={summary} onChange={setSummary} placeholder="现场恢复、人员撤出和工器具清点情况" /></Field>}
+    {canApprove && actions.includes('close') && <Field label="关票说明" full><Area value={summary} onChange={setSummary} placeholder="现场恢复、人员撤出和工器具清点情况" /></Field>}
     <Card title="气体检测历史" icon="clock" style={{ marginTop: 12 }}>
       <Table rows={gases.data?.list || []} loading={gases.loading} empty="还没有气体检测记录" columns={[
         { k: 'measuredAt', t: '测气时间', w: 160, r: row => fmtT(row.measuredAt, true) },
@@ -311,7 +333,7 @@ function GasClock({ permit }) {
   </div>
 }
 
-function GasBoard({ plantId, setPlantId, plants, tick, reload }) {
+function GasBoard({ plantId, setPlantId, plants, tick, reload, canEdit, canApprove }) {
   const [permitId, setPermitId] = useState('')
   const permits = useLoad(() => biz.get('/t41-hse/permits', { plantId, size: 100 }), [plantId, tick])
   const rows = permits.data?.list || []
@@ -324,22 +346,22 @@ function GasBoard({ plantId, setPlantId, plants, tick, reload }) {
     <Card title="选择作业票后查看检测历史并补测" icon="activity" ext={<PlantSelect value={plantId} onChange={setPlantId} all="全部可见厂站" plants={plants} />}>
       <Select value={permitId} onChange={setPermitId} all="请选择作业票" options={rows.map(row => ({ v: String(row.id), n: `${row.code} · ${row.title}` }))} style={{ minWidth: 360 }} />
     </Card>
-    {permitId ? <PermitDrawer embedded id={permitId} tick={tick} onChanged={reload} /> : <div className="biz-muted">请选择一张作业票查看气体检测历史。</div>}
+    {permitId ? <PermitDrawer embedded id={permitId} tick={tick} onChanged={reload} canEdit={canEdit} canApprove={canApprove} /> : <div className="biz-muted">请选择一张作业票查看气体检测历史。</div>}
   </>
 }
 
-function CertBoard({ plantId, setPlantId, plants, tick, reload }) {
+function CertBoard({ plantId, setPlantId, plants, tick, reload, canEdit, focusId }) {
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
   const [editing, setEditing] = useState(null)
   const list = useLoad(() => biz.get('/t41-hse/certs', { plantId, status, page, size: 20 }), [plantId, status, page, tick])
   return <>
-    <Card title="特种作业与监护人持证" icon="users" ext={<Btn kind="pri" icon="plus" onClick={() => setEditing({ plantId })}>登记证书</Btn>}>
+    <Card title="特种作业与监护人持证" icon="users" ext={canEdit ? <Btn kind="pri" icon="plus" onClick={() => setEditing({ plantId })}>登记证书</Btn> : null}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={value => { setPlantId(value); setPage(1) }} all="全部可见厂站" plants={plants} />
         <Select value={status} onChange={value => { setStatus(value); setPage(1) }} all="全部状态" options={[{ v: 'valid', n: '有效' }, { v: 'expiring', n: '即将到期' }, { v: 'expired', n: '已过期' }]} />
       </div>
-      <Table rows={list.data?.list || []} loading={list.loading} empty="还没有持证记录" onRow={row => setEditing(row)} columns={[
+      <Table rows={list.data?.list || []} selected={focusId} loading={list.loading} empty="还没有持证记录" onRow={canEdit ? row => setEditing(row) : undefined} columns={[
         { k: 'personName', t: '姓名', w: 120 },
         { k: 'certType', t: '证书类型', w: 140 },
         { k: 'certNo', t: '证书编号', w: 180 },
@@ -348,7 +370,127 @@ function CertBoard({ plantId, setPlantId, plants, tick, reload }) {
       ]} />
       <Pager page={page} size={20} total={list.data?.total} onChange={setPage} />
     </Card>
-    {editing && <CertEditor row={editing} plants={plants} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />}
+    {editing && canEdit && <CertEditor row={editing} plants={plants} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />}
+  </>
+}
+
+function LegacyPermitBoard({ plantId, setPlantId, plants, tick, reload, canApprove, focusId }) {
+  const [src, setSrc] = useState('plant')
+  const [status, setStatus] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [detail, setDetail] = useState(null)
+  const [run, busy] = useAct()
+  const st = useLoad(
+    () => biz.get('/safety/permits', { src, plantId, status, keyword, page, size: 20 }),
+    [src, plantId, status, keyword, page, tick],
+  )
+  const d = st.data
+  const byStatus = d?.byStatus || {}
+  const actLegacy = (row, action, okMsg) => run(
+    () => biz.post(`/safety/permits/${row.id}/${action}`, { src: row.src || src }),
+    okMsg,
+  ).then(res => { if (res) { setDetail(null); st.reload(); reload() } })
+  const statusOpts = src === 'plant'
+    ? ['待审批', '作业中', '已关闭']
+    : ['待审批', '作业中', '已完成', '已作废']
+  return <>
+    <div className="biz-stats">
+      <Stat k="历史作业票总数" v={d?.total ?? '--'} unit="张" icon="folder" tone="blue" onClick={() => { setStatus(''); setPage(1) }} />
+      <Stat k="待审批" v={d ? (byStatus['待审批'] ?? 0) : '--'} unit="张" icon="clock" tone="orange" onClick={() => { setStatus('待审批'); setPage(1) }} />
+      <Stat k="作业中" v={d ? (byStatus['作业中'] ?? 0) : '--'} unit="张" icon="activity" tone="blue" onClick={() => { setStatus('作业中'); setPage(1) }} />
+      <Stat k={src === 'plant' ? '已关闭' : '已完成 / 已作废'} v={d ? (src === 'plant' ? (byStatus['已关闭'] ?? 0) : `${byStatus['已完成'] ?? 0} / ${byStatus['已作废'] ?? 0}`) : '--'} unit="张" icon="checkCircle" tone="green" />
+    </div>
+    {d?.rule && <div className="biz-alert">{d.rule}</div>}
+    <Card
+      flush
+      title="历史作业票归档（原有限空间与集团危险作业票）"
+      sub="数据来源：GET /api/biz/safety/permits（与八大高危作业票同页收口）"
+      icon="folder"
+      ext={<Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>}
+    >
+      <div className="biz-bar biz-filter">
+        <Select value={src} onChange={v => { setSrc(v); setStatus(''); setPage(1) }} options={LEGACY_SRC_OPTS} style={{ minWidth: 260 }} />
+        <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} all="全部可见厂站" plants={plants} />
+        <Select value={status} onChange={v => { setStatus(v); setPage(1) }} all="全部状态" options={statusOpts} />
+        <Input value={keyword} onChange={v => { setKeyword(v); setPage(1) }} placeholder="票号 / 地点 / 作业人 / 监护人" style={{ width: 220 }} />
+      </div>
+      {st.loading && !d ? <Loading st={st} /> : (
+        <Table
+          rows={d?.list || []}
+          selected={focusId}
+          loading={st.loading}
+          empty="当前筛选下无历史作业票"
+          onRow={setDetail}
+          columns={[
+            { k: 'code', t: '票号', w: 160, r: r => <b>{r.code || '--'}</b> },
+            { k: 'plantName', t: '厂站', w: 120, r: r => r.plantName || '--' },
+            { k: 'kind', t: '作业类别', w: 110, r: r => r.workType || r.kind || '--' },
+            { k: 'location', t: '作业地点', w: 150, r: r => r.location || '--' },
+            { k: 'leader', t: '申请/负责人', w: 100, r: r => r.leader || '--' },
+            { k: 'guardian', t: '监护人', w: 90, r: r => r.guardian || '--' },
+            {
+              k: 'gas', t: '气体检测 (O₂/H₂S/CH₄)', w: 185,
+              r: r => (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                  <span>{r.o2 == null ? '--' : fmtN(r.o2, 1)}% / {r.h2s == null ? '--' : fmtN(r.h2s, 1)} / {r.ch4 == null ? '--' : fmtN(r.ch4, 1)}</span>
+                  {r.confined && <Tag c={r.gasOk ? 'green' : 'red'}>{r.gasOk ? '合格' : '超限'}</Tag>}
+                </div>
+              ),
+            },
+            { k: 'startAt', t: '作业开始', w: 150, r: r => fmtT(r.startAt) },
+            { k: 'status', t: '状态', w: 88, r: r => <Tag c={LEGACY_STATUS_COLOR[r.status] || 'gray'} dot>{r.status || '--'}</Tag> },
+            {
+              k: 'op', t: '操作', w: 170, fixed: 'right',
+              r: r => (
+                <div style={{ display: 'flex', gap: 6 }} onClick={e => e.stopPropagation()}>
+                  <Btn sm kind="link" onClick={() => setDetail(r)}>详情</Btn>
+                  {canApprove && (r.actions || []).includes('approve') && (
+                    <Btn sm kind="pri" disabled={busy} onClick={() => actLegacy(r, 'approve', '历史作业票已审批通过')}>审批</Btn>
+                  )}
+                  {canApprove && ((r.actions || []).includes('close') || (r.actions || []).includes('void')) && (
+                    <Btn sm kind="ok" disabled={busy} onClick={() => actLegacy(r, 'close', '历史作业票已关闭')}>关闭</Btn>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+      <Pager page={page} size={20} total={d?.total} onChange={setPage} />
+    </Card>
+    {detail && (
+      <Drawer
+        title={`历史作业票 · ${detail.code || '--'}`}
+        sub={`${detail.plantName || '--'} · ${detail.workType || detail.kind || '--'}`}
+        onClose={() => setDetail(null)}
+        width={620}
+        footer={<>
+          <Btn onClick={() => setDetail(null)}>关闭</Btn>
+          {canApprove && (detail.actions || []).includes('approve') && (
+            <Btn kind="pri" loading={busy} onClick={() => actLegacy(detail, 'approve', '历史作业票已审批通过')}>审批</Btn>
+          )}
+          {canApprove && ((detail.actions || []).includes('close') || (detail.actions || []).includes('void')) && (
+            <Btn kind="ok" loading={busy} onClick={() => actLegacy(detail, 'close', '历史作业票已关闭')}>关闭/作废</Btn>
+          )}
+        </>}
+      >
+        <dl className="biz-desc">
+          <div><dt>状态</dt><dd><Tag c={LEGACY_STATUS_COLOR[detail.status] || 'gray'}>{detail.status || '--'}</Tag></dd></div>
+          <div><dt>来源台账</dt><dd>{detail.src === 'group' ? '集团高危作业票' : '厂站有限空间票'}</dd></div>
+          <div><dt>作业地点</dt><dd>{detail.location || '--'}</dd></div>
+          <div><dt>作业人数</dt><dd>{detail.workers ?? '--'}</dd></div>
+          <div><dt>申请/负责人</dt><dd>{detail.leader || '--'}</dd></div>
+          <div><dt>监护人</dt><dd>{detail.guardian || '--'}</dd></div>
+          <div><dt>审批人</dt><dd>{detail.approver || '--'}</dd></div>
+          <div><dt>气体结论</dt><dd>{detail.confined ? (detail.gasOk ? <Tag c="green">合格</Tag> : <Tag c="red">不合格</Tag>) : '非受限空间'}</dd></div>
+          <div><dt>O₂ / H₂S</dt><dd>{detail.o2 ?? '--'}% / {detail.h2s ?? '--'} ppm</dd></div>
+          <div><dt>CH₄ / CO</dt><dd>{detail.ch4 ?? '--'} %LEL / {detail.co ?? '--'} ppm</dd></div>
+          <div><dt>开始时间</dt><dd>{fmtT(detail.startAt)}</dd></div>
+          <div><dt>结束时间</dt><dd>{fmtT(detail.endAt)}</dd></div>
+        </dl>
+      </Drawer>
+    )}
   </>
 }
 

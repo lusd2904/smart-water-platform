@@ -63,8 +63,7 @@ export const BIZ_MENUS = [
       s('inspect', '巡检计划'), s('maint', '维保计划与报修', { page: lazy(() => import('./MaintPlanPanel')) }), s('bom', '设备 BOM')] },
   { code: 'safety', name: '安全应急', icon: 'shield', pic: 'shield', section: 'asset', desc: '隐患排查治理、八大作业票硬门禁、培训消防围栏SOS、危化品、外勤清疏与防汛复盘',
     subs: [s('hazards', '隐患排查治理'),
-      s('permits', '有限空间/危险作业票'),
-      s('hse-permits', '八大作业票硬门禁', { page: lazy(() => import('./HsePermitsOps')) }),
+      s('hse-permits', '八大危险作业票与历史票', { page: lazy(() => import('./HsePermitsOps')) }),
       s('protect', '培训、消防与围栏 SOS', { page: lazy(() => import('./SafetyProtectOps')) }),
       s('chemicals', '危化品台账'), s('plans', '应急预案库'),
       s('levee', '堤防险情'),
@@ -88,7 +87,7 @@ export const BIZ_MENUS = [
   { code: 'assess', name: '人员考核', icon: 'users', pic: 'user', section: 'manage', desc: '人员档案、班组排班、证书、外委合同、月度考核',
     subs: [s('staff', '人员档案'), s('shifts', '班组排班'),
       s('certs', '证书管理'),
-      s('contracts', '外委合同'), s('contract-rural', '外委扣款与农水考核', { page: lazy(() => import('./AssessContractRural')) }),
+      s('contract-rural', '外委合同、扣款与农水考核', { page: lazy(() => import('./AssessContractRural')) }),
       s('indicators', '考核指标'), s('score', '月度考核')] },
   { code: 'public', name: '公众服务', icon: 'headset', pic: 'chat', section: 'manage', desc: '供水营业 CIS 与 96xxx 热线、报装接水、诉求受理、信息公开',
     subs: [s('supply-cis', '供水营业与 96xxx 热线', { page: lazy(() => import('./SupplyCisOps')) }),
@@ -121,6 +120,12 @@ export const BIZ_MENUS = [
 
 export const bizMenu = code => BIZ_MENUS.find(m => m.code === code)
 export const bizSub = (code, sub) => bizMenu(code)?.subs.find(x => x.code === sub)
+
+// 旧子菜单平滑重定向（T47-04 菜单收口）：保留额外 query 参数（如 ?id=12），缺省 tab 由目标补齐
+export const SUB_REDIRECTS = {
+  'safety/permits': '/biz/safety/hse-permits?tab=legacy',
+  'assess/contracts': '/biz/assess/contract-rural?tab=contracts',
+}
 
 // 驾驶舱旧地址 → 业务系统新地址（旧书签、AI 助手导航、深链接不失效；保留 ?id= 等参数）
 const LEGACY = {

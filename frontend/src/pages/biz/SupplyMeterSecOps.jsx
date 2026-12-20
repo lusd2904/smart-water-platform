@@ -1,7 +1,8 @@
 // T41-07 供水重型后台：大口径水表周期强检与在用监控 + 二供水箱半年清洗消毒与 GB 5749 复检闭环
 import React, { useMemo, useState } from 'react'
+import { http } from '../../api'
 import {
-  biz, useLoad, useQS, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Loading, Table, Pager, Modal, Field,
   Input, Select, Check, PlantSelect, Search, BizChart, toast, fmtN, fmtT, today,
 } from './kit'
 
@@ -34,33 +35,103 @@ function fmtDate(v) {
   return s === '--' ? '--' : s.slice(0, 10)
 }
 
+const SEC_STATUS = {
+  running: ['green', '运行中'],
+  standby: ['blue', '备用'],
+  fault: ['red', '故障'],
+  offline: ['gray', '离线'],
+}
+
 export default function SupplyMeterSecOps() {
   const [qs, setQs] = useQS()
+  const { can } = useBiz() || { can: () => true }
+  const canHandle = can('order.leak.handle') || can('order.dispatch.edit')
   const tab = qs('tab') === 'tank' ? 'tank' : 'meter'
+  const focusId = Number(qs('id')) || null
+  const secSt = useLoad(() => http.get('/supply/secondary/overview').catch(() => null), [])
 
   return <>
     <div className="biz-page-hd">
       <div>
         <h2 className="biz-page-t">供水大口径表务强检与二供水箱清洗</h2>
-        <div className="biz-page-s">大口径结算水表周期强制检定与示值偏差监控 · 二次供水蓄水设施半年清洗消毒与 GB 5749 复检结案门禁</div>
+        <div className="biz-page-s">大口径结算水表周期强制检定与示值偏差监控 · 二次供水蓄水设施半年清洗消毒与 GB 5749 复检结案门禁 · 联动既有二供泵房/水箱台账</div>
       </div>
     </div>
 
     <Tabs
       value={tab}
-      onChange={k => setQs({ tab: k })}
+      onChange={k => setQs({ tab: k, id: '' })}
       items={[
         { k: 'meter', n: '大口径水表强检管理', icon: 'gauge' },
         { k: 'tank', n: '二供水箱半年清洗与 GB 5749 复检', icon: 'shield' },
       ]}
     />
 
-    {tab === 'meter' ? <BigMeterTab /> : <TankCleanTab />}
+    {focusId && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <span>已通过深链定位到记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+
+    {tab === 'meter'
+      ? <BigMeterTab canHandle={canHandle} focusId={focusId} />
+      : <TankCleanTab canHandle={canHandle} focusId={focusId} />}
+
+    <LegacySecondaryPanel st={secSt} />
   </>
 }
 
+function LegacySecondaryPanel({ st }) {
+  const [expand, setExpand] = useState(false)
+  const d = st.data
+  const kpi = d?.kpi || {}
+  const list = d?.list || []
+  const shown = expand ? list : list.slice(0, 8)
+  return (
+    <Card
+      flush
+      style={{ marginTop: 14 }}
+      title="存量二次供水泵房与水箱台账联动（只读）"
+      sub="数据来源：GET /api/supply/secondary/overview（消除表务核检与存量泵房台账两张皮）"
+      icon="home"
+      ext={<>
+        {list.length > 8 && <Btn sm onClick={() => setExpand(v => !v)}>{expand ? '收起列表' : `展开全部 (${list.length})`}</Btn>}
+        <Btn sm icon="refresh" onClick={st.reload}>刷新联动</Btn>
+      </>}
+    >
+      <div style={{ padding: '12px 16px 0' }}>
+        <div className="biz-stats">
+          <Stat k="二供泵房总数" v={d ? (kpi.total ?? '--') : '--'} unit="座" icon="home" tone="blue" />
+          <Stat k="覆盖居民户数" v={d && kpi.households != null ? fmtN(kpi.households, 0) : '--'} unit="户" icon="users" tone="aqua" />
+          <Stat k="在线运行 / 故障" v={d ? `${kpi.running ?? '--'} / ${kpi.fault ?? '--'}` : '--'} unit="座" icon="activity" tone={(kpi.fault ?? 0) > 0 ? 'red' : 'green'} />
+          <Stat k="清洗超期" v={d ? (kpi.overdue ?? '--') : '--'} unit="座" icon="alert" tone={(kpi.overdue ?? 0) > 0 ? 'orange' : 'green'} />
+          <Stat k="余氯偏低 / 门禁告警" v={d ? `${kpi.lowCl ?? '--'} / ${kpi.door ?? '--'}` : '--'} unit="座" icon="shield" tone={((kpi.lowCl ?? 0) > 0 || (kpi.door ?? 0) > 0) ? 'red' : 'gray'} />
+        </div>
+      </div>
+      <Table
+        rows={shown}
+        loading={st.loading}
+        empty={d === null ? '暂未获取到存量二供泵房概览（已优雅降级，不影响主业务）' : '暂无存量二供泵房记录'}
+        columns={[
+          { k: 'code', t: '泵房编号', w: 120, r: r => <b>{r.code || '--'}</b> },
+          { k: 'name', t: '泵房名称', w: 170 },
+          { k: 'mode', t: '供水模式', w: 105, r: r => r.mode || '--' },
+          { k: 'households', t: '服务户数', w: 92, num: true, r: r => r.households == null ? '--' : fmtN(r.households, 0) },
+          { k: 'tank', t: '水箱液位(%)', w: 104, num: true, r: r => r.tank == null ? '--' : fmtN(r.tank, 1) },
+          { k: 'cl', t: '余氯(mg/L)', w: 98, num: true, r: r => r.cl == null ? '--' : fmtN(r.cl, 2) },
+          { k: 'turb', t: '浊度(NTU)', w: 98, num: true, r: r => r.turb == null ? '--' : fmtN(r.turb, 2) },
+          { k: 'lastClean', t: '上次清洗', w: 112, r: r => r.lastClean || '--' },
+          { k: 'cleanDays', t: '距今(天)', w: 90, num: true, r: r => r.cleanDays == null ? '--' : r.cleanDays },
+          { k: 'status', t: '状态', w: 88, r: r => r.status ? <Tag c={SEC_STATUS[r.status]?.[0] || 'gray'} dot>{SEC_STATUS[r.status]?.[1] || r.status}</Tag> : <span className="biz-muted">--</span> },
+        ]}
+      />
+    </Card>
+  )
+}
+
 // ---------------------------------------------------------------- Tab 1：大口径水表强检管理
-function BigMeterTab() {
+function BigMeterTab({ canHandle, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [meterType, setMeterType] = useState('')
@@ -162,13 +233,13 @@ function BigMeterTab() {
       return <b style={{ color: over ? '#dc2626' : '#047857' }}>{r.deviationPct > 0 ? `+${fmtN(r.deviationPct, 2)}` : fmtN(r.deviationPct, 2)}%</b>
     } },
     { k: 'status', t: '状态', w: 126, r: r => <Tag c={METER_STATUS[r.status]?.[0] || 'gray'} dot>{METER_STATUS[r.status]?.[1] || r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6 }}>
+    { k: 'op', t: '操作', fixed: 'right', r: r => canHandle ? <div style={{ display: 'flex', gap: 6 }}>
       {r.status !== 'replaced' && <>
         <Btn sm kind="pri" onClick={() => setVerifying(r)}>登记强检</Btn>
         <Btn sm kind="soft" onClick={() => setReplacing(r)}>更换水表</Btn>
       </>}
       <Btn sm onClick={() => openEdit(r)}>编辑</Btn>
-    </div> },
+    </div> : <span className="biz-muted">只读</span> },
   ]
 
   return <>
@@ -188,7 +259,7 @@ function BigMeterTab() {
 
     <Card title="大口径水表强检台账" icon="db" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={openCreate}>新增大口径水表</Btn>
+      {canHandle && <Btn sm kind="pri" icon="plus" onClick={openCreate}>新增大口径水表</Btn>}
     </>}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -200,7 +271,7 @@ function BigMeterTab() {
         {(plantId || meterType || status || dueOnly || kw) && <Btn sm onClick={() => { setPlantId(''); setMeterType(''); setStatus(''); setDueOnly(false); setKw(''); setPage(1) }}>清除</Btn>}
       </div>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无大口径水表台账" emptyAct={<Btn sm kind="pri" onClick={openCreate}>新增大口径水表</Btn>} />
+        <Table columns={cols} rows={rows} selected={focusId} empty="暂无大口径水表台账" emptyAct={canHandle ? <Btn sm kind="pri" onClick={openCreate}>新增大口径水表</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>
@@ -339,7 +410,7 @@ function MeterReplaceModal({ item, busy, onClose, onSave }) {
 }
 
 // ---------------------------------------------------------------- Tab 2：二供水箱半年清洗消毒与 GB 5749 复检
-function TankCleanTab() {
+function TankCleanTab({ canHandle, focusId }) {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
   const [status, setStatus] = useState('')
@@ -381,14 +452,14 @@ function TankCleanTab() {
       </div>
     </div> },
     { k: 'status', t: '状态', w: 120, r: r => <Tag c={CLEAN_STATUS[r.status]?.[0] || 'gray'} dot>{CLEAN_STATUS[r.status]?.[1] || r.status}</Tag> },
-    { k: 'op', t: '操作', fixed: 'right', r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+    { k: 'op', t: '操作', fixed: 'right', r: r => canHandle ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
       {r.status === 'scheduled' && <Btn sm kind="pri" disabled={busy} onClick={() => startClean(r)}>开始清洗</Btn>}
       {r.status === 'cleaning' && <Btn sm kind="soft" disabled={busy} onClick={() => finishClean(r)}>完成清洗</Btn>}
       {r.status !== 'closed' && <>
         <Btn sm kind="soft" onClick={() => setLabModal({ mode: 'lab', item: r })}>复检录入</Btn>
         <Btn sm kind="ok" onClick={() => setLabModal({ mode: 'close', item: r })}>验收结案</Btn>
       </>}
-    </div> },
+    </div> : <span className="biz-muted">只读</span> },
   ]
 
   return <>
@@ -405,7 +476,7 @@ function TankCleanTab() {
 
     <Card title="二供水箱半年清洗消毒台账" icon="shield" ext={<>
       <Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>
-      <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>新增清洗计划</Btn>
+      {canHandle && <Btn sm kind="pri" icon="plus" onClick={() => setCreating(true)}>新增清洗计划</Btn>}
     </>}>
       <div className="biz-bar biz-filter">
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setPage(1) }} />
@@ -418,7 +489,7 @@ function TankCleanTab() {
         <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="泵房 / 水箱编号 / 单位" />
       </div>
       {st.loading && !rows.length ? <Loading st={st} /> : <>
-        <Table columns={cols} rows={rows} empty="暂无二供水箱清洗记录" emptyAct={<Btn sm kind="pri" onClick={() => setCreating(true)}>新增清洗计划</Btn>} />
+        <Table columns={cols} rows={rows} selected={focusId} empty="暂无二供水箱清洗记录" emptyAct={canHandle ? <Btn sm kind="pri" onClick={() => setCreating(true)}>新增清洗计划</Btn> : undefined} />
         <Pager page={page} size={PAGE_SIZE} total={total} onChange={setPage} />
       </>}
     </Card>

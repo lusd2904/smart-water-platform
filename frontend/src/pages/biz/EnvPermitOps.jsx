@@ -98,10 +98,17 @@ function quotaColor(pct) {
 export default function EnvPermitOps() {
   const [qs, setQs] = useQS()
   const tab = ['permits', 'marks', 'reports', 'inspections'].includes(qs('tab')) ? qs('tab') : 'permits'
+  const focusId = Number(qs('id')) || null
   const plants = usePlants()
-  const { me } = useBiz() || {}
+  const { me, can } = useBiz() || { can: () => true }
+  const canEdit = can('report.daily.edit') || can('report.env.approve')
+  const canApprove = can('report.daily.approve') || can('report.env.approve')
   const topPlantId = qs('plantId')
   const ov = useLoad(() => biz.get('/t45-env/overview', { plantId: topPlantId }), [topPlantId])
+  const envReportsSt = useLoad(
+    () => biz.get('/t41-hse/env-reports', { plantId: topPlantId, page: 1, size: 10 }).catch(() => null),
+    [topPlantId],
+  )
   const d = ov.data
 
   const quotaOption = useMemo(() => {
@@ -151,7 +158,7 @@ export default function EnvPermitOps() {
     }
   }, [d?.markTypeSeries])
 
-  const reloadAll = () => ov.reload()
+  const reloadAll = () => { ov.reload(); envReportsSt.reload() }
 
   return <>
     <style>{`
@@ -243,7 +250,7 @@ export default function EnvPermitOps() {
 
     <Tabs
       value={tab}
-      onChange={t => setQs({ tab: t })}
+      onChange={t => setQs({ tab: t, id: '' })}
       items={[
         { k: 'permits', n: '排污许可证与总量台账', icon: 'shield', c: d?.expiringCount ? d.expiringCount + (d.expiredCount ?? 0) : undefined },
         { k: 'marks', n: '在线监测异常法定标记', icon: 'activity', c: d?.pendingMarkCount || undefined },
@@ -252,15 +259,60 @@ export default function EnvPermitOps() {
       ]}
     />
 
-    {tab === 'permits' && <PermitsTab plants={plants} plantId={topPlantId} onChanged={reloadAll} />}
-    {tab === 'marks' && <MarksTab plants={plants} plantId={topPlantId} actorName={me?.user?.name || me?.user?.username || ''} onChanged={reloadAll} />}
-    {tab === 'reports' && <ReportsTab plants={plants} plantId={topPlantId} actorName={me?.user?.name || me?.user?.username || ''} onChanged={reloadAll} />}
-    {tab === 'inspections' && <InspectionsTab plants={plants} plantId={topPlantId} onChanged={reloadAll} />}
+    {focusId && (
+      <div className="biz-alert t45-no-print" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <span>已通过深链定位到记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+
+    {tab === 'permits' && <PermitsTab plants={plants} plantId={topPlantId} onChanged={reloadAll} canEdit={canEdit} focusId={focusId} />}
+    {tab === 'marks' && <MarksTab plants={plants} plantId={topPlantId} actorName={me?.user?.name || me?.user?.username || ''} onChanged={reloadAll} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'reports' && <ReportsTab plants={plants} plantId={topPlantId} actorName={me?.user?.name || me?.user?.username || ''} onChanged={reloadAll} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+    {tab === 'inspections' && <InspectionsTab plants={plants} plantId={topPlantId} onChanged={reloadAll} canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
+
+    <EnvReportsLinkPanel st={envReportsSt} focusId={focusId} />
   </>
 }
 
+const ENV_RPT_STATUS = { draft: ['gray', '草稿'], reported: ['orange', '已上报'], closed: ['green', '已闭环'] }
+
+function EnvReportsLinkPanel({ st, focusId }) {
+  const list = st.data?.list || []
+  const total = st.data?.total ?? null
+  return (
+    <Card
+      flush
+      style={{ marginTop: 14 }}
+      className="t45-no-print"
+      title="环保快报与台账联动（只读对照）"
+      sub={`数据来源：GET /api/biz/t41-hse/env-reports（t41_ops_env_reports${total != null ? ` · 共 ${total} 条` : ''}），与排污许可执行报告同屏对照`}
+      icon="clipboard"
+      ext={<Btn sm icon="refresh" onClick={st.reload}>刷新联动</Btn>}
+    >
+      <Table
+        rows={list}
+        selected={focusId}
+        loading={st.loading}
+        empty={st.data === null ? '暂未获取到环保异常专报联动数据（已优雅降级，不影响主业务）' : '暂无既有环保异常专报记录'}
+        columns={[
+          { k: 'reportCode', t: '专报编号', w: 155, r: r => <b style={NUM_STYLE}>{r.reportCode || '--'}</b> },
+          { k: 'eventType', t: '事件类型', w: 115, r: r => r.eventType || '--' },
+          { k: 'metricName', t: '涉事因子', w: 100, r: r => r.metricName || '--' },
+          { k: 'measuredVal', t: '实测值 / 限值', w: 135, num: true, r: r => <span style={NUM_STYLE}>{showN(r.measuredVal, 2)} / {showN(r.standardLimit, 2)}</span> },
+          { k: 'reportTarget', t: '报送对象', w: 130, r: r => r.reportTarget || '--' },
+          { k: 'measureTaken', t: '处置措施', w: 220, r: r => r.measureTaken || '--' },
+          { k: 'reporter', t: '填报人', w: 88, r: r => r.reporter || '--' },
+          { k: 'occurredAt', t: '发生时间', w: 145, r: r => <span style={NUM_STYLE}>{fmtT(r.occurredAt)}</span> },
+          { k: 'status', t: '状态', w: 88, r: r => { const m = ENV_RPT_STATUS[r.status] || ['gray', r.status || '--']; return <Tag c={m[0]} dot>{m[1]}</Tag> } },
+        ]}
+      />
+    </Card>
+  )
+}
+
 // ---------------------------------------------------------------- Tab 1: 排污许可证与总量台账
-function PermitsTab({ plants, plantId, onChanged }) {
+function PermitsTab({ plants, plantId, onChanged, canEdit, focusId }) {
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
@@ -299,12 +351,13 @@ function PermitsTab({ plants, plantId, onChanged }) {
       ext={<>
         <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={PERMIT_STATUS_OPTS} />
         <Search value={kw} onChange={v => { setPage(1); setKw(v) }} placeholder="证号/发证机关/标准" />
-        <Btn kind="pri" sm icon="plus" onClick={() => setEditing({ plantId: plantId || (plants[0] ? String(plants[0].id) : '') })}>新增许可证</Btn>
+        {canEdit && <Btn kind="pri" sm icon="plus" onClick={() => setEditing({ plantId: plantId || (plants[0] ? String(plants[0].id) : '') })}>新增许可证</Btn>}
       </>}
     >
       {!d ? <Loading st={st} /> : <>
         <Table
           rows={d.list}
+          selected={focusId}
           loading={st.loading}
           empty="暂无排污许可证台账记录"
           onRow={setDetail}
@@ -321,7 +374,7 @@ function PermitsTab({ plants, plantId, onChanged }) {
             {
               k: 'op', t: '操作', w: 126, fixed: 'right', r: r => <div className="biz-ops" onClick={e => e.stopPropagation()}>
                 <Btn sm kind="link" onClick={() => setDetail(r)}>详情</Btn>
-                <Btn sm kind="link" onClick={() => setEditing({ ...r, plantId: String(r.plantId) })}>编辑</Btn>
+                {canEdit && <Btn sm kind="link" onClick={() => setEditing({ ...r, plantId: String(r.plantId) })}>编辑</Btn>}
               </div>,
             },
           ]}
@@ -334,7 +387,7 @@ function PermitsTab({ plants, plantId, onChanged }) {
       title={`排污许可证详情 · ${detail.permitNo}`}
       sub={`${detail.plantName || '--'} · ${detail.issuerOrg || '--'}`}
       onClose={() => setDetail(null)}
-      footer={<><Btn onClick={() => setDetail(null)}>关闭</Btn><Btn kind="pri" onClick={() => { setEditing({ ...detail, plantId: String(detail.plantId) }); setDetail(null) }}>编辑许可证</Btn></>}
+      footer={<><Btn onClick={() => setDetail(null)}>关闭</Btn>{canEdit && <Btn kind="pri" onClick={() => { setEditing({ ...detail, plantId: String(detail.plantId) }); setDetail(null) }}>编辑许可证</Btn>}</>}
     >
       <dl className="biz-desc">
         <div><dt>状态</dt><dd><Tag c={PERMIT_STATUS_COLOR[detail.status] || 'gray'}>{detail.statusName || detail.status}</Tag></dd></div>
@@ -432,7 +485,7 @@ function PermitModal({ initial, plants, busy, onClose, onSubmit }) {
 }
 
 // ---------------------------------------------------------------- Tab 2: 在线监测异常法定标记
-function MarksTab({ plants, plantId, actorName, onChanged }) {
+function MarksTab({ plants, plantId, actorName, onChanged, canEdit, canApprove, focusId }) {
   const [status, setStatus] = useState('')
   const [markType, setMarkType] = useState('')
   const [month, setMonth] = useState('')
@@ -467,12 +520,13 @@ function MarksTab({ plants, plantId, actorName, onChanged }) {
         <Select value={markType} onChange={v => { setPage(1); setMarkType(v) }} all="全部类型" options={MARK_TYPE_OPTS} />
         <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={MARK_STATUS_OPTS} />
         <Search value={kw} onChange={v => { setPage(1); setKw(v) }} placeholder="单号/点位/凭证号" />
-        <Btn kind="pri" sm icon="plus" onClick={() => setCreating(true)}>申报异常标记</Btn>
+        {canEdit && <Btn kind="pri" sm icon="plus" onClick={() => setCreating(true)}>申报异常标记</Btn>}
       </>}
     >
       {!d ? <Loading st={st} /> : <>
         <Table
           rows={d.list}
+          selected={focusId}
           loading={st.loading}
           empty="暂无在线监测异常标记记录"
           onRow={setDetail}
@@ -495,7 +549,7 @@ function MarksTab({ plants, plantId, actorName, onChanged }) {
             {
               k: 'op', t: '操作', w: 150, fixed: 'right', r: r => <div className="biz-ops" onClick={e => e.stopPropagation()}>
                 <Btn sm kind="link" onClick={() => setDetail(r)}>详情</Btn>
-                {r.status === 'pending' && <>
+                {canApprove && r.status === 'pending' && <>
                   <Btn sm kind="ok" disabled={busy || (actorName && r.submittedBy === actorName)} title={actorName && r.submittedBy === actorName ? '严禁同人自申自批' : undefined} onClick={() => reviewMark(r, true)}>核准</Btn>
                   <Btn sm kind="danger" disabled={busy || (actorName && r.submittedBy === actorName)} onClick={() => reviewMark(r, false)}>驳回</Btn>
                 </>}
@@ -511,7 +565,7 @@ function MarksTab({ plants, plantId, actorName, onChanged }) {
       title={`异常标记详情 · ${detail.markCode}`}
       sub={`${detail.plantName || '--'} · ${detail.pointName || '--'} (${detail.metricCode || '--'})`}
       onClose={() => setDetail(null)}
-      footer={detail.status === 'pending' ? <>
+      footer={canApprove && detail.status === 'pending' ? <>
         <Btn onClick={() => setDetail(null)}>关闭</Btn>
         <Btn kind="danger" disabled={busy || (actorName && detail.submittedBy === actorName)} onClick={() => reviewMark(detail, false)}>驳回</Btn>
         <Btn kind="ok" disabled={busy || (actorName && detail.submittedBy === actorName)} onClick={() => reviewMark(detail, true)}>核准通过</Btn>
@@ -590,7 +644,7 @@ function MarkCreateModal({ plants, defaultPlantId, busy, onClose, onSubmit }) {
 }
 
 // ---------------------------------------------------------------- Tab 3: 排污许可执行报告
-function ReportsTab({ plants, plantId, actorName, onChanged }) {
+function ReportsTab({ plants, plantId, actorName, onChanged, canEdit, canApprove, focusId }) {
   const [periodType, setPeriodType] = useState('')
   const [status, setStatus] = useState('')
   const [kw, setKw] = useState('')
@@ -666,12 +720,13 @@ function ReportsTab({ plants, plantId, actorName, onChanged }) {
         <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={REPORT_STATUS_OPTS} />
         <Search value={kw} onChange={v => { setPage(1); setKw(v) }} placeholder="报告编号/周期/说明" />
         {d?.list?.length > 0 && <Btn sm icon="file" onClick={exportListCsv}>导出 CSV</Btn>}
-        <Btn kind="pri" sm icon="plus" onClick={() => setGenerating(true)}>聚合生成报告</Btn>
+        {canEdit && <Btn kind="pri" sm icon="plus" onClick={() => setGenerating(true)}>聚合生成报告</Btn>}
       </>}
     >
       {!d ? <Loading st={st} /> : <>
         <Table
           rows={d.list}
+          selected={focusId}
           loading={st.loading}
           empty="暂无排污许可执行报告"
           onRow={setDetail}
@@ -691,8 +746,8 @@ function ReportsTab({ plants, plantId, actorName, onChanged }) {
               k: 'op', t: '操作', w: 205, fixed: 'right', r: r => <div className="biz-ops" onClick={e => e.stopPropagation()}>
                 <Btn sm kind="link" onClick={() => setDetail(r)}>详情</Btn>
                 <Btn sm kind="link" onClick={() => exportOneCsv(r)}>CSV</Btn>
-                {(r.status === 'draft' || r.status === 'rejected') && <Btn sm kind="pri" disabled={busy} onClick={() => submitReport(r)}>提交</Btn>}
-                {r.status === 'submitted' && <Btn sm kind="ok" disabled={busy || (actorName && r.submitter === actorName)} title={actorName && r.submitter === actorName ? '严禁同人自提自归' : undefined} onClick={() => archiveReport(r)}>归档</Btn>}
+                {canEdit && (r.status === 'draft' || r.status === 'rejected') && <Btn sm kind="pri" disabled={busy} onClick={() => submitReport(r)}>提交</Btn>}
+                {canApprove && r.status === 'submitted' && <Btn sm kind="ok" disabled={busy || (actorName && r.submitter === actorName)} title={actorName && r.submitter === actorName ? '严禁同人自提自归' : undefined} onClick={() => archiveReport(r)}>归档</Btn>}
               </div>,
             },
           ]}
@@ -708,8 +763,8 @@ function ReportsTab({ plants, plantId, actorName, onChanged }) {
       footer={<>
         <Btn onClick={() => exportOneCsv(detail)}>导出 CSV</Btn>
         <Btn onClick={() => window.print()}>打印</Btn>
-        {(detail.status === 'draft' || detail.status === 'rejected') && <Btn kind="pri" disabled={busy} onClick={() => submitReport(detail)}>提交审核</Btn>}
-        {detail.status === 'submitted' && <Btn kind="ok" disabled={busy || (actorName && detail.submitter === actorName)} onClick={() => archiveReport(detail)}>审核归档</Btn>}
+        {canEdit && (detail.status === 'draft' || detail.status === 'rejected') && <Btn kind="pri" disabled={busy} onClick={() => submitReport(detail)}>提交审核</Btn>}
+        {canApprove && detail.status === 'submitted' && <Btn kind="ok" disabled={busy || (actorName && detail.submitter === actorName)} onClick={() => archiveReport(detail)}>审核归档</Btn>}
         <Btn onClick={() => setDetail(null)}>关闭</Btn>
       </>}
     >
@@ -784,7 +839,7 @@ function ReportGenerateModal({ plants, defaultPlantId, busy, onClose, onSubmit }
 }
 
 // ---------------------------------------------------------------- Tab 4: 环保督察检查整改销号
-function InspectionsTab({ plants, plantId, onChanged }) {
+function InspectionsTab({ plants, plantId, onChanged, canEdit, canApprove, focusId }) {
   const [status, setStatus] = useState('')
   const [severity, setSeverity] = useState('')
   const [kw, setKw] = useState('')
@@ -807,12 +862,13 @@ function InspectionsTab({ plants, plantId, onChanged }) {
         <Select value={severity} onChange={v => { setPage(1); setSeverity(v) }} all="全部级别" options={SEVERITY_OPTS} />
         <Select value={status} onChange={v => { setPage(1); setStatus(v) }} all="全部状态" options={INSPECT_STATUS_OPTS} />
         <Search value={kw} onChange={v => { setPage(1); setKw(v) }} placeholder="督察单号/来源/问题/工单" />
-        <Btn kind="pri" sm icon="plus" onClick={() => setCreating(true)}>登记督察问题</Btn>
+        {canEdit && <Btn kind="pri" sm icon="plus" onClick={() => setCreating(true)}>登记督察问题</Btn>}
       </>}
     >
       {!d ? <Loading st={st} /> : <>
         <Table
           rows={d.list}
+          selected={focusId}
           loading={st.loading}
           empty="暂无环保督察检查问题"
           onRow={setDetail}
@@ -828,8 +884,8 @@ function InspectionsTab({ plants, plantId, onChanged }) {
             {
               k: 'op', t: '操作', w: 185, fixed: 'right', r: r => <div className="biz-ops" onClick={e => e.stopPropagation()}>
                 <Btn sm kind="link" onClick={() => setDetail(r)}>详情</Btn>
-                {r.status !== 'closed' && !r.workOrderCode && <Btn sm kind="pri" disabled={busy} onClick={() => setDispatching(r)}>一键派单</Btn>}
-                {(r.status === 'rectifying' || r.status === 'verified') && <Btn sm kind="ok" disabled={busy} onClick={() => setClosing(r)}>佐证销号</Btn>}
+                {canEdit && r.status !== 'closed' && !r.workOrderCode && <Btn sm kind="pri" disabled={busy} onClick={() => setDispatching(r)}>一键派单</Btn>}
+                {canApprove && (r.status === 'rectifying' || r.status === 'verified') && <Btn sm kind="ok" disabled={busy} onClick={() => setClosing(r)}>佐证销号</Btn>}
               </div>,
             },
           ]}
@@ -843,8 +899,8 @@ function InspectionsTab({ plants, plantId, onChanged }) {
       sub={`${detail.plantName || '--'} · ${detail.sourceOrg || '--'}`}
       onClose={() => setDetail(null)}
       footer={<>
-        {detail.status !== 'closed' && !detail.workOrderCode && <Btn kind="pri" disabled={busy} onClick={() => { setDispatching(detail); setDetail(null) }}>一键派工单</Btn>}
-        {(detail.status === 'rectifying' || detail.status === 'verified') && <Btn kind="ok" disabled={busy} onClick={() => { setClosing(detail); setDetail(null) }}>佐证销号</Btn>}
+        {canEdit && detail.status !== 'closed' && !detail.workOrderCode && <Btn kind="pri" disabled={busy} onClick={() => { setDispatching(detail); setDetail(null) }}>一键派工单</Btn>}
+        {canApprove && (detail.status === 'rectifying' || detail.status === 'verified') && <Btn kind="ok" disabled={busy} onClick={() => { setClosing(detail); setDetail(null) }}>佐证销号</Btn>}
         <Btn onClick={() => setDetail(null)}>关闭</Btn>
       </>}
     >

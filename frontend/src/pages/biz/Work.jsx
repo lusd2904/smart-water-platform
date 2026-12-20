@@ -79,6 +79,15 @@ const QUICK = [
   ['hydro', 'flood', 'cloudRain', '防汛山洪', 'red'], ['assess', 'contract-rural', 'users', '外委农水考核', 'orange'], ['order', 'leak', 'drop', '漏损工单', 'blue'],
 ]
 
+// T47-04 五大业务域待办实时统计定义（对齐 /api/biz/work/home 返回的 domainCounts）
+const WORK_DOMAINS = [
+  { k: 'water_quality', n: '水质合规', icon: 'drop', tone: 'aqua' },
+  { k: 'safety_redline', n: '安全红线', icon: 'shield', tone: 'red' },
+  { k: 'supply_drain', n: '供排调度', icon: 'wave', tone: 'blue' },
+  { k: 'asset_finance', n: '资产财务', icon: 'money', tone: 'orange' },
+  { k: 'data_ai', n: '数据 AI', icon: 'bot', tone: 'purple' },
+]
+
 function isUrgentTodoItem(it, nowTs) {
   if (!it) return false
   if (it.overdue || it.level === 1) return true
@@ -195,6 +204,39 @@ function Home() {
       <Stat k="近 30 天已办" v={c.done} icon="checkSq" tone="green" spark={sparks.done} onClick={() => setQs({ tab: 'done', kind: '', sector: '', urgent: '' })} sub={`我发起的 ${c.mine || 0} 项`} />
       <Stat k="未读消息" v={c.unread} icon="bell" tone="purple" spark={sparks.msg} color={c.unread ? '#7c3aed' : undefined}
         onClick={() => go('/biz/work/messages?unread=1')} sub="点击进入消息中心" />
+    </div>
+
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginBottom: 14 }}>
+      {WORK_DOMAINS.map(dm => {
+        const val = d.domainCounts?.[dm.k] ?? '--'
+        const [bg, fg] = TONE_BG[dm.tone] || TONE_BG.blue
+        const hasAlert = dm.k === 'safety_redline' && typeof val === 'number' && val > 0
+        return (
+          <button
+            key={dm.k}
+            type="button"
+            onClick={() => go(`/biz/work/command-hub?domain=${dm.k}`)}
+            title={`进入全域待办指挥中心查看「${dm.n}」待办`}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
+              background: '#fff', border: `1px solid ${hasAlert ? '#fecaca' : '#e2e8f0'}`,
+              borderRadius: 10, cursor: 'pointer', textAlign: 'left',
+              boxShadow: '0 1px 2px rgba(15,23,42,.03)',
+            }}
+          >
+            <span style={{ width: 34, height: 34, borderRadius: 8, background: bg, color: fg, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
+              <BizIcon n={dm.icon} s={17} />
+            </span>
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.3 }}>{dm.n}</div>
+              <div style={{ fontSize: 18, fontWeight: 700, color: hasAlert ? '#dc2626' : '#0f172a', fontVariantNumeric: 'tabular-nums', lineHeight: 1.3 }}>
+                {val}<span style={{ fontSize: 11, fontWeight: 400, color: '#94a3b8', marginLeft: 3 }}>项</span>
+              </div>
+            </span>
+            <BizIcon n="chevRight" s={14} c="#94a3b8" />
+          </button>
+        )
+      })}
     </div>
 
     <SectorHub todos={todo} />

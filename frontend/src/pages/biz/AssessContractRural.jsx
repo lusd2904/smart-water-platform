@@ -1,7 +1,7 @@
 // T44-02：外委运维合同自动取证扣款与农村供排长效考核闭环
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  biz, useLoad, useQS, useAct,
+  biz, useLoad, useQS, useAct, useBiz,
   Card, Stat, Tag, Btn, Tabs, Table, Pager, Drawer, Modal,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar,
   BizChart, toast, fmtN, fmtT, thisMonth,
@@ -44,41 +44,55 @@ function parseEvidence(raw) {
 
 export default function AssessContractRural() {
   const [qs, setQs] = useQS()
+  const { can } = useBiz() || { can: () => true }
+  const canEdit = can('assess.contract.edit') || can('assess.score') || can('finance.edit')
+  const canApprove = can('assess.score') || can('finance.approve')
   const rawTab = qs('tab')
-  const tab = rawTab === 'rural' ? 'rural' : 'deductions'
+  const tab = rawTab === 'rural' ? 'rural' : rawTab === 'contracts' ? 'contracts' : 'deductions'
+  const focusId = Number(qs('id')) || null
+  const initContractId = qs('contractId') || ''
 
   return <>
     <div className="biz-page-hd">
       <div>
-        <h2 className="biz-page-t">外委合同自动取证扣款与农村供排长效考核</h2>
+        <h2 className="biz-page-t">外委合同、自动取证扣款与农村供排长效考核</h2>
         <div className="biz-page-s">
-          LIMS/特检锁/质量锁/96xxx热线/工单/交接班六维自动取证 · 申诉批文与异人审批付款锁账硬门禁 · 农村供水/农污三率考核与核验发放闭环
+          外委运维合同台账一键关联 · LIMS/特检锁/质量锁/96xxx热线/工单/交接班六维自动取证 · 申诉批文与异人审批付款锁账硬门禁 · 农村供水/农污三率考核与核验发放闭环
         </div>
       </div>
     </div>
 
     <Tabs
       value={tab}
-      onChange={k => setQs({ tab: k })}
+      onChange={k => setQs({ tab: k, id: '' })}
       items={[
         { k: 'deductions', n: '外委运维合同自动取证扣款', icon: 'clipboard' },
+        { k: 'contracts', n: '外委合同台账', icon: 'file' },
         { k: 'rural', n: '农村供排“三率”与管护补贴', icon: 'drop' },
       ]}
     />
 
-    {tab === 'deductions' && <ContractDeductionTab />}
-    {tab === 'rural' && <RuralAssessTab />}
+    {focusId && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <span>已通过深链定位到记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
+
+    {tab === 'deductions' && <ContractDeductionTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} initContractId={initContractId} />}
+    {tab === 'contracts' && <ContractsLedgerTab focusId={focusId} onPickForDeduct={id => setQs({ tab: 'deductions', contractId: String(id), id: '' })} />}
+    {tab === 'rural' && <RuralAssessTab canEdit={canEdit} canApprove={canApprove} focusId={focusId} />}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：外委运维合同自动取证扣款
 
-function ContractDeductionTab() {
+function ContractDeductionTab({ canEdit, canApprove, focusId, initContractId }) {
   const [plantId, setPlantId] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
-  const [calcContractId, setCalcContractId] = useState('')
+  const [calcContractId, setCalcContractId] = useState(initContractId || '')
   const [calcMonth, setCalcMonth] = useState(() => thisMonth())
   const [calcBaseFee, setCalcBaseFee] = useState('')
   const [evidenceTarget, setEvidenceTarget] = useState(null)
@@ -89,13 +103,22 @@ function ContractDeductionTab() {
   const [run, busy] = useAct()
 
   const contractsSt = useLoad(() => biz.get('/t44-assess/contracts', { plantId }), [plantId])
+  const legacyContractsSt = useLoad(() => biz.get('/assess/contracts', { plantId }).catch(() => null), [plantId])
   const contracts = contractsSt.data?.list ?? []
+  const legacyContracts = legacyContractsSt.data?.list ?? []
+  const contractMap = useMemo(() => {
+    const m = new Map()
+    legacyContracts.forEach(c => m.set(String(c.id), c))
+    return m
+  }, [legacyContracts])
 
   useEffect(() => {
-    if (!calcContractId && contracts.length > 0) {
+    if (initContractId) {
+      setCalcContractId(String(initContractId))
+    } else if (!calcContractId && contracts.length > 0) {
       setCalcContractId(String(contracts[0].id))
     }
-  }, [contracts, calcContractId])
+  }, [contracts, calcContractId, initContractId])
 
   const listSt = useLoad(
     () => biz.get('/t44-assess/deductions', { plantId, status: statusFilter, kw, page, size: PAGE_SIZE }),
@@ -108,6 +131,10 @@ function ContractDeductionTab() {
   const selectedContract = useMemo(
     () => contracts.find(c => String(c.id) === String(calcContractId)) ?? null,
     [contracts, calcContractId],
+  )
+  const selectedLegacy = useMemo(
+    () => contractMap.get(String(calcContractId)) ?? selectedContract ?? null,
+    [contractMap, calcContractId, selectedContract],
   )
 
   const chartOpt = useMemo(() => {
@@ -226,14 +253,21 @@ function ContractDeductionTab() {
         icon="play"
       >
         <div className="biz-form">
-          <Field label="选择外委运维合同" req full>
+          <Field label="关联既有外委合同" req full>
             <Select
               value={calcContractId}
               onChange={setCalcContractId}
-              all="请选择外委合同"
-              options={contracts.map(c => ({ v: String(c.id), n: `${c.name} · ${c.vendor} (${c.plantName ?? ''})` }))}
+              all="请选择既有外委合同（选中自动填充编号/名称/承包商）"
+              options={contracts.map(c => ({ v: String(c.id), n: `${c.code ? c.code + ' · ' : ''}${c.name} · ${c.vendor} (${c.plantName ?? ''})` }))}
             />
           </Field>
+          {selectedLegacy && (
+            <div className="biz-full" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, padding: '8px 10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, fontSize: 12 }}>
+              <div><span className="biz-muted">合同编号：</span><b>{selectedLegacy.code || '--'}</b></div>
+              <div><span className="biz-muted">合同名称：</span><b>{selectedLegacy.name || '--'}</b></div>
+              <div><span className="biz-muted">承包商：</span><b>{selectedLegacy.vendor || '--'}</b></div>
+            </div>
+          )}
           <Field label="考核核算月份" req>
             <Input type="month" value={calcMonth} onChange={setCalcMonth} />
           </Field>
@@ -245,7 +279,7 @@ function ContractDeductionTab() {
           <span className="biz-muted" style={{ fontSize: 12 }}>
             单分扣款阶梯：0~10分按0.5%/分，10~25分按0.8%/分，超25分按1.2%/分，封顶不超过月度基数。
           </span>
-          <Btn kind="pri" icon="play" loading={busy} onClick={triggerCalculate}>一键自动取证测算</Btn>
+          {canEdit && <Btn kind="pri" icon="play" loading={busy} onClick={triggerCalculate}>一键自动取证测算</Btn>}
         </div>
       </Card>
 
@@ -284,6 +318,7 @@ function ContractDeductionTab() {
       <Table
         loading={listSt.loading}
         rows={rows}
+        selected={focusId}
         empty="暂无扣款结算单，请选择上方外委合同点击「一键自动取证测算」"
         columns={[
           { k: 'deductCode', t: '结算单号', w: 165 },
@@ -301,16 +336,16 @@ function ContractDeductionTab() {
             k: 'op', t: '闭环操作', w: 265,
             r: r => <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <Btn sm kind="soft" onClick={() => setEvidenceTarget(r)}>取证明细</Btn>
-              {(r.status === 'draft' || r.status === 'submitted') && (
+              {canEdit && (r.status === 'draft' || r.status === 'submitted') && (
                 <Btn sm kind="soft" onClick={() => openAppeal(r)}>申诉调减</Btn>
               )}
-              {r.status === 'draft' && (
+              {canEdit && r.status === 'draft' && (
                 <Btn sm kind="pri" onClick={() => doFlowAction(r, 'submit', '已提交审批')}>提交审批</Btn>
               )}
-              {r.status === 'submitted' && (
+              {canApprove && r.status === 'submitted' && (
                 <Btn sm kind="ok" onClick={() => doFlowAction(r, 'approve', '审批通过，已进入待付款')}>审批通过</Btn>
               )}
-              {r.status === 'approved' && (
+              {canApprove && r.status === 'approved' && (
                 <Btn sm kind="pri" onClick={() => doFlowAction(r, 'pay', '已确认付款并锁账')}>付款锁账</Btn>
               )}
               {r.status === 'paid' && (
@@ -423,9 +458,62 @@ function ContractDeductionTab() {
   </>
 }
 
-// ---------------------------------------------------------------- Tab 2：农村供排“三率”与管护补贴
+// ---------------------------------------------------------------- Tab 2：既有外委合同台账（收口自原 assess/contracts）
 
-function RuralAssessTab() {
+function ContractsLedgerTab({ focusId, onPickForDeduct }) {
+  const [plantId, setPlantId] = useState('')
+  const [status, setStatus] = useState('')
+  const [kw, setKw] = useState('')
+  const st = useLoad(() => biz.get('/assess/contracts', { plantId, status, kw }), [plantId, status, kw])
+  const list = st.data?.list || []
+  const stats = st.data?.stats || {}
+  return <>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginBottom: 12 }}>
+      <Stat k="履约中合同" v={st.data ? (stats.active ?? '--') : '--'} unit="份" icon="file" tone="blue" />
+      <Stat k="即将到期 / 已到期" v={st.data ? (stats.expiring ?? '--') : '--'} unit="份" icon="alert" tone={(stats.expiring ?? 0) > 0 ? 'orange' : 'green'} />
+      <Stat k="在履约合同总额" v={st.data && stats.amount != null ? fmtN(stats.amount, 2) : '--'} unit="万元" icon="money" tone="aqua" />
+    </div>
+    <Card
+      flush
+      title="外委运维合同台账"
+      sub="数据来源：GET /api/biz/assess/contracts（可一键关联进入扣款测算）"
+      icon="file"
+      ext={<Btn sm icon="refresh" onClick={st.reload}>刷新</Btn>}
+    >
+      <FilterBar>
+        <PlantSelect value={plantId} onChange={setPlantId} />
+        <Select value={status} onChange={setStatus} all="全部状态" options={[{ v: 'active', n: '履约中' }, { v: 'terminated', n: '已终止' }]} />
+        <Search value={kw} onChange={setKw} placeholder="合同编号 / 名称 / 承包商" />
+      </FilterBar>
+      <Table
+        loading={st.loading}
+        rows={list}
+        selected={focusId}
+        empty="暂无外委运维合同"
+        columns={[
+          { k: 'code', t: '合同编号', w: 145, r: r => <b>{r.code || '--'}</b> },
+          { k: 'name', t: '合同名称', w: 200 },
+          { k: 'plantName', t: '所属厂站', w: 110, r: r => r.plantName || '--' },
+          { k: 'vendor', t: '承包商 / 外委单位', w: 170, r: r => r.vendor || '--' },
+          { k: 'contact', t: '联系人 / 电话', w: 140, r: r => <div><div>{r.contact || '--'}</div><div className="biz-muted" style={{ fontSize: 12 }}>{r.phone || '--'}</div></div> },
+          { k: 'period', t: '合同期限', w: 175, r: r => <span>{r.startDay || '--'} ~ {r.endDay || '--'}</span> },
+          { k: 'days', t: '距到期', w: 96, num: true, r: r => r.status === 'terminated' ? <span className="biz-muted">--</span> : r.days < 0 ? <Tag c="red">过期 {Math.abs(r.days)} 天</Tag> : `${r.days ?? '--'} 天` },
+          { k: 'amount', t: '合同额(万元)', w: 108, num: true, r: r => r.amount == null ? '--' : fmtN(r.amount, 2) },
+          { k: 'last', t: '最近考核', w: 125, r: r => r.lastTotal == null ? <span className="biz-muted">未评分</span> : <Tag c={r.lastGrade === '不合格' ? 'red' : r.lastGrade === '优秀' ? 'green' : 'blue'}>{r.lastMonth} · {fmtN(r.lastTotal, 1)}</Tag> },
+          { k: 'statusName', t: '状态', w: 96, r: r => <Tag c={r.statusName === '履约中' ? 'green' : r.statusName === '即将到期' ? 'orange' : r.statusName === '已到期' ? 'red' : 'gray'} dot>{r.statusName || r.status || '--'}</Tag> },
+          {
+            k: 'op', t: '联动操作', w: 120, fixed: 'right',
+            r: r => <Btn sm kind="pri" onClick={() => onPickForDeduct(r.id)}>取证扣款</Btn>,
+          },
+        ]}
+      />
+    </Card>
+  </>
+}
+
+// ---------------------------------------------------------------- Tab 3：农村供排“三率”与管护补贴
+
+function RuralAssessTab({ canEdit, canApprove, focusId }) {
   const [plantId, setPlantId] = useState('')
   const [category, setCategory] = useState('')
   const [scaleType, setScaleType] = useState('')
@@ -587,7 +675,7 @@ function RuralAssessTab() {
     >
       <FilterBar right={<>
         <Btn sm icon="refresh" onClick={facSt.reload}>刷新</Btn>
-        <Btn sm kind="pri" icon="plus" onClick={openCreateFac}>新增管护站</Btn>
+        {canEdit && <Btn sm kind="pri" icon="plus" onClick={openCreateFac}>新增管护站</Btn>}
       </>}>
         <PlantSelect value={plantId} onChange={v => { setPlantId(v); setFacPage(1); setSubPage(1) }} />
         <Select
@@ -608,6 +696,7 @@ function RuralAssessTab() {
       <Table
         loading={facSt.loading}
         rows={facRows}
+        selected={focusId}
         empty="暂无农村管护站台账"
         columns={[
           { k: 'facilityCode', t: '站点编码', w: 150 },
@@ -625,10 +714,10 @@ function RuralAssessTab() {
           { k: 'status', t: '状态', w: 105, r: r => { const m = FAC_STATUS_META[r.status] ?? ['gray', r.status]; return <Tag c={m[0]} dot>{m[1]}</Tag> } },
           {
             k: 'op', t: '操作', w: 175,
-            r: r => <div style={{ display: 'flex', gap: 6 }}>
+            r: r => canEdit ? <div style={{ display: 'flex', gap: 6 }}>
               <Btn sm kind="soft" onClick={() => openEditFac(r)}>更新三率</Btn>
               <Btn sm kind="pri" loading={busy} onClick={() => calcSubsidy(r.id)}>核算补贴</Btn>
-            </div>,
+            </div> : <span className="biz-muted">只读</span>,
           },
         ]}
       />
@@ -648,7 +737,7 @@ function RuralAssessTab() {
           options={facRows.map(f => ({ v: String(f.id), n: `${f.townName}-${f.villageName} (${f.category})` }))}
         />
         <Input type="month" value={subMonth} onChange={setSubMonth} style={{ width: 145 }} />
-        <Btn kind="pri" icon="play" loading={busy} onClick={() => calcSubsidy()}>测算生成核销单</Btn>
+        {canEdit && <Btn kind="pri" icon="play" loading={busy} onClick={() => calcSubsidy()}>测算生成核销单</Btn>}
       </FilterBar>
 
       {subErr && (
@@ -660,6 +749,7 @@ function RuralAssessTab() {
       <Table
         loading={subSt.loading}
         rows={subRows}
+        selected={focusId}
         empty="暂无农村补贴核销单"
         columns={[
           { k: 'subsidyCode', t: '核销单号', w: 165 },
@@ -682,10 +772,10 @@ function RuralAssessTab() {
           {
             k: 'op', t: '核验发放门禁', w: 195,
             r: r => <div style={{ display: 'flex', gap: 6 }}>
-              {r.status === 'draft' && (
+              {canApprove && r.status === 'draft' && (
                 <Btn sm kind="pri" onClick={() => doSubsidyAction(r, 'verify', '现场核验验收已通过')}>核验验收</Btn>
               )}
-              {r.status !== 'issued' && (
+              {canApprove && r.status !== 'issued' && (
                 <Btn sm kind={r.verified ? 'ok' : 'danger'} onClick={() => doSubsidyAction(r, 'issue', '管护补贴已核销发放')}>
                   {r.verified ? '发放补贴' : '发放(门禁校验)'}
                 </Btn>

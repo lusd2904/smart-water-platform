@@ -8,7 +8,7 @@ import { Navigate, useLocation, useNavigate, useParams, Routes, Route } from 're
 import { useApp } from '../../ctx'
 import { LAST_COCKPIT_KEY } from '../../components/Layout'
 import { biz, useLoad, BizProvider, useBiz, ToastHost, PromptHost, Select, BizIcon, Btn, Empty, useEsc, fmtT } from './kit'
-import { BIZ_MENUS, SECTIONS, GROUP_PAGES, bizMenu } from './menu'
+import { BIZ_MENUS, SECTIONS, GROUP_PAGES, SUB_REDIRECTS, bizMenu } from './menu'
 import './biz.css'
 
 export { BIZ_MENUS }
@@ -84,7 +84,19 @@ function GroupIndex() {
 
 function GroupPage() {
   const { code, sub } = useParams()
+  const { search } = useLocation()
   const { menu } = useBiz()
+  const redir = SUB_REDIRECTS[`${code}/${sub}`]
+  if (redir) {
+    const [targetPath, targetQs = ''] = redir.split('?')
+    const curParams = new URLSearchParams(search)
+    const targetParams = new URLSearchParams(targetQs)
+    targetParams.forEach((val, key) => {
+      if (!curParams.get(key)) curParams.set(key, val)
+    })
+    const qsStr = curParams.toString()
+    return <Navigate to={qsStr ? `${targetPath}?${qsStr}` : targetPath} replace />
+  }
   const m = bizMenu(code)
   const s = m?.subs.find(x => x.code === sub)
   if (!m || !s) return <div className="biz-alert biz-warn">页面不存在，请从左侧菜单进入。</div>

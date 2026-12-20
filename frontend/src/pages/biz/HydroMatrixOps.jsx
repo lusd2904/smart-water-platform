@@ -1,7 +1,8 @@
 // 水利局现代化水库运行管理矩阵、河湖“四乱”清理销号与灌区配水计量后台
 import React, { useMemo, useState } from 'react'
+import { http } from '../../api'
 import {
-  biz, useLoad, useAct, useQS, Card, Stat, Tag, Btn, Tabs, Loading, Table,
+  biz, useLoad, useAct, useQS, useBiz, Card, Stat, Tag, Btn, Tabs, Loading, Table,
   Drawer, Modal, Field, Input, Area, Select, FilterBar, Search, Check, Steps,
   BizChart, BizIcon, toast, fmtN, fmtT,
 } from './kit'
@@ -65,19 +66,24 @@ const EMPTY_IRRIG_FORM = {
 
 export default function HydroMatrixOps() {
   const [qs, setQs] = useQS()
+  const { can } = useBiz() || { can: () => true }
+  const canOp = can('order.dispatch.edit') || can('safety.levee.close')
   const activeTab = ['matrix', 'siluan', 'irrigation'].includes(qs('tab')) ? qs('tab') : 'matrix'
+  const focusId = Number(qs('id')) || null
   const [run, busy] = useAct()
 
   const overview = useLoad(() => biz.get('/t41-hydro/overview'), [])
   const reservoirs = useLoad(() => biz.get('/t41-hydro/reservoirs'), [])
   const siluans = useLoad(() => biz.get('/t41-hydro/siluans'), [])
   const irrigations = useLoad(() => biz.get('/t41-hydro/irrigations'), [])
+  const legacyResSt = useLoad(() => http.get('/hydro/reservoir/overview').catch(() => null), [])
 
   const reloadAll = () => {
     overview.reload()
     reservoirs.reload()
     siluans.reload()
     irrigations.reload()
+    legacyResSt.reload()
   }
 
   const ov = overview.data
@@ -85,8 +91,8 @@ export default function HydroMatrixOps() {
   const slRows = siluans.data?.list || []
   const irrRows = irrigations.data?.list || []
 
-  const canManage = ov?.canManage ?? false
-  const canRegionManage = ov?.canRegionManage ?? false
+  const canManage = (ov?.canManage ?? false) && canOp
+  const canRegionManage = (ov?.canRegionManage ?? false) && canOp
 
   return (
     <>
@@ -126,11 +132,18 @@ export default function HydroMatrixOps() {
         </div>
       )}
 
-      <Tabs value={activeTab} onChange={tab => setQs({ tab })} items={[
+      <Tabs value={activeTab} onChange={tab => setQs({ tab, id: '' })} items={[
         { k: 'matrix', n: '水库矩阵台账', icon: 'layers', c: resRows.length || null },
         { k: 'siluan', n: '河湖四乱销号', icon: 'flag', c: slRows.filter(x => x.status !== 'closed').length || null },
         { k: 'irrigation', n: '灌区配水计量', icon: 'drop', c: irrRows.length || null },
       ]} />
+
+      {focusId && (
+        <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <span>已通过深链定位到记录 <b>#{focusId}</b>，对应表格行已高亮显示。</span>
+          <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+        </div>
+      )}
 
       {activeTab === 'matrix' && (
         <ReservoirMatrixTab
@@ -141,6 +154,7 @@ export default function HydroMatrixOps() {
           busy={busy}
           run={run}
           onChanged={reloadAll}
+          focusId={focusId}
         />
       )}
 
@@ -154,6 +168,7 @@ export default function HydroMatrixOps() {
           busy={busy}
           run={run}
           onChanged={reloadAll}
+          focusId={focusId}
         />
       )}
 
@@ -168,15 +183,68 @@ export default function HydroMatrixOps() {
           busy={busy}
           run={run}
           onChanged={reloadAll}
+          focusId={focusId}
         />
       )}
+
+      <LegacyReservoirPanel st={legacyResSt} />
     </>
+  )
+}
+
+function LegacyReservoirPanel({ st }) {
+  const [expand, setExpand] = useState(false)
+  const d = st.data
+  const kpi = d?.kpi || {}
+  const list = d?.reservoirs || []
+  const shown = expand ? list : list.slice(0, 12)
+  return (
+    <Card
+      flush
+      style={{ marginTop: 14 }}
+      title="既有水库台账联动（只读 · 原驾驶舱 12 座在册水库）"
+      sub="数据来源：GET /api/hydro/reservoir/overview（与新建水库矩阵同屏对照，消除信息割裂）"
+      icon="wave"
+      ext={<>
+        {list.length > 12 && <Btn sm onClick={() => setExpand(v => !v)}>{expand ? '收起' : `展开全部 (${list.length})`}</Btn>}
+        <Btn sm icon="refresh" onClick={st.reload}>刷新联动</Btn>
+      </>}
+    >
+      <div style={{ padding: '12px 16px 0' }}>
+        <div className="biz-stats">
+          <Stat k="在册水库总数" v={d ? (kpi.reservoirs ?? '--') : '--'} unit="座" icon="layers" tone="blue" />
+          <Stat k="总库容" v={d && kpi.capacity != null ? fmtN(kpi.capacity, 0) : '--'} unit="万m³" icon="drop" tone="aqua" />
+          <Stat k="当前蓄水量" v={d && kpi.storage != null ? fmtN(kpi.storage, 0) : '--'} unit="万m³" icon="wave" tone="blue" />
+          <Stat k="平均蓄水率" v={d && kpi.rate != null ? fmtN(kpi.rate, 1) : '--'} unit="%" icon="chart" tone="green" />
+          <Stat k="超汛限水位" v={d ? (kpi.overLimit ?? '--') : '--'} unit="座" icon="alert" tone={(kpi.overLimit ?? 0) > 0 ? 'red' : 'green'} />
+          <Stat k="关联闸泵站" v={d ? (kpi.gates ?? '--') : '--'} unit="座" icon="cpu" tone="gray" />
+        </div>
+      </div>
+      <Table
+        rows={shown}
+        loading={st.loading}
+        empty={d === null ? '暂未获取到既有水库台账（已优雅降级，不影响主业务）' : '暂无既有水库记录'}
+        columns={[
+          { k: 'code', t: '水库编码', w: 120, r: r => <b>{r.code || '--'}</b> },
+          { k: 'name', t: '水库名称', w: 160 },
+          { k: 'scale', t: '规模', w: 86, r: r => <Tag c="blue">{r.scale || '--'}</Tag> },
+          { k: 'unit', t: '归属单位', w: 125, r: r => r.unit || '--' },
+          { k: 'level', t: '当前水位(m)', w: 105, num: true, r: r => fmtNum(r.level, 2) },
+          { k: 'floodLimit', t: '汛限水位(m)', w: 105, num: true, r: r => fmtNum(r.floodLimit, 2) },
+          { k: 'gap', t: '距汛限(m)', w: 98, num: true, r: r => r.gap == null ? '--' : <b style={{ color: r.gap > 0 ? '#dc2626' : '#047857' }}>{r.gap > 0 ? `+${fmtN(r.gap, 2)}` : fmtN(r.gap, 2)}</b> },
+          { k: 'storage', t: '蓄水量(万m³)', w: 112, num: true, r: r => fmtNum(r.storage, 0) },
+          { k: 'capacity', t: '库容(万m³)', w: 106, num: true, r: r => fmtNum(r.capacity, 0) },
+          { k: 'rate', t: '蓄水率', w: 84, num: true, r: r => r.rate == null ? '--' : `${fmtN(r.rate, 1)}%` },
+          { k: 'state', t: '状态', w: 90, r: r => <Tag c={r.state === '超汛限' ? 'red' : r.state === '偏高' ? 'orange' : 'green'} dot>{r.state || '--'}</Tag> },
+        ]}
+      />
+    </Card>
   )
 }
 
 // ---------------------------------------------------------------- Tab 1：水库矩阵台账
 
-function ReservoirMatrixTab({ rows, loading, error, canRegionManage, busy, run, onChanged }) {
+function ReservoirMatrixTab({ rows, loading, error, canRegionManage, busy, run, onChanged, focusId }) {
   const [safetyFilter, setSafetyFilter] = useState('')
   const [scaleFilter, setScaleFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -311,6 +379,7 @@ function ReservoirMatrixTab({ rows, loading, error, canRegionManage, busy, run, 
         {loading && !rows.length ? <Loading /> : (
           <Table
             rows={filtered}
+            selected={focusId}
             rowClass={r => (r.safetyClass === '三类坝' || r.restrictedOperation) ? 'biz-row-over' : undefined}
             empty="暂无水库矩阵台账数据"
             columns={[
@@ -477,7 +546,7 @@ function ReservoirMatrixTab({ rows, loading, error, canRegionManage, busy, run, 
 
 // ---------------------------------------------------------------- Tab 2：河湖“四乱”清理销号
 
-function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run, onChanged }) {
+function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run, onChanged, focusId }) {
   const [catFilter, setCatFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
@@ -556,6 +625,7 @@ function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run
         {loading && !rows.length ? <Loading /> : (
           <Table
             rows={filtered}
+            selected={focusId}
             onRow={r => { setDetail(r); setAfterNote(r.afterNote || '') }}
             empty="暂无河湖四乱台账记录"
             columns={[
@@ -665,7 +735,7 @@ function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run
 
 // ---------------------------------------------------------------- Tab 3：灌区配水计量
 
-function IrrigationTab({ rows, reservoirs, loading, error, canManage, canRegionManage, busy, run, onChanged }) {
+function IrrigationTab({ rows, reservoirs, loading, error, canManage, canRegionManage, busy, run, onChanged, focusId }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -741,6 +811,7 @@ function IrrigationTab({ rows, reservoirs, loading, error, canManage, canRegionM
         {loading && !rows.length ? <Loading /> : (
           <Table
             rows={filtered}
+            selected={focusId}
             empty="暂无灌区配水计划"
             columns={[
               { k: 'planCode', t: '计划编号', w: 165, r: r => <b style={NUM_STYLE}>{r.planCode}</b> },
