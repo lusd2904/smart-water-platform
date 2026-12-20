@@ -136,18 +136,26 @@ func (h *H) supOverview(c *gin.Context) {
 	}
 	var pending int64
 	h.DB.Model(&SupLeakOrder{}).Scopes(in).Where("status IN ?", []string{"pending", "confirmed", "repairing"}).Count(&pending)
+	flowNow := t29supSumDMA(latest, true)
+	if v, ok := flowNow.(float64); ok {
+		flowNow = supR(v, 1)
+	}
 	kpi := t29supMissingFields("supplyY", "salesY", "nrw", "loadRate", "pressRate", "phRunning")
-	for k, v := range (gin.H{"plants": len(plants), "sources": len(sources), "capacity": capSum, "flowNow": t29supSumDMA(latest, true), "qualityRate": t29supRatio(float64(qOK)*100, float64(qKnown), 1), "qualityKnown": qKnown, "pumphouses": len(phs), "dmas": len(dmas), "pipeKm": pipeKm, "users": users, "leakOpen": pending}) {
+	for k, v := range (gin.H{"plants": len(plants), "sources": len(sources), "capacity": capSum, "flowNow": flowNow, "qualityRate": t29supRatio(float64(qOK)*100, float64(qKnown), 1), "qualityKnown": qKnown, "pumphouses": len(phs), "dmas": len(dmas), "pipeKm": pipeKm, "users": users, "leakOpen": pending}) {
 		kpi[k] = v
 	}
 	byUnit := []gin.H{}
 	trend := []gin.H{}
+	meterIsDemo := false
 	dataNote := "实时量仅认有效 MQTT；日计量及测点时数历史缺失，考核指标不出数"
 	if meters := supLoadDailyMeters(h.DB, sc.PlantIDs, 30); len(meters) > 0 {
 		byDate := map[string]*struct{ sup, sal float64 }{}
 		dates := []string{}
 		latestDate := ""
 		for _, m := range meters {
+			if m.IsDemo {
+				meterIsDemo = true
+			}
 			if m.StatDate > latestDate {
 				latestDate = m.StatDate
 			}
@@ -249,7 +257,12 @@ func (h *H) supOverview(c *gin.Context) {
 		}
 		dataNote = "实时量来自有效 MQTT 绑定；日供售水与压力合格率来自供水日计量台账（含演示校准口径）"
 	}
-	resp.OK(c, gin.H{"scope": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "groupBy": supGroupLabel(sc.Org)}, "kpi": kpi, "byUnit": byUnit, "trend": trend, "hourly": t29supHistory(24, "today", "yesterday"), "points": points, "dmaPoints": dmaPoints, "alarms": []supAlarm{}, "dataMeta": t29supDmaMeta(latest, dataNote)})
+	dataMeta := t29supDmaMeta(latest, dataNote)
+	if kpi["isDemo"] == true || meterIsDemo {
+		kpi["isDemo"] = true
+		dataMeta["isDemo"] = true
+	}
+	resp.OK(c, gin.H{"scope": gin.H{"org": sc.Org.Name, "type": sc.Org.Type, "groupBy": supGroupLabel(sc.Org)}, "kpi": kpi, "byUnit": byUnit, "trend": trend, "hourly": t29supHistory(24, "today", "yesterday"), "points": points, "dmaPoints": dmaPoints, "alarms": []supAlarm{}, "dataMeta": dataMeta})
 }
 
 func supPlantNow(p SupPlant, t time.Time) (turb, cl, ph, press, tank float64) {

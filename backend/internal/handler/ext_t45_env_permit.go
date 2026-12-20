@@ -505,7 +505,7 @@ func (h *H) registerT45EnvPermit(a *gin.RouterGroup) {
 		_ = PolishT45EnvPermitDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t45-env", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t45-env", h.bizAudit(), h.bizLoad(), bizMenuGuard("report"))
 
 	bizR(g, "GET", "/overview", "查询排污许可合规总览", h.t45EnvOverview)
 
@@ -1892,89 +1892,128 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 	reviewedAt := now.Add(-20 * time.Hour)
 	closedAt := now.Add(-36 * time.Hour)
 
+	t45EnvRoundDec := func(v float64, decimals int) float64 {
+		p := math.Pow(10, float64(decimals))
+		return math.Round(v*p) / p
+	}
+	t45EnvAnnualQuota := func(capWanM3d, dailyLimitMgL float64, decimals int) float64 {
+		return t45EnvRoundDec(capWanM3d*10000.0*365.0*dailyLimitMgL/1e6, decimals)
+	}
+	t45EnvPlantCap := func(pl model.Plant) float64 {
+		if pl.Capacity > 0 {
+			return pl.Capacity
+		}
+		return 10.0
+	}
+	t45EnvElapsedDays := func(monthStr string) int {
+		t, err := time.ParseInLocation("2006-01", monthStr, bizLoc)
+		if err != nil {
+			return 30
+		}
+		daysInMonth := t.AddDate(0, 1, -1).Day()
+		if monthStr == curMonth {
+			d := now.Day() - 1
+			if d < 1 {
+				d = 1
+			}
+			if d > daysInMonth {
+				d = daysInMonth
+			}
+			return d
+		}
+		return daysInMonth
+	}
+	t45EnvResolveMonthlyInflow := func(tx *gorm.DB, pl model.Plant, monthStr string, loadFactor float64) float64 {
+		if tx.Migrator().HasTable(&T29b4MonthlyReport{}) {
+			var mr T29b4MonthlyReport
+			if err := tx.Where("plant_id = ? AND month = ?", pl.ID, monthStr).Limit(1).Find(&mr).Error; err == nil && mr.ID != 0 && mr.InflowTotal != nil && *mr.InflowTotal > 0 {
+				return t45EnvRound2(*mr.InflowTotal / 10000.0)
+			}
+		}
+		return t45EnvRound2(t45EnvPlantCap(pl) * float64(t45EnvElapsedDays(monthStr)) * loadFactor)
+	}
+	t45EnvResolvePeriodInflow := func(tx *gorm.DB, pl model.Plant, periodType, periodLabel string, loadFactor float64) float64 {
+		if periodType == "monthly" {
+			return t45EnvResolveMonthlyInflow(tx, pl, periodLabel, loadFactor)
+		}
+		_, _, months, _, _, _, ok := t45EnvParsePeriod(periodType, periodLabel)
+		if !ok || len(months) == 0 {
+			return t45EnvRound2(t45EnvPlantCap(pl) * 30 * loadFactor)
+		}
+		sum := 0.0
+		for _, m := range months {
+			if m > curMonth {
+				continue
+			}
+			sum += t45EnvResolveMonthlyInflow(tx, pl, m, loadFactor)
+		}
+		if sum <= 0 {
+			sum = t45EnvPlantCap(pl) * float64(t45EnvElapsedDays(curMonth)) * loadFactor
+		}
+		return t45EnvRound2(sum)
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
-		// 1. 排污许可证台账（4 张）
-		permitSeeds := []T45EnvPermit{
-			{
-				PermitNo:        "91320500MA1T45D001",
-				PlantID:         pAt(0).ID,
-				IssuerOrg:       "苏州市生态环境局",
-				StandardName:    "GB 18918-2002 一级A + 2025第24号修改单",
-				ValidFrom:       "2023-07-01",
-				ValidTo:         "2028-06-30",
-				AnnualCodLimitT: 2190,
-				AnnualNh3LimitT: 109.5,
-				AnnualTnLimitT:  730,
-				AnnualTpLimitT:  21.9,
-				CodDailyLimit:   30,
-				CodInstantLimit: 40,
-				Nh3DailyLimit:   1.5,
-				Nh3InstantLimit: 3.0,
-				TnDailyLimit:    10,
-				TpDailyLimit:    0.3,
-				SelfMonitorPlan: "总排口 COD/NH3-N/TN/TP/pH/流量 24h 自动在线监测；手工比对每月 1 次，污泥重金属每季 1 次",
-				Status:          "active",
-			},
-			{
-				PermitNo:        "91320500MA1T45D002",
-				PlantID:         pAt(1).ID,
-				IssuerOrg:       "苏州市生态环境局",
-				StandardName:    "DB32/1072-2018 太湖流域一级标准",
-				ValidFrom:       "2022-02-01",
-				ValidTo:         now.AddDate(0, 0, 58).Format("2006-01-02"),
-				AnnualCodLimitT: 1642,
-				AnnualNh3LimitT: 82.1,
-				AnnualTnLimitT:  547.5,
-				AnnualTpLimitT:  16.4,
-				CodDailyLimit:   30,
-				CodInstantLimit: 40,
-				Nh3DailyLimit:   1.5,
-				Nh3InstantLimit: 3.0,
-				TnDailyLimit:    10,
-				TpDailyLimit:    0.3,
-				SelfMonitorPlan: "出水总排口在线监测并联网省平台；厂界硫化氢/氨/臭气每季度委托第三方 CMA 检测",
-				Status:          "expiring",
-			},
-			{
-				PermitNo:        "91320500MA1T45D003",
-				PlantID:         pAt(2).ID,
-				IssuerOrg:       "江苏省生态环境厅",
-				StandardName:    "GB 18918-2002 一级A + 苏州特别排放限值",
-				ValidFrom:       "2024-01-01",
-				ValidTo:         "2028-12-31",
-				AnnualCodLimitT: 1095,
-				AnnualNh3LimitT: 54.8,
-				AnnualTnLimitT:  365,
-				AnnualTpLimitT:  10.95,
-				CodDailyLimit:   30,
-				CodInstantLimit: 40,
-				Nh3DailyLimit:   1.5,
-				Nh3InstantLimit: 3.0,
-				TnDailyLimit:    10,
-				TpDailyLimit:    0.3,
-				SelfMonitorPlan: "在线监测按 HJ 355-2019 执行质控，每 7 日开展一次零点/量程自动校准与留痕",
-				Status:          "active",
-			},
-			{
-				PermitNo:        "91320500MA1T45D004",
-				PlantID:         pAt(3).ID,
-				IssuerOrg:       "苏州市生态环境局",
-				StandardName:    "GB 18918-2002 一级A",
-				ValidFrom:       "2021-10-01",
-				ValidTo:         now.AddDate(0, 0, -10).Format("2006-01-02"),
-				AnnualCodLimitT: 876,
-				AnnualNh3LimitT: 43.8,
-				AnnualTnLimitT:  292,
-				AnnualTpLimitT:  8.76,
-				CodDailyLimit:   50,
-				CodInstantLimit: 60,
-				Nh3DailyLimit:   5.0,
-				Nh3InstantLimit: 8.0,
-				TnDailyLimit:    15,
-				TpDailyLimit:    0.5,
-				SelfMonitorPlan: "许可证已过有效期，须尽快完成延续换证及应急预案备案更新",
-				Status:          "expired",
-			},
+		// 1. 排污许可证台账（覆盖全部厂站，年配额严格按 产能 × 365 × 日均限值 动态计算，杜绝倒挂）
+		const (
+			stdCodDaily   = 30.0
+			stdCodInstant = 40.0
+			stdNh3Daily   = 1.5
+			stdNh3Instant = 3.0
+			stdTnDaily    = 10.0
+			stdTpDaily    = 0.3
+		)
+		permitSeeds := make([]T45EnvPermit, 0, len(plants))
+		for i, pl := range plants {
+			cap := t45EnvPlantCap(pl)
+			permitNo := fmt.Sprintf("91320500MA1T45D%03d", i+1)
+			issuer := "苏州市生态环境局"
+			stdName := "GB 18918-2002 一级A + 2025第24号修改单"
+			validFrom := "2023-07-01"
+			validTo := "2028-06-30"
+			plan := "总排口 COD/NH3-N/TN/TP/pH/流量 24h 自动在线监测；手工比对每月 1 次，污泥重金属每季 1 次"
+			status := "active"
+			switch i {
+			case 1:
+				stdName = "DB32/1072-2018 太湖流域一级标准"
+				validFrom = "2022-02-01"
+				validTo = now.AddDate(0, 0, 58).Format("2006-01-02")
+				plan = "出水总排口在线监测并联网省平台；厂界硫化氢/氨/臭气每季度委托第三方 CMA 检测"
+				status = "expiring"
+			case 2:
+				issuer = "江苏省生态环境厅"
+				stdName = "GB 18918-2002 一级A + 苏州特别排放限值"
+				validFrom = "2024-01-01"
+				validTo = "2028-12-31"
+				plan = "在线监测按 HJ 355-2019 执行质控，每 7 日开展一次零点/量程自动校准与留痕"
+				status = "active"
+			case 3:
+				stdName = "GB 18918-2002 一级A"
+				validFrom = "2021-10-01"
+				validTo = now.AddDate(0, 0, -10).Format("2006-01-02")
+				plan = "许可证已过有效期，须尽快完成延续换证及应急预案备案更新"
+				status = "expired"
+			}
+			permitSeeds = append(permitSeeds, T45EnvPermit{
+				PermitNo:        permitNo,
+				PlantID:         pl.ID,
+				IssuerOrg:       issuer,
+				StandardName:    stdName,
+				ValidFrom:       validFrom,
+				ValidTo:         validTo,
+				AnnualCodLimitT: t45EnvAnnualQuota(cap, stdCodDaily, 1),
+				AnnualNh3LimitT: t45EnvAnnualQuota(cap, stdNh3Daily, 1),
+				AnnualTnLimitT:  t45EnvAnnualQuota(cap, stdTnDaily, 1),
+				AnnualTpLimitT:  t45EnvAnnualQuota(cap, stdTpDaily, 2),
+				CodDailyLimit:   stdCodDaily,
+				CodInstantLimit: stdCodInstant,
+				Nh3DailyLimit:   stdNh3Daily,
+				Nh3InstantLimit: stdNh3Instant,
+				TnDailyLimit:    stdTnDaily,
+				TpDailyLimit:    stdTpDaily,
+				SelfMonitorPlan: plan,
+				Status:          status,
+			})
 		}
 		permitByNo := map[string]T45EnvPermit{}
 		for _, p := range permitSeeds {
@@ -1986,6 +2025,34 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				}
 				permitByNo[p.PermitNo] = p
 			} else {
+				// 幂等覆盖校准历史倒挂配额与限值
+				upd := map[string]any{
+					"plant_id":           p.PlantID,
+					"annual_cod_limit_t": p.AnnualCodLimitT,
+					"annual_nh3_limit_t": p.AnnualNh3LimitT,
+					"annual_tn_limit_t":  p.AnnualTnLimitT,
+					"annual_tp_limit_t":  p.AnnualTpLimitT,
+					"cod_daily_limit":    p.CodDailyLimit,
+					"cod_instant_limit":  p.CodInstantLimit,
+					"nh3_daily_limit":    p.Nh3DailyLimit,
+					"nh3_instant_limit":  p.Nh3InstantLimit,
+					"tn_daily_limit":     p.TnDailyLimit,
+					"tp_daily_limit":     p.TpDailyLimit,
+				}
+				if err := tx.Model(&existing).Updates(upd).Error; err != nil {
+					return err
+				}
+				existing.PlantID = p.PlantID
+				existing.AnnualCodLimitT = p.AnnualCodLimitT
+				existing.AnnualNh3LimitT = p.AnnualNh3LimitT
+				existing.AnnualTnLimitT = p.AnnualTnLimitT
+				existing.AnnualTpLimitT = p.AnnualTpLimitT
+				existing.CodDailyLimit = p.CodDailyLimit
+				existing.CodInstantLimit = p.CodInstantLimit
+				existing.Nh3DailyLimit = p.Nh3DailyLimit
+				existing.Nh3InstantLimit = p.Nh3InstantLimit
+				existing.TnDailyLimit = p.TnDailyLimit
+				existing.TpDailyLimit = p.TpDailyLimit
 				permitByNo[p.PermitNo] = existing
 			}
 		}
@@ -2078,74 +2145,75 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 3. 排污许可执行报告（3 份：archived / submitted / draft）
+		// 3. 排污许可执行报告（3 份：archived / submitted / draft），水量优先对齐 t29b4_monthly_reports
 		p1 := permitByNo["91320500MA1T45D001"]
 		p2 := permitByNo["91320500MA1T45D002"]
 		p3 := permitByNo["91320500MA1T45D003"]
+		if p2.ID == 0 {
+			p2 = p1
+		}
+		if p3.ID == 0 {
+			p3 = p1
+		}
+		buildRpt := func(code string, permit T45EnvPermit, pl model.Plant, ptype, plabel string, loadFactor, codMg, nh3Mg, tnMg, tpMg float64, markCnt int, markHrs float64, status, sub, rev string, arch *time.Time, summaryFmt string) T45EnvExecReport {
+			inflow := t45EnvResolvePeriodInflow(tx, pl, ptype, plabel, loadFactor)
+			// 万 m³ × mg/L / 100 = t
+			actCod := t45EnvRound2(inflow * codMg / 100.0)
+			actNh3 := t45EnvRound2(inflow * nh3Mg / 100.0)
+			actTn := t45EnvRound2(inflow * tnMg / 100.0)
+			actTp := t45EnvRound2(inflow * tpMg / 100.0)
+			pct := t45EnvQuotaPct(actCod, permit.AnnualCodLimitT, t45EnvPeriodFactor(ptype))
+			return T45EnvExecReport{
+				ReportCode:        code,
+				PlantID:           permit.PlantID,
+				PermitID:          permit.ID,
+				PeriodType:        ptype,
+				PeriodLabel:       plabel,
+				InflowWanM3:       inflow,
+				ActualCodT:        actCod,
+				ActualNh3T:        actNh3,
+				ActualTnT:         actTn,
+				ActualTpT:         actTp,
+				QuotaUsePct:       pct,
+				MarkCount:         markCnt,
+				MarkHours:         markHrs,
+				ComplianceSummary: fmt.Sprintf(summaryFmt, pct),
+				Status:            status,
+				Submitter:         sub,
+				Reviewer:          rev,
+				ArchivedAt:        arch,
+			}
+		}
+		qLabel := fmt.Sprintf("%d-Q%d", now.Year(), (int(now.Month())-1)/3+1)
 		reportSeeds := []T45EnvExecReport{
-			{
-				ReportCode:        "RPT-T45-DEMO-01",
-				PlantID:           p1.PlantID,
-				PermitID:          p1.ID,
-				PeriodType:        "monthly",
-				PeriodLabel:       prevMonth,
-				InflowWanM3:       582.4,
-				ActualCodT:        91.43,
-				ActualNh3T:        3.21,
-				ActualTnT:         43.68,
-				ActualTpT:         0.93,
-				QuotaUsePct:       71.8,
-				MarkCount:         1,
-				MarkHours:         2.0,
-				ComplianceSummary: "上月出水各项污染物日均值与瞬时值均稳定达标，总量配额占用 71.8% 处于受控区间，在线监测运转率 99.7%。",
-				Status:            "archived",
-				Submitter:         "陈志远",
-				Reviewer:          "林晓梅",
-				ArchivedAt:        &archivedAt,
-			},
-			{
-				ReportCode:        "RPT-T45-DEMO-02",
-				PlantID:           p2.PlantID,
-				PermitID:          p2.ID,
-				PeriodType:        "monthly",
-				PeriodLabel:       curMonth,
-				InflowWanM3:       412.6,
-				ActualCodT:        78.40,
-				ActualNh3T:        4.13,
-				ActualTnT:         33.83,
-				ActualTpT:         0.87,
-				QuotaUsePct:       74.1,
-				MarkCount:         1,
-				MarkHours:         6.0,
-				ComplianceSummary: "本月排污总量配额占用 74.1%，许可证将于 60 日内到期，已启动延续换证预审工作。",
-				Status:            "submitted",
-				Submitter:         "周文杰",
-			},
-			{
-				ReportCode:        "RPT-T45-DEMO-03",
-				PlantID:           p3.PlantID,
-				PermitID:          p3.ID,
-				PeriodType:        "quarterly",
-				PeriodLabel:       fmt.Sprintf("%d-Q%d", now.Year(), (int(now.Month())-1)/3+1),
-				InflowWanM3:       865.0,
-				ActualCodT:        142.73,
-				ActualNh3T:        5.62,
-				ActualTnT:         64.88,
-				ActualTpT:         1.47,
-				QuotaUsePct:       71.1,
-				MarkCount:         1,
-				MarkHours:         4.0,
-				ComplianceSummary: "本季度执行情况草稿汇总，总量排放配额可控，待补充季度噪声与厂界臭气监测附件后提交审核。",
-				Status:            "draft",
-			},
+			buildRpt("RPT-T45-DEMO-01", p1, pAt(0), "monthly", prevMonth, 0.82, 16.5, 0.58, 7.6, 0.17, 1, 2.0, "archived", "陈志远", "林晓梅", &archivedAt,
+				"上月出水各项污染物日均值与瞬时值均稳定达标，总量配额占用 %.1f%% 处于受控区间，在线监测运转率 99.7%%。"),
+			buildRpt("RPT-T45-DEMO-02", p2, pAt(1), "monthly", curMonth, 0.81, 17.8, 0.65, 8.1, 0.19, 1, 6.0, "submitted", "周文杰", "", nil,
+				"本月截至昨日排污总量配额占用 %.1f%%，许可证将于 60 日内到期，已启动延续换证预审工作。"),
+			buildRpt("RPT-T45-DEMO-03", p3, pAt(2), "quarterly", qLabel, 0.80, 16.8, 0.61, 7.8, 0.18, 1, 4.0, "draft", "", "", nil,
+				"本季度执行情况草稿汇总，总量配额占用 %.1f%% 处于受控区间，待补充季度噪声与厂界臭气监测附件后提交审核。"),
 		}
 		for _, r := range reportSeeds {
-			var cnt int64
-			if err := tx.Model(&T45EnvExecReport{}).Where("report_code = ?", r.ReportCode).Count(&cnt).Error; err != nil {
-				return err
-			}
-			if cnt == 0 {
+			var existing T45EnvExecReport
+			tx.Where("report_code = ?", r.ReportCode).Limit(1).Find(&existing)
+			if existing.ID == 0 {
 				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+			} else {
+				upd := map[string]any{
+					"plant_id":           r.PlantID,
+					"permit_id":          r.PermitID,
+					"period_label":       r.PeriodLabel,
+					"inflow_wan_m3":      r.InflowWanM3,
+					"actual_cod_t":       r.ActualCodT,
+					"actual_nh3_t":       r.ActualNh3T,
+					"actual_tn_t":        r.ActualTnT,
+					"actual_tp_t":        r.ActualTpT,
+					"quota_use_pct":      r.QuotaUsePct,
+					"compliance_summary": r.ComplianceSummary,
+				}
+				if err := tx.Model(&existing).Updates(upd).Error; err != nil {
 					return err
 				}
 			}

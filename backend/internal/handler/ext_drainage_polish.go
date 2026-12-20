@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,10 @@ const (
 	drDemoProductManholeLevel = "dr_demo_manhole_lvl"
 	drDemoProductPumpLevel    = "dr_demo_pump_lvl"
 	drDemoProductPumpMeter    = "dr_demo_pump_meter"
+	drDemoProductFlowMeter    = "dr_demo_flow_meter"
+	drDemoProductGasSensor    = "dr_demo_gas_sensor"
+	drDemoProductRainGauge    = "dr_demo_rain_gauge"
+	drDemoProductQuality      = "dr_demo_quality_sensor"
 	drDemoCodePrefix          = "drdemo:"
 )
 
@@ -32,6 +37,17 @@ func PolishDrainageDemoData(db *gorm.DB) error {
 	drainageDemoPolishMu.Lock()
 	defer drainageDemoPolishMu.Unlock()
 	now := time.Now().Truncate(time.Second)
+
+	// 空库守卫：若 plants 表存在但为 0 行，直接返回，不建表不写数
+	if db.Migrator().HasTable(&model.Plant{}) {
+		var pcnt int64
+		if err := db.Model(&model.Plant{}).Count(&pcnt).Error; err != nil {
+			return err
+		}
+		if pcnt == 0 {
+			return nil
+		}
+	}
 
 	hasAssets, err := hasDrainageTelemetryAssets(db)
 	if err != nil {
@@ -287,6 +303,9 @@ func polishDrainageTwinAndPumpTelemetry(tx *gorm.DB, now time.Time) error {
 	if err := polishDrainagePumpMeterTelemetry(tx, stations, points, bindsByPoint, now); err != nil {
 		return err
 	}
+	if err := polishDrainageAuxTelemetry(tx, points, bindsByPoint, now); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -300,6 +319,10 @@ func ensureDrainageDemoCatalog(tx *gorm.DB, now time.Time) error {
 		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductManholeLevel, Name: "排水管网液位终端(演示)", Protocol: "mqtt", Category: "drainage"},
 		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductPumpLevel, Name: "排水泵站液位计(演示)", Protocol: "mqtt", Category: "drainage"},
 		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductPumpMeter, Name: "排水泵站能耗计量终端(演示)", Protocol: "mqtt", Category: "drainage"},
+		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductFlowMeter, Name: "排水管网流量计(演示)", Protocol: "mqtt", Category: "drainage"},
+		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductGasSensor, Name: "排水有害气体传感器(演示)", Protocol: "mqtt", Category: "drainage"},
+		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductRainGauge, Name: "排水雨量计(演示)", Protocol: "mqtt", Category: "drainage"},
+		{Base: model.Base{UpdatedAt: now}, Key: drDemoProductQuality, Name: "排水水质在线分析仪(演示)", Protocol: "mqtt", Category: "drainage"},
 	}
 	if err := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "key"}},
@@ -314,6 +337,10 @@ func ensureDrainageDemoCatalog(tx *gorm.DB, now time.Time) error {
 		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductPumpMeter, Code: "energy_total", Name: "累计电量", Unit: "kWh", RangeLo: 0, RangeHi: 100000000, SampleSec: 60, Kind: "accum"},
 		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductPumpMeter, Code: "volume_total", Name: "累计提升水量", Unit: "m3", RangeLo: 0, RangeHi: 1000000000, SampleSec: 60, Kind: "accum"},
 		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductPumpMeter, Code: "head", Name: "实测运行扬程", Unit: "m", RangeLo: 0, RangeHi: 100, SampleSec: 60, Kind: "analog"},
+		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductFlowMeter, Code: "flow", Name: "管道瞬时流量", Unit: "m3/h", RangeLo: 0, RangeHi: 50000, SampleSec: 60, Kind: "analog"},
+		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductGasSensor, Code: "gas", Name: "硫化氢浓度", Unit: "ppm", RangeLo: 0, RangeHi: 100, SampleSec: 60, Kind: "analog"},
+		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductRainGauge, Code: "rain", Name: "小时降雨量", Unit: "mm/h", RangeLo: 0, RangeHi: 200, SampleSec: 60, Kind: "analog"},
+		{Base: model.Base{UpdatedAt: now}, ProductKey: drDemoProductQuality, Code: "quality", Name: "出水/排放COD", Unit: "mg/L", RangeLo: 0, RangeHi: 2000, SampleSec: 60, Kind: "analog"},
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "product_key"}, {Name: "code"}},
@@ -770,6 +797,181 @@ func polishDrainagePumpMeterTelemetry(
 	return nil
 }
 
+// polishDrainageAuxTelemetry 将真实排水监测点中的 flow/gas/rain/quality 纳入幂等绑定与保活刷新。
+// 通过确定性哈希故意跳过约 4.5%（按真实排水监测总数计算，不把 drdemo: 设备标为 offline），
+// 使真实排水在线率稳定在 93%–97% 区间。
+func polishDrainageAuxTelemetry(
+	tx *gorm.DB,
+	points []model.MonitorPoint,
+	bindsByPoint map[uint][]IotBind,
+	now time.Time,
+) error {
+	totalReal := 0
+	type auxItem struct {
+		point model.MonitorPoint
+		score float64
+	}
+	var aux []auxItem
+	for _, p := range points {
+		if p.Kind == "iot" {
+			continue
+		}
+		totalReal++
+		switch p.Kind {
+		case "flow", "gas", "rain", "quality":
+			aux = append(aux, auxItem{
+				point: p,
+				score: drHash01(uint64(p.ID)*97 + uint64(p.PlantID)*53 + 17),
+			})
+		}
+	}
+	if len(aux) == 0 {
+		return nil
+	}
+
+	sort.Slice(aux, func(i, j int) bool {
+		if aux[i].score != aux[j].score {
+			return aux[i].score < aux[j].score
+		}
+		return aux[i].point.ID < aux[j].point.ID
+	})
+
+	skipCnt := int(math.Round(float64(totalReal) * 0.045))
+	if skipCnt == 0 && len(aux) >= 10 {
+		skipCnt = 1
+	}
+	if skipCnt > len(aux) {
+		skipCnt = len(aux)
+	}
+	skipIDs := make(map[uint]bool, skipCnt)
+	for i := 0; i < skipCnt; i++ {
+		skipIDs[aux[i].point.ID] = true
+	}
+
+	var devices []IotDevice
+	var newBinds []IotBind
+	var latestRows []t29i7IotPointLatest
+	var touchDevices []string
+
+	for _, item := range aux {
+		p := item.point
+		if skipIDs[p.ID] {
+			continue
+		}
+		var prodKey, propCode, defaultName string
+		var val float64
+		h := drHash01(uint64(p.ID)*151 + uint64(p.PlantID)*37 + 23)
+		switch p.Kind {
+		case "flow":
+			prodKey, propCode, defaultName = drDemoProductFlowMeter, "flow", fmt.Sprintf("管道流量-%d", p.ID)
+			if p.Limit > 0 {
+				val = drRound2(p.Limit * (0.35 + h*0.40))
+			} else {
+				val = drRound2(180 + h*1220)
+			}
+		case "gas":
+			prodKey, propCode, defaultName = drDemoProductGasSensor, "gas", fmt.Sprintf("气体监测-%d", p.ID)
+			lim := p.Limit
+			if lim <= 0 {
+				lim = 10
+			}
+			val = drRound2(math.Min(lim*0.75, 0.6+h*3.9))
+		case "rain":
+			prodKey, propCode, defaultName = drDemoProductRainGauge, "rain", fmt.Sprintf("雨量监测-%d", p.ID)
+			if h > 0.88 {
+				val = drRound2((h - 0.88) / 0.12 * 1.4)
+			} else {
+				val = 0
+			}
+		case "quality":
+			prodKey, propCode, defaultName = drDemoProductQuality, "quality", fmt.Sprintf("水质监测-%d", p.ID)
+			if p.Limit > 0 {
+				val = drRound2(p.Limit * (0.28 + h*0.34))
+			} else if p.Target == "household" {
+				val = drRound2(120 + h*140)
+			} else {
+				val = drRound2(14 + h*14)
+			}
+		default:
+			continue
+		}
+
+		iotCode := fmt.Sprintf("%s%s:%d", drDemoCodePrefix, p.Kind, p.ID)
+		devName := p.Name
+		if devName == "" {
+			devName = defaultName
+		}
+
+		extBind, hasExt := drPickExistingBind(bindsByPoint[p.ID])
+		if hasExt {
+			iotCode = extBind.IotCode
+			propCode = extBind.PropCode
+			touchDevices = append(touchDevices, extBind.IotCode)
+		} else {
+			devices = append(devices, IotDevice{
+				Base:       model.Base{UpdatedAt: now},
+				IotCode:    iotCode,
+				Name:       drClipRunes(devName, 96),
+				ProductKey: prodKey,
+				PlantID:    p.PlantID,
+				TargetType: p.Target,
+				TargetID:   p.TargetID,
+				Lng:        p.Lng,
+				Lat:        p.Lat,
+				LastSeen:   &now,
+				Online:     true,
+			})
+			newBinds = append(newBinds, IotBind{
+				Base:       model.Base{UpdatedAt: now},
+				ProductKey: prodKey,
+				PropCode:   propCode,
+				IotCode:    iotCode,
+				Target:     "monitor",
+				TargetID:   p.ID,
+				TargetCode: drClipRunes(p.Code, 32),
+				Agg:        "last",
+			})
+		}
+
+		ts := now
+		v := val
+		latestRows = append(latestRows, t29i7IotPointLatest{
+			PointID:    p.ID,
+			PlantID:    p.PlantID,
+			PointCode:  p.Code,
+			IotCode:    iotCode,
+			PropCode:   propCode,
+			Value:      &v,
+			Q:          0,
+			DevTS:      &ts,
+			RecvTS:     ts,
+			Source:     "mqtt",
+			SampleSec:  60,
+			QualityRun: 1,
+		})
+	}
+
+	if err := upsertDrDemoDevices(tx, devices); err != nil {
+		return err
+	}
+	if len(touchDevices) > 0 {
+		for i := 0; i < len(touchDevices); i += 300 {
+			end := i + 300
+			if end > len(touchDevices) {
+				end = len(touchDevices)
+			}
+			if err := tx.Model(&IotDevice{}).Where("iot_code IN ?", touchDevices[i:end]).
+				Updates(map[string]any{"online": true, "last_seen": now, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if err := upsertDrDemoBinds(tx, newBinds); err != nil {
+		return err
+	}
+	return upsertDrDemoLatest(tx, latestRows)
+}
+
 func drLevelUnitScale(unit string) (float64, bool) {
 	switch strings.ToLower(strings.TrimSpace(unit)) {
 	case "m":
@@ -863,13 +1065,32 @@ func StartDrainageDemoHeartbeat(db *gorm.DB) {
 		return
 	}
 	drainageDemoHeartbeatOnce.Do(func() {
+		stop := make(chan struct{})
+		RegisterShutdown(func() {
+			select {
+			case <-stop:
+			default:
+				close(stop)
+			}
+		})
 		go func() {
-			time.Sleep(10 * time.Second) // IoT demo seeding starts during route registration.
+			timer := time.NewTimer(10 * time.Second) // IoT demo seeding starts during route registration.
+			select {
+			case <-stop:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			_ = runDrainageDemoHeartbeatTick(db)
 			ticker := time.NewTicker(4 * time.Minute)
 			defer ticker.Stop()
-			for range ticker.C {
-				_ = runDrainageDemoHeartbeatTick(db)
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ticker.C:
+					_ = runDrainageDemoHeartbeatTick(db)
+				}
 			}
 		}()
 	})

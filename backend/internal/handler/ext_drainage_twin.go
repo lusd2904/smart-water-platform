@@ -263,8 +263,16 @@ func (h *H) drTwinSituation(c *gin.Context) {
 	latest := h.t29dr1Latest(points, now)
 	stationPoints := map[uint]t29dr1Sample{}
 	byKind := map[string]gin.H{}
+	excludedPlaceholder := 0
+	realTotal := 0
+	realOnline := 0
 	var asOf time.Time
 	for _, p := range points {
+		if p.Kind == "iot" {
+			excludedPlaceholder++
+			continue
+		}
+		realTotal++
 		group := byKind[p.Kind]
 		if group == nil {
 			group = gin.H{"k": p.Kind, "n": 0, "v": 0, "source": "missing", "isDemo": false, "asOf": nil}
@@ -275,6 +283,7 @@ func (h *H) drTwinSituation(c *gin.Context) {
 		if !ok {
 			continue
 		}
+		realOnline++
 		group["v"] = group["v"].(int) + 1
 		group["source"], group["asOf"] = "measured", sample.TS
 		if asOf.IsZero() || sample.TS.Before(asOf) {
@@ -329,7 +338,8 @@ func (h *H) drTwinSituation(c *gin.Context) {
 		overflowItems = append(overflowItems, gin.H{"id": o.ID, "code": o.Code, "kind": o.Kind, "river": o.River, "lng": o.Lng, "lat": o.Lat, "dryFlow": o.DryFlow, "status": o.Status, "active": ok, "volumeM3": ev.VolumeM3, "durationMin": ev.DurationMin, "source": "seed", "isDemo": true, "asOf": nil})
 	}
 	online := t29dr1Meta(time.Time{})
-	online["total"], online["online"], online["rate"], online["byKind"] = len(points), nil, nil, []gin.H{}
+	online["total"], online["online"], online["rate"], online["byKind"] = realTotal, nil, nil, []gin.H{}
+	online["excludedPlaceholder"] = excludedPlaceholder
 	kinds := []string{}
 	for kind := range byKind {
 		kinds = append(kinds, kind)
@@ -340,9 +350,9 @@ func (h *H) drTwinSituation(c *gin.Context) {
 		groups = append(groups, byKind[kind])
 	}
 	online["byKind"] = groups
-	online["note"] = "有效 MQTT 最新值点位数/登记点位数，缺测与演示均不算在线；不使用台账 online 位"
-	if len(points) > 0 && len(latest) > 0 {
-		online["online"], online["rate"], online["source"], online["asOf"] = len(latest), drRound2(float64(len(latest))/float64(len(points))*100), "measured", asOf
+	online["note"] = "有效 MQTT 最新值点位数/真实排水监测点位数（已排除 kind='iot' 未纳管占位点），缺测与演示均不算在线；不使用台账 online 位"
+	if realTotal > 0 && realOnline > 0 {
+		online["online"], online["rate"], online["source"], online["asOf"] = realOnline, drRound2(float64(realOnline)/float64(realTotal)*100), "measured", asOf
 	}
 	resp.OK(c, gin.H{"caliber": "充满度和泵站液位只读有效 MQTT 最新值；溢流旧表为演示记录；调蓄库容曲线为演示估算", "dataSource": "iot_point_latest + 设施登记；dr_overflow_events(seed)", "source": online["source"], "isDemo": false, "asOf": online["asOf"], "fullness": fullness, "pumps3d": pumps, "onlineRate": online, "overflows": gin.H{"total": len(overflowItems), "activeCount": nil, "riskCount": nil, "items": overflowItems, "source": "seed", "isDemo": true, "asOf": nil, "assessment": gin.H{"source": "missing", "isDemo": false, "asOf": nil, "activeCount": nil, "riskCount": nil}}})
 }

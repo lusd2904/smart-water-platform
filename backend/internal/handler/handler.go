@@ -224,6 +224,7 @@ func (h *H) groupDashboard(c *gin.Context) {
 		PointID   uint      `json:"pointId"`
 		PlantID   uint      `json:"plantId"`
 		PointCode string    `json:"pointCode"`
+		PropCode  string    `json:"-"`
 		Value     float64   `json:"value"`
 		RecvTS    time.Time `json:"recvTs"`
 		SampleSec int       `json:"-"`
@@ -233,22 +234,37 @@ func (h *H) groupDashboard(c *gin.Context) {
 		Code    string
 		Aliases []string
 		Unit    string
+		IsSum   bool
 	}
 	t29i13Metrics := []t29i13LiveMetric{
-		{Key: "inflow", Code: "inflow", Aliases: []string{"flow_in"}, Unit: "m³/h"},
-		{Key: "power", Code: "power", Unit: "kWh"},
+		{Key: "inflow", Code: "inflow", Aliases: []string{"flow_in"}, Unit: "m³/h", IsSum: true},
+		{Key: "power", Code: "power", Unit: "kWh", IsSum: true},
 		{Key: "cod", Code: "cod_out", Unit: "mg/L"},
 		{Key: "nh3", Code: "nh3_out", Unit: "mg/L"},
 		{Key: "tn", Code: "tn_out", Unit: "mg/L"},
 		{Key: "tp", Code: "tp_out", Unit: "mg/L"},
 	}
+	t29i13CoreCodes := []string{"inflow", "flow_in", "power", "cod_out", "nh3_out", "tn_out", "tp_out"}
 	t29i13Live := gin.H{"source": "missing", "isDemo": false, "asOf": nil, "points": []gin.H{}}
 	t29i13Latest := make([]t29i13LivePoint, 0)
-	if len(ids) > 0 {
-		if err := h.DB.Raw(`SELECT point_id, plant_id, point_code, value, recv_ts FROM iot_point_latest
-			WHERE plant_id IN ? AND source = 'mqtt' AND q = 0
-			AND value IS NOT NULL
-			ORDER BY recv_ts DESC, point_id DESC`, ids).Scan(&t29i13Latest).Error; err != nil {
+	t29i13HasPropCode := false
+	if len(ids) > 0 && h.DB.Migrator().HasTable("iot_point_latest") {
+		t29i13HasPropCode = h.DB.Migrator().HasColumn("iot_point_latest", "prop_code")
+		var qErr error
+		if t29i13HasPropCode {
+			qErr = h.DB.Raw(`SELECT point_id, plant_id, point_code, prop_code, value, recv_ts FROM iot_point_latest
+				WHERE plant_id IN ? AND source = 'mqtt' AND q = 0
+				AND value IS NOT NULL
+				AND (point_code IN ? OR prop_code IN ?)
+				ORDER BY recv_ts DESC, point_id DESC`, ids, t29i13CoreCodes, t29i13CoreCodes).Scan(&t29i13Latest).Error
+		} else {
+			qErr = h.DB.Raw(`SELECT point_id, plant_id, point_code, '' AS prop_code, value, recv_ts FROM iot_point_latest
+				WHERE plant_id IN ? AND source = 'mqtt' AND q = 0
+				AND value IS NOT NULL
+				AND point_code IN ?
+				ORDER BY recv_ts DESC, point_id DESC`, ids, t29i13CoreCodes).Scan(&t29i13Latest).Error
+		}
+		if qErr != nil {
 			t29i13Latest = nil
 		} else if len(t29i13Latest) > 0 {
 			t29i13PointIDs := make([]uint, 0, len(t29i13Latest))
@@ -298,22 +314,63 @@ func (h *H) groupDashboard(c *gin.Context) {
 		}
 	}
 	t29i13Live["points"] = t29i13LivePoints
+	t29i13MatchCode := func(code string, m t29i13LiveMetric) bool {
+		if code == m.Code {
+			return true
+		}
+		for _, alias := range m.Aliases {
+			if code == alias {
+				return true
+			}
+		}
+		return false
+	}
 	for _, metric := range t29i13Metrics {
 		value := gin.H{"value": nil, "unit": metric.Unit, "source": "missing", "isDemo": false, "asOf": nil}
+		seenPlant := map[uint]bool{}
+		matched := make([]t29i13LivePoint, 0, len(ids))
+		// 优先按 point_code 精确匹配，同一厂站取最新一条新鲜点位
 		for _, point := range t29i13Fresh {
-			matches := point.PointCode == metric.Code
-			for _, alias := range metric.Aliases {
-				matches = matches || point.PointCode == alias
-			}
-			if !matches {
+			if seenPlant[point.PlantID] || !t29i13MatchCode(point.PointCode, metric) {
 				continue
 			}
-			t29i13PointTime := point.RecvTS
-			value["value"] = point.Value
-			value["plantId"] = point.PlantID
+			seenPlant[point.PlantID] = true
+			matched = append(matched, point)
+		}
+		// 若表存在 prop_code 列，再按 prop_code 补充未命中的厂站
+		if t29i13HasPropCode {
+			for _, point := range t29i13Fresh {
+				if seenPlant[point.PlantID] || !t29i13MatchCode(point.PropCode, metric) {
+					continue
+				}
+				seenPlant[point.PlantID] = true
+				matched = append(matched, point)
+			}
+		}
+		if len(matched) == 1 {
+			p := matched[0]
+			t29i13PointTime := p.RecvTS
+			value["value"] = p.Value
+			value["plantId"] = p.PlantID
 			value["source"] = "measured"
 			value["asOf"] = t29i13PointTime
-			break
+		} else if len(matched) > 1 {
+			sum := 0.0
+			latestTS := matched[0].RecvTS
+			for _, p := range matched {
+				sum += p.Value
+				if p.RecvTS.After(latestTS) {
+					latestTS = p.RecvTS
+				}
+			}
+			aggVal := sum
+			if !metric.IsSum {
+				aggVal = sum / float64(len(matched))
+			}
+			value["value"] = math.Round(aggVal*100) / 100
+			value["plantCount"] = len(matched)
+			value["source"] = "measured"
+			value["asOf"] = latestTS
 		}
 		t29i13Live[metric.Key] = value
 	}
@@ -587,7 +644,7 @@ func (h *H) catalog(scope []uint) ai.Catalog {
 func (h *H) aiAsk(c *gin.Context) {
 	var in struct{ Question string }
 	c.ShouldBindJSON(&in)
-	resp.OK(c, h.aiAskCore(c, in.Question))
+	resp.OK(c, h.aiAskWithT47Guards(c, in.Question))
 }
 
 func (h *H) reportList(c *gin.Context) {

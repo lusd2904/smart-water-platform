@@ -650,3 +650,20 @@ func limitNote(answer string, r *dsl.Result, limits map[string]float64) string {
 	}
 	return answer
 }
+
+// IsCarbonQuestion 判断自然语言问题是否涉及双碳排放核算、碳中和或绿电抵扣。
+func IsCarbonQuestion(question string) bool {
+	s := strings.ReplaceAll(strings.TrimSpace(question), " ", "")
+	return containsAny(s, "双碳", "碳排放", "碳中和", "绿电抵扣", "碳盘查", "碳强度", "绿电")
+}
+
+// IncompleteDayNotice 生成昨日或指定单日小时采样不完整时的统一提示语。
+func IncompleteDayNotice(hours int) string {
+	if hours < 0 {
+		hours = 0
+	}
+	if hours > 24 {
+		hours = 24
+	}
+	return fmt.Sprintf("【数据完整性提示：该日期仅采集到 %d/24 小时数据，合计数为已采集时段累计，非完整日总量】", hours)
+}

@@ -426,7 +426,7 @@ func (h *H) registerT45CarbonOps(a *gin.RouterGroup) {
 		_ = PolishT45CarbonDemoData(h.DB)
 	}
 
-	g := a.Group("/biz/t45-carbon", h.bizAudit(), h.bizLoad())
+	g := a.Group("/biz/t45-carbon", h.bizAudit(), h.bizLoad(), bizMenuGuard("finance"))
 
 	// 1. 总览看板
 	bizR(g, "GET", "/overview", "查询双碳排放与碳中和总览", h.t45CarbonOverview)
@@ -2087,41 +2087,103 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 3. 厂站月度碳盘查核算单（6 条，覆盖 certified / submitted / draft）
+		// 3. 厂站月度碳盘查核算单（6 条，覆盖 certified / submitted / draft），水量与一本账对齐并数学闭环重算
+		t45CarbonElapsedDays := func(monthStr string) int {
+			t, err := time.ParseInLocation("2006-01", monthStr, bizLoc)
+			if err != nil {
+				return 30
+			}
+			daysInMonth := t.AddDate(0, 1, -1).Day()
+			if monthStr == curMonth {
+				d := now.Day() - 1
+				if d < 1 {
+					d = 1
+				}
+				if d > daysInMonth {
+					d = daysInMonth
+				}
+				return d
+			}
+			return daysInMonth
+		}
+		t45CarbonResolveMonthData := func(pl model.Plant, monthStr string, loadFactor float64) (inflowWan, powerKwh, pacKg, carbonKg float64, sources []string) {
+			cap := pl.Capacity
+			if cap <= 0 {
+				cap = 10.0
+			}
+			// 优先级 1：t29b4_monthly_reports
+			if tx.Migrator().HasTable(&T29b4MonthlyReport{}) {
+				var mr T29b4MonthlyReport
+				if err := tx.Where("plant_id = ? AND month = ?", pl.ID, monthStr).Limit(1).Find(&mr).Error; err == nil && mr.ID != 0 && mr.InflowTotal != nil && *mr.InflowTotal > 0 {
+					inflowWan = t45CarbonRound2(*mr.InflowTotal / 10000.0)
+					if mr.PowerTotal != nil && *mr.PowerTotal > 0 {
+						powerKwh = t45CarbonRound2(*mr.PowerTotal)
+					}
+					if mr.PacTotal != nil && *mr.PacTotal > 0 {
+						pacKg = t45CarbonRound2(*mr.PacTotal)
+					}
+					if mr.CarbonTotal != nil && *mr.CarbonTotal > 0 {
+						carbonKg = t45CarbonRound2(*mr.CarbonTotal)
+					}
+					sources = append(sources, "t29b4_monthly_reports")
+				}
+			}
+			// 优先级 2：t45_env_exec_reports（monthly）
+			if inflowWan <= 0 && tx.Migrator().HasTable(&T45EnvExecReport{}) {
+				var er T45EnvExecReport
+				if err := tx.Where("plant_id = ? AND period_type = ? AND period_label = ?", pl.ID, "monthly", monthStr).Limit(1).Find(&er).Error; err == nil && er.ID != 0 && er.InflowWanM3 > 0 {
+					inflowWan = t45CarbonRound2(er.InflowWanM3)
+					sources = append(sources, "t45_env_exec_reports")
+				}
+			}
+			// 优先级 3：按真实产能 × 已过天数 × 负荷率估算（当月绝不超已过天数满负荷）
+			if inflowWan <= 0 {
+				inflowWan = t45CarbonRound2(cap * float64(t45CarbonElapsedDays(monthStr)) * loadFactor)
+				sources = append(sources, "capacity_elapsed_est")
+			}
+			if powerKwh <= 0 {
+				powerKwh = t45CarbonRound2(inflowWan * 10000.0 * 0.295)
+			}
+			if pacKg <= 0 {
+				pacKg = t45CarbonRound2(inflowWan * 10000.0 * 0.013)
+			}
+			if carbonKg <= 0 {
+				carbonKg = t45CarbonRound2(inflowWan * 10000.0 * 0.015)
+			}
+			return
+		}
 		type invSeed struct {
 			code, month, status, subBy, certBy string
-			plantID                            uint
-			inflow, power, cod, tn             float64
-			pac, pam, carbon, naocl            float64
+			plant                              model.Plant
+			loadFactor                         float64
 		}
 		invSeeds := []invSeed{
-			{code: "INV-T45-DEMO-01", plantID: p0.ID, month: curMonth, inflow: 360, power: 1152000, cod: 792, tn: 100.8, pac: 46800, pam: 1850, carbon: 54000, naocl: 14200, status: "submitted", subBy: "王工"},
-			{code: "INV-T45-DEMO-02", plantID: p1.ID, month: curMonth, inflow: 240, power: 816000, cod: 528, tn: 67.2, pac: 31200, pam: 1240, carbon: 38400, naocl: 9600, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-03", plantID: p2.ID, month: curMonth, inflow: 150, power: 495000, cod: 315, tn: 42.0, pac: 19500, pam: 780, carbon: 22500, naocl: 6100, status: "draft"},
-			{code: "INV-T45-DEMO-04", plantID: p0.ID, month: prevMonth, inflow: 348, power: 1138000, cod: 765, tn: 97.4, pac: 45200, pam: 1790, carbon: 52100, naocl: 13800, status: "certified", subBy: "王工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-05", plantID: p1.ID, month: prevMonth, inflow: 232, power: 798000, cod: 510, tn: 64.9, pac: 30100, pam: 1200, carbon: 36900, naocl: 9200, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-06", plantID: p0.ID, month: twoMonthsAgo, inflow: 340, power: 1126000, cod: 748, tn: 95.2, pac: 44100, pam: 1750, carbon: 51000, naocl: 13500, status: "certified", subBy: "王工", certBy: "环保总师林华"},
+			{code: "INV-T45-DEMO-01", plant: p0, month: curMonth, loadFactor: 0.81, status: "submitted", subBy: "王工"},
+			{code: "INV-T45-DEMO-02", plant: p1, month: curMonth, loadFactor: 0.81, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
+			{code: "INV-T45-DEMO-03", plant: p2, month: curMonth, loadFactor: 0.80, status: "draft"},
+			{code: "INV-T45-DEMO-04", plant: p0, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "王工", certBy: "环保总师林华"},
+			{code: "INV-T45-DEMO-05", plant: p1, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
+			{code: "INV-T45-DEMO-06", plant: p0, month: twoMonthsAgo, loadFactor: 0.80, status: "certified", subBy: "王工", certBy: "环保总师林华"},
 		}
 		for _, sd := range invSeeds {
-			var cnt int64
-			if err := tx.Model(&T45CarbonInventory{}).Where("inv_code = ?", sd.code).Count(&cnt).Error; err != nil {
-				return err
-			}
-			if cnt > 0 {
-				continue
-			}
-			ch4 := t45CarbonRound4(sd.cod * lockedMap["ch4_cod"].Value)
-			n2o := t45CarbonRound4(sd.tn * lockedMap["n2o_tn"].Value)
-			pwr := t45CarbonRound4(sd.power * lockedMap["grid_power"].Value / 1000.0)
-			p1c := t45CarbonRound4(sd.pac * lockedMap["chem_pac"].Value / 1000.0)
-			p2c := t45CarbonRound4(sd.pam * lockedMap["chem_pam"].Value / 1000.0)
-			cb := t45CarbonRound4(sd.carbon * lockedMap["chem_carbon"].Value / 1000.0)
-			nc := t45CarbonRound4(sd.naocl * lockedMap["chem_naocl"].Value / 1000.0)
+			inflow, power, pac, carbon, srcs := t45CarbonResolveMonthData(sd.plant, sd.month, sd.loadFactor)
+			cod := t45CarbonRound2(inflow * 2.10)   // 按平均削减 ~210 mg/L 核算
+			tn := t45CarbonRound2(inflow * 0.28)    // 按平均削减 ~28 mg/L 核算
+			pam := t45CarbonRound2(inflow * 5.0)    // 0.5 mg/L
+			naocl := t45CarbonRound2(inflow * 40.0) // 4.0 mg/L
+
+			ch4 := t45CarbonRound4(cod * lockedMap["ch4_cod"].Value)
+			n2o := t45CarbonRound4(tn * lockedMap["n2o_tn"].Value)
+			pwr := t45CarbonRound4(power * lockedMap["grid_power"].Value / 1000.0)
+			p1c := t45CarbonRound4(pac * lockedMap["chem_pac"].Value / 1000.0)
+			p2c := t45CarbonRound4(pam * lockedMap["chem_pam"].Value / 1000.0)
+			cb := t45CarbonRound4(carbon * lockedMap["chem_carbon"].Value / 1000.0)
+			nc := t45CarbonRound4(naocl * lockedMap["chem_naocl"].Value / 1000.0)
 			chem := t45CarbonRound4(p1c + p2c + cb + nc)
 			gross := t45CarbonRound4(ch4 + n2o + pwr + chem)
 
 			var vGreens []T45GreenEnergyLedger
-			tx.Where("plant_id = ? AND month = ? AND status = ? AND verified = ?", sd.plantID, sd.month, "verified", true).Find(&vGreens)
+			tx.Where("plant_id = ? AND month = ? AND status = ? AND verified = ?", sd.plant.ID, sd.month, "verified", true).Find(&vGreens)
 			offset := 0.0
 			gSnaps := make([]t45CarbonGreenSnap, 0, len(vGreens))
 			for _, g := range vGreens {
@@ -2137,8 +2199,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			offset = t45CarbonRound4(offset)
 			net := t45CarbonRound4(gross - offset)
 			intensity := 0.0
-			if sd.inflow > 0 {
-				intensity = t45CarbonRound4(net * 0.1 / sd.inflow)
+			if inflow > 0 {
+				intensity = t45CarbonRound4(net * 0.1 / inflow)
 			}
 			neutrality := 0.0
 			if gross > 0 {
@@ -2159,46 +2221,77 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			snapBytes, _ := json.Marshal(t45CarbonInvSnapshot{
 				Month:        sd.month,
 				CalculatedAt: lockedTime.Format("2006-01-02 15:04:05"),
-				DataSources:  []string{"demo_seed_suzhou"},
+				DataSources:  srcs,
 				FormulaDesc:  "净排放 = 直接(CH4 + N2O) + 间接(外购电 + 四类药剂) - 已核证绿电抵扣",
 				Factors:      fSnaps,
 				ChemDetail:   map[string]float64{"pacTco2e": p1c, "pamTco2e": p2c, "carbonTco2e": cb, "naoclTco2e": nc},
 				GreenLedgers: gSnaps,
 			})
-			var certAt *time.Time
-			if sd.status == "certified" {
-				tCopy := certifiedTime
-				certAt = &tCopy
-			}
-			inv := T45CarbonInventory{
-				InvCode:            sd.code,
-				PlantID:            sd.plantID,
-				Month:              sd.month,
-				InflowWanM3:        sd.inflow,
-				PowerKwh:           sd.power,
-				CodRemovedT:        sd.cod,
-				TnRemovedT:         sd.tn,
-				PacKg:              sd.pac,
-				PamKg:              sd.pam,
-				CarbonKg:           sd.carbon,
-				NaoclKg:            sd.naocl,
-				DirectCh4Tco2e:     ch4,
-				DirectN2oTco2e:     n2o,
-				IndirectPowerTco2e: pwr,
-				IndirectChemTco2e:  chem,
-				GrossTco2e:         gross,
-				GreenOffsetTco2e:   offset,
-				NetTco2e:           net,
-				IntensityKgPerM3:   intensity,
-				NeutralityPct:      neutrality,
-				FactorSnapshotJson: string(snapBytes),
-				Status:             sd.status,
-				SubmittedBy:        sd.subBy,
-				CertifiedBy:        sd.certBy,
-				CertifiedAt:        certAt,
-			}
-			if err := tx.Create(&inv).Error; err != nil {
-				return err
+
+			var existing T45CarbonInventory
+			tx.Where("inv_code = ?", sd.code).Limit(1).Find(&existing)
+			if existing.ID == 0 {
+				var certAt *time.Time
+				if sd.status == "certified" {
+					tCopy := certifiedTime
+					certAt = &tCopy
+				}
+				inv := T45CarbonInventory{
+					InvCode:            sd.code,
+					PlantID:            sd.plant.ID,
+					Month:              sd.month,
+					InflowWanM3:        inflow,
+					PowerKwh:           power,
+					CodRemovedT:        cod,
+					TnRemovedT:         tn,
+					PacKg:              pac,
+					PamKg:              pam,
+					CarbonKg:           carbon,
+					NaoclKg:            naocl,
+					DirectCh4Tco2e:     ch4,
+					DirectN2oTco2e:     n2o,
+					IndirectPowerTco2e: pwr,
+					IndirectChemTco2e:  chem,
+					GrossTco2e:         gross,
+					GreenOffsetTco2e:   offset,
+					NetTco2e:           net,
+					IntensityKgPerM3:   intensity,
+					NeutralityPct:      neutrality,
+					FactorSnapshotJson: string(snapBytes),
+					Status:             sd.status,
+					SubmittedBy:        sd.subBy,
+					CertifiedBy:        sd.certBy,
+					CertifiedAt:        certAt,
+				}
+				if err := tx.Create(&inv).Error; err != nil {
+					return err
+				}
+			} else {
+				upd := map[string]any{
+					"plant_id":             sd.plant.ID,
+					"month":                sd.month,
+					"inflow_wan_m3":        inflow,
+					"power_kwh":            power,
+					"cod_removed_t":        cod,
+					"tn_removed_t":         tn,
+					"pac_kg":               pac,
+					"pam_kg":               pam,
+					"carbon_kg":            carbon,
+					"naocl_kg":             naocl,
+					"direct_ch4_tco2e":     ch4,
+					"direct_n2o_tco2e":     n2o,
+					"indirect_power_tco2e": pwr,
+					"indirect_chem_tco2e":  chem,
+					"gross_tco2e":          gross,
+					"green_offset_tco2e":   offset,
+					"net_tco2e":            net,
+					"intensity_kg_per_m3":  intensity,
+					"neutrality_pct":       neutrality,
+					"factor_snapshot_json": string(snapBytes),
+				}
+				if err := tx.Model(&existing).Updates(upd).Error; err != nil {
+					return err
+				}
 			}
 		}
 
