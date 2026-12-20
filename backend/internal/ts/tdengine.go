@@ -25,11 +25,14 @@ import (
 )
 
 const (
-	// RetainMetricsDays 厂级指标保留天数，同时作为库 sw 的 KEEP。
+	// RetainMetricsDays 厂级指标保留天数。单库 sw 的 KEEP 取最大值 RetainMetricsDays=3650，
+	// 短周期保留（监测秒级、设备读数）需后续按库拆分或定时清理。
 	RetainMetricsDays = 3650
-	// RetainMonitorDays 监测秒级点的策略保留天数。单库不能按超级表拆 KEEP。
+	// RetainMonitorDays 监测秒级点的策略保留天数。单库 sw 不能按超级表拆 KEEP，
+	// 实际 KEEP 取最大值 RetainMetricsDays=3650，短周期保留需后续按库拆分或定时清理。
 	RetainMonitorDays = 90
-	// RetainDeviceDays 设备读数的策略保留天数。单库不能按超级表拆 KEEP。
+	// RetainDeviceDays 设备读数的策略保留天数。单库 sw 不能按超级表拆 KEEP，
+	// 实际 KEEP 取最大值 RetainMetricsDays=3650，短周期保留需后续按库拆分或定时清理。
 	RetainDeviceDays = 365
 )
 
@@ -41,6 +44,7 @@ type Retention struct {
 }
 
 // Retentions 按点类型返回保留策略。天数来自上面的常量。
+// 说明：当前单库 sw 的 KEEP 取最大值 RetainMetricsDays=3650，短周期保留需后续按库拆分或定时清理。
 func Retentions() []Retention {
 	return []Retention{
 		{Kind: "metrics", Days: RetainMetricsDays, Text: "厂级小时指标。库 sw 的 KEEP 用这个天数。"},
