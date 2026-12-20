@@ -13,6 +13,7 @@ package handler
 // ============================================================================
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -187,6 +188,8 @@ type T50SludgeDisposal struct {
 	SettlementWan     float64 `gorm:"column:settlement_wan" json:"settlementWan"`
 	CarbonOffsetTco2e float64 `gorm:"column:carbon_offset_tco2e" json:"carbonOffsetTco2e"`
 	BatchStatus       string  `gorm:"column:batch_status;size:24;index" json:"batchStatus"` // draft|lab_checked|settled|disputed
+	ManifestCodesJson string  `gorm:"column:manifest_codes_json;type:text" json:"manifestCodesJson"`
+	ManifestCount     int     `gorm:"column:manifest_count" json:"manifestCount"`
 	AuditorName       string  `gorm:"column:auditor_name;size:64" json:"auditorName"`
 	Note              string  `gorm:"column:batch_note;size:512" json:"note"`
 	PlantName         string  `gorm:"-" json:"plantName,omitempty"`
@@ -657,23 +660,25 @@ func (h *H) registerT50WwtpDeep(a *gin.RouterGroup) {
 	bizR(g, "GET", "/overview", "查询工业纳管膜系统衰减CIP与污泥干基资源化总览", h.t50WwtpDeepOverview)
 
 	bizR(g, "GET", "/ind-contracts", "查询工业废水纳管特征因子与错峰协议档案", h.t50WwtpDeepContractList)
-	bizR(g, "POST", "/ind-contracts", "新增工业废水纳管协议档案", h.t50WwtpDeepContractCreate)
+	bizR(g, "POST", "/ind-contracts", "新增工业废水纳管协议档案", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepContractCreate)
 
 	bizR(g, "GET", "/ind-bills", "查询工业废水超标阶梯加价惩罚计费台账", h.t50WwtpDeepBillList)
 	bizR(g, "GET", "/ind-bills/:id/detail", "查询工业废水超标惩罚与应急截流详情", h.t50WwtpDeepBillDetail)
-	bizR(g, "POST", "/ind-bills/calculate", "精算或试算工业废水超标阶梯加价惩罚账单", h.t50WwtpDeepBillCalculate)
-	bizR(g, "POST", "/ind-bills/:id/confirm", "异人审核确认工业废水超标加价账单", h.t50WwtpDeepBillConfirm)
-	bizR(g, "POST", "/ind-bills/:id/enforce-cutoff", "执行工业纳管远程应急截流关阀与环保取证派单", h.t50WwtpDeepBillEnforceCutoff)
+	bizR(g, "POST", "/ind-bills/calculate", "精算或试算工业废水超标阶梯加价惩罚账单", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepBillCalculate)
+	bizR(g, "POST", "/ind-bills/:id/confirm", "异人审核确认工业废水超标加价账单", bizNeedAny("report.env.approve", "finance.approve", "safety.hazard.accept"), h.t50WwtpDeepBillConfirm)
+	bizR(g, "POST", "/ind-bills/:id/enforce-cutoff", "执行工业纳管远程应急截流关阀与环保取证派单", bizNeedAny("report.env.approve", "finance.approve", "safety.hazard.accept"), h.t50WwtpDeepBillEnforceCutoff)
 
 	bizR(g, "GET", "/membranes", "查询MBR/UF/RO膜组全生命周期与寿命预测台账", h.t50WwtpDeepMembraneList)
 	bizR(g, "GET", "/membranes/:id/detail", "查询膜组TMP衰减曲线、CIP清洗记录与换膜预算预警", h.t50WwtpDeepMembraneDetail)
-	bizR(g, "POST", "/membranes", "新增MBR/UF/RO膜组台账", h.t50WwtpDeepMembraneCreate)
-	bizR(g, "POST", "/membranes/:id/cip", "登记膜组EFM/CIP化学清洗并联动更新衰减率", h.t50WwtpDeepMembraneCipCreate)
+	bizR(g, "GET", "/membranes/:id/prefill-iot", "从IoT最新测点预填膜组TMP与比通量参数", h.t50WwtpDeepMembranePrefillIot)
+	bizR(g, "POST", "/membranes", "新增MBR/UF/RO膜组台账", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepMembraneCreate)
+	bizR(g, "POST", "/membranes/:id/cip", "登记膜组EFM/CIP化学清洗并联动更新衰减率", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepMembraneCipCreate)
 
 	bizR(g, "GET", "/sludge-disposals", "查询污泥干基质量守恒与资源化结算台账", h.t50WwtpDeepSludgeList)
 	bizR(g, "GET", "/sludge-disposals/:id/detail", "查询污泥干基质量守恒推导与结算单详情", h.t50WwtpDeepSludgeDetail)
-	bizR(g, "POST", "/sludge-disposals", "登记污泥干化减量与资源化处置批次", h.t50WwtpDeepSludgeCreate)
-	bizR(g, "POST", "/sludge-disposals/:id/settle", "执行污泥干基资源化批次结算或争议挂账", h.t50WwtpDeepSludgeSettle)
+	bizR(g, "POST", "/sludge-disposals/sync-from-manifests", "汇总污泥五联单生成干基结算批次", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepSludgeSyncFromManifests)
+	bizR(g, "POST", "/sludge-disposals", "登记污泥干化减量与资源化处置批次", bizNeedAny("report.daily.edit", "material.txn"), h.t50WwtpDeepSludgeCreate)
+	bizR(g, "POST", "/sludge-disposals/:id/settle", "执行污泥干基资源化批次结算或争议挂账", bizNeedAny("report.env.approve", "finance.approve", "safety.hazard.accept"), h.t50WwtpDeepSludgeSettle)
 }
 
 // ---------------------------------------------------------------- 总览
@@ -1584,6 +1589,107 @@ func (h *H) t50WwtpDeepMembraneDetail(c *gin.Context) {
 	})
 }
 
+// t50WwtpDeepMembranePrefillIot 从 iot_point_latest 安全查询该厂最新压力/流量相关点位，预填清洗前 TMP 与比通量。
+func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t50WwtpDeepID(c)
+	if !ok {
+		return
+	}
+	var tr T50MembraneTrain
+	if err := h.DB.First(&tr, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到该膜组运行台账")
+		return
+	}
+	if !bizHasPlant(sc, tr.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权访问其他厂站膜组运行数据")
+		return
+	}
+
+	tmpBefore := t50WwtpDeepRound(tr.CurrentTmpKpa, 2)
+	permBefore := t50WwtpDeepRound(tr.CurrentPermLmhBar, 2)
+	tmpSrc, tmpCode, tmpNote := "default", "", "未匹配到膜组 TMP/压力实时测点，沿用膜组当前运行值"
+	permSrc, permCode, permNote := "default", "", "未匹配到比通量/膜通量实时测点，沿用膜组当前运行值"
+	recvTSMap := map[string]string{}
+
+	if h.DB.Migrator().HasTable("iot_point_latest") {
+		type iotRow struct {
+			PointCode string     `gorm:"column:point_code"`
+			Value     *float64   `gorm:"column:value"`
+			RecvTS    *time.Time `gorm:"column:recv_ts"`
+		}
+		var rows []iotRow
+		if h.DB.Raw("SELECT point_code, value, recv_ts FROM iot_point_latest WHERE plant_id = ? AND value IS NOT NULL ORDER BY recv_ts DESC", tr.PlantID).Scan(&rows).Error == nil {
+			for _, r := range rows {
+				if r.Value == nil || *r.Value <= 0 {
+					continue
+				}
+				code := strings.ToLower(strings.TrimSpace(r.PointCode))
+				tsStr := ""
+				if r.RecvTS != nil {
+					tsStr = r.RecvTS.In(bizLoc).Format("2006-01-02 15:04:05")
+				}
+				if tmpSrc == "default" && strings.Contains(code, "tmp") {
+					tmpBefore = t50WwtpDeepRound(*r.Value, 2)
+					tmpSrc = "measured"
+					tmpCode = r.PointCode
+					tmpNote = fmt.Sprintf("来自 iot_point_latest.%s 实测 TMP", r.PointCode)
+					recvTSMap["tmpBeforeKpa"] = tsStr
+				} else if tmpSrc == "default" && (strings.Contains(code, "press") || strings.Contains(code, "kpa")) {
+					v := *r.Value
+					if v > 0 && v < 1.5 {
+						tmpBefore = t50WwtpDeepRound(v*100.0, 2)
+						tmpSrc = "derived"
+						tmpCode = r.PointCode
+						tmpNote = fmt.Sprintf("由 iot_point_latest.%s（%.3f bar）折算 kPa", r.PointCode, v)
+					} else {
+						tmpBefore = t50WwtpDeepRound(v, 2)
+						tmpSrc = "measured"
+						tmpCode = r.PointCode
+						tmpNote = fmt.Sprintf("来自 iot_point_latest.%s 实测压力", r.PointCode)
+					}
+					recvTSMap["tmpBeforeKpa"] = tsStr
+				}
+				if permSrc == "default" && (strings.Contains(code, "perm") || strings.Contains(code, "flux")) {
+					permBefore = t50WwtpDeepRound(*r.Value, 2)
+					permSrc = "measured"
+					permCode = r.PointCode
+					permNote = fmt.Sprintf("来自 iot_point_latest.%s 实测比通量/膜通量", r.PointCode)
+					recvTSMap["permBeforeLmhBar"] = tsStr
+				} else if permSrc == "default" && (strings.Contains(code, "flow") || strings.Contains(code, "inflow")) && tr.TotalAreaM2 > 0 && tmpBefore > 0 {
+					// 流量(m³/h 或 m³/d)仅做参考说明，不盲目覆盖合理比通量；若膜组当前比通量<=0则折算
+					if permBefore <= 0 {
+						flux := (*r.Value * 1000.0 / 24.0) / tr.TotalAreaM2
+						permBefore = t50WwtpDeepRound(flux/(tmpBefore/100.0), 2)
+						permSrc = "derived"
+						permCode = r.PointCode
+						permNote = fmt.Sprintf("由 iot_point_latest.%s 流量与膜面积 %.0f m² 折算", r.PointCode, tr.TotalAreaM2)
+						recvTSMap["permBeforeLmhBar"] = tsStr
+					} else {
+						permCode = r.PointCode
+						permNote = fmt.Sprintf("检测到流量测点 %s=%.2f，沿用膜组当前比通量 %.2f LMH/bar", r.PointCode, *r.Value, permBefore)
+						recvTSMap["permBeforeLmhBar"] = tsStr
+					}
+				}
+			}
+		}
+	}
+
+	sources := []gin.H{
+		{"field": "tmpBeforeKpa", "value": tmpBefore, "source": tmpSrc, "pointCode": tmpCode, "recvTs": recvTSMap["tmpBeforeKpa"], "note": tmpNote},
+		{"field": "permBeforeLmhBar", "value": permBefore, "source": permSrc, "pointCode": permCode, "recvTs": recvTSMap["permBeforeLmhBar"], "note": permNote},
+	}
+
+	resp.OK(c, gin.H{
+		"trainId":          tr.ID,
+		"trainCode":        tr.TrainCode,
+		"plantId":          tr.PlantID,
+		"tmpBeforeKpa":     tmpBefore,
+		"permBeforeLmhBar": permBefore,
+		"sources":          sources,
+	})
+}
+
 func (h *H) t50WwtpDeepMembraneCreate(c *gin.Context) {
 	sc := mw.Get(c)
 	var req struct {
@@ -1851,6 +1957,17 @@ func (h *H) t50WwtpDeepSludgeDetail(c *gin.Context) {
 		rec.DrySolidsInT, rec.DrySolidsOutT, rec.DrySolidsInT, rec.DryMassDiffPct,
 		rec.DrySolidsOutT, rec.UnitPriceDryYuanT, rec.SettlementWan)
 
+	var linkedManifests []T41SludgeManifest
+	if strings.TrimSpace(rec.ManifestCodesJson) != "" && h.DB.Migrator().HasTable(&T41SludgeManifest{}) {
+		var codes []string
+		if json.Unmarshal([]byte(rec.ManifestCodesJson), &codes) == nil && len(codes) > 0 {
+			h.DB.Where("manifest_no IN ?", codes).Order("id ASC").Find(&linkedManifests)
+		}
+	}
+	if linkedManifests == nil {
+		linkedManifests = []T41SludgeManifest{}
+	}
+
 	resp.OK(c, gin.H{
 		"batch": rec,
 		"balance": gin.H{
@@ -1861,7 +1978,157 @@ func (h *H) t50WwtpDeepSludgeDetail(c *gin.Context) {
 			"compostEligible": rec.HeavyMetalPass,
 			"standardRef":     t50WwtpDeepRouteStd[rec.DisposalRoute],
 		},
+		"linkedManifests": linkedManifests,
 	})
+}
+
+// t50WwtpDeepSludgeSyncFromManifests 汇总指定厂站月份的污泥五联单，折算生成干基资源化结算批次。
+func (h *H) t50WwtpDeepSludgeSyncFromManifests(c *gin.Context) {
+	sc := mw.Get(c)
+	var req struct {
+		PlantID           uint    `json:"plantId"`
+		PeriodMonth       string  `json:"periodMonth"`
+		DisposalRoute     string  `json:"disposalRoute"`
+		MoistureInPct     float64 `json:"moistureInPct"`
+		MoistureOutPct    float64 `json:"moistureOutPct"`
+		UnitPriceDryYuanT float64 `json:"unitPriceDryYuanT"`
+		HeatValueKcalKg   float64 `json:"heatValueKcalKg"`
+		HeavyMetalPass    bool    `json:"heavyMetalPass"`
+		LabCertNo         string  `json:"labCertNo"`
+		Note              string  `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "五联单汇总参数格式不正确")
+		return
+	}
+	if req.PlantID == 0 || !bizHasPlant(sc, req.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权在该厂站汇总生成污泥干基批次")
+		return
+	}
+	period, ok := t50WwtpDeepParsePeriod(req.PeriodMonth)
+	if !ok {
+		period = bizNow().Format("2006-01")
+	}
+	route := strings.TrimSpace(req.DisposalRoute)
+	if route == "" {
+		route = "incineration"
+	}
+	if _, ok := t50WwtpDeepRouteName[route]; !ok {
+		resp.Fail(c, http.StatusBadRequest, "资源化路线无效，请选择 incineration/brick_building/compost_soil/cement_kiln")
+		return
+	}
+	moistIn := req.MoistureInPct
+	if moistIn <= 0 {
+		moistIn = 80.0
+	}
+	moistOut := req.MoistureOutPct
+	if moistOut <= 0 {
+		moistOut = 45.0
+	}
+	if moistIn <= 0 || moistIn >= 100 || moistOut <= 0 || moistOut >= 100 || moistIn <= moistOut {
+		resp.Fail(c, http.StatusBadRequest, "硬门禁拦截：进泥含水率须大于出厂含水率且均位于 (0%, 100%) 区间内")
+		return
+	}
+	unitPrice := req.UnitPriceDryYuanT
+	if unitPrice <= 0 {
+		unitPrice = 1050.0
+	}
+	if !req.HeavyMetalPass && route == "compost_soil" {
+		resp.Fail(c, http.StatusBadRequest, "硬门禁拦截：GB 4284 / CJ/T 309 重金属检测不合格，严禁用于好氧发酵园林用土")
+		return
+	}
+	if !h.DB.Migrator().HasTable(&T41SludgeManifest{}) {
+		resp.Fail(c, http.StatusBadRequest, "五联单台账表不存在，无法执行跨表汇总")
+		return
+	}
+
+	var allManifests []T41SludgeManifest
+	h.DB.Where("plant_id = ?", req.PlantID).Order("id ASC").Find(&allManifests)
+	matched := make([]T41SludgeManifest, 0)
+	codes := make([]string, 0)
+	destSeen := map[string]bool{}
+	destUnits := make([]string, 0)
+	var totalOutNetKg float64
+
+	for _, m := range allManifests {
+		ts := m.CreatedAt
+		if m.OutAt != nil {
+			ts = *m.OutAt
+		}
+		if ts.In(bizLoc).Format("2006-01") != period {
+			continue
+		}
+		matched = append(matched, m)
+		if strings.TrimSpace(m.ManifestNo) != "" {
+			codes = append(codes, strings.TrimSpace(m.ManifestNo))
+		}
+		totalOutNetKg += m.OutNetWeightKg
+		du := strings.TrimSpace(m.DestUnit)
+		if du != "" && !destSeen[du] {
+			destSeen[du] = true
+			destUnits = append(destUnits, du)
+		}
+	}
+	if len(matched) == 0 {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("厂站 %d 在 %s 无匹配的污泥五联单记录", req.PlantID, period))
+		return
+	}
+	wetOutT := totalOutNetKg / 1000.0
+	if wetOutT <= 0 {
+		resp.Fail(c, http.StatusBadRequest, "汇总五联单出厂净重必须大于 0 t")
+		return
+	}
+	drySolidsRef := wetOutT * (1.0 - moistOut/100.0)
+	wetInT := drySolidsRef / (1.0 - moistIn/100.0)
+
+	receiverOrg := "五联单汇总接收单位"
+	if len(destUnits) > 0 {
+		receiverOrg = t50WwtpDeepClip(strings.Join(destUnits, " / "), 160)
+	}
+	codesRaw, _ := json.Marshal(codes)
+
+	dryIn, dryOut, diffPct, settleWan, carbon, _ := t50WwtpDeepCalcSludgeMetrics(
+		route, wetInT, moistIn, wetOutT, moistOut, req.HeatValueKcalKg, unitPrice,
+	)
+	status := "draft"
+	if req.HeavyMetalPass && strings.TrimSpace(req.LabCertNo) != "" && diffPct <= 5.0 {
+		status = "lab_checked"
+	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = fmt.Sprintf("由 %s 共 %d 张污泥五联单自动汇总生成（出厂净重 %.2f t）", period, len(matched), wetOutT)
+	}
+
+	rec := T50SludgeDisposal{
+		BatchCode:         t50WwtpDeepNextCode("SLR-" + strings.ReplaceAll(period, "-", "")),
+		PlantID:           req.PlantID,
+		PeriodMonth:       period,
+		DisposalRoute:     route,
+		ReceiverOrg:       receiverOrg,
+		WetWeightInT:      t50WwtpDeepRound(wetInT, 2),
+		MoistureInPct:     t50WwtpDeepRound(moistIn, 2),
+		WetWeightOutT:     t50WwtpDeepRound(wetOutT, 2),
+		MoistureOutPct:    t50WwtpDeepRound(moistOut, 2),
+		DrySolidsInT:      dryIn,
+		DrySolidsOutT:     dryOut,
+		DryMassDiffPct:    diffPct,
+		HeatValueKcalKg:   t50WwtpDeepRound(req.HeatValueKcalKg, 1),
+		HeavyMetalPass:    req.HeavyMetalPass,
+		LabCertNo:         t50WwtpDeepClip(req.LabCertNo, 64),
+		UnitPriceDryYuanT: t50WwtpDeepRound(unitPrice, 2),
+		SettlementWan:     settleWan,
+		CarbonOffsetTco2e: carbon,
+		BatchStatus:       status,
+		ManifestCodesJson: string(codesRaw),
+		ManifestCount:     len(matched),
+		Note:              t50WwtpDeepClip(note, 512),
+	}
+	if err := h.DB.Create(&rec).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "五联单汇总写入干基结算批次失败："+err.Error())
+		return
+	}
+	t50WwtpDeepFillSludge(&rec, t50WwtpDeepPlantMap(h.DB, []uint{rec.PlantID}))
+	resp.OK(c, gin.H{"batch": rec, "linkedManifests": matched})
 }
 
 func (h *H) t50WwtpDeepSludgeCreate(c *gin.Context) {

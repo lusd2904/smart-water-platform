@@ -858,49 +858,49 @@ func (h *H) registerT48SupplyRural(a *gin.RouterGroup) {
 
 	// 制水生产运行
 	bizR(g, "GET", "/plant-logs", "查询制水厂生产运行日志", h.t48SupRurPlantLogList)
-	bizR(g, "POST", "/plant-logs", "新增制水厂生产运行日志", h.t48SupRurPlantLogCreate)
+	bizR(g, "POST", "/plant-logs", "新增制水厂生产运行日志", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurPlantLogCreate)
 	bizR(g, "GET", "/plant-logs/:id/detail", "查询制水厂生产运行全景详情", h.t49SupRurPlantLogDetail)
-	bizR(g, "POST", "/plant-logs/:id/confirm", "确认出厂制水生产台账", h.t48SupRurPlantLogConfirm)
+	bizR(g, "POST", "/plant-logs/:id/confirm", "确认出厂制水生产台账", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurPlantLogConfirm)
 
 	// 滤池反冲洗与消毒 CT 值工艺运行
 	bizR(g, "GET", "/filter-disinfect", "查询滤池反冲洗与消毒CT值台账", h.t49SupRurFilterList)
-	bizR(g, "POST", "/filter-disinfect", "录入滤池反冲洗与消毒CT值记录", h.t49SupRurFilterCreate)
-	bizR(g, "POST", "/filter-disinfect/:id/rectify", "整改闭环滤池与消毒工艺预警", h.t49SupRurFilterRectify)
+	bizR(g, "POST", "/filter-disinfect", "录入滤池反冲洗与消毒CT值记录", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t49SupRurFilterCreate)
+	bizR(g, "POST", "/filter-disinfect/:id/rectify", "整改闭环滤池与消毒工艺预警", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t49SupRurFilterRectify)
 
 	// 取水许可证与年配额
 	bizR(g, "GET", "/intake-permits", "查询水源地取水许可证台账", h.t48SupRurPermitList)
-	bizR(g, "POST", "/intake-permits", "新增水源地取水许可证", h.t48SupRurPermitCreate)
-	bizR(g, "POST", "/intake-permits/:id/record-intake", "登记取水增量与配额核算", h.t48SupRurPermitRecordIntake)
+	bizR(g, "POST", "/intake-permits", "新增水源地取水许可证", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurPermitCreate)
+	bizR(g, "POST", "/intake-permits/:id/record-intake", "登记取水增量与配额核算", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurPermitRecordIntake)
 
 	// GB 5749-2022 97项全分析与常规检测
 	bizR(g, "GET", "/gb5749-reports", "查询GB5749水质检测报告", h.t48SupRurReportList)
-	bizR(g, "POST", "/gb5749-reports", "录入GB5749水质检测报告", h.t48SupRurReportCreate)
+	bizR(g, "POST", "/gb5749-reports", "录入GB5749水质检测报告", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurReportCreate)
 	bizR(g, "GET", "/gb5749-reports/:id/detail", "查询GB5749报告97项分组明细", h.t49SupRurReportDetail)
-	bizR(g, "POST", "/gb5749-reports/:id/review", "审核GB5749水质检测报告", h.t48SupRurReportReview)
-	bizR(g, "POST", "/gb5749-reports/:id/publish", "公示发布GB5749水质报告", h.t48SupRurReportPublish)
+	bizR(g, "POST", "/gb5749-reports/:id/review", "审核GB5749水质检测报告", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurReportReview)
+	bizR(g, "POST", "/gb5749-reports/:id/publish", "公示发布GB5749水质报告", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurReportPublish)
 
 	// 农村供排一站一档
 	bizR(g, "GET", "/rural-stations", "查询农村供排一站一档", h.t48SupRurStationList)
-	bizR(g, "POST", "/rural-stations", "新增农村供排站点档案", h.t48SupRurStationCreate)
+	bizR(g, "POST", "/rural-stations", "新增农村供排站点档案", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurStationCreate)
 	bizR(g, "GET", "/rural-stations/:id/detail", "查询农村供排一站一档全景详情", h.t49SupRurStationDetail)
-	bizR(g, "PUT", "/rural-stations/:id", "更新农村供排站点档案", h.t48SupRurStationUpdate)
+	bizR(g, "PUT", "/rural-stations/:id", "更新农村供排站点档案", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurStationUpdate)
 
 	// 农村站点现场巡检与快检履历
 	bizR(g, "GET", "/rural-patrols", "查询农村站点现场巡检履历", h.t49SupRurPatrolList)
-	bizR(g, "POST", "/rural-patrols", "登记农村站点现场巡检与快检", h.t49SupRurPatrolCreate)
+	bizR(g, "POST", "/rural-patrols", "登记农村站点现场巡检与快检", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t49SupRurPatrolCreate)
 
 	// 农村水费收缴
 	bizR(g, "GET", "/rural-fees", "查询农村供水水费收缴台账", h.t48SupRurFeeList)
-	bizR(g, "POST", "/rural-fees", "新增农村供水水费收缴记录", h.t48SupRurFeeCreate)
-	bizR(g, "POST", "/rural-fees/:id/record-collect", "登记农村水费收缴增量", h.t48SupRurFeeRecordCollect)
+	bizR(g, "POST", "/rural-fees", "新增农村供水水费收缴记录", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurFeeCreate)
+	bizR(g, "POST", "/rural-fees/:id/record-collect", "登记农村水费收缴增量", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurFeeRecordCollect)
 
 	// 季节性启停合规报备
 	bizR(g, "GET", "/seasonal-stops", "查询农村污水季节性启停报备", h.t48SupRurStopList)
-	bizR(g, "POST", "/seasonal-stops", "提交农村污水季节性启停报备", h.t48SupRurStopCreate)
-	bizR(g, "POST", "/seasonal-stops/:id/approve", "批准季节性启停报备", h.t48SupRurStopApprove)
-	bizR(g, "POST", "/seasonal-stops/:id/reject", "驳回季节性启停报备", h.t48SupRurStopReject)
-	bizR(g, "POST", "/seasonal-stops/:id/activate", "启用季节性停运并联动站点", h.t48SupRurStopActivate)
-	bizR(g, "POST", "/seasonal-stops/:id/resume", "恢复运行并联动站点状态", h.t48SupRurStopResume)
+	bizR(g, "POST", "/seasonal-stops", "提交农村污水季节性启停报备", bizNeedAny("report.daily.edit", "report.lab.edit", "order.dispatch.edit"), h.t48SupRurStopCreate)
+	bizR(g, "POST", "/seasonal-stops/:id/approve", "批准季节性启停报备", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurStopApprove)
+	bizR(g, "POST", "/seasonal-stops/:id/reject", "驳回季节性启停报备", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurStopReject)
+	bizR(g, "POST", "/seasonal-stops/:id/activate", "启用季节性停运并联动站点", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurStopActivate)
+	bizR(g, "POST", "/seasonal-stops/:id/resume", "恢复运行并联动站点状态", bizNeedAny("report.daily.approve", "report.env.approve", "safety.hazard.accept"), h.t48SupRurStopResume)
 }
 
 // ---------------------------------------------------------------- 总览

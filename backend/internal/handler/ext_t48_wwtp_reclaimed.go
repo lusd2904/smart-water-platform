@@ -857,37 +857,38 @@ func (h *H) registerT48WwtpReclaimed(a *gin.RouterGroup) {
 	bizR(g, "GET", "/overview", "查询污水生产计划工艺变更HJ355与再生水总览", h.t48WwtpOverview)
 
 	bizR(g, "GET", "/prod-plans", "查询污水厂月度生产计划台账", h.t48WwtpPlanList)
-	bizR(g, "POST", "/prod-plans", "新增污水厂月度生产计划", h.t48WwtpPlanCreate)
-	bizR(g, "POST", "/prod-plans/:id/approve", "批准污水厂月度生产计划", h.t48WwtpPlanApprove)
-	bizR(g, "POST", "/prod-plans/:id/report-actual", "回填污水厂月度实际产量与单耗", h.t48WwtpPlanReportActual)
+	bizR(g, "POST", "/prod-plans", "新增污水厂月度生产计划", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpPlanCreate)
+	bizR(g, "POST", "/prod-plans/:id/approve", "批准污水厂月度生产计划", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpPlanApprove)
+	bizR(g, "POST", "/prod-plans/:id/report-actual", "回填污水厂月度实际产量与单耗", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpPlanReportActual)
 
 	bizR(g, "GET", "/process-changes", "查询核心工艺参数变更审批台账", h.t48WwtpChangeList)
 	bizR(g, "GET", "/process-changes/:id/detail", "查询核心工艺参数变更全景详情", h.t48WwtpChangeDetail)
-	bizR(g, "POST", "/process-changes", "发起核心工艺参数变更申请", h.t48WwtpChangeCreate)
-	bizR(g, "POST", "/process-changes/:id/approve", "审批通过核心工艺参数变更", h.t48WwtpChangeApprove)
-	bizR(g, "POST", "/process-changes/:id/reject", "驳回核心工艺参数变更", h.t48WwtpChangeReject)
-	bizR(g, "POST", "/process-changes/:id/apply", "执行核心工艺参数变更生效", h.t48WwtpChangeApply)
-	bizR(g, "POST", "/process-changes/:id/rollback", "回退核心工艺参数变更", h.t48WwtpChangeRollback)
+	bizR(g, "POST", "/process-changes", "发起核心工艺参数变更申请", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpChangeCreate)
+	bizR(g, "POST", "/process-changes/:id/approve", "审批通过核心工艺参数变更", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpChangeApprove)
+	bizR(g, "POST", "/process-changes/:id/reject", "驳回核心工艺参数变更", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpChangeReject)
+	bizR(g, "POST", "/process-changes/:id/apply", "执行核心工艺参数变更生效", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpChangeApply)
+	bizR(g, "POST", "/process-changes/:id/rollback", "回退核心工艺参数变更", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpChangeRollback)
 
 	bizR(g, "GET", "/bio-diagnostics", "查询污水厂核心生化工艺诊断台账", h.t48WwtpBioDiagList)
-	bizR(g, "POST", "/bio-diagnostics", "新增污水厂核心生化工艺诊断", h.t48WwtpBioDiagCreate)
+	bizR(g, "GET", "/bio-diagnostics/prefill", "预填污水厂生化工艺诊断IoT与LIMS实测值", h.t48WwtpBioDiagPrefill)
+	bizR(g, "POST", "/bio-diagnostics", "新增污水厂核心生化工艺诊断", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpBioDiagCreate)
 	bizR(g, "GET", "/bio-diagnostics/:id/detail", "查询污水厂核心生化工艺诊断详情", h.t48WwtpBioDiagDetail)
 
 	bizR(g, "GET", "/hj355-calibrations", "查询HJ355在线仪表校准与比对台账", h.t48WwtpCalList)
 	bizR(g, "GET", "/hj355-calibrations/:id/detail", "查询HJ355校准详情及关联漂移运维记录", h.t48WwtpCalDetail)
-	bizR(g, "POST", "/hj355-calibrations", "登记HJ355在线仪表校准或水样比对", h.t48WwtpCalCreate)
-	bizR(g, "POST", "/hj355-calibrations/:id/rectify", "登记HJ355校准不合格整改与派单", h.t48WwtpCalRectify)
-	bizR(g, "POST", "/hj355-calibrations/:id/verify", "核验归档HJ355校准比对记录", h.t48WwtpCalVerify)
+	bizR(g, "POST", "/hj355-calibrations", "登记HJ355在线仪表校准或水样比对", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpCalCreate)
+	bizR(g, "POST", "/hj355-calibrations/:id/rectify", "登记HJ355校准不合格整改与派单", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpCalRectify)
+	bizR(g, "POST", "/hj355-calibrations/:id/verify", "核验归档HJ355校准比对记录", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpCalVerify)
 
 	bizR(g, "GET", "/hj355-qc", "查询HJ355仪器运维日志与24h漂移明细", h.t48WwtpHj355QcList)
-	bizR(g, "POST", "/hj355-qc", "登记HJ355仪器运维与24h漂移核查", h.t48WwtpHj355QcCreate)
+	bizR(g, "POST", "/hj355-qc", "登记HJ355仪器运维与24h漂移核查", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpHj355QcCreate)
 
 	bizR(g, "GET", "/reclaimed-customers", "查询再生水大用户与国标合同台账", h.t48WwtpCustomerList)
-	bizR(g, "POST", "/reclaimed-customers", "新增再生水大用户合同台账", h.t48WwtpCustomerCreate)
+	bizR(g, "POST", "/reclaimed-customers", "新增再生水大用户合同台账", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpCustomerCreate)
 	bizR(g, "GET", "/reclaimed-logs", "查询再生水产供销与水质结算台账", h.t48WwtpSupplyLogList)
 	bizR(g, "GET", "/reclaimed-logs/:id/detail", "查询再生水产供销详情与现行国标逐项限值比对", h.t48WwtpSupplyLogDetail)
-	bizR(g, "POST", "/reclaimed-logs", "登记再生水产供销月度台账", h.t48WwtpSupplyLogCreate)
-	bizR(g, "POST", "/reclaimed-logs/:id/settle", "结算再生水月度外供台账", h.t48WwtpSupplyLogSettle)
+	bizR(g, "POST", "/reclaimed-logs", "登记再生水产供销月度台账", bizNeedAny("report.daily.edit", "report.lab.edit"), h.t48WwtpSupplyLogCreate)
+	bizR(g, "POST", "/reclaimed-logs/:id/settle", "结算再生水月度外供台账", bizNeedAny("report.daily.approve", "report.env.approve"), h.t48WwtpSupplyLogSettle)
 }
 
 // ---------------------------------------------------------------- 总览
@@ -1988,6 +1989,196 @@ func (h *H) t48WwtpBioDiagList(c *gin.Context) {
 		t48WwtpFillBioDiag(&rows[i], pnames)
 	}
 	resp.OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+// t48WwtpBioDiagPrefill 聚合查询 iot_point_latest、t29b4_monthly_reports 与 t41_lims_samples 建议预填值（如实标注来源）。
+func (h *H) t48WwtpBioDiagPrefill(c *gin.Context) {
+	sc := mw.Get(c)
+	pidStr := strings.TrimSpace(c.Query("plantId"))
+	pid64, err := strconv.ParseUint(pidStr, 10, 64)
+	if err != nil || pid64 == 0 {
+		resp.Fail(c, http.StatusBadRequest, "请提供有效的 plantId 参数")
+		return
+	}
+	plantID := uint(pid64)
+	if !bizHasPlant(sc, plantID) {
+		resp.Fail(c, http.StatusForbidden, "无权访问该厂站生化诊断预填数据")
+		return
+	}
+
+	inflowM3d := 25000.0
+	inflowSrc, inflowNote := "default", "无厂站月报或实时流量测点，使用工艺基准参考值"
+	codInMgL := 280.0
+	codSrc, codNote := "default", "无进水COD实测数据，使用城镇污水典型进水参考值"
+	nh3InMgL := 28.0
+	nh3Src, nh3Note := "default", "无进水氨氮实测数据，使用城镇污水典型进水参考值"
+	tnInMgL := 38.0
+	tnSrc, tnNote := "default", "无进水TN实测数据，使用城镇污水典型进水参考值"
+	tpInMgL := 4.2
+	tpSrc, tpNote := "default", "无进水TP实测数据，使用城镇污水典型进水参考值"
+	doMgL := 2.2
+	doSrc, doNote := "default", "无好氧池DO实时测点，使用工艺控制参考值"
+	mlssMgL := 3600.0
+	mlssSrc, mlssNote := "default", "无MLSS实时/化验数据，使用生化池典型参考值"
+	sv30Pct := 28.0
+	sv30Src, sv30Note := "default", "无SV30化验数据，使用生化池典型参考值"
+
+	sources := make([]gin.H, 0, 12)
+
+	// 1. 从 t29b4_monthly_reports 推算日均进水量（derived）
+	if h.DB.Migrator().HasTable(&T29b4MonthlyReport{}) {
+		var mr T29b4MonthlyReport
+		if h.DB.Where("plant_id = ?", plantID).Order("month DESC, id DESC").Limit(1).Find(&mr); mr.ID > 0 {
+			if mr.InflowTotal != nil && *mr.InflowTotal > 0 {
+				days := 30.0
+				if mr.DailyCount > 0 {
+					days = float64(mr.DailyCount)
+				}
+				inflowM3d = t48WwtpRound2(*mr.InflowTotal / days)
+				inflowSrc = "derived"
+				inflowNote = fmt.Sprintf("由运行月报 %s 总进水量 %.2f m³ ÷ %.0f 天折算", mr.Month, *mr.InflowTotal, days)
+			}
+		}
+	}
+
+	// 2. 从 iot_point_latest 读取最新实时测点（measured）
+	if h.DB.Migrator().HasTable("iot_point_latest") {
+		type iotRow struct {
+			PointCode string     `gorm:"column:point_code"`
+			Value     *float64   `gorm:"column:value"`
+			RecvTS    *time.Time `gorm:"column:recv_ts"`
+		}
+		var rows []iotRow
+		if h.DB.Raw("SELECT point_code, value, recv_ts FROM iot_point_latest WHERE plant_id = ? AND value IS NOT NULL ORDER BY recv_ts DESC", plantID).Scan(&rows).Error == nil {
+			seen := map[string]bool{}
+			for _, r := range rows {
+				if r.Value == nil || *r.Value <= 0 {
+					continue
+				}
+				code := strings.ToLower(strings.TrimSpace(r.PointCode))
+				if seen[code] {
+					continue
+				}
+				seen[code] = true
+				tsStr := ""
+				if r.RecvTS != nil {
+					tsStr = r.RecvTS.In(bizLoc).Format("2006-01-02 15:04:05")
+				}
+				switch {
+				case code == "inflow" || code == "inflow_m3d" || strings.Contains(code, "inflow"):
+					inflowM3d = t48WwtpRound2(*r.Value)
+					inflowSrc = "measured"
+					inflowNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case code == "cod_in" || (strings.Contains(code, "cod") && strings.Contains(code, "in")):
+					codInMgL = t48WwtpRound2(*r.Value)
+					codSrc = "measured"
+					codNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case code == "nh3_in" || (strings.Contains(code, "nh3") && strings.Contains(code, "in")):
+					nh3InMgL = t48WwtpRound2(*r.Value)
+					nh3Src = "measured"
+					nh3Note = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case code == "tn_in" || (strings.Contains(code, "tn") && strings.Contains(code, "in")):
+					tnInMgL = t48WwtpRound2(*r.Value)
+					tnSrc = "measured"
+					tnNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case code == "tp_in" || (strings.Contains(code, "tp") && strings.Contains(code, "in")):
+					tpInMgL = t48WwtpRound2(*r.Value)
+					tpSrc = "measured"
+					tpNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case code == "do" || code == "do_avg" || strings.HasPrefix(code, "do_"):
+					doMgL = t48WwtpRound2(*r.Value)
+					doSrc = "measured"
+					doNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case strings.Contains(code, "mlss"):
+					mlssMgL = t48WwtpRound2(*r.Value)
+					mlssSrc = "measured"
+					mlssNote = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				case strings.Contains(code, "sv30"):
+					sv30Pct = t48WwtpRound2(*r.Value)
+					sv30Src = "measured"
+					sv30Note = fmt.Sprintf("iot_point_latest.%s 实测（%s）", r.PointCode, tsStr)
+				}
+			}
+		}
+	}
+
+	// 3. 从 t41_lims_samples (+ t41_lims_worksheets) 读取最新化验结果
+	if h.DB.Migrator().HasTable(&T41LimsSample{}) {
+		var samples []T41LimsSample
+		h.DB.Where("plant_id = ?", plantID).Order("id DESC").Limit(10).Find(&samples)
+		if len(samples) > 0 && h.DB.Migrator().HasTable(&T41LimsWorksheet{}) {
+			smap := make(map[uint]T41LimsSample, len(samples))
+			sids := make([]uint, 0, len(samples))
+			for _, s := range samples {
+				smap[s.ID] = s
+				sids = append(sids, s.ID)
+			}
+			var ws []T41LimsWorksheet
+			h.DB.Where("sample_id IN ? AND calc_result > 0", sids).Order("id DESC").Find(&ws)
+			for _, w := range ws {
+				sp := smap[w.SampleID]
+				key := strings.ToLower(strings.TrimSpace(w.ItemCode + " " + w.ItemName))
+				pointHint := strings.TrimSpace(sp.PointName)
+				isInlet := strings.Contains(pointHint, "进水") || strings.Contains(key, "in")
+				switch {
+				case codSrc == "default" && strings.Contains(key, "cod") && isInlet:
+					codInMgL = t48WwtpRound2(w.CalcResult)
+					codSrc = "measured"
+					codNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case nh3Src == "default" && (strings.Contains(key, "nh3") || strings.Contains(key, "氨氮")) && isInlet:
+					nh3InMgL = t48WwtpRound2(w.CalcResult)
+					nh3Src = "measured"
+					nh3Note = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case tnSrc == "default" && (strings.Contains(key, "tn") || strings.Contains(key, "总氮")) && isInlet:
+					tnInMgL = t48WwtpRound2(w.CalcResult)
+					tnSrc = "measured"
+					tnNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case tpSrc == "default" && (strings.Contains(key, "tp") || strings.Contains(key, "总磷")) && isInlet:
+					tpInMgL = t48WwtpRound2(w.CalcResult)
+					tpSrc = "measured"
+					tpNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case mlssSrc == "default" && strings.Contains(key, "mlss"):
+					mlssMgL = t48WwtpRound2(w.CalcResult)
+					mlssSrc = "measured"
+					mlssNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case sv30Src == "default" && strings.Contains(key, "sv30"):
+					sv30Pct = t48WwtpRound2(w.CalcResult)
+					sv30Src = "measured"
+					sv30Note = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				case doSrc == "default" && (strings.Contains(key, "溶解氧") || w.ItemCode == "do"):
+					doMgL = t48WwtpRound2(w.CalcResult)
+					doSrc = "measured"
+					doNote = fmt.Sprintf("LIMS 样本 %s（%s/%s）实测", sp.Barcode, sp.PointName, w.ItemName)
+				}
+			}
+		} else if len(samples) > 0 {
+			sources = append(sources, gin.H{"field": "limsSample", "value": samples[0].Barcode, "source": "measured", "note": fmt.Sprintf("已检测到最新 LIMS 采样记录 %s（%s），无化验工作表数值", samples[0].Barcode, samples[0].PointName)})
+		}
+	}
+
+	sources = append(sources,
+		gin.H{"field": "inflowM3d", "value": inflowM3d, "source": inflowSrc, "note": inflowNote},
+		gin.H{"field": "codInMgL", "value": codInMgL, "source": codSrc, "note": codNote},
+		gin.H{"field": "nh3InMgL", "value": nh3InMgL, "source": nh3Src, "note": nh3Note},
+		gin.H{"field": "tnInMgL", "value": tnInMgL, "source": tnSrc, "note": tnNote},
+		gin.H{"field": "tpInMgL", "value": tpInMgL, "source": tpSrc, "note": tpNote},
+		gin.H{"field": "doMgL", "value": doMgL, "source": doSrc, "note": doNote},
+		gin.H{"field": "mlssMgL", "value": mlssMgL, "source": mlssSrc, "note": mlssNote},
+		gin.H{"field": "sv30Pct", "value": sv30Pct, "source": sv30Src, "note": sv30Note},
+	)
+
+	resp.OK(c, gin.H{
+		"plantId":   plantID,
+		"inflowM3d": inflowM3d,
+		"codInMgL":  codInMgL,
+		"nh3InMgL":  nh3InMgL,
+		"tnInMgL":   tnInMgL,
+		"tpInMgL":   tpInMgL,
+		"doMgL":     doMgL,
+		"mlssMgL":   mlssMgL,
+		"sv30Pct":   sv30Pct,
+		"sources":   sources,
+	})
 }
 
 func (h *H) t48WwtpBioDiagCreate(c *gin.Context) {

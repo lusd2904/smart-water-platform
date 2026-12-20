@@ -692,26 +692,26 @@ func (h *H) registerT50SupplyEng(a *gin.RouterGroup) {
 	// 获得用水极速报装全生命周期
 	bizR(g, "GET", "/installs", "查询获得用水报装工程台账", h.t50SupEngInstallList)
 	bizR(g, "GET", "/installs/:id/detail", "查询报装工程全景详情", h.t50SupEngInstallDetail)
-	bizR(g, "POST", "/installs", "新建获得用水报装接水工程", h.t50SupEngInstallCreate)
-	bizR(g, "POST", "/installs/:id/advance", "推进报装工程流转节点", h.t50SupEngInstallAdvance)
+	bizR(g, "POST", "/installs", "新建获得用水报装接水工程", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngInstallCreate)
+	bizR(g, "POST", "/installs/:id/advance", "推进报装工程流转节点", bizNeedAny("order.dispatch.edit", "report.daily.edit", "report.daily.approve", "safety.hazard.accept"), h.t50SupEngInstallAdvance)
 
 	// 二次供水产权统管移交与五步洗消
 	bizR(g, "GET", "/sec-rooms", "查询二供统管泵房与六维安防台账", h.t50SupEngSecRoomList)
 	bizR(g, "GET", "/sec-rooms/:id/detail", "查询二供泵房全景及历次洗消记录", h.t50SupEngSecRoomDetail)
-	bizR(g, "POST", "/sec-rooms", "登记二供泵房产权移交档案", h.t50SupEngSecRoomCreate)
-	bizR(g, "POST", "/sec-rooms/:id/clean", "登记水箱五步清洗消毒与CMA复检", h.t50SupEngSecRoomClean)
+	bizR(g, "POST", "/sec-rooms", "登记二供泵房产权移交档案", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngSecRoomCreate)
+	bizR(g, "POST", "/sec-rooms/:id/clean", "登记水箱五步清洗消毒与CMA复检", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngSecRoomClean)
 
 	// 管网关键阀门全生命周期台账
 	bizR(g, "GET", "/valves", "查询供水管网关键阀门台账", h.t50SupEngValveList)
-	bizR(g, "POST", "/valves", "新建供水管网关键阀门档案", h.t50SupEngValveCreate)
-	bizR(g, "POST", "/valves/:id/exercise", "记录阀门启闭活动保养及井室状态", h.t50SupEngValveExercise)
+	bizR(g, "POST", "/valves", "新建供水管网关键阀门档案", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngValveCreate)
+	bizR(g, "POST", "/valves/:id/exercise", "记录阀门启闭活动保养及井室状态", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngValveExercise)
 
 	// 管网爆管关阀影响推演仿真引擎
 	bizR(g, "GET", "/burst-sims", "查询爆管关阀仿真推演记录", h.t50SupEngBurstSimList)
 	bizR(g, "GET", "/burst-sims/:id/detail", "查询爆管仿真与停水公告详情", h.t50SupEngBurstSimDetail)
-	bizR(g, "POST", "/burst-sims/simulate", "运行水力爆管关阀影响推演仿真", h.t50SupEngBurstSimRun)
-	bizR(g, "POST", "/burst-sims/:id/dispatch", "派发爆管抢修工单", h.t50SupEngBurstSimDispatch)
-	bizR(g, "POST", "/burst-sims/:id/restore", "核验排气冲洗并恢复供水闭环", h.t50SupEngBurstSimRestore)
+	bizR(g, "POST", "/burst-sims/simulate", "运行水力爆管关阀影响推演仿真", bizNeedAny("order.dispatch.edit", "order.leak.handle", "report.daily.edit"), h.t50SupEngBurstSimRun)
+	bizR(g, "POST", "/burst-sims/:id/dispatch", "派发爆管抢修工单", bizNeedAny("report.daily.approve", "order.dispatch.edit", "safety.hazard.accept"), h.t50SupEngBurstSimDispatch)
+	bizR(g, "POST", "/burst-sims/:id/restore", "核验排气冲洗并恢复供水闭环", bizNeedAny("report.daily.approve", "order.dispatch.edit", "safety.hazard.accept"), h.t50SupEngBurstSimRestore)
 }
 
 // ---------------------------------------------------------------- 总览大盘接口
@@ -1028,7 +1028,21 @@ func (h *H) t50SupEngInstallDetail(c *gin.Context) {
 			"pass":     row.DisinfectHours >= t50SupEngDisinfectHoursMin,
 		},
 	}
-	resp.OK(c, gin.H{"project": row, "gates": gates})
+	var syncedAccount any
+	if strings.TrimSpace(row.LinkedAccountNo) != "" && h.DB.Migrator().HasTable(&T42CisAccount{}) {
+		var acc T42CisAccount
+		if h.DB.Where("account_code = ?", row.LinkedAccountNo).Limit(1).Find(&acc); acc.ID > 0 {
+			syncedAccount = acc
+		}
+	}
+	var syncedMeter any
+	if strings.TrimSpace(row.LinkedMeterCode) != "" && h.DB.Migrator().HasTable(&T48CisWaterMeter{}) {
+		var meter T48CisWaterMeter
+		if h.DB.Where("meter_code = ?", row.LinkedMeterCode).Limit(1).Find(&meter); meter.ID > 0 {
+			syncedMeter = meter
+		}
+	}
+	resp.OK(c, gin.H{"project": row, "gates": gates, "syncedAccount": syncedAccount, "syncedMeter": syncedMeter})
 }
 
 func (h *H) t50SupEngInstallCreate(c *gin.Context) {
@@ -1137,6 +1151,15 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 	actor := t50SupEngActor(c)
 	now := bizNow()
 
+	action := strings.TrimSpace(req.Action)
+	if action == "quote" || action == "quoted" || strings.Contains(action, "test") || action == "connect" || action == "reject" {
+		b := bizGet(c)
+		if !b.admin() && !b.can("report.daily.approve") && !b.can("safety.hazard.accept") {
+			resp.Fail(c, http.StatusForbidden, "无操作权限：预算审核/试压验收/装表通水/退回须具备审批签发权限")
+			return
+		}
+	}
+
 	var updated T50InstallProject
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		var row T50InstallProject
@@ -1153,7 +1176,6 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "依据国办函〔2020〕129号，建筑区划红线外接入工程严禁向用户收费")
 			return fmt.Errorf("redline")
 		}
-		action := strings.TrimSpace(req.Action)
 		switch action {
 		case "survey":
 			if row.Stage != "accepted" {
@@ -1249,6 +1271,112 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 			}
 			row.ConnectedAt = &now
 			row.Stage = "connected"
+
+			clipStr := func(s string, maxLen int) string {
+				s = strings.TrimSpace(s)
+				rs := []rune(s)
+				if len(rs) > maxLen {
+					return string(rs[:maxLen])
+				}
+				return s
+			}
+			custType := "商业"
+			switch row.ProjectType {
+			case "major_10d":
+				custType = "市政"
+			case "std_5d":
+				custType = "工业"
+			case "micro_3d":
+				custType = "商业"
+			}
+			installAddr := strings.TrimSpace(row.ProjectName)
+			if strings.TrimSpace(row.SurveyCoord) != "" {
+				installAddr = installAddr + "（" + strings.TrimSpace(row.SurveyCoord) + "）"
+			}
+			if tx.Migrator().HasTable(&T42CisAccount{}) {
+				var acc T42CisAccount
+				tx.Where("account_code = ?", row.LinkedAccountNo).Limit(1).Find(&acc)
+				if acc.ID == 0 {
+					acc = T42CisAccount{
+						AccountCode:  row.LinkedAccountNo,
+						PlantID:      row.PlantID,
+						CustomerName: clipStr(row.ApplicantOrg, 128),
+						CustomerType: custType,
+						Address:      clipStr(installAddr, 255),
+						MeterCode:    row.LinkedMeterCode,
+						MeterDnMm:    row.DesignDn,
+						InstallAppID: row.ID,
+						Status:       "normal",
+						BoundAt:      &now,
+					}
+					if e := tx.Create(&acc).Error; e != nil {
+						resp.Fail(c, http.StatusInternalServerError, "同步营销户档失败："+e.Error())
+						return e
+					}
+				} else {
+					acc.PlantID = row.PlantID
+					acc.CustomerName = clipStr(row.ApplicantOrg, 128)
+					acc.CustomerType = custType
+					acc.Address = clipStr(installAddr, 255)
+					acc.MeterCode = row.LinkedMeterCode
+					acc.MeterDnMm = row.DesignDn
+					acc.InstallAppID = row.ID
+					acc.Status = "normal"
+					acc.BoundAt = &now
+					if e := tx.Save(&acc).Error; e != nil {
+						resp.Fail(c, http.StatusInternalServerError, "更新营销户档失败："+e.Error())
+						return e
+					}
+				}
+			}
+			if tx.Migrator().HasTable(&T48CisWaterMeter{}) {
+				meterType := "nb_ultrasonic"
+				cycleYears := 4
+				if row.DesignDn >= 50 {
+					meterType = "electromagnetic"
+				} else if row.DesignDn <= 25 {
+					cycleYears = 6
+				}
+				verifyDate := now.Format("2006-01-02")
+				nextDue := now.AddDate(cycleYears, 0, 0).Format("2006-01-02")
+				var meter T48CisWaterMeter
+				tx.Where("meter_code = ?", row.LinkedMeterCode).Limit(1).Find(&meter)
+				if meter.ID == 0 {
+					meter = T48CisWaterMeter{
+						MeterCode:      row.LinkedMeterCode,
+						PlantID:        row.PlantID,
+						AccountNo:      row.LinkedAccountNo,
+						CustomerName:   clipStr(row.ApplicantOrg, 128),
+						CaliberDn:      row.DesignDn,
+						MeterType:      meterType,
+						Manufacturer:   "报装自动建档",
+						VerifyCertNo:   fmt.Sprintf("JJG-BZ-%s", row.ProjCode),
+						LastVerifyDate: verifyDate,
+						CycleYears:     cycleYears,
+						NextDueDate:    nextDue,
+						InstallAddr:    clipStr(installAddr, 255),
+						Status:         "installed",
+						Note:           clipStr(fmt.Sprintf("由报装工程 %s 装表通水自动落户生成", row.ProjCode), 512),
+					}
+					if e := tx.Create(&meter).Error; e != nil {
+						resp.Fail(c, http.StatusInternalServerError, "同步水表台账失败："+e.Error())
+						return e
+					}
+				} else {
+					meter.PlantID = row.PlantID
+					meter.AccountNo = row.LinkedAccountNo
+					meter.CustomerName = clipStr(row.ApplicantOrg, 128)
+					meter.CaliberDn = row.DesignDn
+					meter.MeterType = meterType
+					meter.InstallAddr = clipStr(installAddr, 255)
+					meter.Status = "installed"
+					meter.Note = clipStr(fmt.Sprintf("由报装工程 %s 装表通水自动落户更新", row.ProjCode), 512)
+					if e := tx.Save(&meter).Error; e != nil {
+						resp.Fail(c, http.StatusInternalServerError, "更新水表台账失败："+e.Error())
+						return e
+					}
+				}
+			}
 		case "reject":
 			if row.Stage == "connected" || row.Stage == "rejected" {
 				resp.Fail(c, http.StatusBadRequest, "已通水或已退回工程无法再次退回")

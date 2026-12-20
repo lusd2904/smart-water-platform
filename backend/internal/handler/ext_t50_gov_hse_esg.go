@@ -529,7 +529,10 @@ func t50GovEsgEvaluateChecks(db *gorm.DB, pkg *T50GovReportPackage) ([]t50GovEsg
 		monthlyDays   int
 		approvedDays  int
 		monthlyPass   float64
-		hasMonthlyRec bool
+		monthlyCount      int
+		quarterlyProrated bool
+		baselineInflow    float64
+		hasMonthlyRec     bool
 
 		extPendingMarks int
 		hasMarksTable   bool
@@ -579,6 +582,12 @@ func t50GovEsgEvaluateChecks(db *gorm.DB, pkg *T50GovReportPackage) ([]t50GovEsg
 				if passCnt > 0 {
 					monthlyPass = passSum / float64(passCnt)
 				}
+				monthlyCount = len(mrs)
+				baselineInflow = monthlyInflow
+				if strings.Contains(strings.ToUpper(pkg.PeriodLabel), "Q") && monthlyCount > 0 && monthlyCount < 3 && monthlyInflow > 0 {
+					baselineInflow = monthlyInflow / float64(monthlyCount) * 3.0
+					quarterlyProrated = true
+				}
 			}
 		}
 
@@ -618,16 +627,25 @@ func t50GovEsgEvaluateChecks(db *gorm.DB, pkg *T50GovReportPackage) ([]t50GovEsg
 	checks := make([]t50GovEsgCheckItem, 0, 12)
 
 	// CHK-01 日-月水量闭合校验
-	if hasMonthlyRec && monthlyInflow > 0 {
-		diffPct := math.Abs(pkg.WaterVolWanM3-monthlyInflow) / monthlyInflow * 100
+	if hasMonthlyRec && baselineInflow > 0 {
+		diffPct := math.Abs(pkg.WaterVolWanM3-baselineInflow) / baselineInflow * 100
 		ok := pkg.WaterVolWanM3 > 0 && diffPct <= 5.0
 		msg := "与厂站生产月报水量偏差在法定 ±5% 容差内"
+		expected := fmt.Sprintf("偏差 ≤ 5%% (月报 %.2f 万m³)", baselineInflow)
+		if quarterlyProrated {
+			expected = fmt.Sprintf("偏差 ≤ 5%% (按 %d 个月月报折算季度基准 %.2f 万m³)", monthlyCount, baselineInflow)
+			msg = fmt.Sprintf("按 %d 个月月报折算季度基准 %.2f 万m³，偏差在法定 ±5%% 容差内", monthlyCount, baselineInflow)
+		}
 		if !ok {
-			msg = fmt.Sprintf("实报水量 %.2f 万m³ 与月报累计 %.2f 万m³ 偏差 %.2f%%，超出 ±5%% 容差", pkg.WaterVolWanM3, monthlyInflow, diffPct)
+			if quarterlyProrated {
+				msg = fmt.Sprintf("实报水量 %.2f 万m³ 与按 %d 个月月报折算季度基准 %.2f 万m³ 偏差 %.2f%%，超出 ±5%% 容差", pkg.WaterVolWanM3, monthlyCount, baselineInflow, diffPct)
+			} else {
+				msg = fmt.Sprintf("实报水量 %.2f 万m³ 与月报累计 %.2f 万m³ 偏差 %.2f%%，超出 ±5%% 容差", pkg.WaterVolWanM3, baselineInflow, diffPct)
+			}
 		}
 		checks = append(checks, t50GovEsgCheckItem{
 			Code: "CHK-01", Name: "水量填报与月报闭合校验", Category: "水量平衡",
-			Expected: fmt.Sprintf("偏差 ≤ 5%% (月报 %.2f 万m³)", monthlyInflow),
+			Expected: expected,
 			Actual:   fmt.Sprintf("%.2f 万m³ (偏差 %.2f%%)", pkg.WaterVolWanM3, diffPct),
 			Passed:   ok, Severity: "blocker", Msg: msg, Source: "t29b4_monthly_reports",
 		})
@@ -971,31 +989,31 @@ func (h *H) registerT50GovHseEsg(a *gin.RouterGroup) {
 	// 1. 三部委法定监管上报 12 项跨表勾稽校验中心
 	bizR(g, "GET", "/gov-packages", "查询三部委法定监管上报数据包列表", h.t50GovEsgPkgList)
 	bizR(g, "GET", "/gov-packages/:id/detail", "查询上报包详情与 12 项勾稽明细", h.t50GovEsgPkgDetail)
-	bizR(g, "POST", "/gov-packages", "新建三部委法定监管上报数据包", h.t50GovEsgPkgCreate)
-	bizR(g, "POST", "/gov-packages/:id/run-checks", "重跑 12 项跨表勾稽校验引擎", h.t50GovEsgPkgRunChecks)
-	bizR(g, "POST", "/gov-packages/:id/submit", "上报锁账（阻塞红牌硬拦截）", h.t50GovEsgPkgSubmit)
-	bizR(g, "POST", "/gov-packages/:id/accept", "部委回执归档或退回补正", h.t50GovEsgPkgAccept)
+	bizR(g, "POST", "/gov-packages", "新建三部委法定监管上报数据包", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgPkgCreate)
+	bizR(g, "POST", "/gov-packages/:id/run-checks", "重跑 12 项跨表勾稽校验引擎", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgPkgRunChecks)
+	bizR(g, "POST", "/gov-packages/:id/submit", "上报锁账（阻塞红牌硬拦截）", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgPkgSubmit)
+	bizR(g, "POST", "/gov-packages/:id/accept", "部委回执归档或退回补正", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgPkgAccept)
 
 	// 2. 集团碳资产 CEA/CCER/GEC 台账与 ESG 年报引擎
 	bizR(g, "GET", "/carbon-assets", "查询集团碳资产台账列表", h.t50GovEsgAssetList)
-	bizR(g, "POST", "/carbon-assets", "登记集团碳资产或绿证", h.t50GovEsgAssetCreate)
-	bizR(g, "POST", "/carbon-assets/:id/dispose", "碳资产交易出售或履约注销", h.t50GovEsgAssetDispose)
+	bizR(g, "POST", "/carbon-assets", "登记集团碳资产或绿证", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgAssetCreate)
+	bizR(g, "POST", "/carbon-assets/:id/dispose", "碳资产交易出售或履约注销", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgAssetDispose)
 
 	bizR(g, "GET", "/esg-snapshots", "查询 ESG 可持续发展快照列表", h.t50GovEsgSnapList)
 	bizR(g, "GET", "/esg-snapshots/:id/detail", "查询 ESG 快照与 18 项披露指标", h.t50GovEsgSnapDetail)
-	bizR(g, "POST", "/esg-snapshots/generate", "聚合生成 ESG 综合评分快照", h.t50GovEsgSnapGenerate)
-	bizR(g, "POST", "/esg-snapshots/:id/publish", "正式发布 ESG 年报快照", h.t50GovEsgSnapPublish)
+	bizR(g, "POST", "/esg-snapshots/generate", "聚合生成 ESG 综合评分快照", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgSnapGenerate)
+	bizR(g, "POST", "/esg-snapshots/:id/publish", "正式发布 ESG 年报快照", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgSnapPublish)
 
 	// 3. 安全生产 LEC 四色风险分级管控双重预防与一级标准化自评
 	bizR(g, "GET", "/risk-points", "查询 LEC 四色风险分级管控台账", h.t50GovEsgRiskList)
 	bizR(g, "GET", "/risk-points/:id/detail", "查询风险点四维管控详情", h.t50GovEsgRiskDetail)
-	bizR(g, "POST", "/risk-points", "新增 LEC 四色风险点评估", h.t50GovEsgRiskCreate)
-	bizR(g, "POST", "/risk-points/:id/create-wo", "风险点一键派生专项隐患治理工单", h.t50GovEsgRiskCreateWo)
+	bizR(g, "POST", "/risk-points", "新增 LEC 四色风险点评估", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgRiskCreate)
+	bizR(g, "POST", "/risk-points/:id/create-wo", "风险点一键派生专项隐患治理工单", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgRiskCreateWo)
 
 	bizR(g, "GET", "/std-evals", "查询安全生产标准化自评列表", h.t50GovEsgStdList)
 	bizR(g, "GET", "/std-evals/:id/detail", "查询标准化 8 大核心要素打分卡详情", h.t50GovEsgStdDetail)
-	bizR(g, "POST", "/std-evals", "新增安全生产标准化自评打分卡", h.t50GovEsgStdCreate)
-	bizR(g, "POST", "/std-evals/:id/certify", "异人审签认证标准化等级", h.t50GovEsgStdCertify)
+	bizR(g, "POST", "/std-evals", "新增安全生产标准化自评打分卡", bizNeedAny("report.daily.edit", "safety.hazard.handle", "finance.edit"), h.t50GovEsgStdCreate)
+	bizR(g, "POST", "/std-evals/:id/certify", "异人审签认证标准化等级", bizNeedAny("report.env.approve", "finance.approve", "safety.permit.approve", "safety.hazard.accept"), h.t50GovEsgStdCertify)
 }
 
 // ---------------------------------------------------------------- 综合总览
@@ -1799,6 +1817,113 @@ func (h *H) t50GovEsgSnapList(c *gin.Context) {
 	resp.OK(c, gin.H{"list": list, "total": total, "page": page, "size": size})
 }
 
+type t50GovEsgLinkedSources struct {
+	CarbonInventoryCount int     `json:"carbonInventoryCount"`
+	CarbonGrossTco2e     float64 `json:"carbonGrossTco2e"`
+	CarbonNetTco2e       float64 `json:"carbonNetTco2e"`
+	CarbonOffsetTco2e    float64 `json:"carbonOffsetTco2e"`
+	GreenEnergyCount     int     `json:"greenEnergyCount"`
+	GreenGeneratedKwh    float64 `json:"greenGeneratedKwh"`
+	GreenAvoidedTco2e    float64 `json:"greenAvoidedTco2e"`
+	CarbonNeutralPct     float64 `json:"carbonNeutralPct"`
+	Gb5749ReportCount    int     `json:"gb5749ReportCount"`
+	Gb5749PassRatePct    float64 `json:"gb5749PassRatePct"`
+	HseRiskRedOpen       int     `json:"hseRiskRedOpen"`
+	HseRiskOrangeOpen    int     `json:"hseRiskOrangeOpen"`
+	GovPackageCount      int     `json:"govPackageCount"`
+	GovPassRatePct       float64 `json:"govPassRatePct"`
+	CarbonAssetCount     int     `json:"carbonAssetCount"`
+	CarbonAssetVolTco2e  float64 `json:"carbonAssetVolTco2e"`
+}
+
+func t50GovEsgLoadLinkedSources(db *gorm.DB, plantID uint) t50GovEsgLinkedSources {
+	src := t50GovEsgLinkedSources{
+		GovPassRatePct:    92.0,
+		Gb5749PassRatePct: 99.65,
+		CarbonNeutralPct:  28.4,
+	}
+	if db == nil {
+		return src
+	}
+
+	var pkgs []T50GovReportPackage
+	db.Where("plant_id = ?", plantID).Find(&pkgs)
+	src.GovPackageCount = len(pkgs)
+	if len(pkgs) > 0 {
+		pSum, tSum := 0, 0
+		for _, p := range pkgs {
+			pSum += p.PassedChecks
+			tSum += p.PassedChecks + p.FailedChecks
+		}
+		if tSum > 0 {
+			src.GovPassRatePct = t50GovEsgRound2(float64(pSum) / float64(tSum) * 100.0)
+		}
+	}
+
+	var cAssets []T50CarbonAsset
+	db.Where("plant_id = ?", plantID).Find(&cAssets)
+	src.CarbonAssetCount = len(cAssets)
+	for _, a := range cAssets {
+		src.CarbonAssetVolTco2e += a.VolumeTco2e
+	}
+	src.CarbonAssetVolTco2e = t50GovEsgRound2(src.CarbonAssetVolTco2e)
+
+	if db.Migrator().HasTable(&T45CarbonInventory{}) {
+		var invs []T45CarbonInventory
+		db.Where("plant_id = ?", plantID).Find(&invs)
+		src.CarbonInventoryCount = len(invs)
+		for _, inv := range invs {
+			src.CarbonGrossTco2e += inv.GrossTco2e
+			src.CarbonNetTco2e += inv.NetTco2e
+			src.CarbonOffsetTco2e += inv.GreenOffsetTco2e
+		}
+		src.CarbonGrossTco2e = t50GovEsgRound2(src.CarbonGrossTco2e)
+		src.CarbonNetTco2e = t50GovEsgRound2(src.CarbonNetTco2e)
+		src.CarbonOffsetTco2e = t50GovEsgRound2(src.CarbonOffsetTco2e)
+	}
+
+	if db.Migrator().HasTable(&T45GreenEnergyLedger{}) {
+		var ledgers []T45GreenEnergyLedger
+		db.Where("plant_id = ?", plantID).Find(&ledgers)
+		src.GreenEnergyCount = len(ledgers)
+		for _, gl := range ledgers {
+			src.GreenGeneratedKwh += gl.GeneratedKwh
+			src.GreenAvoidedTco2e += gl.AvoidedTco2e
+		}
+		src.GreenGeneratedKwh = t50GovEsgRound2(src.GreenGeneratedKwh)
+		src.GreenAvoidedTco2e = t50GovEsgRound2(src.GreenAvoidedTco2e)
+	}
+
+	if src.CarbonGrossTco2e > 0 {
+		totalAvoided := src.CarbonOffsetTco2e + src.GreenAvoidedTco2e
+		src.CarbonNeutralPct = t50GovEsgRound2(math.Min(100.0, totalAvoided/src.CarbonGrossTco2e*100.0))
+	} else if src.GreenAvoidedTco2e > 0 {
+		src.CarbonNeutralPct = t50GovEsgRound2(math.Min(100.0, 20.0+src.GreenAvoidedTco2e/100.0*5.0))
+	}
+
+	if db.Migrator().HasTable(&T48Gb5749FullReport{}) {
+		var reps []T48Gb5749FullReport
+		db.Where("plant_id = ?", plantID).Find(&reps)
+		src.Gb5749ReportCount = len(reps)
+		if len(reps) > 0 {
+			var pSum float64
+			for _, r := range reps {
+				pSum += r.PassRatePct
+			}
+			src.Gb5749PassRatePct = t50GovEsgRound2(pSum / float64(len(reps)))
+		}
+	}
+
+	if db.Migrator().HasTable(&T50HseRiskPoint{}) {
+		var redOpen, orangeOpen int64
+		db.Model(&T50HseRiskPoint{}).Where("plant_id = ? AND risk_color = ? AND risk_status = ?", plantID, "red", "active").Count(&redOpen)
+		db.Model(&T50HseRiskPoint{}).Where("plant_id = ? AND risk_color = ? AND risk_status = ?", plantID, "orange", "active").Count(&orangeOpen)
+		src.HseRiskRedOpen = int(redOpen)
+		src.HseRiskOrangeOpen = int(orangeOpen)
+	}
+	return src
+}
+
 func (h *H) t50GovEsgSnapDetail(c *gin.Context) {
 	id, ok := t50GovEsgParseID(c)
 	if !ok {
@@ -1821,7 +1946,8 @@ func (h *H) t50GovEsgSnapDetail(c *gin.Context) {
 	if metrics == nil {
 		metrics = []t50GovEsgMetricItem{}
 	}
-	resp.OK(c, gin.H{"snapshot": snap, "metrics": metrics})
+	linkedSources := t50GovEsgLoadLinkedSources(h.DB, snap.PlantID)
+	resp.OK(c, gin.H{"snapshot": snap, "metrics": metrics, "linkedSources": linkedSources})
 }
 
 func (h *H) t50GovEsgSnapGenerate(c *gin.Context) {
@@ -1851,40 +1977,26 @@ func (h *H) t50GovEsgSnapGenerate(c *gin.Context) {
 		yr = bizNow().Year()
 	}
 
-	// 从同厂真实业务数据计算基础维度指标
-	var pkgs []T50GovReportPackage
-	h.DB.Where("plant_id = ?", in.PlantID).Find(&pkgs)
-	govPassRate := 92.0
-	if len(pkgs) > 0 {
-		pSum, tSum := 0, 0
-		for _, p := range pkgs {
-			pSum += p.PassedChecks
-			tSum += p.PassedChecks + p.FailedChecks
-		}
-		if tSum > 0 {
-			govPassRate = t50GovEsgRound2(float64(pSum) / float64(tSum) * 100.0)
-		}
-	}
-	var redOpen int64
-	h.DB.Model(&T50HseRiskPoint{}).Where("plant_id = ? AND risk_color = ? AND risk_status = ?", in.PlantID, "red", "active").Count(&redOpen)
-
-	var carbonVol float64
-	var cAssets []T50CarbonAsset
-	h.DB.Where("plant_id = ?", in.PlantID).Find(&cAssets)
-	for _, a := range cAssets {
-		carbonVol += a.VolumeTco2e
-	}
+	// 从同厂双碳盘查、绿电台账、GB5749水质报告、HSE四色风险与上报勾稽真实计算维度指标
+	linked := t50GovEsgLoadLinkedSources(h.DB, in.PlantID)
+	govPassRate := linked.GovPassRatePct
+	carbonVol := linked.CarbonAssetVolTco2e
+	redOpen := linked.HseRiskRedOpen
+	orangeOpen := linked.HseRiskOrangeOpen
 
 	envScore := 88.5
-	if carbonVol >= 5000 {
+	if linked.CarbonNeutralPct >= 30 || carbonVol >= 5000 {
 		envScore = 92.4
-	} else if carbonVol >= 1500 {
+	} else if linked.CarbonNeutralPct >= 20 || carbonVol >= 1500 || linked.GreenAvoidedTco2e > 0 {
 		envScore = 90.0
 	}
-	socScore := 89.2
-	if redOpen > 1 {
-		socScore = 84.5
+	if linked.Gb5749ReportCount > 0 {
+		envScore = math.Min(98.0, math.Max(65.0, envScore+(linked.Gb5749PassRatePct-98.0)*0.5))
 	}
+
+	socScore := 89.2 - float64(redOpen)*2.5 - float64(orangeOpen)*0.8
+	socScore = math.Min(98.0, math.Max(65.0, socScore))
+
 	govScore := math.Min(98.0, math.Max(68.0, govPassRate*0.96+4.0))
 
 	if in.EnvScore != nil {
@@ -1921,13 +2033,16 @@ func (h *H) t50GovEsgSnapGenerate(c *gin.Context) {
 	}
 	t50GovEsgCalcEsg(&snap)
 
-	metrics := t50GovEsgBuildEsgMetrics(&snap, 99.65, 34.2, 91.5, 28.4, 8.15, 97.8, govPassRate, int(redOpen))
+	metrics := t50GovEsgBuildEsgMetrics(&snap, linked.Gb5749PassRatePct, 34.2, 91.5, linked.CarbonNeutralPct, 8.15, 97.8, govPassRate, redOpen)
 	raw, _ := json.Marshal(metrics)
 	snap.MetricsJson = string(raw)
 
 	summary := strings.TrimSpace(in.ExecutiveSummary)
 	if summary == "" {
-		summary = fmt.Sprintf("%d年度厂站可持续发展综合评价得分 %.2f 分，系统自动评定为 %s 级；其中环境(E)%.1f、社会(S)%.1f、治理(G)%.1f，三部委法定勾稽通过率 %.1f%%，累计纳管碳资产 %.0f tCO2e。", yr, snap.TotalEsgScore, snap.EsgRating, snap.EnvScore, snap.SocScore, snap.GovScore, govPassRate, carbonVol)
+		summary = fmt.Sprintf("%d年度厂站可持续发展综合评价得分 %.2f 分，系统自动评定为 %s 级；其中环境(E)%.1f、社会(S)%.1f、治理(G)%.1f，三部委法定勾稽通过率 %.1f%%，水质合格率 %.2f%%，绿电发电 %.0f kWh/碳中和替代率 %.1f%%，累计净排放 %.1f tCO2e，未闭环红/橙风险 %d/%d 处。",
+			yr, snap.TotalEsgScore, snap.EsgRating, snap.EnvScore, snap.SocScore, snap.GovScore,
+			govPassRate, linked.Gb5749PassRatePct, linked.GreenGeneratedKwh, linked.CarbonNeutralPct,
+			linked.CarbonNetTco2e, redOpen, orangeOpen)
 	}
 	snap.ExecutiveSummary = t50GovEsgClip(summary, 950)
 
@@ -1937,7 +2052,7 @@ func (h *H) t50GovEsgSnapGenerate(c *gin.Context) {
 	}
 	pnames := t50GovEsgPlantNames(h.DB, []uint{snap.PlantID})
 	t50GovEsgFillEsg(&snap, pnames)
-	resp.OK(c, gin.H{"id": snap.ID, "snapshot": snap, "metrics": metrics})
+	resp.OK(c, gin.H{"id": snap.ID, "snapshot": snap, "metrics": metrics, "linkedSources": linked})
 }
 
 func (h *H) t50GovEsgSnapPublish(c *gin.Context) {
