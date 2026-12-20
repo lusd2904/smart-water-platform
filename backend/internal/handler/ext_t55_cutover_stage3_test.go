@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,13 +220,6 @@ func t55Float(t *testing.T, m map[string]any, key string) float64 {
 		t.Fatalf("字段 %q 不是数值类型: %#v", key, m[key])
 	}
 	return v
-}
-
-func t55AssertNear(t *testing.T, label string, got, want, eps float64) {
-	t.Helper()
-	if math.Abs(got-want) > eps {
-		t.Fatalf("%s 不一致: 实际 %.4f, 期望 %.4f (容差 %.4f)", label, got, want, eps)
-	}
 }
 
 func TestT55CutoverStage3AdsAndIsolation(t *testing.T) {
