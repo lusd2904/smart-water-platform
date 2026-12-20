@@ -22,6 +22,7 @@ http.interceptors.response.use(
 
 export const api = {
   login: (username, password) => http.post('/auth/login', { username, password }),
+  logout: () => http.post('/auth/logout').catch(() => {}),
   me: () => http.get('/auth/me'),
   orgTree: () => http.get('/orgs/tree'),
   nav: () => http.get('/nav'),

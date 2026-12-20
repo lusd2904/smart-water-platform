@@ -333,3 +333,94 @@ func TestT52T41ToT51ZeroSeed(t *testing.T) {
 		t.Fatalf("t52CoreDemoTables() 不应为空")
 	}
 }
+
+// TestT52FullRegisterZeroDemoSeed 在轨道 2+3+4 全量合入后，验证关闭 DemoSeed 执行完整 h.Register(r) 时：
+// 1. 全部 21 个 T41–T51 表与核心业务/P5 演示表均已建表且行数为 0；
+// 2. users 表仅保留预置的 admin（绝不自动创建 banzu 等演示账号）；
+// 3. biz_role_perms 默认 RBAC 权限矩阵正常初始化。
+func TestT52FullRegisterZeroDemoSeed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("SW_UPLOAD_DIR", t.TempDir())
+	t.Setenv("SW_IOT_ENABLE", "false")
+
+	db := setupT52ProdLikeDB(t)
+	seedOff := false
+	h := &H{
+		DB:       db,
+		Signer:   auth.NewSigner("t52-full-zero-seed"),
+		AI:       ai.New(config.Config{}),
+		DemoSeed: &seedOff,
+	}
+
+	r := gin.New()
+	h.Register(r)
+
+	// 1. 全部 21 个 T41–T51 自有表建表且 0 行
+	for _, item := range t52T41ToT51Models() {
+		if !db.Migrator().HasTable(item.model) {
+			t.Errorf("[%s] AutoMigrate 未建表: %T", item.module, item.model)
+			continue
+		}
+		var cnt int64
+		if err := db.Model(item.model).Count(&cnt).Error; err != nil {
+			t.Errorf("[%s] 查询表行数失败 %T: %v", item.module, item.model, err)
+			continue
+		}
+		if cnt != 0 {
+			t.Errorf("[%s] DemoSeed=false 时仍写入演示数据: %T count=%d", item.module, item.model, cnt)
+		}
+	}
+
+	// 2. 核心业务演示表 + P5 演示表均为 0 行（若表已创建）
+	extraTables := append([]string{}, t52CoreDemoTables()...)
+	extraTables = append(extraTables,
+		"ai_pages",
+		"p5_ai_vision",
+		"p5_ai_models",
+		"p5_ai_cases",
+		"p5_dp_reports",
+		"p5_dr_catalogs",
+		"p5_sup_catalogs",
+		"p5_hyd_catalogs",
+		"p5_ww_inspections",
+		"wwtp_permit_limits",
+	)
+	for _, tbl := range extraTables {
+		if !db.Migrator().HasTable(tbl) {
+			continue
+		}
+		var cnt int64
+		if err := db.Table(tbl).Count(&cnt).Error; err != nil {
+			t.Errorf("查询核心演示表 %s 行数失败: %v", tbl, err)
+			continue
+		}
+		if cnt != 0 {
+			t.Errorf("DemoSeed=false 时核心演示表 %s 仍写入 %d 行", tbl, cnt)
+		}
+	}
+
+	// 3. users 表仅剩预置 admin，不创建 banzu
+	var userCnt int64
+	if err := db.Model(&model.User{}).Count(&userCnt).Error; err != nil {
+		t.Fatalf("查询 users 行数失败: %v", err)
+	}
+	if userCnt != 1 {
+		t.Errorf("DemoSeed=false 时 users 应仅剩预置 1 个 admin，实际 count=%d", userCnt)
+	}
+	var banzuCnt int64
+	if err := db.Model(&model.User{}).Where("username = ?", "banzu").Count(&banzuCnt).Error; err != nil {
+		t.Fatalf("查询 banzu 失败: %v", err)
+	}
+	if banzuCnt != 0 {
+		t.Errorf("DemoSeed=false 时不应自动创建 banzu 账号，实际 count=%d", banzuCnt)
+	}
+
+	// 4. biz_role_perms 默认 RBAC 矩阵已就位
+	var permCnt int64
+	if err := db.Model(&BizRolePerm{}).Count(&permCnt).Error; err != nil {
+		t.Fatalf("查询 biz_role_perms 失败: %v", err)
+	}
+	if permCnt < 4 {
+		t.Errorf("DemoSeed=false 时 biz_role_perms 默认权限矩阵应已就位（>=4），实际 count=%d", permCnt)
+	}
+}

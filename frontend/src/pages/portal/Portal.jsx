@@ -62,7 +62,7 @@ function UserMenu({ me, go }) {
     {open && <div className="pt-menu">
       <div className="info"><b>{name}</b><span>{me?.user?.username} · {me?.rootOrg?.name}</span></div>
       <button onClick={() => go('/biz')}><Icon n="grid" s={15} />业务系统</button>
-      <button className="danger" onClick={() => { localStorage.clear(); go('/login') }}><Icon n="logout" s={15} />退出登录</button>
+      <button className="danger" onClick={() => { api.logout().finally(() => { localStorage.clear(); go('/login') }) }}><Icon n="logout" s={15} />退出登录</button>
     </div>}
   </div>
 }

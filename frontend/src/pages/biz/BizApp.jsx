@@ -6,6 +6,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, Routes, Route } from 'react-router-dom'
 import { useApp } from '../../ctx'
+import { api } from '../../api'
 import { LAST_COCKPIT_KEY } from '../../components/Layout'
 import { biz, useLoad, BizProvider, useBiz, ToastHost, PromptHost, Select, BizIcon, Btn, Empty, useEsc, fmtT } from './kit'
 import { BIZ_MENUS, SECTIONS, GROUP_PAGES, SUB_REDIRECTS, bizMenu } from './menu'
@@ -322,7 +323,7 @@ function TopBar({ fold, onFold, onCmd, unread }) {
         <span className="biz-user-txt"><div className="biz-user-n">{name}</div>
           <span className={'biz-role-pill ' + (ROLE_C[me.label] || 'green')}>{me.labelName || me.roleName}</span></span>
       </div>
-      <button type="button" className="biz-icon-btn" title="退出登录" onClick={() => { localStorage.clear(); go('/login') }}><BizIcon n="logout" s={17} /></button>
+      <button type="button" className="biz-icon-btn" title="退出登录" onClick={() => { api.logout().finally(() => { localStorage.clear(); go('/login') }) }}><BizIcon n="logout" s={17} /></button>
     </div>
   </header>
 }

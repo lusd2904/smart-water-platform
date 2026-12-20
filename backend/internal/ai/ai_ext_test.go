@@ -266,7 +266,7 @@ func TestLLMPathAndFallback(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": content}}}})
 	}))
 	defer srv.Close()
-	e := New(config.Config{LLMBaseURL: srv.URL, LLMModel: "private-model", LLMDisplayName: "苏水智脑·水务大模型"})
+	e := New(config.Config{LLMBaseURL: srv.URL, LLMModel: "private-model", LLMAllowNoKey: true, LLMDisplayName: "苏水智脑·水务大模型"})
 	q, mode, err := e.Parse(context.Background(), "金湖厂近7天出水总氮趋势", testCatalog())
 	if err != nil || mode != "llm" || q.Metrics[0] != "tn_out" || q.PlantIDs[0] != 4 {
 		t.Fatalf("应走大模型解析: mode=%s q=%+v err=%v", mode, q, err)

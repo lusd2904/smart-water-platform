@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../ctx'
+import { api } from '../api'
 import { Icon, HudDropdown } from './hud'
 import DigitalHuman from './DigitalHuman'
 import { STORM_PRESETS, useStormSim, setStormParams, setStormPreset } from './twin3d/stormSim'
@@ -212,7 +213,7 @@ export default function Layout({ children }) {
         <HudDropdown value={org?.id || ''} items={orgItems} icon="building" align="right" menuWidth={260} title="切换组织（全站数据按该组织范围取数）"
           onChange={id => setOrgId(id)} />
         <span className="hud-avatar" title={me?.user?.name}>{(me?.user?.name || '用')[0]}</span>
-        <button className="hud-pill" style={{ padding: '0 10px' }} onClick={() => { localStorage.clear(); go('/login') }} title={`${me?.user?.name || '用户'} · 退出登录`}>
+        <button className="hud-pill" style={{ padding: '0 10px' }} onClick={() => { api.logout().finally(() => { localStorage.clear(); go('/login') }) }} title={`${me?.user?.name || '用户'} · 退出登录`}>
           {me?.user?.name || '用户'}<Icon n="logout" s={14} style={{ opacity: .75 }} /></button>
       </div>
     </div>
