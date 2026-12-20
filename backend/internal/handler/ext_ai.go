@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,26 +28,28 @@ func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		h.aiLoadLimits()
 		h.DB.AutoMigrate(&AIGenPage{}, &aiReportTemplate{}, &AIKnowledge{}, &AIVisionAlgo{}, &AICamera{}, &AIVisionEvent{}, &AIAgentReport{})
-		h.aiSeedStatic()
+		if h.DemoSeedEnabled() {
+			h.aiSeedStatic()
+		}
 		a.GET("/ai/engine", h.aiEngine)
-		a.POST("/ai/query", h.aiQuery)
-		a.POST("/ai/reports/init", h.aiReportInit)
+		a.POST("/ai/query", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiQuery)
+		a.POST("/ai/reports/init", mw.RequirePerm(h.DB, "report.save"), h.aiReportInit)
 		a.POST("/ai/reports/:id/exec", h.aiReportExec)
 		a.DELETE("/ai/reports/:id", mw.RequirePerm(h.DB, "report.save"), h.aiReportDelete)
-		a.GET("/ai/agent/alarms/:id", h.aiAgentAnalyze)
-		a.POST("/ai/agent/alarms/:id/sign", h.aiAgentSign)
+		a.GET("/ai/agent/alarms/:id", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiAgentAnalyze)
+		a.POST("/ai/agent/alarms/:id/sign", mw.RequirePerm(h.DB, "workorder.approve"), h.aiAgentSign)
 		a.GET("/ai/agent/reports", h.aiAgentReports)
-		a.POST("/ai/page/gen", h.aiPageGen)
+		a.POST("/ai/page/gen", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiPageGen)
 		a.GET("/ai/pages", h.aiPageList)
 		a.POST("/ai/pages", mw.RequirePerm(h.DB, "report.save"), h.aiPageSave)
-		a.DELETE("/ai/pages/:id", h.aiPageDelete)
+		a.DELETE("/ai/pages/:id", mw.RequirePerm(h.DB, "report.save"), h.aiPageDelete)
 		a.GET("/ai/knowledge", h.aiKnowledge)
 		a.GET("/ai/vision/overview", h.aiVisionOverview)
 		a.GET("/ai/vision/events", h.aiVisionEvents)
-		a.PATCH("/ai/vision/events/:id", h.aiVisionEventUpdate)
-		a.GET("/ai/predict/accuracy", h.aiPredictAccuracy)
-		a.GET("/ai/predict/:plantId", h.aiPredict)
-		a.POST("/ai/assistant/chat", h.aiAssistant)
+		a.PATCH("/ai/vision/events/:id", mw.RequireAnyPerm(h.DB, "workorder.approve", "workorder.handle"), h.aiVisionEventUpdate)
+		a.GET("/ai/predict/accuracy", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiPredictAccuracy)
+		a.GET("/ai/predict/:plantId", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiPredict)
+		a.POST("/ai/assistant/chat", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiAssistant)
 	})
 }
 
@@ -87,9 +90,13 @@ func (h *H) aiReportInit(c *gin.Context) {
 			continue
 		}
 		b, _ := json.Marshal(p.Q)
-		h.DB.Create(&model.ReportTemplate{Name: p.Name, Prompt: p.Prompt, DSL: string(b), Creator: "系统预置"})
+		if err := h.DB.Create(&model.ReportTemplate{Name: p.Name, Prompt: p.Prompt, DSL: string(b), Creator: "系统预置"}).Error; err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "初始化预置报表失败")
+			return
+		}
 		created++
 	}
+	h.recordAudit(c, "ai.report.init", c.Request.URL.Path, fmt.Sprintf("初始化预置报表模板（新增 %d 个）", created), http.StatusOK)
 	resp.OK(c, gin.H{"created": created})
 }
 
@@ -138,23 +145,32 @@ func (h *H) aiReportDelete(c *gin.Context) {
 		resp.Fail(c, 403, "无权删除其他组织或其他用户的报表模板")
 		return
 	}
-	h.DB.Delete(&t)
+	if err := h.DB.Delete(&t).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "删除报表模板失败")
+		return
+	}
+	h.recordAudit(c, "ai.report.delete", c.Request.URL.Path, fmt.Sprintf("删除报表模板 #%d（%s）", t.ID, t.Name), http.StatusOK)
 	resp.OK(c, nil)
 }
 
 // aiReportExec 运行模板：模板里指定了厂站则取其与当前权限的交集，未指定则按当前视角全部厂站
 func (h *H) aiReportExec(c *gin.Context) {
+	sc := mw.Get(c)
 	var t model.ReportTemplate
 	if h.DB.First(&t, c.Param("id")).Error != nil {
-		resp.Fail(c, 404, "模板不存在")
+		resp.Fail(c, http.StatusNotFound, "模板不存在")
+		return
+	}
+	if !h.canAccessReportTemplate(sc, t) {
+		resp.Fail(c, http.StatusForbidden, "无权访问该报表模板")
 		return
 	}
 	var q dsl.Query
 	if json.Unmarshal([]byte(t.DSL), &q) != nil {
-		resp.Fail(c, 400, "模板 DSL 非法")
+		resp.Fail(c, http.StatusBadRequest, "模板 DSL 非法")
 		return
 	}
-	scope := mw.Get(c).PlantIDs
+	scope := sc.PlantIDs
 	in := map[uint]bool{}
 	for _, id := range scope {
 		in[id] = true
@@ -624,10 +640,12 @@ func (h *H) aiQuery(c *gin.Context) {
 	var in struct{ Question string }
 	c.ShouldBindJSON(&in)
 	if strings.TrimSpace(in.Question) == "" {
-		resp.Fail(c, 400, "问题不能为空")
+		resp.Fail(c, http.StatusBadRequest, "问题不能为空")
 		return
 	}
-	resp.OK(c, h.aiAskWithT47Guards(c, in.Question))
+	res := h.aiAskWithT47Guards(c, in.Question)
+	h.recordAudit(c, "ai.query", c.Request.URL.Path, "AI 指标问数", http.StatusOK)
+	resp.OK(c, res)
 }
 
 // =====================================================================
@@ -693,6 +711,7 @@ func (h *H) aiPageGen(c *gin.Context) {
 			okN++
 		}
 	}
+	h.recordAudit(c, "ai.page.gen", c.Request.URL.Path, fmt.Sprintf("AI 生成页面草稿（方式=%s，组件=%d）", mode, len(sp.Components)), http.StatusOK)
 	resp.OK(c, gin.H{"spec": sp, "mode": mode, "checks": checks, "engine": h.AI.DisplayName(), "ms": time.Since(t0).Milliseconds(),
 		"confidence": math.Round((0.8+0.15*float64(okN)/math.Max(1, float64(len(checks))))*100) / 100})
 }
@@ -783,22 +802,30 @@ func (h *H) aiPageSave(c *gin.Context) {
 	var u model.User
 	h.DB.First(&u, sc.UserID)
 	p := AIGenPage{Name: in.Name, Prompt: in.Prompt, Spec: string(b), Creator: u.Name, CreatorID: sc.UserID, OrgID: sc.Org.ID, Comps: len(sp.Components)}
-	h.DB.Create(&p)
+	if err := h.DB.Create(&p).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "保存页面失败")
+		return
+	}
+	h.recordAudit(c, "ai.page.save", c.Request.URL.Path, fmt.Sprintf("保存 AI 页面 #%d（%s）", p.ID, p.Name), http.StatusOK)
 	resp.OK(c, p)
 }
 
 func (h *H) aiPageDelete(c *gin.Context) {
 	var p AIGenPage
 	if h.DB.First(&p, c.Param("id")).Error != nil {
-		resp.Fail(c, 404, "页面不存在")
+		resp.Fail(c, http.StatusNotFound, "页面不存在")
 		return
 	}
 	sc := mw.Get(c)
 	if !aiCanDeleteOwned(p.CreatorID, p.OrgID, sc) {
-		resp.Fail(c, 403, "无权删除其他组织或其他用户的页面")
+		resp.Fail(c, http.StatusForbidden, "无权删除其他组织或其他用户的页面")
 		return
 	}
-	h.DB.Delete(&p)
+	if err := h.DB.Delete(&p).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "删除页面失败")
+		return
+	}
+	h.recordAudit(c, "ai.page.delete", c.Request.URL.Path, fmt.Sprintf("删除 AI 页面 #%d（%s）", p.ID, p.Name), http.StatusOK)
 	resp.OK(c, nil)
 }
 
@@ -1293,27 +1320,47 @@ func (h *H) aiVisionEventUpdate(c *gin.Context) {
 	}
 	c.ShouldBindJSON(&in)
 	if in.Status != "confirmed" && in.Status != "false" && in.Status != "workorder" && in.Status != "pending" {
-		resp.Fail(c, 400, "状态非法")
+		resp.Fail(c, http.StatusBadRequest, "状态非法")
 		return
 	}
 	sc := mw.Get(c)
-	var e AIVisionEvent
-	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), sc.PlantIDs).First(&e).Error != nil {
-		resp.Fail(c, 404, "事件不存在或无权操作")
+	if (in.Status == "workorder" || in.Status == "false") && !h.hasAnyPerm(sc.Role, "workorder.approve") {
+		resp.Fail(c, http.StatusForbidden, "无权关闭或派发视觉事件")
 		return
 	}
-	if in.Status == "workorder" {
-		var w model.WorkOrder
-		if in.WoID == 0 || h.DB.Where("id = ? AND plant_id IN ?", in.WoID, sc.PlantIDs).First(&w).Error != nil {
-			resp.Fail(c, 400, "关联工单不存在")
-			return
+	var e AIVisionEvent
+	txStatus := http.StatusOK
+	txMsg := ""
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Where("id = ? AND plant_id IN ?", c.Param("id"), sc.PlantIDs).First(&e).Error != nil {
+			txStatus, txMsg = http.StatusNotFound, "事件不存在或无权操作"
+			return gorm.ErrRecordNotFound
 		}
-		e.WoID = in.WoID
+		if in.Status == "workorder" {
+			var w model.WorkOrder
+			if in.WoID == 0 || tx.Where("id = ? AND plant_id IN ?", in.WoID, sc.PlantIDs).First(&w).Error != nil {
+				txStatus, txMsg = http.StatusBadRequest, "关联工单不存在"
+				return gorm.ErrInvalidData
+			}
+			e.WoID = in.WoID
+		}
+		var u model.User
+		tx.First(&u, sc.UserID)
+		e.Status, e.Reviewer = in.Status, u.Name
+		if err := tx.Save(&e).Error; err != nil {
+			txStatus, txMsg = http.StatusInternalServerError, "更新视觉事件失败"
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if txStatus == http.StatusOK {
+			txStatus, txMsg = http.StatusInternalServerError, "更新视觉事件失败"
+		}
+		resp.Fail(c, txStatus, txMsg)
+		return
 	}
-	var u model.User
-	h.DB.First(&u, sc.UserID)
-	e.Status, e.Reviewer = in.Status, u.Name
-	h.DB.Save(&e)
+	h.recordAudit(c, "ai.vision.update", c.Request.URL.Path, fmt.Sprintf("视觉事件 #%d 状态更新为 %s", e.ID, in.Status), http.StatusOK)
 	e.PlantName = h.plantNames([]uint{e.PlantID})[e.PlantID]
 	resp.OK(c, e)
 }
@@ -1557,11 +1604,22 @@ func (h *H) aiAgentSign(c *gin.Context) {
 	h.DB.First(&u, sc.UserID)
 	r := AIAgentReport{AlarmID: al.ID, PlantID: al.PlantID, Agent: in.Agent, Title: al.Title, Conclusion: in.Conclusion, Confidence: in.Confidence,
 		Opinion: in.Opinion, Verdict: in.Verdict, Reviewer: u.Name, WoCode: in.WoCode}
-	h.DB.Create(&r)
-	// 人工签发后预警进入“已确认”（人工动作，非 AI 自动）
-	if al.Status == "open" && in.Verdict != "reject" {
-		h.DB.Model(&al).Update("status", "ack")
+	if err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&r).Error; err != nil {
+			return err
+		}
+		// 人工签发后预警进入“已确认”（人工动作，非 AI 自动）
+		if al.Status == "open" && in.Verdict != "reject" {
+			if err := tx.Model(&al).Update("status", "ack").Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "签发研判报告失败")
+		return
 	}
+	h.recordAudit(c, "ai.agent.sign", c.Request.URL.Path, fmt.Sprintf("签发智能体研判报告 #%d（预警 #%d，结论=%s）", r.ID, al.ID, in.Verdict), http.StatusOK)
 	r.PlantName = h.plantNames([]uint{r.PlantID})[r.PlantID]
 	resp.OK(c, r)
 }
@@ -1880,6 +1938,7 @@ func (h *H) aiAssistant(c *gin.Context) {
 	}
 	out["reply"], out["cards"], out["trace"], out["confidence"], out["suggestions"] = reply, cards, tr.steps, math.Round(conf*100)/100, sugg
 	out["elapsedMs"] = time.Since(tr.t).Milliseconds()
+	h.recordAudit(c, "ai.assistant.chat", c.Request.URL.Path, fmt.Sprintf("AI 助手对话（意图=%s）", it.Kind), http.StatusOK)
 	resp.OK(c, out)
 }
 

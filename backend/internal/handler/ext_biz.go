@@ -258,7 +258,10 @@ type bizCtx struct {
 	btns  map[string]bool
 }
 
-const bizCtxKey = "sw.biz"
+const (
+	bizCtxKey     = "sw.biz"
+	bizAuditedKey = "sw.bizAudited"
+)
 
 var bizLabelNames = map[string]string{"admin": "管理员", "jituan": "集团", "quyu": "区域", "jinhu": "厂长", "banzu": "运行班组"}
 
@@ -481,6 +484,7 @@ func (h *H) bizAudit() gin.HandlerFunc {
 			c.Request.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		t0 := time.Now()
+		c.Set(bizAuditedKey, true)
 		c.Next()
 		sc := mw.Get(c)
 		var u model.User
@@ -493,6 +497,102 @@ func (h *H) bizAudit() gin.HandlerFunc {
 			OrgName: sc.Org.Name, Method: m, Path: c.Request.URL.Path, Action: action, Status: c.Writer.Status(), IP: c.ClientIP(),
 			Body: bizMaskBody(body), Ms: time.Since(t0).Milliseconds()})
 	}
+}
+
+func sanitizeAuditSummary(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	if r := []rune(s); len(r) > 500 {
+		s = string(r[:500]) + "…"
+	}
+	return s
+}
+
+// recordAudit 统一审计写入辅助：若 biz_audit_logs 表不存在则静默跳过，绝不记录密码或令牌原文。
+func (h *H) recordAudit(c *gin.Context, action, path, summary string, status int) {
+	if h == nil || h.DB == nil || !h.DB.Migrator().HasTable(&BizAuditLog{}) {
+		return
+	}
+	if c != nil {
+		if audited, ok := c.Get(bizAuditedKey); ok {
+			if b, ok := audited.(bool); ok && b {
+				return
+			}
+		}
+	}
+	var uid uint
+	var role, orgPath, orgName, uname, name string
+	if c != nil {
+		if v, exists := c.Get("sw.scope"); exists {
+			if sc, ok := v.(*mw.Scope); ok && sc != nil {
+				uid = sc.UserID
+				role = sc.Role
+				orgPath = sc.Org.Path
+				orgName = sc.Org.Name
+			}
+		}
+		if uid > 0 && h.DB.Migrator().HasTable(&model.User{}) {
+			var u model.User
+			if h.DB.Select("username, name").Limit(1).Find(&u, uid).Error == nil {
+				uname = u.Username
+				name = u.Name
+			}
+		}
+	}
+	h.writeAuditRow(c, uid, uname, name, role, orgPath, orgName, action, path, summary, status)
+}
+
+func (h *H) recordAuditWithUser(c *gin.Context, uid uint, uname, role, action, path, summary string, status int) {
+	if h == nil || h.DB == nil || !h.DB.Migrator().HasTable(&BizAuditLog{}) {
+		return
+	}
+	var name, orgPath, orgName string
+	if uid > 0 && h.DB.Migrator().HasTable(&model.User{}) {
+		var u model.User
+		if h.DB.Select("username, name, org_id").Limit(1).Find(&u, uid).Error == nil {
+			if uname == "" {
+				uname = u.Username
+			}
+			name = u.Name
+			if u.OrgID > 0 && h.DB.Migrator().HasTable(&model.Org{}) {
+				var o model.Org
+				if h.DB.Select("path, name").Limit(1).Find(&o, u.OrgID).Error == nil {
+					orgPath = o.Path
+					orgName = o.Name
+				}
+			}
+		}
+	}
+	h.writeAuditRow(c, uid, uname, name, role, orgPath, orgName, action, path, summary, status)
+}
+
+func (h *H) writeAuditRow(c *gin.Context, uid uint, uname, name, role, orgPath, orgName, action, path, summary string, status int) {
+	method, ip := "", ""
+	if c != nil {
+		if c.Request != nil {
+			method = c.Request.Method
+			if path == "" {
+				path = c.Request.URL.Path
+			}
+		}
+		ip = c.ClientIP()
+	}
+	entry := BizAuditLog{
+		TS:       time.Now(),
+		UserID:   uid,
+		Username: uname,
+		Name:     name,
+		Role:     role,
+		OrgPath:  orgPath,
+		OrgName:  orgName,
+		Method:   method,
+		Path:     path,
+		Action:   action,
+		Status:   status,
+		IP:       ip,
+		Body:     sanitizeAuditSummary(summary),
+	}
+	_ = h.DB.Create(&entry).Error
 }
 
 // ---------------------------------------------------------------- 通用工具
@@ -1120,6 +1220,7 @@ type bizUserIn struct {
 	RoleID   uint   `json:"roleId"`
 	OrgID    uint   `json:"orgId"`
 	Password string `json:"password"`
+	Disabled *bool  `json:"disabled"`
 }
 
 // bizPwdOK 密码强度：至少 8 位，同时包含字母和数字
@@ -1173,16 +1274,21 @@ func (h *H) bizUserCreate(c *gin.Context) {
 		resp.Fail(c, 400, "账号已存在")
 		return
 	}
+	pwHash, err := auth.HashErr(in.Password)
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "密码加密失败")
+		return
+	}
 	u := model.User{Username: strings.TrimSpace(in.Username), Name: strings.TrimSpace(in.Name), RoleID: in.RoleID, OrgID: in.OrgID}
 	// 口令只存 bcrypt 哈希，与建用户同一事务
-	err := h.DB.Transaction(func(tx *gorm.DB) error {
+	err = h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&u).Error; err != nil {
 			return err
 		}
-		return tx.Model(&u).Update("password", auth.Hash(in.Password)).Error
+		return tx.Model(&u).Update("password", pwHash).Error
 	})
 	if err != nil {
-		resp.Fail(c, 500, err.Error())
+		resp.Fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	resp.OK(c, gin.H{"id": u.ID})
@@ -1194,12 +1300,12 @@ func (h *H) bizUserUpdate(c *gin.Context) {
 	sc := mw.Get(c)
 	var u model.User
 	if h.DB.Limit(1).Find(&u, c.Param("id")); u.ID == 0 {
-		resp.Fail(c, 404, "用户不存在")
+		resp.Fail(c, http.StatusNotFound, "用户不存在")
 		return
 	}
 	var cur model.Org
 	if h.DB.Limit(1).Find(&cur, u.OrgID); !strings.HasPrefix(cur.Path, sc.RootPath) {
-		resp.Fail(c, 403, "无权修改该用户")
+		resp.Fail(c, http.StatusForbidden, "无权修改该用户")
 		return
 	}
 	if in.RoleID == 0 {
@@ -1212,21 +1318,49 @@ func (h *H) bizUserUpdate(c *gin.Context) {
 		return
 	}
 	if u.ID == sc.UserID && in.RoleID != u.RoleID {
-		resp.Fail(c, 400, "不能修改自己的角色")
+		resp.Fail(c, http.StatusBadRequest, "不能修改自己的角色")
 		return
 	}
 	upd := map[string]any{"role_id": in.RoleID, "org_id": in.OrgID}
+	needBumpTV := in.RoleID != u.RoleID || in.OrgID != u.OrgID
 	if n := strings.TrimSpace(in.Name); n != "" {
 		upd["name"] = n
 	}
 	if in.Password != "" {
 		if !bizPwdOK(in.Password) {
-			resp.Fail(c, 400, "新密码至少 8 位，需同时包含字母和数字")
+			resp.Fail(c, http.StatusBadRequest, "新密码至少 8 位，需同时包含字母和数字")
 			return
 		}
-		upd["password"] = auth.Hash(in.Password)
+		pwHash, err := auth.HashErr(in.Password)
+		if err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "密码加密失败")
+			return
+		}
+		upd["password"] = pwHash
+		needBumpTV = true
 	}
-	h.DB.Model(&u).Updates(upd)
+	if in.Disabled != nil && h.DB.Migrator().HasColumn(&model.User{}, "disabled") {
+		var curRow struct {
+			Disabled bool `gorm:"column:disabled"`
+		}
+		if h.DB.Model(&model.User{}).Select("disabled").Where("id = ?", u.ID).Take(&curRow).Error == nil {
+			if curRow.Disabled != *in.Disabled {
+				upd["disabled"] = *in.Disabled
+				needBumpTV = true
+			}
+		} else {
+			upd["disabled"] = *in.Disabled
+			needBumpTV = true
+		}
+	}
+	if needBumpTV && h.DB.Migrator().HasColumn(&model.User{}, "token_version") {
+		upd["token_version"] = gorm.Expr("token_version + 1")
+	}
+	if err := h.DB.Model(&u).Updates(upd).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "更新用户失败")
+		return
+	}
+	mw.InvalidateUserCache(u.ID)
 	resp.OK(c, gin.H{"id": u.ID})
 }
 
@@ -1307,9 +1441,10 @@ func (h *H) bizRoleUpdate(c *gin.Context) {
 	h.DB.Where("role_code = ?", code).Limit(1).Find(&p)
 	p.RoleCode, p.Menus, p.Buttons, p.DataScope, p.Updater = code, strings.Join(ms, ","), strings.Join(bs, ","), in.DataScope, bizGet(c).User.Name
 	if err := h.DB.Save(&p).Error; err != nil {
-		resp.Fail(c, 500, err.Error())
+		resp.Fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	mw.InvalidateRoleCache(code)
 	resp.OK(c, p)
 }
 
@@ -1360,6 +1495,9 @@ func (h *H) bizSeedCommon() {
 		if n == 0 {
 			db.Create(&BizRolePerm{RoleCode: code, Menus: strings.Join(d.menus, ","), Buttons: strings.Join(d.buttons, ","), DataScope: d.scope, Updater: "系统初始化"})
 		}
+	}
+	if !h.DemoSeedEnabled() {
+		return
 	}
 	var us []model.User
 	db.Order("id").Find(&us)

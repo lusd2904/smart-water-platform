@@ -83,6 +83,7 @@ func (h *H) Register(r *gin.Engine) {
 	}
 	a := api.Group("", mw.Auth(h.Signer, h.DB))
 	a.GET("/auth/me", h.me)
+	a.POST("/auth/logout", h.logout)
 	a.GET("/orgs/tree", h.orgTree)
 	a.GET("/nav", h.nav)
 	a.GET("/dashboard/group", h.groupDashboard)
@@ -99,7 +100,7 @@ func (h *H) Register(r *gin.Engine) {
 	a.POST("/workorders", mw.RequirePerm(h.DB, "workorder.create"), h.workorderCreate)
 	a.PATCH("/workorders/:id", h.workorderUpdate)
 	a.GET("/ai/models", h.aiModels)
-	a.POST("/ai/ask", h.aiAsk)
+	a.POST("/ai/ask", mw.RequirePerm(h.DB, "ai.use"), h.aiRateLimit(), h.aiAsk)
 	a.GET("/ai/reports", h.reportList)
 	a.POST("/ai/reports", mw.RequirePerm(h.DB, "report.save"), h.reportSave)
 	a.POST("/ai/reports/:id/run", h.reportRun)
@@ -109,23 +110,210 @@ func (h *H) Register(r *gin.Engine) {
 	}
 }
 
+// hasAnyPerm 实时校验角色权限（与 mw.RequirePerm 口径一致：admin 或 * 或命中任一权限码即放行）。
+func (h *H) hasAnyPerm(roleCode string, perms ...string) bool {
+	if roleCode == "admin" {
+		return true
+	}
+	if h == nil || h.DB == nil || roleCode == "" {
+		return false
+	}
+	var r model.Role
+	if h.DB.Select("perms").Where("code = ?", roleCode).First(&r).Error != nil {
+		return false
+	}
+	raw := strings.TrimSpace(r.Perms)
+	if raw == "*" {
+		return true
+	}
+	want := make(map[string]bool, len(perms))
+	for _, p := range perms {
+		if p = strings.TrimSpace(p); p != "" {
+			want[p] = true
+		}
+	}
+	for _, item := range strings.Split(raw, ",") {
+		p := strings.TrimSpace(item)
+		if p == "*" || want[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// aiRateLimit 对 AI 推理/生成/问数类接口按用户做分钟与小时双窗口限流。
+func (h *H) aiRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sc := mw.Get(c)
+		perMin := 30
+		perHour := 300
+		if h.Config != nil {
+			if h.Config.AIRatePerMin > 0 {
+				perMin = h.Config.AIRatePerMin
+			}
+			if h.Config.AIRatePerHour > 0 {
+				perHour = h.Config.AIRatePerHour
+			}
+		}
+		ctx := c.Request.Context()
+		store := h.cacheStore()
+		uid := strconv.FormatUint(uint64(sc.UserID), 10)
+		if n, err := store.IncrWindow(ctx, "ai:rl:min:"+uid, time.Minute); err == nil && n > int64(perMin) {
+			h.recordAudit(c, "ai.ratelimit", c.Request.URL.Path, fmt.Sprintf("AI 每分钟调用超限（%d/%d）", n, perMin), http.StatusTooManyRequests)
+			resp.Fail(c, http.StatusTooManyRequests, "AI 调用过于频繁，请稍后再试")
+			return
+		}
+		if n, err := store.IncrWindow(ctx, "ai:rl:hr:"+uid, time.Hour); err == nil && n > int64(perHour) {
+			h.recordAudit(c, "ai.ratelimit", c.Request.URL.Path, fmt.Sprintf("AI 每小时调用超限（%d/%d）", n, perHour), http.StatusTooManyRequests)
+			resp.Fail(c, http.StatusTooManyRequests, "AI 调用过于频繁，请稍后再试")
+			return
+		}
+		c.Next()
+	}
+}
+
+// canAccessReportTemplate 校验报表模板的组织归属隔离权限。
+func (h *H) canAccessReportTemplate(sc *mw.Scope, tpl model.ReportTemplate) bool {
+	if sc == nil {
+		return false
+	}
+	if sc.Role == "admin" {
+		return true
+	}
+	creator := strings.TrimSpace(tpl.Creator)
+	if creator == "" || creator == "系统" || creator == "系统初始化" || creator == "系统预置" {
+		return true
+	}
+	if h == nil || h.DB == nil {
+		return false
+	}
+	var u model.User
+	if sc.UserID > 0 && h.DB.Select("id, username, name").Limit(1).Find(&u, sc.UserID).Error == nil && u.ID > 0 {
+		if creator == u.Username || (u.Name != "" && creator == u.Name) {
+			return true
+		}
+	}
+	if sc.Org.Path == "" {
+		return false
+	}
+	var creators []model.User
+	if h.DB.Select("id, org_id").Where("username = ? OR name = ?", creator, creator).Find(&creators).Error != nil || len(creators) == 0 {
+		return false
+	}
+	orgIDs := make([]uint, 0, len(creators))
+	for _, cu := range creators {
+		if cu.OrgID > 0 {
+			orgIDs = append(orgIDs, cu.OrgID)
+		}
+	}
+	if len(orgIDs) == 0 {
+		return false
+	}
+	var orgs []model.Org
+	if h.DB.Select("id, path").Where("id IN ?", orgIDs).Find(&orgs).Error != nil {
+		return false
+	}
+	for _, o := range orgs {
+		if o.Path != "" && strings.HasPrefix(o.Path, sc.Org.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 // ---------- 认证 ----------
 func (h *H) login(c *gin.Context) {
 	var in struct{ Username, Password string }
 	if c.ShouldBindJSON(&in) != nil {
-		resp.Fail(c, 400, "参数错误")
+		resp.Fail(c, http.StatusBadRequest, "参数错误")
 		return
 	}
+	ip := c.ClientIP()
+	uname := strings.TrimSpace(in.Username)
+	maxFails, lockMin, ipPer5Min := 10, 10, 30
+	if h.Config != nil {
+		if h.Config.LoginMaxFails > 0 {
+			maxFails = h.Config.LoginMaxFails
+		}
+		if h.Config.LoginLockMin > 0 {
+			lockMin = h.Config.LoginLockMin
+		}
+		if h.Config.LoginIPPer5Min > 0 {
+			ipPer5Min = h.Config.LoginIPPer5Min
+		}
+	}
+	ctx := c.Request.Context()
+	store := h.cacheStore()
+	lockKey := "auth:lock:" + ip + ":" + uname
+	failKey := "auth:fail:" + ip + ":" + uname
+	ipKey := "auth:ip:" + ip
+
+	if _, locked, err := store.Get(ctx, lockKey); err == nil && locked {
+		h.recordAuditWithUser(c, 0, uname, "", "auth.login.locked", c.Request.URL.Path, "登录失败次数过多，账号与IP已临时锁定", http.StatusTooManyRequests)
+		resp.Fail(c, http.StatusTooManyRequests, "登录失败次数过多，请稍后再试")
+		return
+	}
+	if n, err := store.IncrWindow(ctx, ipKey, 5*time.Minute); err == nil && n > int64(ipPer5Min) {
+		h.recordAuditWithUser(c, 0, uname, "", "auth.login.ratelimit", c.Request.URL.Path, fmt.Sprintf("单IP登录请求超限（%d/%d）", n, ipPer5Min), http.StatusTooManyRequests)
+		resp.Fail(c, http.StatusTooManyRequests, "登录请求过于频繁，请稍后再试")
+		return
+	}
+
 	var u model.User
-	if h.DB.Where("username = ?", in.Username).First(&u).Error != nil || !auth.Check(u.Password, in.Password) {
-		resp.Fail(c, 401, "用户名或密码错误")
+	found := uname != "" && h.DB.Where("username = ?", uname).First(&u).Error == nil
+	if found && h.DB.Migrator().HasColumn(&model.User{}, "disabled") {
+		var row struct {
+			Disabled bool `gorm:"column:disabled"`
+		}
+		if h.DB.Model(&model.User{}).Select("disabled").Where("id = ?", u.ID).Take(&row).Error == nil && row.Disabled {
+			h.recordAuditWithUser(c, u.ID, u.Username, "", "auth.login.disabled", c.Request.URL.Path, "账号已禁用，拒绝登录", http.StatusForbidden)
+			resp.Fail(c, http.StatusForbidden, "账号已禁用，请联系管理员")
+			return
+		}
+	}
+	if !found || !auth.Check(u.Password, in.Password) {
+		failCnt, _ := store.IncrWindow(ctx, failKey, 5*time.Minute)
+		if failCnt >= int64(maxFails) {
+			_ = store.Set(ctx, lockKey, "1", time.Duration(lockMin)*time.Minute)
+		}
+		h.recordAuditWithUser(c, 0, uname, "", "auth.login.fail", c.Request.URL.Path, fmt.Sprintf("用户名或密码错误（失败次数 %d）", failCnt), http.StatusUnauthorized)
+		resp.Fail(c, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
+
+	_ = store.Del(ctx, failKey)
 	var r model.Role
 	h.DB.First(&r, u.RoleID)
-	tok, _ := h.Signer.Sign(u.ID, u.OrgID, r.Code)
+	tok, err := h.Signer.SignWithVersion(u.ID, u.OrgID, r.Code, u.TokenVersion)
+	if err != nil {
+		h.recordAuditWithUser(c, u.ID, u.Username, r.Code, "auth.login.error", c.Request.URL.Path, "签发登录令牌失败", http.StatusInternalServerError)
+		resp.Fail(c, http.StatusInternalServerError, "签发登录令牌失败")
+		return
+	}
 	u.Role = &r
+	h.recordAuditWithUser(c, u.ID, u.Username, r.Code, "auth.login.ok", c.Request.URL.Path, "登录成功", http.StatusOK)
 	resp.OK(c, gin.H{"token": tok, "user": u})
+}
+
+func (h *H) logout(c *gin.Context) {
+	sc := mw.Get(c)
+	var ttl time.Duration
+	if sc.ExpiresAt.IsZero() {
+		ttl = 24 * time.Hour
+	} else {
+		ttl = time.Until(sc.ExpiresAt)
+		if ttl < time.Minute {
+			ttl = time.Minute
+		}
+	}
+	if err := mw.RevokeToken(c.Request.Context(), sc.JTI, ttl); err != nil {
+		h.recordAudit(c, "auth.logout", c.Request.URL.Path, "登出吊销令牌失败", http.StatusInternalServerError)
+		resp.Fail(c, http.StatusInternalServerError, "退出登录失败")
+		return
+	}
+	mw.InvalidateUserCache(sc.UserID)
+	h.recordAudit(c, "auth.logout", c.Request.URL.Path, "主动退出登录并吊销当前令牌", http.StatusOK)
+	resp.OK(c, gin.H{"ok": true})
 }
 
 func (h *H) me(c *gin.Context) {
@@ -590,15 +778,35 @@ func (h *H) alarmUpdate(c *gin.Context) {
 	var in struct{ Status string }
 	c.ShouldBindJSON(&in)
 	if in.Status != "ack" && in.Status != "closed" {
-		resp.Fail(c, 400, "状态非法")
+		resp.Fail(c, http.StatusBadRequest, "状态非法")
 		return
 	}
 	sc := mw.Get(c)
+	if in.Status == "closed" {
+		if !h.hasAnyPerm(sc.Role, "workorder.approve") {
+			resp.Fail(c, http.StatusForbidden, "无权关闭预警")
+			return
+		}
+	} else {
+		if !h.hasAnyPerm(sc.Role, "workorder.handle", "workorder.create", "workorder.approve") {
+			resp.Fail(c, http.StatusForbidden, "无权处置预警")
+			return
+		}
+	}
 	upd := map[string]any{"status": in.Status}
 	if in.Status == "closed" {
 		upd["closed_at"] = time.Now()
 	}
-	h.DB.Model(&model.Alarm{}).Where("id = ? AND plant_id IN ?", c.Param("id"), sc.PlantIDs).Updates(upd)
+	res := h.DB.Model(&model.Alarm{}).Where("id = ? AND plant_id IN ?", c.Param("id"), sc.PlantIDs).Updates(upd)
+	if res.Error != nil {
+		resp.Fail(c, http.StatusInternalServerError, "更新预警失败")
+		return
+	}
+	if res.RowsAffected == 0 {
+		resp.Fail(c, http.StatusNotFound, "预警不存在或无权操作")
+		return
+	}
+	h.recordAudit(c, "cockpit.alarm.update", c.Request.URL.Path, fmt.Sprintf("预警 #%s 状态更新为 %s", c.Param("id"), in.Status), http.StatusOK)
 	resp.OK(c, nil)
 }
 
@@ -644,7 +852,11 @@ func (h *H) workorderCreate(c *gin.Context) {
 	if w.Status == "" {
 		w.Status = "pending"
 	}
-	h.DB.Create(&w)
+	if err := h.DB.Create(&w).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "创建工单失败")
+		return
+	}
+	h.recordAudit(c, "cockpit.workorder.create", c.Request.URL.Path, fmt.Sprintf("创建工单 %s（厂站 #%d）", w.Code, w.PlantID), http.StatusOK)
 	resp.OK(c, w)
 }
 
@@ -653,10 +865,22 @@ var woFlow = map[string][]string{"draft": {"pending"}, "pending": {"processing"}
 func (h *H) workorderUpdate(c *gin.Context) {
 	var in struct{ Status, Assignee string }
 	c.ShouldBindJSON(&in)
+	sc := mw.Get(c)
 	var w model.WorkOrder
-	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), mw.Get(c).PlantIDs).First(&w).Error != nil {
-		resp.Fail(c, 404, "工单不存在")
+	if h.DB.Where("id = ? AND plant_id IN ?", c.Param("id"), sc.PlantIDs).First(&w).Error != nil {
+		resp.Fail(c, http.StatusNotFound, "工单不存在")
 		return
+	}
+	if in.Status == "done" || w.Status == "review" {
+		if !h.hasAnyPerm(sc.Role, "workorder.approve") {
+			resp.Fail(c, http.StatusForbidden, "无权审核或关闭工单")
+			return
+		}
+	} else {
+		if !h.hasAnyPerm(sc.Role, "workorder.handle", "workorder.create", "workorder.approve") {
+			resp.Fail(c, http.StatusForbidden, "无权更新工单")
+			return
+		}
 	}
 	if in.Status != "" {
 		allowed := false
@@ -664,7 +888,7 @@ func (h *H) workorderUpdate(c *gin.Context) {
 			allowed = allowed || s == in.Status
 		}
 		if !allowed {
-			resp.Fail(c, 400, fmt.Sprintf("不能从 %s 流转到 %s", w.Status, in.Status))
+			resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("不能从 %s 流转到 %s", w.Status, in.Status))
 			return
 		}
 		w.Status = in.Status
@@ -672,7 +896,11 @@ func (h *H) workorderUpdate(c *gin.Context) {
 	if in.Assignee != "" {
 		w.Assignee = in.Assignee
 	}
-	h.DB.Save(&w)
+	if err := h.DB.Save(&w).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "更新工单失败")
+		return
+	}
+	h.recordAudit(c, "cockpit.workorder.update", c.Request.URL.Path, fmt.Sprintf("工单 #%d 更新（状态=%s）", w.ID, w.Status), http.StatusOK)
 	resp.OK(c, w)
 }
 
@@ -707,13 +935,22 @@ func (h *H) catalog(scope []uint) ai.Catalog {
 func (h *H) aiAsk(c *gin.Context) {
 	var in struct{ Question string }
 	c.ShouldBindJSON(&in)
-	resp.OK(c, h.aiAskWithT47Guards(c, in.Question))
+	res := h.aiAskWithT47Guards(c, in.Question)
+	h.recordAudit(c, "ai.ask", c.Request.URL.Path, "AI 智能问数", http.StatusOK)
+	resp.OK(c, res)
 }
 
 func (h *H) reportList(c *gin.Context) {
+	sc := mw.Get(c)
 	var list []model.ReportTemplate
 	h.DB.Order("id desc").Find(&list)
-	resp.OK(c, list)
+	out := make([]model.ReportTemplate, 0, len(list))
+	for _, tpl := range list {
+		if h.canAccessReportTemplate(sc, tpl) {
+			out = append(out, tpl)
+		}
+	}
+	resp.OK(c, out)
 }
 
 func (h *H) reportSave(c *gin.Context) {
@@ -721,28 +958,37 @@ func (h *H) reportSave(c *gin.Context) {
 	c.ShouldBindJSON(&t)
 	var q dsl.Query
 	if json.Unmarshal([]byte(t.DSL), &q) != nil {
-		resp.Fail(c, 400, "DSL 非法")
+		resp.Fail(c, http.StatusBadRequest, "DSL 非法")
 		return
 	}
 	var u model.User
 	h.DB.First(&u, mw.Get(c).UserID)
 	t.ID, t.Creator = 0, u.Name
-	h.DB.Create(&t)
+	if err := h.DB.Create(&t).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "保存报表模板失败")
+		return
+	}
+	h.recordAudit(c, "ai.report.save", c.Request.URL.Path, fmt.Sprintf("保存报表模板 #%d（%s）", t.ID, t.Name), http.StatusOK)
 	resp.OK(c, t)
 }
 
 func (h *H) reportRun(c *gin.Context) {
+	sc := mw.Get(c)
 	var t model.ReportTemplate
 	if h.DB.First(&t, c.Param("id")).Error != nil {
-		resp.Fail(c, 404, "模板不存在")
+		resp.Fail(c, http.StatusNotFound, "模板不存在")
+		return
+	}
+	if !h.canAccessReportTemplate(sc, t) {
+		resp.Fail(c, http.StatusForbidden, "无权访问该报表模板")
 		return
 	}
 	var q dsl.Query
 	json.Unmarshal([]byte(t.DSL), &q)
 	q.PlantIDs = nil // 按当前用户视角重新取数
-	r, err := h.run(q, mw.Get(c).PlantIDs)
+	r, err := h.run(q, sc.PlantIDs)
 	if err != nil {
-		resp.Fail(c, 400, err.Error())
+		resp.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	resp.OK(c, gin.H{"template": t, "result": r})

@@ -1,11 +1,18 @@
 package ai
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"swplatform/internal/config"
 	"swplatform/internal/dsl"
 )
 
@@ -140,5 +147,105 @@ func TestNarrate(t *testing.T) {
 	}
 	if s := Narrate(r3); !strings.Contains(s, "峰值出现在 2026-12-02") || !strings.Contains(s, "均达标") {
 		t.Errorf("趋势结论不正确: %s", s)
+	}
+}
+
+func TestLLMEnabledKeyPolicy(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{
+			name: "无Key且未允许免Key时禁用",
+			cfg:  config.Config{LLMBaseURL: "https://llm.example.com/v1", LLMModel: "qwen", LLMAPIKey: "", LLMAllowNoKey: false},
+			want: false,
+		},
+		{
+			name: "空白Key且未允许免Key时禁用",
+			cfg:  config.Config{LLMBaseURL: "https://llm.example.com/v1", LLMModel: "qwen", LLMAPIKey: "   ", LLMAllowNoKey: false},
+			want: false,
+		},
+		{
+			name: "无Key但显式允许免Key时启用",
+			cfg:  config.Config{LLMBaseURL: "http://127.0.0.1:11434/v1", LLMModel: "qwen", LLMAPIKey: "", LLMAllowNoKey: true},
+			want: true,
+		},
+		{
+			name: "有Key时启用",
+			cfg:  config.Config{LLMBaseURL: "https://llm.example.com/v1", LLMModel: "qwen", LLMAPIKey: "sk-test-secret", LLMAllowNoKey: false},
+			want: true,
+		},
+		{
+			name: "缺少BaseURL或Model时禁用",
+			cfg:  config.Config{LLMBaseURL: "https://llm.example.com/v1", LLMModel: "", LLMAPIKey: "sk-test-secret", LLMAllowNoKey: true},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := New(tc.cfg).LLMEnabled()
+			if got != tc.want {
+				t.Fatalf("LLMEnabled() = %v, 期望 %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLLMFallbackLogSanitized(t *testing.T) {
+	const secretKey = "sk-super-secret-value-987654"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid api key"}`))
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(oldOut)
+
+	eng := New(config.Config{
+		LLMBaseURL: srv.URL + "/v1",
+		LLMModel:   "test-model",
+		LLMAPIKey:  secretKey,
+	})
+
+	// 1. 直接验证敏感信息脱敏函数
+	raw := "Post \"" + srv.URL + "/v1/chat/completions\": Authorization: Bearer " + secretKey + " api_key=abc123"
+	sanitized := eng.sanitizeLogReason(raw)
+	for _, leak := range []string{secretKey, srv.URL, "abc123"} {
+		if strings.Contains(sanitized, leak) {
+			t.Fatalf("脱敏日志仍包含敏感信息 %q: %s", leak, sanitized)
+		}
+	}
+
+	// 2. 验证 Parse 调用失败降级规则引擎时打印结构化脱敏日志
+	_, mode, err := eng.Parse(context.Background(), "上周各厂处理水量排名", testCatalog())
+	if err != nil {
+		t.Fatalf("规则兜底解析应成功，实际错误: %v", err)
+	}
+	if mode != "rule" {
+		t.Fatalf("失败后应降级为 rule 模式，实际: %s", mode)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "[ai] llm fallback op=parse") || !strings.Contains(out, "elapsed=") || !strings.Contains(out, "reason=") {
+		t.Fatalf("未输出预期的结构化降级日志，实际: %s", out)
+	}
+	for _, leak := range []string{secretKey, srv.URL, "Bearer " + secretKey} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("降级日志泄露敏感内容 %q: %s", leak, out)
+		}
+	}
+
+	// 3. 验证直接调用 ChatJSON 失败也会输出脱敏降级日志
+	buf.Reset()
+	eng.logFallback("chat_json", time.Now(), errors.New("Authorization: Bearer "+secretKey+" url="+srv.URL+"/secret"))
+	out = buf.String()
+	if !strings.Contains(out, "[ai] llm fallback op=chat_json") {
+		t.Fatalf("未输出 chat_json 降级日志，实际: %s", out)
+	}
+	if strings.Contains(out, secretKey) || strings.Contains(out, srv.URL) {
+		t.Fatalf("chat_json 降级日志泄露敏感内容: %s", out)
 	}
 }

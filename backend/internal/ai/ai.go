@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"regexp"
@@ -31,15 +32,71 @@ type PlantDesc struct {
 }
 
 type Engine struct {
-	cfg    config.Config
-	client *http.Client
+	cfg        config.Config
+	allowNoKey bool
+	client     *http.Client
 }
 
 func New(c config.Config) *Engine {
-	return &Engine{cfg: c, client: &http.Client{Timeout: 40 * time.Second}}
+	return &Engine{
+		cfg:        c,
+		allowNoKey: c.LLMAllowNoKey,
+		client:     &http.Client{Timeout: 40 * time.Second},
+	}
 }
 
-func (e *Engine) LLMEnabled() bool { return e.cfg.LLMBaseURL != "" && e.cfg.LLMModel != "" }
+func (e *Engine) LLMEnabled() bool {
+	if e == nil {
+		return false
+	}
+	baseURL := strings.TrimSpace(e.cfg.LLMBaseURL)
+	model := strings.TrimSpace(e.cfg.LLMModel)
+	apiKey := strings.TrimSpace(e.cfg.LLMAPIKey)
+	return baseURL != "" && model != "" && (apiKey != "" || e.allowNoKey)
+}
+
+var (
+	reLogBearer = regexp.MustCompile(`(?i)bearer\s+\S+`)
+	reLogAuth   = regexp.MustCompile(`(?i)authorization\s*[:=]\s*[^\s,;]+`)
+	reLogURL    = regexp.MustCompile(`https?://[^\s"']+`)
+	reLogSecret = regexp.MustCompile(`(?i)(api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+`)
+)
+
+// sanitizeLogReason 对大模型降级日志原因进行严格脱敏，避免泄露密钥、认证头或完整请求地址。
+func (e *Engine) sanitizeLogReason(raw string) string {
+	s := raw
+	if e != nil {
+		if k := strings.TrimSpace(e.cfg.LLMAPIKey); k != "" {
+			s = strings.ReplaceAll(s, k, "[已脱敏]")
+		}
+		if u := strings.TrimSpace(e.cfg.LLMBaseURL); u != "" {
+			s = strings.ReplaceAll(s, u, "[LLM_URL]")
+		}
+	}
+	s = reLogBearer.ReplaceAllString(s, "Bearer [已脱敏]")
+	s = reLogAuth.ReplaceAllString(s, "Authorization:[已脱敏]")
+	s = reLogURL.ReplaceAllString(s, "[URL]")
+	s = reLogSecret.ReplaceAllString(s, "$1=[已脱敏]")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 240 {
+		s = string(r[:240]) + "…"
+	}
+	if s == "" {
+		return "未知错误"
+	}
+	return s
+}
+
+func (e *Engine) logFallback(op string, start time.Time, err error) {
+	reason := "未知错误"
+	if err != nil {
+		reason = e.sanitizeLogReason(err.Error())
+	}
+	log.Printf("[ai] llm fallback op=%s elapsed=%s reason=%s", op, time.Since(start).Round(time.Millisecond), reason)
+}
 
 // DisplayName 对外统一的模型名称，与底层供应商解耦
 func (e *Engine) DisplayName() string { return e.cfg.LLMDisplayName }
@@ -47,9 +104,12 @@ func (e *Engine) DisplayName() string { return e.cfg.LLMDisplayName }
 // Parse 返回 DSL 与解析方式（llm|rule）
 func (e *Engine) Parse(ctx context.Context, question string, cat Catalog) (dsl.Query, string, error) {
 	if e.LLMEnabled() {
-		if q, err := e.llmParse(ctx, question, cat); err == nil {
+		start := time.Now()
+		q, err := e.llmParse(ctx, question, cat)
+		if err == nil {
 			return q, "llm", nil
 		}
+		e.logFallback("parse", start, err)
 	}
 	q, err := RuleParse(question, cat)
 	return q, "rule", err
@@ -63,12 +123,12 @@ order({by,desc}), limit, chart(line|bar|table|kpi|rank), title(中文标题)。`
 func (e *Engine) llmParse(ctx context.Context, question string, cat Catalog) (dsl.Query, error) {
 	catJSON, _ := json.Marshal(cat)
 	var q dsl.Query
-	txt, err := e.ChatJSON(ctx, sysPrompt+"\n目录："+string(catJSON), question)
+	txt, err := e.chatJSON(ctx, sysPrompt+"\n目录："+string(catJSON), question)
 	if err != nil {
 		return q, err
 	}
 	if err := json.Unmarshal([]byte(txt), &q); err != nil {
-		return q, err
+		return q, errors.New("LLM 返回 DSL JSON 解析失败")
 	}
 	if len(q.Metrics) == 0 {
 		return q, errors.New("LLM 未给出指标")
@@ -79,6 +139,16 @@ func (e *Engine) llmParse(ctx context.Context, question string, cat Catalog) (ds
 // ChatJSON 调用私有大模型（OpenAI 兼容接口）并返回 JSON 文本。
 // 只用于“理解 → 结构化输出”（DSL / 页面配置 / 意图），从不让模型生成 SQL 或直接执行写操作。
 func (e *Engine) ChatJSON(ctx context.Context, system, user string) (string, error) {
+	start := time.Now()
+	txt, err := e.chatJSON(ctx, system, user)
+	if err != nil {
+		e.logFallback("chat_json", start, err)
+		return "", err
+	}
+	return txt, nil
+}
+
+func (e *Engine) chatJSON(ctx context.Context, system, user string) (string, error) {
 	if !e.LLMEnabled() {
 		return "", errors.New("未配置大模型")
 	}
@@ -91,16 +161,22 @@ func (e *Engine) ChatJSON(ctx context.Context, system, user string) (string, err
 			{"role": "user", "content": user},
 		},
 	})
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(e.cfg.LLMBaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(e.cfg.LLMBaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", errors.New(e.sanitizeLogReason(err.Error()))
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if e.cfg.LLMAPIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.cfg.LLMAPIKey)
 	}
 	res, err := e.client.Do(req)
 	if err != nil {
-		return "", err
+		return "", errors.New(e.sanitizeLogReason(err.Error()))
 	}
 	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", fmt.Errorf("LLM 接口返回异常状态码 %d", res.StatusCode)
+	}
 	var out struct {
 		Choices []struct{ Message struct{ Content string } } `json:"choices"`
 	}
