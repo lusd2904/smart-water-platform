@@ -12,6 +12,7 @@ package handler
 // ============================================================================
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -22,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/dataplatform"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -485,9 +487,13 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 	var lockedFactorCount int64
 	h.DB.Model(&T45CarbonFactor{}).Where("status = ?", "locked").Count(&lockedFactorCount)
 
+	dataSource, adsCarbonSummary := h.t45CarbonLoadAdsSummary(c.Request.Context(), scopePlantIDs, month)
+
 	if len(scopePlantIDs) == 0 {
 		resp.OK(c, gin.H{
-			"month": month,
+			"month":            month,
+			"dataSource":       dataSource,
+			"adsCarbonSummary": adsCarbonSummary,
 			"summary": gin.H{
 				"grossTco2e":            nil,
 				"netTco2e":              nil,
@@ -648,7 +654,9 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 	}
 
 	resp.OK(c, gin.H{
-		"month": month,
+		"month":            month,
+		"dataSource":       dataSource,
+		"adsCarbonSummary": adsCarbonSummary,
 		"summary": gin.H{
 			"grossTco2e":            grossOut,
 			"netTco2e":              netOut,
@@ -673,6 +681,122 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 		"plantRanking":  ranking,
 		"monthlyTrend":  trend,
 	})
+}
+
+// t45CarbonLoadAdsSummary 从数据中台 ADS 宽表加载双碳核算汇总，未命中或表缺失时优雅回退。
+func (h *H) t45CarbonLoadAdsSummary(ctx context.Context, plantIDs []uint, targetMonth string) (string, gin.H) {
+	empty := gin.H{
+		"month":                  targetMonth,
+		"statDay":                "",
+		"plantCount":             0,
+		"monthlyCarbonEmissionT": 0.0,
+		"monthlyPowerMwh":        0.0,
+		"dailyCarbonEmissionT":   0.0,
+		"dailyPowerKwh":          0.0,
+		"carbonIntensityKgPerT":  0.0,
+		"avgQualityScore":        0.0,
+	}
+	if h.DB == nil || len(plantIDs) == 0 {
+		return "ods_fallback", empty
+	}
+
+	var govRows []dataplatform.AdsGovReport
+	if h.DB.Migrator().HasTable(&dataplatform.AdsGovReport{}) {
+		if rows, err := dataplatform.LoadAdsGovReport(ctx, h.DB, h.Cache, plantIDs, ""); err == nil {
+			govRows = rows
+		}
+	}
+
+	var cockpitRows []dataplatform.AdsCockpitKpi
+	if h.DB.Migrator().HasTable(&dataplatform.AdsCockpitKpi{}) {
+		if rows, err := dataplatform.LoadAdsCockpit(ctx, h.DB, h.Cache, plantIDs); err == nil {
+			cockpitRows = rows
+		}
+	}
+
+	if len(govRows) == 0 && len(cockpitRows) == 0 {
+		return "ods_fallback", empty
+	}
+
+	// 优先选用请求月份的月报；若未命中该月，则回退至 ADS 最新月份。
+	summaryMonth := targetMonth
+	var selectedGov []dataplatform.AdsGovReport
+	if len(govRows) > 0 {
+		for _, r := range govRows {
+			if r.Month == targetMonth {
+				selectedGov = append(selectedGov, r)
+			}
+		}
+		if len(selectedGov) == 0 {
+			latestMonth := govRows[0].Month // LoadAdsGovReport 已按 month DESC 排序
+			summaryMonth = latestMonth
+			for _, r := range govRows {
+				if r.Month == latestMonth {
+					selectedGov = append(selectedGov, r)
+				}
+			}
+		}
+	}
+
+	plantSet := make(map[uint]struct{}, len(plantIDs))
+	var (
+		monthlyCarbon   float64
+		monthlyPowerMwh float64
+		monthlyInflowKt float64
+		govQualitySum   float64
+	)
+	for _, r := range selectedGov {
+		plantSet[r.PlantID] = struct{}{}
+		monthlyCarbon += r.TotalCarbonEmissionT
+		monthlyPowerMwh += r.TotalPowerMwh
+		monthlyInflowKt += r.TotalInflowKt
+		govQualitySum += r.QualityScore
+	}
+
+	var (
+		statDay           string
+		dailyCarbon       float64
+		dailyPowerKwh     float64
+		dailyInflow       float64
+		cockpitQualitySum float64
+	)
+	for _, r := range cockpitRows {
+		plantSet[r.PlantID] = struct{}{}
+		if r.StatDay > statDay {
+			statDay = r.StatDay
+		}
+		dailyCarbon += r.CarbonEmissionT
+		dailyPowerKwh += r.Power
+		dailyInflow += r.Inflow
+		cockpitQualitySum += r.DataQualityScore
+	}
+
+	// 吨水碳排强度（kg CO2e/t）：1 kt = 1000 t，1 t CO2e = 1000 kg CO2e。
+	intensity := 0.0
+	if monthlyInflowKt > 0 {
+		intensity = monthlyCarbon / monthlyInflowKt
+	} else if dailyInflow > 0 {
+		intensity = dailyCarbon * 1000.0 / dailyInflow
+	}
+
+	avgQuality := 0.0
+	if len(cockpitRows) > 0 {
+		avgQuality = cockpitQualitySum / float64(len(cockpitRows))
+	} else if len(selectedGov) > 0 {
+		avgQuality = govQualitySum / float64(len(selectedGov))
+	}
+
+	return "ads", gin.H{
+		"month":                  summaryMonth,
+		"statDay":                statDay,
+		"plantCount":             len(plantSet),
+		"monthlyCarbonEmissionT": t45CarbonRound2(monthlyCarbon),
+		"monthlyPowerMwh":        t45CarbonRound2(monthlyPowerMwh),
+		"dailyCarbonEmissionT":   t45CarbonRound2(dailyCarbon),
+		"dailyPowerKwh":          t45CarbonRound2(dailyPowerKwh),
+		"carbonIntensityKgPerT":  t45CarbonRound4(intensity),
+		"avgQualityScore":        t45CarbonRound2(avgQuality),
+	}
 }
 
 // ---------------------------------------------------------------- 2. 碳排放因子版本库

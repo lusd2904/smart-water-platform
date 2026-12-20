@@ -10,6 +10,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/rand"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/dataplatform"
 	"swplatform/internal/dsl"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -1930,9 +1932,12 @@ func (h *H) ckBenchmarkExt(c *gin.Context) {
 		ytdYoy = r1((ytdCur - ytdLast) / ytdLast * 100)
 	}
 	unitMap := map[string]string{"inflow": "m³", "power": "kWh", "drug": "kg", "sludge": "t"}
+	dataSource, adsAssessSummary := h.ckLoadAdsAssessSummary(c.Request.Context(), ids)
 
 	resp.OK(c, gin.H{
-		"preset": preset, "groupBy": groupBy, "groups": groupsOut, "plants": items,
+		"dataSource":       dataSource,
+		"adsAssessSummary": adsAssessSummary,
+		"preset":           preset, "groupBy": groupBy, "groups": groupsOut, "plants": items,
 		"assessRanking": assessRanking,
 		"yoyMom": gin.H{
 			"metric": metric, "unit": unitMap[metric], "series": yoySeries,
@@ -2229,8 +2234,12 @@ func (h *H) ckBusinessDetail(c *gin.Context) {
 		gCostPerFault = r1(gRepCost / float64(gFault))
 	}
 
+	dataSource, adsAssessSummary := h.ckLoadAdsAssessSummary(c.Request.Context(), ids)
+
 	resp.OK(c, gin.H{
-		"preset": preset,
+		"dataSource":       dataSource,
+		"adsAssessSummary": adsAssessSummary,
+		"preset":           preset,
 		"settlement": gin.H{
 			"summary": gin.H{
 				"baseRevenue": r1(totBaseRev), "effectRevenue": r1(totEffRev),
@@ -2256,6 +2265,178 @@ func (h *H) ckBusinessDetail(c *gin.Context) {
 			},
 		},
 	})
+}
+
+// ckLoadAdsAssessSummary 从数据中台 ADS 考核与驾驶舱宽表加载经营对标汇总，未命中时优雅回退。
+func (h *H) ckLoadAdsAssessSummary(ctx context.Context, ids []uint) (string, gin.H) {
+	empty := gin.H{
+		"day":               "",
+		"plantCount":        0,
+		"avgCompositeScore": 0.0,
+		"avgComplianceRate": 0.0,
+		"avgDeviceRunRate":  0.0,
+		"avgQualityScore":   0.0,
+		"rankings":          []gin.H{},
+	}
+	if h.DB == nil || len(ids) == 0 {
+		return "ods_fallback", empty
+	}
+
+	var assessRows []dataplatform.AdsAssessScore
+	if h.DB.Migrator().HasTable(&dataplatform.AdsAssessScore{}) {
+		if rows, err := dataplatform.LoadAdsAssess(ctx, h.DB, h.Cache, ids); err == nil {
+			assessRows = rows
+		}
+	}
+
+	var cockpitRows []dataplatform.AdsCockpitKpi
+	if h.DB.Migrator().HasTable(&dataplatform.AdsCockpitKpi{}) {
+		if rows, err := dataplatform.LoadAdsCockpit(ctx, h.DB, h.Cache, ids); err == nil {
+			cockpitRows = rows
+		}
+	}
+
+	if len(assessRows) == 0 && len(cockpitRows) == 0 {
+		return "ods_fallback", empty
+	}
+
+	// LoadAdsAssess 按 day DESC 排序，按厂站取最新一条评分。
+	latestAssess := make(map[uint]dataplatform.AdsAssessScore, len(ids))
+	for _, r := range assessRows {
+		if _, exists := latestAssess[r.PlantID]; !exists {
+			latestAssess[r.PlantID] = r
+		}
+	}
+
+	cockpitByPlant := make(map[uint]dataplatform.AdsCockpitKpi, len(cockpitRows))
+	var qualitySum float64
+	for _, r := range cockpitRows {
+		cockpitByPlant[r.PlantID] = r
+		qualitySum += r.DataQualityScore
+	}
+
+	names := h.plantNames(ids)
+	plantSet := make(map[uint]struct{}, len(ids))
+	for pid := range latestAssess {
+		plantSet[pid] = struct{}{}
+	}
+	for pid := range cockpitByPlant {
+		plantSet[pid] = struct{}{}
+	}
+
+	type rankItem struct {
+		plantID        uint
+		plantName      string
+		day            string
+		compositeScore float64
+		complianceRate float64
+		deviceRunRate  float64
+		qualityScore   float64
+	}
+
+	var (
+		latestDay     string
+		compSum       float64
+		complianceSum float64
+		devRunSum     float64
+		assessCnt     int
+		complianceCnt int
+		devRunCnt     int
+		rankItems     = make([]rankItem, 0, len(plantSet))
+	)
+	for pid := range plantSet {
+		as, hasAs := latestAssess[pid]
+		ck, hasCk := cockpitByPlant[pid]
+		name := names[pid]
+		if name == "" && hasCk {
+			name = ck.PlantName
+		}
+		item := rankItem{
+			plantID:      pid,
+			plantName:    name,
+			qualityScore: ck.DataQualityScore,
+		}
+		if hasAs {
+			item.day = as.Day
+			item.compositeScore = as.CompositeScore
+			item.complianceRate = as.ComplianceRate
+			item.deviceRunRate = as.DeviceRunRate
+			compSum += as.CompositeScore
+			assessCnt++
+			complianceSum += as.ComplianceRate
+			complianceCnt++
+			devRunSum += as.DeviceRunRate
+			devRunCnt++
+		} else if hasCk {
+			item.day = ck.StatDay
+			item.complianceRate = ck.CompliantRate
+			item.deviceRunRate = ck.DeviceOnlineRate
+			complianceSum += ck.CompliantRate
+			complianceCnt++
+			devRunSum += ck.DeviceOnlineRate
+			devRunCnt++
+		}
+		if item.day > latestDay {
+			latestDay = item.day
+		}
+		rankItems = append(rankItems, item)
+	}
+
+	sort.Slice(rankItems, func(i, j int) bool {
+		if rankItems[i].compositeScore != rankItems[j].compositeScore {
+			return rankItems[i].compositeScore > rankItems[j].compositeScore
+		}
+		if rankItems[i].complianceRate != rankItems[j].complianceRate {
+			return rankItems[i].complianceRate > rankItems[j].complianceRate
+		}
+		if rankItems[i].deviceRunRate != rankItems[j].deviceRunRate {
+			return rankItems[i].deviceRunRate > rankItems[j].deviceRunRate
+		}
+		return rankItems[i].plantID < rankItems[j].plantID
+	})
+
+	limit := len(rankItems)
+	if limit > 10 {
+		limit = 10
+	}
+	rankings := make([]gin.H, 0, limit)
+	for i := 0; i < limit; i++ {
+		it := rankItems[i]
+		rankings = append(rankings, gin.H{
+			"rank":           i + 1,
+			"plantId":        it.plantID,
+			"plantName":      it.plantName,
+			"day":            it.day,
+			"compositeScore": r2(it.compositeScore),
+			"complianceRate": r2(it.complianceRate),
+			"deviceRunRate":  r2(it.deviceRunRate),
+			"qualityScore":   r2(it.qualityScore),
+		})
+	}
+
+	avgComposite, avgCompliance, avgDevRun, avgQuality := 0.0, 0.0, 0.0, 0.0
+	if assessCnt > 0 {
+		avgComposite = r2(compSum / float64(assessCnt))
+	}
+	if complianceCnt > 0 {
+		avgCompliance = r2(complianceSum / float64(complianceCnt))
+	}
+	if devRunCnt > 0 {
+		avgDevRun = r2(devRunSum / float64(devRunCnt))
+	}
+	if len(cockpitRows) > 0 {
+		avgQuality = r2(qualitySum / float64(len(cockpitRows)))
+	}
+
+	return "ads", gin.H{
+		"day":               latestDay,
+		"plantCount":        len(plantSet),
+		"avgCompositeScore": avgComposite,
+		"avgComplianceRate": avgCompliance,
+		"avgDeviceRunRate":  avgDevRun,
+		"avgQualityScore":   avgQuality,
+		"rankings":          rankings,
+	}
 }
 
 // ckSafetyMap 重大危险源一张图数据（G11）。

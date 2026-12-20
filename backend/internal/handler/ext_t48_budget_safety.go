@@ -11,6 +11,7 @@ package handler
 // ============================================================================
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -21,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/dataplatform"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -713,8 +715,14 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		plantIDs = []uint{uint(v)}
 	}
 
+	dataSource, adsCostSummary := h.t48BudSafLoadAdsCostSummary(c.Request.Context(), plantIDs)
+
 	charts := gin.H{}
-	out := gin.H{"charts": charts}
+	out := gin.H{
+		"charts":         charts,
+		"dataSource":     dataSource,
+		"adsCostSummary": adsCostSummary,
+	}
 
 	if canFinance {
 		var budgetTotal, executedTotal, committedTotal float64
@@ -1054,14 +1062,14 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			"byStatus":       statusCount,
 		}
 		out["drills"] = gin.H{
-			"total":           drillTotal,
-			"improved":        drillImproved,
-			"closeRatePct":    drillCloseRate,
-			"avgScore":        avgDrillScore,
-			"openIssues":      openDrillIssues,
-			"issueTotal":      issueTotal,
-			"issueVerified":   issueVerified,
-			"issueCloseRate":  issueCloseRate,
+			"total":          drillTotal,
+			"improved":       drillImproved,
+			"closeRatePct":   drillCloseRate,
+			"avgScore":       avgDrillScore,
+			"openIssues":     openDrillIssues,
+			"issueTotal":     issueTotal,
+			"issueVerified":  issueVerified,
+			"issueCloseRate": issueCloseRate,
 		}
 		out["openDrillIssues"] = openDrillIssues
 		charts["ticketDistribution"] = []gin.H{
@@ -1073,6 +1081,63 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 	}
 
 	resp.OK(c, out)
+}
+
+// t48BudSafLoadAdsCostSummary 从数据中台 ADS 驾驶舱宽表加载能耗与参考吨水成本汇总，未命中时优雅回退。
+func (h *H) t48BudSafLoadAdsCostSummary(ctx context.Context, plantIDs []uint) (string, gin.H) {
+	empty := gin.H{
+		"statDay":         "",
+		"plantCount":      0,
+		"totalInflow":     0.0,
+		"totalPower":      0.0,
+		"avgKwhPerKt":     0.0,
+		"avgUnitCostRef":  0.0,
+		"avgQualityScore": 0.0,
+	}
+	if h.DB == nil || len(plantIDs) == 0 || !h.DB.Migrator().HasTable(&dataplatform.AdsCockpitKpi{}) {
+		return "ods_fallback", empty
+	}
+	rows, err := dataplatform.LoadAdsCockpit(ctx, h.DB, h.Cache, plantIDs)
+	if err != nil || len(rows) == 0 {
+		return "ods_fallback", empty
+	}
+
+	var (
+		statDay     string
+		totalInflow float64
+		totalPower  float64
+		unitCostSum float64
+		qualitySum  float64
+		kwhPerKtSum float64
+	)
+	for _, r := range rows {
+		if r.StatDay > statDay {
+			statDay = r.StatDay
+		}
+		totalInflow += r.Inflow
+		totalPower += r.Power
+		kwhPerKtSum += r.KwhPerKt
+		unitCostSum += r.UnitCostRef
+		qualitySum += r.DataQualityScore
+	}
+
+	n := float64(len(rows))
+	avgKwhPerKt := 0.0
+	if totalInflow > 0 {
+		avgKwhPerKt = totalPower * 1000.0 / totalInflow
+	} else {
+		avgKwhPerKt = kwhPerKtSum / n
+	}
+
+	return "ads", gin.H{
+		"statDay":         statDay,
+		"plantCount":      len(rows),
+		"totalInflow":     t48BudSafRound2(totalInflow),
+		"totalPower":      t48BudSafRound2(totalPower),
+		"avgKwhPerKt":     t48BudSafRound2(avgKwhPerKt),
+		"avgUnitCostRef":  t48BudSafRound4(unitCostSum / n),
+		"avgQualityScore": t48BudSafRound2(qualitySum / n),
+	}
 }
 
 // ---------------------------------------------------------------- 1. 全面预算管理
@@ -3955,8 +4020,8 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 			{
 				TicketCode: "ET-202612-001", PlantID: pAt(0).ID,
 				TicketType: "work_first", SubstationName: "10kV 总配电室 I 段母线", VoltageLevel: "10kV",
-				WorkContent: "更换 1# 进线高压柜电流互感器及二次回路紧固",
-				SafetyMeasures: "停电范围：I 段母线全停；两侧验电确认无电；装设 #1、#2 接地线；悬挂“禁止合闸，有人工作”标示牌并设红白遮栏。",
+				WorkContent:     "更换 1# 进线高压柜电流互感器及二次回路紧固",
+				SafetyMeasures:  "停电范围：I 段母线全停；两侧验电确认无电；装设 #1、#2 接地线；悬挂“禁止合闸，有人工作”标示牌并设红白遮栏。",
 				SwitchStepsJson: "[]", GroundConfirmed: false,
 				IssuerName: "周明辉", LeaderName: "王海涛", GuardianName: "电气运行一班-沈建国",
 				PlannedStart: now.Format("2006-01-02") + " 08:30", PlannedEnd: now.Format("2006-01-02") + " 16:30",
@@ -3965,19 +4030,19 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 			{
 				TicketCode: "ET-202612-002", PlantID: pAt(0).ID,
 				TicketType: "switch_op", SubstationName: "鼓风机高压配电室", VoltageLevel: "10kV",
-				WorkContent: "1# 离心鼓风机高压柜由运行状态转检修状态倒闸操作",
-				SafetyMeasures: "穿戴 10kV 绝缘靴、绝缘手套，严格执行唱票复诵与一人操作一人监护。",
+				WorkContent:     "1# 离心鼓风机高压柜由运行状态转检修状态倒闸操作",
+				SafetyMeasures:  "穿戴 10kV 绝缘靴、绝缘手套，严格执行唱票复诵与一人操作一人监护。",
 				SwitchStepsJson: stepsPending, GroundConfirmed: true,
 				IssuerName: "周明辉", LeaderName: "王海涛", GuardianName: "沈建国",
 				PermitterName: "林晓峰",
-				PlannedStart: now.Format("2006-01-02") + " 09:00", PlannedEnd: now.Format("2006-01-02") + " 10:30",
+				PlannedStart:  now.Format("2006-01-02") + " 09:00", PlannedEnd: now.Format("2006-01-02") + " 10:30",
 				Status: "permitted", IssuedAt: &tIss2, PermittedAt: &tPerm2,
 			},
 			{
 				TicketCode: "ET-202612-003", PlantID: pAt(1).ID,
 				TicketType: "work_second", SubstationName: "取水泵房低压配电间", VoltageLevel: "0.4kV",
-				WorkContent: "带电红外测温及变频器冷却风机滤网清理（不接触带电体）",
-				SafetyMeasures: "保持安全距离 ≥0.7m，使用绝缘工具并安排专人监护。",
+				WorkContent:     "带电红外测温及变频器冷却风机滤网清理（不接触带电体）",
+				SafetyMeasures:  "保持安全距离 ≥0.7m，使用绝缘工具并安排专人监护。",
 				SwitchStepsJson: "[]", GroundConfirmed: false,
 				IssuerName: "林晓峰", LeaderName: "陆晨阳", GuardianName: "孙家豪",
 				PlannedStart: now.AddDate(0, 0, 1).Format("2006-01-02") + " 13:30", PlannedEnd: now.AddDate(0, 0, 1).Format("2006-01-02") + " 16:00",
@@ -3986,54 +4051,54 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 			{
 				TicketCode: "ET-202612-004", PlantID: pAt(2).ID,
 				TicketType: "switch_op", SubstationName: "35kV 变电所主控室", VoltageLevel: "35kV",
-				WorkContent: "2# 主变压器由冷备用转检修倒闸操作",
-				SafetyMeasures: "双人唱票核对模拟盘，严格验电并合上接地刀闸。",
+				WorkContent:     "2# 主变压器由冷备用转检修倒闸操作",
+				SafetyMeasures:  "双人唱票核对模拟盘，严格验电并合上接地刀闸。",
 				SwitchStepsJson: stepsDone, GroundConfirmed: true,
 				IssuerName: "周明辉", LeaderName: "孙家豪", GuardianName: "陈志远",
 				PermitterName: "林晓峰",
-				PlannedStart: now.AddDate(0, 0, -2).Format("2006-01-02") + " 08:00", PlannedEnd: now.AddDate(0, 0, -2).Format("2006-01-02") + " 10:00",
+				PlannedStart:  now.AddDate(0, 0, -2).Format("2006-01-02") + " 08:00", PlannedEnd: now.AddDate(0, 0, -2).Format("2006-01-02") + " 10:00",
 				Status: "closed", IssuedAt: &tIss3, PermittedAt: &tPerm3, ClosedAt: &tClose3,
 				CloseNote: "全部 5 步倒闸操作已逐项复诵完成，接地线编号与标示牌悬挂核对无误。",
 			},
 			{
 				TicketCode: "ET-202612-005", PlantID: pAt(1).ID,
 				TicketType: "switch_op", SubstationName: "送水泵房 10kV 配电室", VoltageLevel: "10kV",
-				WorkContent: "10kV II 段母线倒闸停电转检修操作",
-				SafetyMeasures: "双人复核负荷转移曲线，穿戴全套 10kV 绝缘防护用具，逐项唱票打钩执行。",
+				WorkContent:     "10kV II 段母线倒闸停电转检修操作",
+				SafetyMeasures:  "双人复核负荷转移曲线，穿戴全套 10kV 绝缘防护用具，逐项唱票打钩执行。",
 				SwitchStepsJson: stepsExecuting, GroundConfirmed: true,
 				IssuerName: "陈志远", LeaderName: "陆晨阳", GuardianName: "周明辉",
 				PermitterName: "林晓峰",
-				PlannedStart: now.Format("2006-01-02") + " 13:00", PlannedEnd: now.Format("2006-01-02") + " 15:30",
+				PlannedStart:  now.Format("2006-01-02") + " 13:00", PlannedEnd: now.Format("2006-01-02") + " 15:30",
 				Status: "executing", IssuedAt: &tIss4, PermittedAt: &tPerm4,
 			},
 			{
 				TicketCode: "ET-202612-006", PlantID: pAt(3).ID,
 				TicketType: "work_first", SubstationName: "35kV 总降压变电所", VoltageLevel: "35kV",
-				WorkContent: "1# 主变套管清扫、介损预防性试验与避雷器校验",
-				SafetyMeasures: "全停 1# 主变高低压侧，装设 #4、#5 接地线，设专责监护人与围栏。",
+				WorkContent:     "1# 主变套管清扫、介损预防性试验与避雷器校验",
+				SafetyMeasures:  "全停 1# 主变高低压侧，装设 #4、#5 接地线，设专责监护人与围栏。",
 				SwitchStepsJson: "[]", GroundConfirmed: true,
 				IssuerName: "陈志远", LeaderName: "王海涛", GuardianName: "沈建国",
 				PermitterName: "周明辉",
-				PlannedStart: now.Format("2006-01-02") + " 08:00", PlannedEnd: now.Format("2006-01-02") + " 17:00",
+				PlannedStart:  now.Format("2006-01-02") + " 08:00", PlannedEnd: now.Format("2006-01-02") + " 17:00",
 				Status: "permitted", IssuedAt: &tIss2, PermittedAt: &tPerm2,
 			},
 			{
 				TicketCode: "ET-202612-007", PlantID: pAt(2).ID,
 				TicketType: "work_second", SubstationName: "污泥脱水间 0.4kV 配电柜", VoltageLevel: "0.4kV",
-				WorkContent: "在线谐波检测及电容器柜指示灯更换（邻近带电体作业）",
-				SafetyMeasures: "使用绝缘包裹工具，严守低压安全距离并安排两人协同作业。",
+				WorkContent:     "在线谐波检测及电容器柜指示灯更换（邻近带电体作业）",
+				SafetyMeasures:  "使用绝缘包裹工具，严守低压安全距离并安排两人协同作业。",
 				SwitchStepsJson: "[]", GroundConfirmed: false,
 				IssuerName: "林晓峰", LeaderName: "孙家豪", GuardianName: "陆晨阳",
 				PermitterName: "周明辉",
-				PlannedStart: now.AddDate(0, 0, -1).Format("2006-01-02") + " 09:00", PlannedEnd: now.AddDate(0, 0, -1).Format("2006-01-02") + " 11:30",
+				PlannedStart:  now.AddDate(0, 0, -1).Format("2006-01-02") + " 09:00", PlannedEnd: now.AddDate(0, 0, -1).Format("2006-01-02") + " 11:30",
 				Status: "closed", IssuedAt: &tIss3, PermittedAt: &tPerm3, ClosedAt: &tClose3,
 				CloseNote: "谐波数据采样完成，指示灯恢复正常，现场工器具清点无遗留。",
 			},
 			{
 				TicketCode: "ET-202612-008", PlantID: pAt(3).ID,
 				TicketType: "work_first", SubstationName: "加压站 10kV 开关室", VoltageLevel: "10kV",
-				WorkContent: "备自投装置逻辑定检及继保插件升级",
-				SafetyMeasures: "停电隔离备自投相关回路，核对压板状态并挂设警示牌。",
+				WorkContent:     "备自投装置逻辑定检及继保插件升级",
+				SafetyMeasures:  "停电隔离备自投相关回路，核对压板状态并挂设警示牌。",
 				SwitchStepsJson: "[]", GroundConfirmed: false,
 				IssuerName: "周明辉", LeaderName: "陈志远", GuardianName: "沈建国",
 				PlannedStart: now.AddDate(0, 0, 2).Format("2006-01-02") + " 08:30", PlannedEnd: now.AddDate(0, 0, 2).Format("2006-01-02") + " 15:00",
@@ -4060,9 +4125,9 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PlannedDate: "2026-06-15", ActualDate: "2026-06-15",
 				CommanderName: "陈志远", ParticipantCount: 28, Stage: "improved",
 				ResponseMinutes: 11.5, Score: 92,
-				IssuesFound: "西侧雨水闸门沙袋搬运通道夜间照明不足，备用排水泵启动电缆偏短。",
+				IssuesFound:    "西侧雨水闸门沙袋搬运通道夜间照明不足，备用排水泵启动电缆偏短。",
 				ImproveActions: "新增移动式防爆 LED 投光灯 4 套，配备 50m 防水加长电缆盘 2 组并固定存放于防汛仓库。",
-				EvaluatorName: "安全生产部-黄芳", VerifyNote: "已现场点检核实物资入库且完成复测，整改闭环通过。",
+				EvaluatorName:  "安全生产部-黄芳", VerifyNote: "已现场点检核实物资入库且完成复测，整改闭环通过。",
 				StatusLabel: t48BudSafDrillLabels["improved"],
 			},
 			{
@@ -4071,9 +4136,9 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PlannedDate: "2026-09-20", ActualDate: "2026-09-20",
 				CommanderName: "林晓峰", ParticipantCount: 19, Stage: "evaluated",
 				ResponseMinutes: 14.2, Score: 86,
-				IssuesFound: "中控室值班员对 UPS 后备续航余量口头汇报滞后 3 分钟，柴油发电机ATS联动切换未第一时间通知加药间。",
+				IssuesFound:   "中控室值班员对 UPS 后备续航余量口头汇报滞后 3 分钟，柴油发电机ATS联动切换未第一时间通知加药间。",
 				EvaluatorName: "安全生产部-黄芳",
-				StatusLabel: t48BudSafDrillLabels["evaluated"],
+				StatusLabel:   t48BudSafDrillLabels["evaluated"],
 			},
 			{
 				DrillCode: "ED-2026-03", PlantID: pAt(1).ID,
@@ -4081,19 +4146,19 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PlannedDate: "2026-11-12", ActualDate: "2026-11-12",
 				CommanderName: "沈建国", ParticipantCount: 16, Stage: "executed",
 				ResponseMinutes: 9.8,
-				StatusLabel: t48BudSafDrillLabels["executed"],
+				StatusLabel:     t48BudSafDrillLabels["executed"],
 			},
 			{
 				DrillCode: "ED-2026-04", PlantID: pAt(2).ID,
 				PlanTitle: "原水取水口突发藻类/氨氮异常污染桌面推演", Scenario: "water_pollution", DrillMode: "tabletop",
-				PlannedDate: "2026-12-26",
+				PlannedDate:   "2026-12-26",
 				CommanderName: "周明辉", ParticipantCount: 14, Stage: "briefed",
 				StatusLabel: t48BudSafDrillLabels["briefed"],
 			},
 			{
 				DrillCode: "ED-2026-05", PlantID: pAt(3).ID,
 				PlanTitle: "地下综合管廊有限空间中毒窒息救援演练", Scenario: "confined_space", DrillMode: "practical",
-				PlannedDate: "2027-01-18",
+				PlannedDate:   "2027-01-18",
 				CommanderName: "王海涛", ParticipantCount: 12, Stage: "planned",
 				StatusLabel: t48BudSafDrillLabels["planned"],
 			},
@@ -4103,9 +4168,9 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PlannedDate: "2026-08-22", ActualDate: "2026-08-22",
 				CommanderName: "陆晨阳", ParticipantCount: 24, Stage: "improved",
 				ResponseMinutes: 12.8, Score: 89,
-				IssuesFound: "部分老旧阀门井井盖启闭耗时偏长，夜间临时送水车引导牌反光效果一般。",
+				IssuesFound:    "部分老旧阀门井井盖启闭耗时偏长，夜间临时送水车引导牌反光效果一般。",
 				ImproveActions: "配发液压启井器和便携电动开阀扳手各 2 套，增配高反光 LED 导向标识 6 面。",
-				EvaluatorName: "安全生产部-黄芳", VerifyNote: "已随管网月度巡检完成器材实战抽测，全部达标闭环。",
+				EvaluatorName:  "安全生产部-黄芳", VerifyNote: "已随管网月度巡检完成器材实战抽测，全部达标闭环。",
 				StatusLabel: t48BudSafDrillLabels["improved"],
 			},
 			{
@@ -4114,9 +4179,9 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PlannedDate: "2026-12-05", ActualDate: "2026-12-05",
 				CommanderName: "孙家豪", ParticipantCount: 18, Stage: "evaluated",
 				ResponseMinutes: 10.6, Score: 84,
-				IssuesFound: "应急洗眼器冬季伴热温度巡检频次不足，现场警戒带拉设范围偏小。",
+				IssuesFound:   "应急洗眼器冬季伴热温度巡检频次不足，现场警戒带拉设范围偏小。",
 				EvaluatorName: "安全生产部-黄芳",
-				StatusLabel: t48BudSafDrillLabels["evaluated"],
+				StatusLabel:   t48BudSafDrillLabels["evaluated"],
 			},
 		}
 		drillByCode := map[string]T48EmergencyDrill{}
