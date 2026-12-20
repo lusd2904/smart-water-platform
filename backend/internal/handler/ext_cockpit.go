@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"swplatform/internal/dsl"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -129,8 +130,8 @@ func init() {
 	})
 }
 
-func r1(v float64) float64 { return math.Round(v*10) / 10 }
-func r2(v float64) float64 { return math.Round(v*100) / 100 }
+func r1(v float64) float64 { return httputil.Round1(v) }
+func r2(v float64) float64 { return httputil.Round2(v) }
 
 // plantGeo 厂站坐标（取自组织树）
 func (h *H) plantGeo(ids []uint) []gin.H {
