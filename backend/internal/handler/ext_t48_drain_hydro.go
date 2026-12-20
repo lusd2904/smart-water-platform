@@ -176,6 +176,77 @@ type T48HydroRiverGate struct {
 
 func (T48HydroRiverGate) TableName() string { return "t48_hydro_river_gates" }
 
+// T49DrainFloodCso 城市易涝积水点“一点一策”防汛布防 + 合流制溢流口（CSO）晴雨监测与污染负荷台账
+type T49DrainFloodCso struct {
+	model.Base
+	RecordCode           string  `gorm:"column:record_code;size:48;uniqueIndex" json:"recordCode"`
+	PlantID              uint    `gorm:"column:plant_id;index" json:"plantId"`
+	RecordType           string  `gorm:"column:record_type;size:24;index" json:"recordType"` // flood_point|cso_outfall
+	PointName            string  `gorm:"column:point_name;size:128" json:"pointName"`
+	DistrictName         string  `gorm:"column:district_name;size:64" json:"districtName"`
+	ElevationM           float64 `gorm:"column:elevation_m" json:"elevationM"`
+	WarnDepthCm          float64 `gorm:"column:warn_depth_cm" json:"warnDepthCm"`
+	MaxHistDepthCm       float64 `gorm:"column:max_hist_depth_cm" json:"maxHistDepthCm"`
+	MobilePumpM3H        float64 `gorm:"column:mobile_pump_m3h" json:"mobilePumpM3H"`
+	SandbagCount         int     `gorm:"column:sandbag_count" json:"sandbagCount"`
+	DutyLeader           string  `gorm:"column:duty_leader;size:64" json:"dutyLeader"`
+	OnePointPlan         string  `gorm:"column:one_point_plan;size:1000" json:"onePointPlan"`
+	RainfallMm           float64 `gorm:"column:rainfall_mm" json:"rainfallMm"`
+	OverflowMin          float64 `gorm:"column:overflow_min" json:"overflowMin"`
+	OverflowVolM3        float64 `gorm:"column:overflow_vol_m3" json:"overflowVolM3"`
+	OverflowCodMgL       float64 `gorm:"column:overflow_cod_mg_l" json:"overflowCodMgL"`
+	CodLoadKg            float64 `gorm:"column:cod_load_kg" json:"codLoadKg"`
+	ResponseStatus       string  `gorm:"column:response_status;size:24;index" json:"responseStatus"` // standby|deployed|draining|cleared
+	LastDrillOrEventDate string  `gorm:"column:last_event_date;size:10" json:"lastDrillOrEventDate"`
+	Note                 string  `gorm:"column:remark_note;size:512" json:"note"`
+	PlantName            string  `gorm:"-" json:"plantName,omitempty"`
+}
+
+func (T49DrainFloodCso) TableName() string { return "t49_drain_flood_cso" }
+
+// T49DrainTpCheckin 第三方施工保护现场旁站监护签到与管线沉降监测日志子表
+type T49DrainTpCheckin struct {
+	model.Base
+	LogCode        string  `gorm:"column:log_code;size:48;uniqueIndex" json:"logCode"`
+	PlantID        uint    `gorm:"column:plant_id;index" json:"plantId"`
+	ProtID         uint    `gorm:"column:prot_id;index" json:"protId"`
+	ProtCode       string  `gorm:"column:prot_code;size:48;index" json:"protCode"`
+	CheckinDate    string  `gorm:"column:checkin_date;size:20" json:"checkinDate"`
+	GuardianName   string  `gorm:"column:guardian_name;size:64" json:"guardianName"`
+	SettlementMm   float64 `gorm:"column:settlement_mm" json:"settlementMm"`
+	PipeIntact     bool    `gorm:"column:pipe_intact" json:"pipeIntact"`
+	PhotoVoucherNo string  `gorm:"column:photo_voucher_no;size:64" json:"photoVoucherNo"`
+	FindingNote    string  `gorm:"column:finding_note;size:512" json:"findingNote"`
+}
+
+func (T49DrainTpCheckin) TableName() string { return "t49_drain_tp_checkins" }
+
+// T49HydroIrrigationPlan 现代化灌区干-支-斗三级轮灌配水、渠系水利用系数与农业水价计量台账
+type T49HydroIrrigationPlan struct {
+	model.Base
+	PlanCode               string  `gorm:"column:plan_code;size:48;uniqueIndex" json:"planCode"`
+	PlantID                uint    `gorm:"column:plant_id;index" json:"plantId"`
+	DistrictName           string  `gorm:"column:district_name;size:64" json:"districtName"`
+	CanalHierarchy         string  `gorm:"column:canal_hierarchy;size:255" json:"canalHierarchy"`
+	CropType               string  `gorm:"column:crop_type;size:64" json:"cropType"`
+	IrrAreaWanMu           float64 `gorm:"column:irr_area_wan_mu" json:"irrAreaWanMu"`
+	RotationRound          string  `gorm:"column:rotation_round;size:32" json:"rotationRound"`
+	HeadIntakeWanM3        float64 `gorm:"column:head_intake_wan_m3" json:"headIntakeWanM3"`
+	QuotaWanM3             float64 `gorm:"column:quota_wan_m3" json:"quotaWanM3"`
+	TerminalDeliveredWanM3 float64 `gorm:"column:terminal_deliv_wan_m3" json:"terminalDeliveredWanM3"`
+	CanalEfficiency        float64 `gorm:"column:canal_efficiency" json:"canalEfficiency"`
+	BaseWaterPrice         float64 `gorm:"column:base_water_price" json:"baseWaterPrice"`
+	ExcessSurchargeRate    float64 `gorm:"column:excess_surcharge_rate" json:"excessSurchargeRate"`
+	TotalWaterFeeWan       float64 `gorm:"column:total_water_fee_wan" json:"totalWaterFeeWan"`
+	DroughtLevel           string  `gorm:"column:drought_level;size:16;index" json:"droughtLevel"` // normal|mild|moderate|severe
+	Stage                  string  `gorm:"column:plan_stage;size:24;index" json:"stage"`         // planned|irrigating|settled
+	ManagerName            string  `gorm:"column:manager_name;size:64" json:"managerName"`
+	Note                   string  `gorm:"column:remark_note;size:512" json:"note"`
+	PlantName              string  `gorm:"-" json:"plantName,omitempty"`
+}
+
+func (T49HydroIrrigationPlan) TableName() string { return "t49_hydro_irrigation_plans" }
+
 // ---------------------------------------------------------------- 常量与基础工具
 
 var (
@@ -215,7 +286,99 @@ var (
 		"river_patrol": true,
 		"gate_maint":   true,
 	}
+
+	t49DrHyFloodTypes = map[string]bool{
+		"flood_point": true,
+		"cso_outfall": true,
+	}
+
+	t49DrHyRespStatuses = map[string]bool{
+		"standby":  true,
+		"deployed": true,
+		"draining": true,
+		"cleared":  true,
+	}
+
+	t49DrHyDroughtLevels = map[string]bool{
+		"normal":   true,
+		"mild":     true,
+		"moderate": true,
+		"severe":   true,
+	}
+
+	t49DrHyIrrStages = map[string]bool{
+		"planned":    true,
+		"irrigating": true,
+		"settled":    true,
+	}
 )
+
+func t49DrHyRound4(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Round(v*10000) / 10000
+}
+
+func t49DrHyCalcCodLoadKg(overflowVolM3, overflowCodMgL float64) float64 {
+	if overflowVolM3 <= 0 || overflowCodMgL <= 0 {
+		return 0
+	}
+	return t48DrHyRound2(overflowVolM3 * overflowCodMgL / 1000.0)
+}
+
+func t49DrHyCalcIrrigation(headIntakeWanM3, quotaWanM3, deliveredWanM3, basePrice, surchargeRate float64) (eff float64, feeWan float64) {
+	if headIntakeWanM3 > 0 && deliveredWanM3 >= 0 {
+		eff = t49DrHyRound4(deliveredWanM3 / headIntakeWanM3)
+	}
+	if deliveredWanM3 <= 0 || basePrice <= 0 {
+		return eff, 0
+	}
+	if surchargeRate < 1 {
+		surchargeRate = 1.5
+	}
+	if quotaWanM3 > 0 && deliveredWanM3 > quotaWanM3 {
+		excess := deliveredWanM3 - quotaWanM3
+		feeWan = quotaWanM3*basePrice + excess*basePrice*surchargeRate
+	} else {
+		feeWan = deliveredWanM3 * basePrice
+	}
+	return eff, t48DrHyRound2(feeWan)
+}
+
+func t49DrHyRiverThresholdItems(r T48DrainStorageRiver) []gin.H {
+	judge := func(val float64, isSevere, isMild bool) string {
+		if isSevere {
+			return "severe"
+		}
+		if isMild {
+			return "mild"
+		}
+		return "clear"
+	}
+	return []gin.H{
+		{
+			"metric": "透明度", "unit": "cm", "value": r.TransparencyCm,
+			"clearRule": "≥ 25", "mildRule": "10 ~ 25", "severeRule": "< 10",
+			"grade": judge(r.TransparencyCm, r.TransparencyCm < 10, r.TransparencyCm < 25),
+		},
+		{
+			"metric": "溶解氧 DO", "unit": "mg/L", "value": r.DoMgL,
+			"clearRule": "≥ 2.0", "mildRule": "0.2 ~ 2.0", "severeRule": "< 0.2",
+			"grade": judge(r.DoMgL, r.DoMgL < 0.2, r.DoMgL < 2.0),
+		},
+		{
+			"metric": "氨氮 NH3-N", "unit": "mg/L", "value": r.Nh3nMgL,
+			"clearRule": "≤ 8.0", "mildRule": "8.0 ~ 15.0", "severeRule": "> 15.0",
+			"grade": judge(r.Nh3nMgL, r.Nh3nMgL > 15, r.Nh3nMgL > 8),
+		},
+		{
+			"metric": "氧化还原电位 ORP", "unit": "mV", "value": r.OrpMv,
+			"clearRule": "≥ 50", "mildRule": "-200 ~ 50", "severeRule": "< -200",
+			"grade": judge(r.OrpMv, r.OrpMv < -200, r.OrpMv < 50),
+		},
+	}
+}
 
 func t48DrHyRound2(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -397,6 +560,9 @@ func (h *H) registerT48DrainHydro(a *gin.RouterGroup) {
 			&T48DrainStorageRiver{},
 			&T48HydroEcoFlow{},
 			&T48HydroRiverGate{},
+			&T49DrainFloodCso{},
+			&T49DrainTpCheckin{},
+			&T49HydroIrrigationPlan{},
 		); err != nil {
 			fmt.Println("t48-drain-hydro automigrate:", err)
 		}
@@ -416,37 +582,56 @@ func (h *H) registerT48DrainHydro(a *gin.RouterGroup) {
 
 	// 1. 排水管网清淤养护
 	bizR(g, http.MethodGet, "/desilting", "查询排水清淤养护台账", h.t48DrHyDesiltingList)
+	bizR(g, http.MethodGet, "/desilting/:id/detail", "查询排水清淤养护详情", h.t49DrHyDesiltingDetail)
 	bizR(g, http.MethodPost, "/desilting", "新建排水清淤养护计划", needDrainWrite, h.t48DrHyDesiltingCreate)
 	bizR(g, http.MethodPost, "/desilting/:id/verify", "验收排水清淤养护与处置联单", needDrainAccept, h.t48DrHyDesiltingVerify)
 
 	// 2. 第三方施工保护四步受控审批
 	bizR(g, http.MethodGet, "/third-party", "查询第三方施工保护台账", h.t48DrHyThirdPartyList)
+	bizR(g, http.MethodGet, "/third-party/:id/detail", "查询第三方施工保护与旁站日志详情", h.t49DrHyThirdPartyDetail)
 	bizR(g, http.MethodPost, "/third-party", "申报第三方施工保护", needDrainWrite, h.t48DrHyThirdPartyCreate)
 	bizR(g, http.MethodPost, "/third-party/:id/approve-scheme", "审批第三方施工保护方案", needDrainAccept, h.t48DrHyThirdPartyApproveScheme)
 	bizR(g, http.MethodPost, "/third-party/:id/start-guard", "登记第三方施工进场旁站监护", needDrainWrite, h.t48DrHyThirdPartyStartGuard)
-	bizR(g, http.MethodPost, "/third-party/:id/checkin", "现场监护签到", needDrainWrite, h.t48DrHyThirdPartyCheckin)
+	bizR(g, http.MethodPost, "/third-party/:id/checkin", "现场监护签到与沉降监测", needDrainWrite, h.t48DrHyThirdPartyCheckin)
 	bizR(g, http.MethodPost, "/third-party/:id/accept", "第三方施工完工复测验收", needDrainAccept, h.t48DrHyThirdPartyAccept)
 	bizR(g, http.MethodPost, "/third-party/:id/suspend", "责令第三方施工停工整改", needDrainAccept, h.t48DrHyThirdPartySuspend)
 
 	// 3. 雨污混错接排查溯源改造
 	bizR(g, http.MethodGet, "/misconnections", "查询雨污混错接台账", h.t48DrHyMisconnList)
+	bizR(g, http.MethodGet, "/misconnections/:id/detail", "查询雨污混错接详情", h.t49DrHyMisconnDetail)
 	bizR(g, http.MethodPost, "/misconnections", "登记雨污混错接问题", needDrainWrite, h.t48DrHyMisconnCreate)
 	bizR(g, http.MethodPost, "/misconnections/:id/start-rectify", "启动雨污混错接工程改造", needDrainWrite, h.t48DrHyMisconnStartRectify)
 	bizR(g, http.MethodPost, "/misconnections/:id/verify", "验收销号雨污混错接", needDrainAccept, h.t48DrHyMisconnVerify)
 
 	// 4. 调蓄池三态调度与黑臭水体治理评估
 	bizR(g, http.MethodGet, "/storage-rivers", "查询调蓄池与黑臭水体台账", h.t48DrHyStorageRiverList)
+	bizR(g, http.MethodGet, "/storage-rivers/:id/detail", "查询调蓄池与黑臭水体详情", h.t49DrHyStorageRiverDetail)
 	bizR(g, http.MethodPost, "/storage-rivers", "登记调蓄池或黑臭水体监测", needDrainWrite, h.t48DrHyStorageRiverCreate)
 	bizR(g, http.MethodPost, "/storage-rivers/:id/switch-mode", "切换调蓄池运行模式", needDrainWrite, h.t48DrHyStorageSwitchMode)
 	bizR(g, http.MethodPost, "/storage-rivers/:id/sample", "录入黑臭水体监测采样", needDrainWrite, h.t48DrHyRiverSample)
 
-	// 5. 流域取水权与生态基流保障
+	// 5. 易涝点一点一策与 CSO 溢流污染负荷
+	bizR(g, http.MethodGet, "/flood-cso", "查询易涝点与CSO溢流口台账", h.t49DrHyFloodCsoList)
+	bizR(g, http.MethodGet, "/flood-cso/:id/detail", "查询易涝点与CSO溢流口详情", h.t49DrHyFloodCsoDetail)
+	bizR(g, http.MethodPost, "/flood-cso", "登记易涝点或CSO溢流口", needDrainWrite, h.t49DrHyFloodCsoCreate)
+	bizR(g, http.MethodPost, "/flood-cso/:id/deploy", "易涝点启动一点一策防汛布防", needDrainWrite, h.t49DrHyFloodCsoDeploy)
+	bizR(g, http.MethodPost, "/flood-cso/:id/record-event", "登记CSO雨季溢流事件与污染负荷", needDrainWrite, h.t49DrHyFloodCsoRecordEvent)
+
+	// 6. 流域取水权与生态基流保障
 	bizR(g, http.MethodGet, "/eco-flows", "查询取水权与生态基流台账", h.t48DrHyEcoFlowList)
+	bizR(g, http.MethodGet, "/eco-flows/:id/detail", "查询取水权与生态基流详情", h.t49DrHyEcoFlowDetail)
 	bizR(g, http.MethodPost, "/eco-flows", "登记取水权与生态基流监测", needHydroWrite, h.t48DrHyEcoFlowCreate)
 	bizR(g, http.MethodPost, "/eco-flows/:id/dispatch", "执行生态补水调度措施", needHydroWrite, h.t48DrHyEcoFlowDispatch)
 
-	// 6. 河湖长巡河与闸泵维养
+	// 7. 现代化灌区干-支-斗三级轮灌配水与农业水价
+	bizR(g, http.MethodGet, "/irrigations", "查询现代化灌区轮灌配水台账", h.t49DrHyIrrList)
+	bizR(g, http.MethodGet, "/irrigations/:id/detail", "查询灌区轮灌配水与水费详情", h.t49DrHyIrrDetail)
+	bizR(g, http.MethodPost, "/irrigations", "新建灌区轮灌配水计划", needHydroWrite, h.t49DrHyIrrCreate)
+	bizR(g, http.MethodPost, "/irrigations/:id/advance", "推进灌区轮灌配水或计量结算", needHydroWrite, h.t49DrHyIrrAdvance)
+
+	// 8. 河湖长巡河与闸泵维养
 	bizR(g, http.MethodGet, "/river-gates", "查询河湖长巡河与闸泵维养台账", h.t48DrHyRiverGateList)
+	bizR(g, http.MethodGet, "/river-gates/:id/detail", "查询河湖长巡河与闸泵维养详情", h.t49DrHyRiverGateDetail)
 	bizR(g, http.MethodPost, "/river-gates", "登记巡河问题或闸泵维养任务", needHydroWrite, h.t48DrHyRiverGateCreate)
 	bizR(g, http.MethodPost, "/river-gates/:id/dispatch", "交办派单并联动工单", needHydroWrite, h.t48DrHyRiverGateDispatch)
 	bizR(g, http.MethodPost, "/river-gates/:id/close", "巡河销号或闸泵维养验收", needHydroWrite, h.t48DrHyRiverGateClose)
@@ -479,11 +664,22 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 			"total": 0, "open": 0, "processing": 0, "closed": 0,
 			"patrolPending": 0, "gateMaintPending": 0,
 		},
+		"floodCso": gin.H{
+			"total": 0, "floodTotal": 0, "floodDeployed": 0, "floodDraining": 0, "floodStandby": 0, "floodCleared": 0,
+			"csoTotal": 0, "totalOverflowVolM3": 0.0, "totalCodLoadKg": 0.0, "totalPumpM3H": 0.0, "totalSandbags": 0,
+		},
+		"irrigation": gin.H{
+			"total": 0, "planned": 0, "irrigating": 0, "settled": 0,
+			"avgEfficiency": nil, "leakageWarnCount": 0, "excessCount": 0,
+			"totalAreaWanMu": 0.0, "totalHeadIntakeWanM3": 0.0, "totalDeliveredWanM3": 0.0, "totalWaterFeeWan": 0.0,
+		},
 		"charts": gin.H{
-			"drainProgress": []gin.H{},
-			"riverQuality":  []gin.H{},
-			"ecoCompare":    []gin.H{},
-			"riverGateStat": []gin.H{},
+			"drainProgress":     []gin.H{},
+			"riverQuality":      []gin.H{},
+			"ecoCompare":        []gin.H{},
+			"riverGateStat":     []gin.H{},
+			"floodCsoStat":      []gin.H{},
+			"irrigationCompare": []gin.H{},
 		},
 	}
 
@@ -703,11 +899,111 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 		"patrolPending": patrolPend, "gateMaintPending": gatePend,
 	}
 
+	// 7. 易涝点一点一策与 CSO 溢流负荷
+	var fcs []T49DrainFloodCso
+	if h.DB.Migrator().HasTable(&T49DrainFloodCso{}) {
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&fcs)
+	}
+	var fcFlood, fcDep, fcDrain, fcStand, fcClear, fcCso, fcSand int
+	var fcOvVol, fcCodLoad, fcPump float64
+	floodCsoStat := make([]gin.H, 0, len(fcs))
+	for _, r := range fcs {
+		fcPump += r.MobilePumpM3H
+		fcSand += r.SandbagCount
+		if r.RecordType == "cso_outfall" {
+			fcCso++
+			fcOvVol += r.OverflowVolM3
+			fcCodLoad += r.CodLoadKg
+			floodCsoStat = append(floodCsoStat, gin.H{
+				"name": r.PointName, "type": "cso_outfall",
+				"codLoadKg": r.CodLoadKg, "overflowVolM3": r.OverflowVolM3, "pumpM3H": r.MobilePumpM3H,
+			})
+		} else {
+			fcFlood++
+			switch r.ResponseStatus {
+			case "deployed":
+				fcDep++
+			case "draining":
+				fcDrain++
+			case "cleared":
+				fcClear++
+			default:
+				fcStand++
+			}
+			floodCsoStat = append(floodCsoStat, gin.H{
+				"name": r.PointName, "type": "flood_point",
+				"maxDepthCm": r.MaxHistDepthCm, "warnDepthCm": r.WarnDepthCm, "pumpM3H": r.MobilePumpM3H,
+			})
+		}
+	}
+	out["floodCso"] = gin.H{
+		"total": len(fcs), "floodTotal": fcFlood, "floodDeployed": fcDep, "floodDraining": fcDrain,
+		"floodStandby": fcStand, "floodCleared": fcClear, "csoTotal": fcCso,
+		"totalOverflowVolM3": t48DrHyRound2(fcOvVol), "totalCodLoadKg": t48DrHyRound2(fcCodLoad),
+		"totalPumpM3H": t48DrHyRound2(fcPump), "totalSandbags": fcSand,
+	}
+
+	// 8. 现代化灌区轮灌配水、渠系利用系数与水费
+	var irrs []T49HydroIrrigationPlan
+	if h.DB.Migrator().HasTable(&T49HydroIrrigationPlan{}) {
+		h.DB.Where("plant_id IN ?", plantIDs).Find(&irrs)
+	}
+	var irPlan, irRun, irSet, irLeak, irExcess int
+	var irArea, irHead, irDeliv, irFee, irEffSum float64
+	var irEffCnt int
+	irrigationCompare := make([]gin.H, 0, len(irrs))
+	for _, r := range irrs {
+		irArea += r.IrrAreaWanMu
+		irHead += r.HeadIntakeWanM3
+		irDeliv += r.TerminalDeliveredWanM3
+		irFee += r.TotalWaterFeeWan
+		if r.HeadIntakeWanM3 > 0 && r.CanalEfficiency > 0 {
+			irEffSum += r.CanalEfficiency
+			irEffCnt++
+			if r.CanalEfficiency < 0.55 {
+				irLeak++
+			}
+		}
+		if r.QuotaWanM3 > 0 && r.TerminalDeliveredWanM3 > r.QuotaWanM3 {
+			irExcess++
+		}
+		switch r.Stage {
+		case "settled":
+			irSet++
+		case "irrigating":
+			irRun++
+		default:
+			irPlan++
+		}
+		irrigationCompare = append(irrigationCompare, gin.H{
+			"name":         r.DistrictName + "·" + r.RotationRound,
+			"districtName": r.DistrictName,
+			"efficiency":   r.CanalEfficiency,
+			"headIntake":   r.HeadIntakeWanM3,
+			"delivered":    r.TerminalDeliveredWanM3,
+			"quota":        r.QuotaWanM3,
+			"feeWan":       r.TotalWaterFeeWan,
+			"leakWarn":     r.CanalEfficiency > 0 && r.CanalEfficiency < 0.55,
+			"stage":        r.Stage,
+		})
+	}
+	var avgEff any
+	if irEffCnt > 0 {
+		avgEff = t49DrHyRound4(irEffSum / float64(irEffCnt))
+	}
+	out["irrigation"] = gin.H{
+		"total": len(irrs), "planned": irPlan, "irrigating": irRun, "settled": irSet,
+		"avgEfficiency": avgEff, "leakageWarnCount": irLeak, "excessCount": irExcess,
+		"totalAreaWanMu": t48DrHyRound2(irArea), "totalHeadIntakeWanM3": t48DrHyRound2(irHead),
+		"totalDeliveredWanM3": t48DrHyRound2(irDeliv), "totalWaterFeeWan": t48DrHyRound2(irFee),
+	}
+
 	out["charts"] = gin.H{
 		"drainProgress": []gin.H{
 			{"name": "清淤养护", "done": dVerified, "doing": dExec, "todo": dPlan},
 			{"name": "混错接改造", "done": mcVer, "doing": mcRect, "todo": mcFound},
 			{"name": "施工保护", "done": tpAcc, "doing": tpGuard + tpApp, "todo": tpRep + tpSusp},
+			{"name": "易涝布防", "done": fcClear, "doing": fcDep + fcDrain, "todo": fcStand},
 		},
 		"riverQuality": riverQuality,
 		"ecoCompare":   ecoCompare,
@@ -715,6 +1011,8 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 			{"name": "河湖长巡河", "open": pOpen, "processing": pProc, "closed": pClosed},
 			{"name": "闸泵机电维养", "open": gOpen, "processing": gProc, "closed": gClosed},
 		},
+		"floodCsoStat":      floodCsoStat,
+		"irrigationCompare": irrigationCompare,
 	}
 	resp.OK(c, out)
 }
@@ -1080,8 +1378,13 @@ func (h *H) t48DrHyThirdPartyCheckin(c *gin.Context) {
 		return
 	}
 	var in struct {
-		GuardianName string `json:"guardianName"`
-		Note         string `json:"note"`
+		GuardianName   string   `json:"guardianName"`
+		CheckinDate    string   `json:"checkinDate"`
+		SettlementMm   *float64 `json:"settlementMm"`
+		PipeIntact     *bool    `json:"pipeIntact"`
+		PhotoVoucherNo string   `json:"photoVoucherNo"`
+		FindingNote    string   `json:"findingNote"`
+		Note           string   `json:"note"`
 	}
 	if !t48DrHyBind(c, &in) {
 		return
@@ -1098,18 +1401,75 @@ func (h *H) t48DrHyThirdPartyCheckin(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "仅进场监护中（guardian_on_site）的施工单可执行现场签到")
 		return
 	}
-	if g := strings.TrimSpace(in.GuardianName); g != "" {
-		row.GuardianName = t48DrHyClip(g, 64)
-	}
-	row.CheckinCount++
-	if n := strings.TrimSpace(in.Note); n != "" {
-		row.Note = t48DrHyClip(n, 512)
-	}
-	if err := h.DB.Save(&row).Error; err != nil {
-		resp.Fail(c, http.StatusInternalServerError, "监护签到保存失败")
+	if in.SettlementMm != nil && *in.SettlementMm < 0 {
+		resp.Fail(c, http.StatusBadRequest, "实测管线沉降值不能为负数")
 		return
 	}
-	resp.OK(c, row)
+	guardian := strings.TrimSpace(in.GuardianName)
+	if guardian == "" {
+		guardian = row.GuardianName
+	}
+	if guardian == "" {
+		guardian = t48DrHyActor(c)
+	}
+	finding := strings.TrimSpace(in.FindingNote)
+	if finding == "" {
+		finding = strings.TrimSpace(in.Note)
+	}
+	pipeIntact := true
+	if in.PipeIntact != nil {
+		pipeIntact = *in.PipeIntact
+	}
+	checkinDate := strings.TrimSpace(in.CheckinDate)
+	if checkinDate == "" {
+		checkinDate = bizNow().Format("2006-01-02 15:04")
+	}
+	settlement := row.SettlementMm
+	if in.SettlementMm != nil {
+		settlement = t48DrHyRound2(*in.SettlementMm)
+	}
+	overLimit := settlement > 20.0
+	logRow := T49DrainTpCheckin{
+		LogCode:        t48DrHyNextCode("TPL"),
+		PlantID:        row.PlantID,
+		ProtID:         row.ID,
+		ProtCode:       row.ProtCode,
+		CheckinDate:    t48DrHyClip(checkinDate, 20),
+		GuardianName:   t48DrHyClip(guardian, 64),
+		SettlementMm:   settlement,
+		PipeIntact:     pipeIntact,
+		PhotoVoucherNo: t48DrHyClip(in.PhotoVoucherNo, 64),
+		FindingNote:    t48DrHyClip(finding, 512),
+	}
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&logRow).Error; err != nil {
+			return err
+		}
+		row.GuardianName = t48DrHyClip(guardian, 64)
+		row.CheckinCount++
+		if in.SettlementMm != nil {
+			row.SettlementMm = settlement
+		}
+		if finding != "" {
+			row.Note = t48DrHyClip(finding, 512)
+		}
+		return tx.Save(&row).Error
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "监护签到与沉降日志保存失败")
+		return
+	}
+	resp.OK(c, gin.H{
+		"record":    row,
+		"log":       logRow,
+		"overLimit": overLimit,
+		"warning": func() string {
+			if overLimit {
+				return "实测管线沉降超过 20.0mm 安全红线，请立即责令停工整改并复核管线结构安全！"
+			}
+			return ""
+		}(),
+	})
 }
 
 func (h *H) t48DrHyThirdPartyAccept(c *gin.Context) {
@@ -2076,6 +2436,742 @@ func (h *H) t48DrHyRiverGateClose(c *gin.Context) {
 	resp.OK(c, row)
 }
 
+// ---------------------------------------------------------------- T49 深度业务接口：详情聚合、易涝点/CSO 与现代化灌区轮灌配水
+
+func (h *H) t49DrHyDesiltingDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48DrainDesiltingOrder
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到清淤养护单据")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "清淤养护单据") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	var completePct float64
+	if row.PlanLengthM > 0 {
+		completePct = t48DrHyRound2(math.Min(100, row.ActualLengthM*100.0/row.PlanLengthM))
+	}
+	var sludgePer100m float64
+	if row.ActualLengthM > 0 {
+		sludgePer100m = t48DrHyRound2(row.SludgeM3 * 100.0 / row.ActualLengthM)
+	}
+	resp.OK(c, gin.H{
+		"record":        row,
+		"completePct":   completePct,
+		"sludgePer100m": sludgePer100m,
+		"voucherBound":  strings.TrimSpace(row.DisposalVoucher) != "",
+	})
+}
+
+func (h *H) t49DrHyThirdPartyDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48DrainThirdPartyProt
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到第三方施工保护单")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "第三方施工保护单") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	var logs []T49DrainTpCheckin
+	if h.DB.Migrator().HasTable(&T49DrainTpCheckin{}) {
+		h.DB.Where("prot_id = ?", row.ID).Order("checkin_date asc, id asc").Find(&logs)
+	}
+	maxSettlement := row.SettlementMm
+	overLimitCount := 0
+	for _, lg := range logs {
+		if lg.SettlementMm > maxSettlement {
+			maxSettlement = lg.SettlementMm
+		}
+		if lg.SettlementMm > 20.0 {
+			overLimitCount++
+		}
+	}
+	resp.OK(c, gin.H{
+		"record":         row,
+		"logs":           logs,
+		"maxSettlement":  t48DrHyRound2(maxSettlement),
+		"limitMm":        20.0,
+		"overLimitCount": overLimitCount,
+	})
+}
+
+func (h *H) t49DrHyMisconnDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48DrainMisconnection
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到雨污混错接记录")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "雨污混错接记录") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	resp.OK(c, gin.H{
+		"record":           row,
+		"annualLeakM3":     t48DrHyRound2(row.EstLeakM3D * 365),
+		"annualCodReduceT": t48DrHyRound2(row.EstCodReduceKgD * 365 / 1000.0),
+	})
+}
+
+func (h *H) t49DrHyStorageRiverDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48DrainStorageRiver
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到调蓄池或黑臭水体记录")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "调蓄池或黑臭水体记录") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	out := gin.H{"record": row}
+	if row.RecordKind == "storage_tank" {
+		var ratioPct float64
+		if row.DesignVolM3 > 0 {
+			ratioPct = t48DrHyRound2(row.CurrentVolM3 * 100.0 / row.DesignVolM3)
+		}
+		out["fillRatioPct"] = ratioPct
+		out["emptyLimitM3"] = t48DrHyRound2(row.DesignVolM3 * 0.05)
+		out["remainCapM3"] = t48DrHyRound2(math.Max(0, row.DesignVolM3-row.CurrentVolM3))
+		out["stateRules"] = []gin.H{
+			{"mode": "dry_standby", "name": "旱季空池待命", "rule": "余水量 ≤ 设计容积 5%，且已完成雨后门式冲洗。"},
+			{"mode": "rain_capture", "name": "降雨截流蓄水", "rule": "拦截初期雨污合流径流，严禁跳过冲洗直接恢复待命。"},
+			{"mode": "post_drain_flush", "name": "雨后抽排冲洗", "rule": "抽排至污水厂并高压冲洗池底淤泥，完成后方可切换待命。"},
+		}
+	} else {
+		out["standardRef"] = "住建部《城市黑臭水体整治工作指南》"
+		out["thresholds"] = t49DrHyRiverThresholdItems(row)
+	}
+	resp.OK(c, out)
+}
+
+func (h *H) t49DrHyFloodCsoList(c *gin.Context) {
+	sc := mw.Get(c)
+	q, ok := t48DrHyFilterPlant(c, sc, h.DB.Model(&T49DrainFloodCso{}), "易涝点与CSO溢流口台账")
+	if !ok {
+		return
+	}
+	if rt := strings.TrimSpace(c.Query("recordType")); rt != "" {
+		q = q.Where("record_type = ?", rt)
+	}
+	if st := strings.TrimSpace(c.Query("responseStatus")); st != "" {
+		q = q.Where("response_status = ?", st)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("record_code LIKE ? OR point_name LIKE ? OR district_name LIKE ? OR duty_leader LIKE ?", like, like, like, like)
+	}
+	var list []T49DrainFloodCso
+	q.Order("id desc").Find(&list)
+	pm := t48DrHyPlantMap(h.DB, sc.PlantIDs)
+	for i := range list {
+		list[i].PlantName = pm[list[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": list, "total": len(list)})
+}
+
+func (h *H) t49DrHyFloodCsoDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T49DrainFloodCso
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到易涝点或CSO溢流口记录")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "易涝点或CSO溢流口记录") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	resp.OK(c, gin.H{
+		"record":      row,
+		"codFormula":  "COD 负荷(kg) = 溢流总量(m³) × 溢流实测 COD(mg/L) ÷ 1000",
+		"calcPreview": fmt.Sprintf("%.2f m³ × %.2f mg/L ÷ 1000 = %.2f kg", row.OverflowVolM3, row.OverflowCodMgL, row.CodLoadKg),
+	})
+}
+
+func (h *H) t49DrHyFloodCsoCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		PlantID              uint    `json:"plantId"`
+		RecordCode           string  `json:"recordCode"`
+		RecordType           string  `json:"recordType"`
+		PointName            string  `json:"pointName"`
+		DistrictName         string  `json:"districtName"`
+		ElevationM           float64 `json:"elevationM"`
+		WarnDepthCm          float64 `json:"warnDepthCm"`
+		MaxHistDepthCm       float64 `json:"maxHistDepthCm"`
+		MobilePumpM3H        float64 `json:"mobilePumpM3H"`
+		SandbagCount         int     `json:"sandbagCount"`
+		DutyLeader           string  `json:"dutyLeader"`
+		OnePointPlan         string  `json:"onePointPlan"`
+		RainfallMm           float64 `json:"rainfallMm"`
+		OverflowMin          float64 `json:"overflowMin"`
+		OverflowVolM3        float64 `json:"overflowVolM3"`
+		OverflowCodMgL       float64 `json:"overflowCodMgL"`
+		ResponseStatus       string  `json:"responseStatus"`
+		LastDrillOrEventDate string  `json:"lastDrillOrEventDate"`
+		Note                 string  `json:"note"`
+	}
+	if !t48DrHyBind(c, &in) {
+		return
+	}
+	pid, ok := t48DrHyPickPlant(c, sc, in.PlantID, "易涝点或CSO溢流口")
+	if !ok {
+		return
+	}
+	rt := strings.TrimSpace(in.RecordType)
+	if !t49DrHyFloodTypes[rt] {
+		resp.Fail(c, http.StatusBadRequest, "点位类型必须为 flood_point 或 cso_outfall")
+		return
+	}
+	pointName := strings.TrimSpace(in.PointName)
+	if pointName == "" {
+		resp.Fail(c, http.StatusBadRequest, "易涝点或溢流口名称不能为空")
+		return
+	}
+	if in.OverflowVolM3 < 0 || in.OverflowCodMgL < 0 {
+		resp.Fail(c, http.StatusBadRequest, "溢流总量与溢流 COD 浓度不能为负数")
+		return
+	}
+	if in.RainfallMm < 0 || in.OverflowMin < 0 || in.WarnDepthCm < 0 || in.MaxHistDepthCm < 0 || in.MobilePumpM3H < 0 || in.SandbagCount < 0 {
+		resp.Fail(c, http.StatusBadRequest, "降雨量、历时、积水深度及防汛物资数量不能为负数")
+		return
+	}
+	rs := strings.TrimSpace(in.ResponseStatus)
+	if rs == "" {
+		rs = "standby"
+	}
+	if !t49DrHyRespStatuses[rs] {
+		resp.Fail(c, http.StatusBadRequest, "响应状态必须为 standby、deployed、draining 或 cleared")
+		return
+	}
+	if rt == "flood_point" && rs == "deployed" && (strings.TrimSpace(in.DutyLeader) == "" || strings.TrimSpace(in.OnePointPlan) == "") {
+		resp.Fail(c, http.StatusBadRequest, "易涝点启动布防必须明确包保责任人与“一点一策”处置方案")
+		return
+	}
+	code := strings.TrimSpace(in.RecordCode)
+	if code == "" {
+		prefix := "FP"
+		if rt == "cso_outfall" {
+			prefix = "CSO"
+		}
+		code = t48DrHyNextCode(prefix)
+	}
+	evDate := strings.TrimSpace(in.LastDrillOrEventDate)
+	if evDate == "" {
+		evDate = t48DrHyTodayStr()
+	}
+	row := T49DrainFloodCso{
+		RecordCode:           t48DrHyClip(code, 48),
+		PlantID:              pid,
+		RecordType:           rt,
+		PointName:            t48DrHyClip(pointName, 128),
+		DistrictName:         t48DrHyClip(in.DistrictName, 64),
+		ElevationM:           t48DrHyRound2(in.ElevationM),
+		WarnDepthCm:          t48DrHyRound2(in.WarnDepthCm),
+		MaxHistDepthCm:       t48DrHyRound2(in.MaxHistDepthCm),
+		MobilePumpM3H:        t48DrHyRound2(in.MobilePumpM3H),
+		SandbagCount:         in.SandbagCount,
+		DutyLeader:           t48DrHyClip(in.DutyLeader, 64),
+		OnePointPlan:         t48DrHyClip(in.OnePointPlan, 1000),
+		RainfallMm:           t48DrHyRound2(in.RainfallMm),
+		OverflowMin:          t48DrHyRound2(in.OverflowMin),
+		OverflowVolM3:        t48DrHyRound2(in.OverflowVolM3),
+		OverflowCodMgL:       t48DrHyRound2(in.OverflowCodMgL),
+		CodLoadKg:            t49DrHyCalcCodLoadKg(in.OverflowVolM3, in.OverflowCodMgL),
+		ResponseStatus:       rs,
+		LastDrillOrEventDate: t48DrHyClip(evDate, 10),
+		Note:                 t48DrHyClip(in.Note, 512),
+	}
+	if err := h.DB.Create(&row).Error; err != nil {
+		resp.Fail(c, http.StatusBadRequest, "点位编号已存在或保存失败")
+		return
+	}
+	resp.OK(c, row)
+}
+
+func (h *H) t49DrHyFloodCsoDeploy(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		DutyLeader     string   `json:"dutyLeader"`
+		OnePointPlan   string   `json:"onePointPlan"`
+		MobilePumpM3H  *float64 `json:"mobilePumpM3H"`
+		SandbagCount   *int     `json:"sandbagCount"`
+		ResponseStatus string   `json:"responseStatus"`
+		Note           string   `json:"note"`
+	}
+	if !t48DrHyBind(c, &in) {
+		return
+	}
+	var row T49DrainFloodCso
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到易涝点或CSO溢流口记录")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "易涝点或CSO溢流口记录") {
+		return
+	}
+	leader := strings.TrimSpace(in.DutyLeader)
+	if leader == "" {
+		leader = strings.TrimSpace(row.DutyLeader)
+	}
+	plan := strings.TrimSpace(in.OnePointPlan)
+	if plan == "" {
+		plan = strings.TrimSpace(row.OnePointPlan)
+	}
+	if leader == "" || plan == "" {
+		resp.Fail(c, http.StatusBadRequest, "启动防汛布防须具备“一点一策”包保责任人与处置方案要点")
+		return
+	}
+	target := strings.TrimSpace(in.ResponseStatus)
+	if target == "" {
+		target = "deployed"
+	}
+	if !t49DrHyRespStatuses[target] {
+		resp.Fail(c, http.StatusBadRequest, "目标状态必须为 standby、deployed、draining 或 cleared")
+		return
+	}
+	if in.MobilePumpM3H != nil {
+		if *in.MobilePumpM3H < 0 {
+			resp.Fail(c, http.StatusBadRequest, "移动泵车排涝能力不能为负数")
+			return
+		}
+		row.MobilePumpM3H = t48DrHyRound2(*in.MobilePumpM3H)
+	}
+	if in.SandbagCount != nil {
+		if *in.SandbagCount < 0 {
+			resp.Fail(c, http.StatusBadRequest, "防汛沙袋数量不能为负数")
+			return
+		}
+		row.SandbagCount = *in.SandbagCount
+	}
+	row.DutyLeader = t48DrHyClip(leader, 64)
+	row.OnePointPlan = t48DrHyClip(plan, 1000)
+	row.ResponseStatus = target
+	row.LastDrillOrEventDate = t48DrHyTodayStr()
+	if n := strings.TrimSpace(in.Note); n != "" {
+		row.Note = t48DrHyClip(n, 512)
+	}
+	if err := h.DB.Save(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "防汛布防状态更新失败")
+		return
+	}
+	resp.OK(c, row)
+}
+
+func (h *H) t49DrHyFloodCsoRecordEvent(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		RainfallMm           *float64 `json:"rainfallMm"`
+		OverflowMin          *float64 `json:"overflowMin"`
+		OverflowVolM3        *float64 `json:"overflowVolM3"`
+		OverflowCodMgL       *float64 `json:"overflowCodMgL"`
+		ResponseStatus       string   `json:"responseStatus"`
+		LastDrillOrEventDate string   `json:"lastDrillOrEventDate"`
+		Note                 string   `json:"note"`
+	}
+	if !t48DrHyBind(c, &in) {
+		return
+	}
+	var row T49DrainFloodCso
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到易涝点或CSO溢流口记录")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "易涝点或CSO溢流口记录") {
+		return
+	}
+	if in.OverflowVolM3 == nil || in.OverflowCodMgL == nil {
+		resp.Fail(c, http.StatusBadRequest, "登记溢流事件须填写溢流总量(m³)与实测 COD(mg/L)")
+		return
+	}
+	if *in.OverflowVolM3 < 0 || *in.OverflowCodMgL < 0 {
+		resp.Fail(c, http.StatusBadRequest, "溢流总量与溢流 COD 浓度不能为负数")
+		return
+	}
+	if in.RainfallMm != nil {
+		if *in.RainfallMm < 0 {
+			resp.Fail(c, http.StatusBadRequest, "场次降雨量不能为负数")
+			return
+		}
+		row.RainfallMm = t48DrHyRound2(*in.RainfallMm)
+	}
+	if in.OverflowMin != nil {
+		if *in.OverflowMin < 0 {
+			resp.Fail(c, http.StatusBadRequest, "溢流历时不能为负数")
+			return
+		}
+		row.OverflowMin = t48DrHyRound2(*in.OverflowMin)
+	}
+	row.OverflowVolM3 = t48DrHyRound2(*in.OverflowVolM3)
+	row.OverflowCodMgL = t48DrHyRound2(*in.OverflowCodMgL)
+	row.CodLoadKg = t49DrHyCalcCodLoadKg(row.OverflowVolM3, row.OverflowCodMgL)
+	if rs := strings.TrimSpace(in.ResponseStatus); rs != "" {
+		if !t49DrHyRespStatuses[rs] {
+			resp.Fail(c, http.StatusBadRequest, "响应状态必须为 standby、deployed、draining 或 cleared")
+			return
+		}
+		row.ResponseStatus = rs
+	}
+	if ev := strings.TrimSpace(in.LastDrillOrEventDate); ev != "" {
+		row.LastDrillOrEventDate = t48DrHyClip(ev, 10)
+	} else {
+		row.LastDrillOrEventDate = t48DrHyTodayStr()
+	}
+	if n := strings.TrimSpace(in.Note); n != "" {
+		row.Note = t48DrHyClip(n, 512)
+	}
+	if err := h.DB.Save(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "CSO溢流事件保存失败")
+		return
+	}
+	resp.OK(c, row)
+}
+
+func (h *H) t49DrHyEcoFlowDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48HydroEcoFlow
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到生态基流考核断面")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "生态基流考核断面") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	var quotaUsePct float64
+	if row.WaterRightWanM3 > 0 {
+		quotaUsePct = t48DrHyRound2(row.ActualUseWanM3 * 100.0 / row.WaterRightWanM3)
+	}
+	resp.OK(c, gin.H{
+		"record":      row,
+		"quotaUsePct": quotaUsePct,
+		"quotaLeft":   t48DrHyRound2(row.WaterRightWanM3 - row.ActualUseWanM3),
+		"flowGapM3S":  t48DrHyRound2(row.ActualFlowM3S - row.MinEcoFlowM3S),
+		"warnBandM3S": t48DrHyRound2(row.MinEcoFlowM3S * 1.1),
+	})
+}
+
+func (h *H) t49DrHyRiverGateDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T48HydroRiverGate
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到巡河/闸泵任务")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "巡河/闸泵任务") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	var wo *model.WorkOrder
+	if row.WorkOrderID > 0 && h.DB.Migrator().HasTable(&model.WorkOrder{}) {
+		var w model.WorkOrder
+		if err := h.DB.First(&w, row.WorkOrderID).Error; err == nil {
+			wo = &w
+		}
+	}
+	resp.OK(c, gin.H{
+		"record":    row,
+		"workOrder": wo,
+	})
+}
+
+func (h *H) t49DrHyIrrList(c *gin.Context) {
+	sc := mw.Get(c)
+	q, ok := t48DrHyFilterPlant(c, sc, h.DB.Model(&T49HydroIrrigationPlan{}), "现代化灌区轮灌配水台账")
+	if !ok {
+		return
+	}
+	if st := strings.TrimSpace(c.Query("stage")); st != "" {
+		q = q.Where("plan_stage = ?", st)
+	}
+	if dl := strings.TrimSpace(c.Query("droughtLevel")); dl != "" {
+		q = q.Where("drought_level = ?", dl)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("plan_code LIKE ? OR district_name LIKE ? OR canal_hierarchy LIKE ? OR crop_type LIKE ?", like, like, like, like)
+	}
+	var list []T49HydroIrrigationPlan
+	q.Order("id desc").Find(&list)
+	pm := t48DrHyPlantMap(h.DB, sc.PlantIDs)
+	for i := range list {
+		list[i].PlantName = pm[list[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": list, "total": len(list)})
+}
+
+func (h *H) t49DrHyIrrDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var row T49HydroIrrigationPlan
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到灌区轮灌配水计划")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "灌区轮灌配水计划") {
+		return
+	}
+	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = pm[row.PlantID]
+	lossWanM3 := t48DrHyRound2(math.Max(0, row.HeadIntakeWanM3-row.TerminalDeliveredWanM3))
+	excessWanM3 := 0.0
+	baseVol := row.TerminalDeliveredWanM3
+	if row.QuotaWanM3 > 0 && row.TerminalDeliveredWanM3 > row.QuotaWanM3 {
+		baseVol = row.QuotaWanM3
+		excessWanM3 = t48DrHyRound2(row.TerminalDeliveredWanM3 - row.QuotaWanM3)
+	}
+	baseFeeWan := t48DrHyRound2(baseVol * row.BaseWaterPrice)
+	excessFeeWan := t48DrHyRound2(excessWanM3 * row.BaseWaterPrice * row.ExcessSurchargeRate)
+	resp.OK(c, gin.H{
+		"record":       row,
+		"lossWanM3":    lossWanM3,
+		"leakWarn":     row.HeadIntakeWanM3 > 0 && row.CanalEfficiency > 0 && row.CanalEfficiency < 0.55,
+		"benchmarkEff": 0.60,
+		"warnEff":      0.55,
+		"baseVolWanM3": t48DrHyRound2(baseVol),
+		"excessWanM3":  excessWanM3,
+		"baseFeeWan":   baseFeeWan,
+		"excessFeeWan": excessFeeWan,
+		"feeFormula": fmt.Sprintf(
+			"定额内 %.2f 万m³ × %.2f 元/m³ + 超定额 %.2f 万m³ × %.2f 元/m³ × %.2f 倍 = %.2f 万元",
+			baseVol, row.BaseWaterPrice, excessWanM3, row.BaseWaterPrice, row.ExcessSurchargeRate, row.TotalWaterFeeWan,
+		),
+	})
+}
+
+func (h *H) t49DrHyIrrCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		PlantID                uint    `json:"plantId"`
+		PlanCode               string  `json:"planCode"`
+		DistrictName           string  `json:"districtName"`
+		CanalHierarchy         string  `json:"canalHierarchy"`
+		CropType               string  `json:"cropType"`
+		IrrAreaWanMu           float64 `json:"irrAreaWanMu"`
+		RotationRound          string  `json:"rotationRound"`
+		HeadIntakeWanM3        float64 `json:"headIntakeWanM3"`
+		QuotaWanM3             float64 `json:"quotaWanM3"`
+		TerminalDeliveredWanM3 float64 `json:"terminalDeliveredWanM3"`
+		BaseWaterPrice         float64 `json:"baseWaterPrice"`
+		ExcessSurchargeRate    float64 `json:"excessSurchargeRate"`
+		DroughtLevel           string  `json:"droughtLevel"`
+		ManagerName            string  `json:"managerName"`
+		Note                   string  `json:"note"`
+	}
+	if !t48DrHyBind(c, &in) {
+		return
+	}
+	pid, ok := t48DrHyPickPlant(c, sc, in.PlantID, "灌区轮灌配水计划")
+	if !ok {
+		return
+	}
+	district := strings.TrimSpace(in.DistrictName)
+	hierarchy := strings.TrimSpace(in.CanalHierarchy)
+	crop := strings.TrimSpace(in.CropType)
+	if district == "" || hierarchy == "" || crop == "" {
+		resp.Fail(c, http.StatusBadRequest, "灌区名称、干-支-斗渠系路径及作物类型均为必填项")
+		return
+	}
+	if in.HeadIntakeWanM3 <= 0 {
+		resp.Fail(c, http.StatusBadRequest, "渠首引水量必须大于 0 万m³")
+		return
+	}
+	if in.TerminalDeliveredWanM3 < 0 || in.QuotaWanM3 < 0 || in.IrrAreaWanMu < 0 {
+		resp.Fail(c, http.StatusBadRequest, "实配水量、定额水量及灌溉面积不能为负数")
+		return
+	}
+	if in.TerminalDeliveredWanM3 > in.HeadIntakeWanM3 {
+		resp.Fail(c, http.StatusBadRequest, "末级斗口实配水量不得大于渠首引水量（违背水量守恒）")
+		return
+	}
+	price := in.BaseWaterPrice
+	if price <= 0 {
+		price = 0.12
+	}
+	surcharge := in.ExcessSurchargeRate
+	if surcharge <= 0 {
+		surcharge = 1.5
+	}
+	if surcharge < 1 {
+		resp.Fail(c, http.StatusBadRequest, "超定额累进加价倍率不能小于 1.0 倍")
+		return
+	}
+	dl := strings.TrimSpace(in.DroughtLevel)
+	if dl == "" {
+		dl = "normal"
+	}
+	if !t49DrHyDroughtLevels[dl] {
+		resp.Fail(c, http.StatusBadRequest, "旱情等级必须为 normal、mild、moderate 或 severe")
+		return
+	}
+	round := strings.TrimSpace(in.RotationRound)
+	if round == "" {
+		round = "第1轮灌"
+	}
+	mgr := strings.TrimSpace(in.ManagerName)
+	if mgr == "" {
+		mgr = t48DrHyActor(c)
+	}
+	code := strings.TrimSpace(in.PlanCode)
+	if code == "" {
+		code = t48DrHyNextCode("IRR")
+	}
+	eff, feeWan := t49DrHyCalcIrrigation(in.HeadIntakeWanM3, in.QuotaWanM3, in.TerminalDeliveredWanM3, price, surcharge)
+	row := T49HydroIrrigationPlan{
+		PlanCode:               t48DrHyClip(code, 48),
+		PlantID:                pid,
+		DistrictName:           t48DrHyClip(district, 64),
+		CanalHierarchy:         t48DrHyClip(hierarchy, 255),
+		CropType:               t48DrHyClip(crop, 64),
+		IrrAreaWanMu:           t48DrHyRound2(in.IrrAreaWanMu),
+		RotationRound:          t48DrHyClip(round, 32),
+		HeadIntakeWanM3:        t48DrHyRound2(in.HeadIntakeWanM3),
+		QuotaWanM3:             t48DrHyRound2(in.QuotaWanM3),
+		TerminalDeliveredWanM3: t48DrHyRound2(in.TerminalDeliveredWanM3),
+		CanalEfficiency:        eff,
+		BaseWaterPrice:         t49DrHyRound4(price),
+		ExcessSurchargeRate:    t48DrHyRound2(surcharge),
+		TotalWaterFeeWan:       feeWan,
+		DroughtLevel:           dl,
+		Stage:                  "planned",
+		ManagerName:            t48DrHyClip(mgr, 64),
+		Note:                   t48DrHyClip(in.Note, 512),
+	}
+	if err := h.DB.Create(&row).Error; err != nil {
+		resp.Fail(c, http.StatusBadRequest, "灌区轮灌计划编号已存在或保存失败")
+		return
+	}
+	resp.OK(c, row)
+}
+
+func (h *H) t49DrHyIrrAdvance(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48DrHyID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		TargetStage            string   `json:"targetStage"`
+		HeadIntakeWanM3        *float64 `json:"headIntakeWanM3"`
+		TerminalDeliveredWanM3 *float64 `json:"terminalDeliveredWanM3"`
+		Note                   string   `json:"note"`
+	}
+	if !t48DrHyBind(c, &in) {
+		return
+	}
+	var row T49HydroIrrigationPlan
+	if err := h.DB.First(&row, id).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "未找到灌区轮灌配水计划")
+		return
+	}
+	if !t48DrHyAllowPlant(c, sc, row.PlantID, "灌区轮灌配水计划") {
+		return
+	}
+	if row.Stage == "settled" {
+		resp.Fail(c, http.StatusBadRequest, "该轮灌计划已完成计量结算，请勿重复推进")
+		return
+	}
+	expectedNext := "irrigating"
+	if row.Stage == "irrigating" {
+		expectedNext = "settled"
+	}
+	target := strings.TrimSpace(in.TargetStage)
+	if target == "" {
+		target = expectedNext
+	}
+	if !t49DrHyIrrStages[target] || target != expectedNext {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("状态推进必须严格按 planned -> irrigating -> settled 执行，当前为 %s，仅允许推进至 %s", row.Stage, expectedNext))
+		return
+	}
+	if in.HeadIntakeWanM3 != nil {
+		if *in.HeadIntakeWanM3 <= 0 {
+			resp.Fail(c, http.StatusBadRequest, "渠首引水量必须大于 0 万m³")
+			return
+		}
+		row.HeadIntakeWanM3 = t48DrHyRound2(*in.HeadIntakeWanM3)
+	}
+	if in.TerminalDeliveredWanM3 != nil {
+		if *in.TerminalDeliveredWanM3 < 0 {
+			resp.Fail(c, http.StatusBadRequest, "末级斗口实配水量不能为负数")
+			return
+		}
+		row.TerminalDeliveredWanM3 = t48DrHyRound2(*in.TerminalDeliveredWanM3)
+	}
+	if target == "settled" && row.TerminalDeliveredWanM3 <= 0 {
+		resp.Fail(c, http.StatusBadRequest, "计量结算须填写大于 0 的末级斗口实配水量")
+		return
+	}
+	if row.TerminalDeliveredWanM3 > row.HeadIntakeWanM3 {
+		resp.Fail(c, http.StatusBadRequest, "末级斗口实配水量不得大于渠首引水量（违背水量守恒）")
+		return
+	}
+	eff, feeWan := t49DrHyCalcIrrigation(row.HeadIntakeWanM3, row.QuotaWanM3, row.TerminalDeliveredWanM3, row.BaseWaterPrice, row.ExcessSurchargeRate)
+	row.CanalEfficiency = eff
+	row.TotalWaterFeeWan = feeWan
+	row.Stage = target
+	if n := strings.TrimSpace(in.Note); n != "" {
+		row.Note = t48DrHyClip(n, 512)
+	}
+	if err := h.DB.Save(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "轮灌状态推进保存失败")
+		return
+	}
+	resp.OK(c, gin.H{
+		"record":   row,
+		"leakWarn": row.HeadIntakeWanM3 > 0 && row.CanalEfficiency > 0 && row.CanalEfficiency < 0.55,
+	})
+}
+
 // ---------------------------------------------------------------- 幂等业务初始化（含严格空库守卫）
 
 // PolishT48DrainHydroDemoData 按苏州江南水网真实业务场景幂等补齐 6 张表基础台账。
@@ -2094,7 +3190,10 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 		!db.Migrator().HasTable(&T48DrainMisconnection{}) ||
 		!db.Migrator().HasTable(&T48DrainStorageRiver{}) ||
 		!db.Migrator().HasTable(&T48HydroEcoFlow{}) ||
-		!db.Migrator().HasTable(&T48HydroRiverGate{}) {
+		!db.Migrator().HasTable(&T48HydroRiverGate{}) ||
+		!db.Migrator().HasTable(&T49DrainFloodCso{}) ||
+		!db.Migrator().HasTable(&T49DrainTpCheckin{}) ||
+		!db.Migrator().HasTable(&T49HydroIrrigationPlan{}) {
 		return nil
 	}
 
@@ -2103,14 +3202,18 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 	}
 	now := bizNow()
 	today := now.Format("2006-01-02")
+	prev1 := now.AddDate(0, 0, -1).Format("2006-01-02")
+	prev2 := now.AddDate(0, 0, -2).Format("2006-01-02")
 	prev3 := now.AddDate(0, 0, -3).Format("2006-01-02")
+	prev5 := now.AddDate(0, 0, -5).Format("2006-01-02")
 	prev7 := now.AddDate(0, 0, -7).Format("2006-01-02")
+	prev10 := now.AddDate(0, 0, -10).Format("2006-01-02")
 	next5 := now.AddDate(0, 0, 5).Format("2006-01-02")
 	next10 := now.AddDate(0, 0, 10).Format("2006-01-02")
 	month := now.Format("2006-01")
 
 	return db.Transaction(func(tx *gorm.DB) error {
-		// 1. 排水管网清淤养护台账
+		// 1. 排水管网清淤养护台账（8 条）
 		desilts := []T48DrainDesiltingOrder{
 			{
 				OrderCode: "DS-202612-001", PlantID: pAt(0),
@@ -2144,6 +3247,38 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				PlannedDate: next5, CompletedDate: "", Status: "planned", VerifierName: "",
 				Note: "冬季枯水期专项清掏计划，重点清除落叶与餐饮板结沉泥。",
 			},
+			{
+				OrderCode: "DS-202612-005", PlantID: pAt(0),
+				RoadSection: "吴中区东吴北路（宝带桥—澄湖路段）", FacilityType: "sewer_pipe",
+				PipeDn: "DN1000", PlanLengthM: 520, ActualLengthM: 530, SludgeM3: 24.5,
+				DisposalVoucher: "SZ-SL-202612-0431", TeamName: "吴中主干管养护班",
+				PlannedDate: prev10, CompletedDate: prev5, Status: "verified", VerifierName: "周宏伟",
+				Note: "完成 CCTV 复测，管道沉积厚度由 32% 降至 3% 以下。",
+			},
+			{
+				OrderCode: "DS-202612-006", PlantID: pAt(1),
+				RoadSection: "园区金鸡湖大道现代大道雨水箱涵", FacilityType: "rain_pipe",
+				PipeDn: "BX1500x1200", PlanLengthM: 380, ActualLengthM: 215, SludgeM3: 19.8,
+				DisposalVoucher: "", TeamName: "园区市政清淤班",
+				PlannedDate: prev2, CompletedDate: "", Status: "executing", VerifierName: "",
+				Note: "夜间错峰导流作业，已配气体检测与有限空间作业监护。",
+			},
+			{
+				OrderCode: "DS-202612-007", PlantID: pAt(2),
+				RoadSection: "相城区元和街道阳澄湖西路检查井群", FacilityType: "manhole",
+				PipeDn: "DN600", PlanLengthM: 240, ActualLengthM: 244, SludgeM3: 8.9,
+				DisposalVoucher: "SZ-SL-202612-0442", TeamName: "相城养护应急队",
+				PlannedDate: prev5, CompletedDate: prev1, Status: "verified", VerifierName: "顾晓峰",
+				Note: "清掏检查井 32 座，更换破损重型防盗井盖 4 套。",
+			},
+			{
+				OrderCode: "DS-202612-008", PlantID: pAt(1),
+				RoadSection: "虎丘区狮山路商圈低洼段雨水口", FacilityType: "gully",
+				PipeDn: "DN300", PlanLengthM: 310, ActualLengthM: 0, SludgeM3: 0,
+				DisposalVoucher: "", TeamName: "高新管网养护一队",
+				PlannedDate: next10, CompletedDate: "", Status: "planned", VerifierName: "",
+				Note: "汛前排涝能力恢复专项清掏，同步核验防臭水封装置。",
+			},
 		}
 		for _, r := range desilts {
 			var cnt int64
@@ -2157,7 +3292,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 2. 第三方施工保护四步受控台账
+		// 2. 第三方施工保护四步受控台账（6 条）
 		prots := []T48DrainThirdPartyProt{
 			{
 				ProtCode: "TP-202612-001", PlantID: pAt(0),
@@ -2165,7 +3300,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				AffectedPipeDesc: "DN1000 污水主干管，埋深 4.2m，位于基坑北侧红线外",
 				DistanceToPipeM:  2.8, RiskLevel: "high",
 				ProtSchemeNo: "BH-2026-GS018", BriefingRecord: "已完成管线物探标识、钢板桩隔离方案及应急封堵交底签字。",
-				GuardianName: "林志强", CheckinCount: 6, SettlementMm: 0,
+				GuardianName: "林志强", CheckinCount: 4, SettlementMm: 9.8,
 				ApplicantName: "陆建明", ApproverName: "周宏伟", Stage: "guardian_on_site",
 				Note: "基坑开挖阶段实行早晚两次旁站巡护及沉降观测。",
 			},
@@ -2195,24 +3330,94 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				AffectedPipeDesc: "DN500 污水支干管，埋深 2.9m",
 				DistanceToPipeM:  4.1, RiskLevel: "low",
 				ProtSchemeNo: "BH-2026-WZ004", BriefingRecord: "已完成井位交底及路面沉降基准点复核。",
-				GuardianName: "顾晓峰", CheckinCount: 5, SettlementMm: 6.8,
+				GuardianName: "顾晓峰", CheckinCount: 3, SettlementMm: 6.8,
 				ApplicantName: "王慧敏", ApproverName: "周宏伟", Stage: "accepted",
 				Note: "完工复测管线最大沉降量 6.8mm，符合 ≤20mm 控制要求。",
 			},
+			{
+				ProtCode: "TP-202612-005", PlantID: pAt(1),
+				ProjectName: "吴中太湖新城地下连廊支护桩施工", ConstructorOrg: "中建八局华东基础设施部",
+				AffectedPipeDesc: "DN1200 雨污分流主干管并行廊道，埋深 4.8m",
+				DistanceToPipeM:  1.9, RiskLevel: "high",
+				ProtSchemeNo: "BH-2026-TH027", BriefingRecord: "已落实袖阀管注浆加固与加密沉降监测点（每 10m 一点）。",
+				GuardianName: "陈建国", CheckinCount: 4, SettlementMm: 18.2,
+				ApplicantName: "王慧敏", ApproverName: "周宏伟", Stage: "guardian_on_site",
+				Note: "最新沉降监测已达 18.2mm，接近 20mm 警戒红线，已加密每日复测。",
+			},
+			{
+				ProtCode: "TP-202612-006", PlantID: pAt(2),
+				ProjectName: "独墅湖大道燃气改造定向钻顶管", ConstructorOrg: "苏南管线安装工程队",
+				AffectedPipeDesc: "DN800 污水压力输送干管，埋深 3.8m",
+				DistanceToPipeM:  1.4, RiskLevel: "high",
+				ProtSchemeNo: "BH-2026-DS011", BriefingRecord: "交底明确禁区 2m 内采用人工探挖。",
+				GuardianName: "林志强", CheckinCount: 3, SettlementMm: 22.4,
+				ApplicantName: "陆建明", ApproverName: "顾晓峰", Stage: "suspended",
+				SuspendReason: "实测管线沉降达 22.4mm（超 20mm 安全限值）且局部冒浆，已责令立即停工注浆加固。",
+				WorkOrderCode: "WO-TP-261215-0012",
+				Note: "已联动执法巡查工单，完成 CCTV 内窥复核及注浆稳固前严禁复工。",
+			},
 		}
+		protIDByCode := map[string]uint{}
 		for _, r := range prots {
+			var existing T48DrainThirdPartyProt
+			err := tx.Where("prot_code = ?", r.ProtCode).First(&existing).Error
+			if err != nil {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+				protIDByCode[r.ProtCode] = r.ID
+			} else {
+				protIDByCode[r.ProtCode] = existing.ID
+			}
+		}
+
+		// 2b. 第三方施工旁站监护签到与管线沉降监测日志子表（14 条）
+		tpLogs := []struct {
+			logCode, protCode, date, guardian, photo, finding string
+			plantIdx                                          int
+			settlement                                        float64
+			intact                                            bool
+		}{
+			{"TPL-202612-001", "TP-202612-001", prev10 + " 09:15", "林志强", "IMG-TP1-01", "围护桩打设初期，基坑北侧管线基准点稳定。", 0, 2.4, true},
+			{"TPL-202612-002", "TP-202612-001", prev7 + " 14:30", "林志强", "IMG-TP1-02", "第一层土方开挖完毕，管周土体略有卸载位移。", 0, 4.6, true},
+			{"TPL-202612-003", "TP-202612-001", prev3 + " 08:40", "林志强", "IMG-TP1-03", "钢支撑架设到位，检查井内无渗漏。", 0, 7.2, true},
+			{"TPL-202612-004", "TP-202612-001", today + " 10:05", "林志强", "IMG-TP1-04", "降水井稳定运行，管线沉降处于可控范围。", 0, 9.8, true},
+
+			{"TPL-202612-005", "TP-202612-004", prev10 + " 10:00", "顾晓峰", "IMG-TP4-01", "沟槽开挖前完成人工探挖复核管位。", 2, 2.1, true},
+			{"TPL-202612-006", "TP-202612-004", prev7 + " 15:20", "顾晓峰", "IMG-TP4-02", "供热支管焊接完毕，回填砂砾分层夯实。", 2, 4.5, true},
+			{"TPL-202612-007", "TP-202612-004", prev3 + " 11:10", "顾晓峰", "IMG-TP4-03", "完工 CCTV 复测无错口变形，满足验收条件。", 2, 6.8, true},
+
+			{"TPL-202612-008", "TP-202612-005", prev7 + " 09:00", "陈建国", "IMG-TP5-01", "支护桩成孔阶段观测到轻度累计沉降。", 1, 5.2, true},
+			{"TPL-202612-009", "TP-202612-005", prev5 + " 16:15", "陈建国", "IMG-TP5-02", "局部地下水波动导致沉降速率加快，要求补强支撑。", 1, 9.8, true},
+			{"TPL-202612-010", "TP-202612-005", prev2 + " 09:30", "陈建国", "IMG-TP5-03", "沉降达 14.5mm，已通知施工单位启动预警响应并加密监测。", 1, 14.5, true},
+			{"TPL-202612-011", "TP-202612-005", today + " 08:50", "陈建国", "IMG-TP5-04", "袖阀管注浆进行中，当前 18.2mm，距 20mm 红线仅 1.8mm。", 1, 18.2, true},
+
+			{"TPL-202612-012", "TP-202612-006", prev5 + " 10:20", "林志强", "IMG-TP6-01", "定向钻入土段泥浆压力偏高，出现轻微抬升后沉降。", 2, 8.5, true},
+			{"TPL-202612-013", "TP-202612-006", prev3 + " 14:10", "林志强", "IMG-TP6-02", "路面出现细微裂缝，实测沉降骤增至 15.6mm。", 2, 15.6, true},
+			{"TPL-202612-014", "TP-202612-006", prev1 + " 09:05", "林志强", "IMG-TP6-03", "沉降突破 20mm 红线达 22.4mm，接口存在渗漏风险，立即责令停工。", 2, 22.4, false},
+		}
+		for _, s := range tpLogs {
+			pid := protIDByCode[s.protCode]
+			if pid == 0 {
+				continue
+			}
 			var cnt int64
-			if err := tx.Model(&T48DrainThirdPartyProt{}).Where("prot_code = ?", r.ProtCode).Count(&cnt).Error; err != nil {
+			if err := tx.Model(&T49DrainTpCheckin{}).Where("log_code = ?", s.logCode).Count(&cnt).Error; err != nil {
 				return err
 			}
 			if cnt == 0 {
-				if err := tx.Create(&r).Error; err != nil {
+				rec := T49DrainTpCheckin{
+					LogCode: s.logCode, PlantID: pAt(s.plantIdx), ProtID: pid, ProtCode: s.protCode,
+					CheckinDate: s.date, GuardianName: s.guardian, SettlementMm: s.settlement,
+					PipeIntact: s.intact, PhotoVoucherNo: s.photo, FindingNote: s.finding,
+				}
+				if err := tx.Create(&rec).Error; err != nil {
 					return err
 				}
 			}
 		}
 
-		// 3. 雨污混错接排查溯源改造台账
+		// 3. 雨污混错接排查溯源改造台账（7 条）
 		mcs := []T48DrainMisconnection{
 			{
 				CaseCode: "MC-202612-001", PlantID: pAt(0),
@@ -2244,6 +3449,46 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				Status: "found", VerifierName: "",
 				Note: "已下达排查告知单并完成溯源取证，待编制改造设计方案。",
 			},
+			{
+				CaseCode: "MC-202612-004", PlantID: pAt(2),
+				DistrictName: "吴中区", AddressDesc: "长桥街道宝带东路老旧小区阳台立管错接点",
+				MisconnType: "sewage_to_rain", SourceUnit: "宝带新村3幢物业",
+				EstLeakM3D: 42.0, EstCodReduceKgD: 15.2,
+				DesignPlan:  "增设专用洗衣污水立管，与屋面雨水立管彻底分离。",
+				RectifyUnit: "吴中海绵城市建设公司", WaterTestPassed: true,
+				Status: "verified", VerifierName: "顾晓峰",
+				Note: "雨污分流立管改造完成并通过染料示踪试验。",
+			},
+			{
+				CaseCode: "MC-202612-005", PlantID: pAt(1),
+				DistrictName: "工业园区", AddressDesc: "唯亭街道科技园食堂雨水管接入井 WS-42",
+				MisconnType: "sewage_to_rain", SourceUnit: "创智产业园物业中心",
+				EstLeakM3D: 28.4, EstCodReduceKgD: 11.6,
+				DesignPlan:  "新建 15m³ 隔油调节池后重新接驳至污水主干管。",
+				RectifyUnit: "园区环境工程公司", WaterTestPassed: false,
+				Status: "rectifying", VerifierName: "",
+				Note: "隔油池基坑已开挖，预计本周完成管道切换。",
+			},
+			{
+				CaseCode: "MC-202612-006", PlantID: pAt(2),
+				DistrictName: "相城区", AddressDesc: "元和塘南侧农贸市场雨水排放口",
+				MisconnType: "illegal_direct", SourceUnit: "元和生鲜农贸市场",
+				EstLeakM3D: 64.0, EstCodReduceKgD: 22.4,
+				DesignPlan:  "增设格栅沉砂预处理井，封堵临河直排孔。",
+				RectifyUnit: "", WaterTestPassed: false,
+				Status: "found", VerifierName: "",
+				Note: "旱天排口实测氨氮 19.6mg/L，属重点挂牌督办点位。",
+			},
+			{
+				CaseCode: "MC-202612-007", PlantID: pAt(0),
+				DistrictName: "高新区", AddressDesc: "狮山街道商业综合体车库坡道截水沟",
+				MisconnType: "rain_to_sewage", SourceUnit: "狮山汇购物广场",
+				EstLeakM3D: 95.0, EstCodReduceKgD: 8.8,
+				DesignPlan:  "安装雨污分流切换阀门并改造坡道雨水导排管。",
+				RectifyUnit: "高新市政管网公司", WaterTestPassed: true,
+				Status: "verified", VerifierName: "周宏伟",
+				Note: "有效缓解强降雨期间污水厂进水峰值冲击负荷。",
+			},
 		}
 		for _, r := range mcs {
 			var cnt int64
@@ -2257,7 +3502,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 4. 调蓄池三态调度与黑臭水体监测评估台账
+		// 4. 调蓄池三态调度与黑臭水体监测评估台账（10 条：4 调蓄池 + 6 河道断面）
 		srs := []T48DrainStorageRiver{
 			{
 				RecordCode: "SR-202612-001", PlantID: pAt(0),
@@ -2279,6 +3524,13 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				DesignVolM3: 6000, CurrentVolM3: 960, StorageMode: "post_drain_flush",
 				FlushCompleted: false, SampleDate: today, OperatorName: "顾晓峰",
 				Note: "正在执行雨后抽排及池底高压冲洗作业。",
+			},
+			{
+				RecordCode: "SR-202612-007", PlantID: pAt(0),
+				RecordKind: "storage_tank", AssetName: "盘门滨水公园地下调蓄设施",
+				DesignVolM3: 15000, CurrentVolM3: 480, StorageMode: "dry_standby",
+				FlushCompleted: true, SampleDate: today, OperatorName: "陈建国",
+				Note: "真空冲洗系统自检正常，蓄水量占设计容积 3.2%。",
 			},
 			{
 				RecordCode: "SR-202612-004", PlantID: pAt(0),
@@ -2304,6 +3556,30 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				SampleDate:     today, OperatorName: "陆建明",
 				Note: "监测触发重度黑臭预警，已同步派发排口溯源与清淤活水整改。",
 			},
+			{
+				RecordCode: "SR-202612-008", PlantID: pAt(0),
+				RecordKind: "black_odorous_river", AssetName: "山塘河西段景观断面",
+				TransparencyCm: 52, DoMgL: 6.1, Nh3nMgL: 1.2, OrpMv: 205,
+				BlackOdorGrade: t48DrHyCalcBlackOdorGrade(52, 6.1, 1.2, 205),
+				SampleDate:     today, OperatorName: "王慧敏",
+				Note: "生态浮岛与活水循环运行良好，四项指标稳定优于国标。",
+			},
+			{
+				RecordCode: "SR-202612-009", PlantID: pAt(1),
+				RecordKind: "black_odorous_river", AssetName: "跨塘港中游交界断面",
+				TransparencyCm: 19, DoMgL: 2.3, Nh3nMgL: 9.2, OrpMv: 32,
+				BlackOdorGrade: t48DrHyCalcBlackOdorGrade(19, 2.3, 9.2, 32),
+				SampleDate:     today, OperatorName: "林志强",
+				Note: "氨氮与 ORP 触发轻度黑臭预警，已加大生态补水并排查沿岸企事业排口。",
+			},
+			{
+				RecordCode: "SR-202612-010", PlantID: pAt(2),
+				RecordKind: "black_odorous_river", AssetName: "元和塘支流永昌浜断面",
+				TransparencyCm: 36, DoMgL: 4.5, Nh3nMgL: 2.8, OrpMv: 148,
+				BlackOdorGrade: t48DrHyCalcBlackOdorGrade(36, 4.5, 2.8, 148),
+				SampleDate:     today, OperatorName: "顾晓峰",
+				Note: "底泥疏浚及雨污混接改造后稳定消除黑臭。",
+			},
 		}
 		for _, r := range srs {
 			var cnt int64
@@ -2317,7 +3593,117 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 5. 流域取水权与生态基流保障台账
+		// 5. 易涝点一点一策与 CSO 合流制溢流口台账（10 条：5 易涝点 + 5 CSO）
+		floodSeeds := []T49DrainFloodCso{
+			{
+				RecordCode: "FP-2026-001", PlantID: pAt(0), RecordType: "flood_point",
+				PointName: "火车站北广场下穿立交通道", DistrictName: "姑苏区",
+				ElevationM: 1.85, WarnDepthCm: 15, MaxHistDepthCm: 48,
+				MobilePumpM3H: 1500, SandbagCount: 400, DutyLeader: "周宏伟",
+				OnePointPlan: "降雨超 20mm/h 自动启动限行红灯；前移 1500m³/h 龙吸水泵车驻守东侧引道，双路电源热备并同步开启立交泵站全速强排。",
+				RainfallMm: 36.5, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				ResponseStatus: "deployed", LastDrillOrEventDate: today, Note: "汛期重点包保一类下穿立交。",
+			},
+			{
+				RecordCode: "FP-2026-002", PlantID: pAt(1), RecordType: "flood_point",
+				PointName: "星海街跨轨交下穿低洼段", DistrictName: "工业园区",
+				ElevationM: 2.10, WarnDepthCm: 20, MaxHistDepthCm: 35,
+				MobilePumpM3H: 1000, SandbagCount: 280, DutyLeader: "陆建明",
+				OnePointPlan: "液位计达 15cm 推送短信预警，达 20cm 联动交警封闭慢车道；启用移动排水子母车抽排至金鸡湖雨水总渠。",
+				RainfallMm: 42.0, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				ResponseStatus: "draining", LastDrillOrEventDate: today, Note: "强降雨过后正在收尾强排。",
+			},
+			{
+				RecordCode: "FP-2026-003", PlantID: pAt(0), RecordType: "flood_point",
+				PointName: "彩香新村老旧小区低洼院落", DistrictName: "姑苏区",
+				ElevationM: 2.25, WarnDepthCm: 15, MaxHistDepthCm: 28,
+				MobilePumpM3H: 600, SandbagCount: 350, DutyLeader: "王慧敏",
+				OnePointPlan: "由社区网格员前置防汛挡水板与 350 只沙袋，架设便携式潜水电泵就近接入 DN600 市政雨水管。",
+				RainfallMm: 18.2, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				ResponseStatus: "standby", LastDrillOrEventDate: prev5, Note: "已完成季度防汛演练。",
+			},
+			{
+				RecordCode: "FP-2026-004", PlantID: pAt(2), RecordType: "flood_point",
+				PointName: "友新高架宝带路匝道低点", DistrictName: "吴中区",
+				ElevationM: 2.02, WarnDepthCm: 20, MaxHistDepthCm: 42,
+				MobilePumpM3H: 1200, SandbagCount: 300, DutyLeader: "顾晓峰",
+				OnePointPlan: "暴雨橙色预警前置大流量移动泵车，联动上游雨水闸门错峰调蓄，清障车值守清除落叶篦污。",
+				RainfallMm: 29.4, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				ResponseStatus: "cleared", LastDrillOrEventDate: prev2, Note: "上轮降雨积水 25min 内退清。",
+			},
+			{
+				RecordCode: "FP-2026-005", PlantID: pAt(1), RecordType: "flood_point",
+				PointName: "阳澄湖西路铁路涵洞低洼处", DistrictName: "相城区",
+				ElevationM: 1.92, WarnDepthCm: 18, MaxHistDepthCm: 52,
+				MobilePumpM3H: 1800, SandbagCount: 500, DutyLeader: "陈建国",
+				OnePointPlan: "设置电子水尺与高清球机 24h 盯防，涵洞入口安装升降限高防溺水栏杆，配双机热备龙吸水。",
+				RainfallMm: 12.6, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				ResponseStatus: "standby", LastDrillOrEventDate: prev7, Note: "设备保养完好，油料储备充足。",
+			},
+			{
+				RecordCode: "CSO-2026-001", PlantID: pAt(0), RecordType: "cso_outfall",
+				PointName: "老城平江路合流制1#溢流口", DistrictName: "姑苏区",
+				ElevationM: 1.65, WarnDepthCm: 0, MaxHistDepthCm: 0,
+				MobilePumpM3H: 0, SandbagCount: 60, DutyLeader: "林志强",
+				OnePointPlan: "降雨初 15mm 优先截流至干将路地下调蓄池；超堰顶溢流时同步开启自动水质采样与受纳河道曝气补氧。",
+				RainfallMm: 46.8, OverflowMin: 95, OverflowVolM3: 3850, OverflowCodMgL: 245,
+				CodLoadKg: t49DrHyCalcCodLoadKg(3850, 245),
+				ResponseStatus: "cleared", LastDrillOrEventDate: prev2, Note: "本轮溢流已溯源登记污染负荷。",
+			},
+			{
+				RecordCode: "CSO-2026-002", PlantID: pAt(0), RecordType: "cso_outfall",
+				PointName: "齐门外护城河合流溢流闸门", DistrictName: "姑苏区",
+				ElevationM: 1.58, WarnDepthCm: 0, MaxHistDepthCm: 0,
+				MobilePumpM3H: 0, SandbagCount: 80, DutyLeader: "周宏伟",
+				OnePointPlan: "采用智能限流堰与雨污分流截流井联动控制，超汛限水位自动记录历时与溢流量。",
+				RainfallMm: 52.3, OverflowMin: 128, OverflowVolM3: 5200, OverflowCodMgL: 268,
+				CodLoadKg: t49DrHyCalcCodLoadKg(5200, 268),
+				ResponseStatus: "draining", LastDrillOrEventDate: today, Note: "重点监测 CSO 排口，COD 负荷较高。",
+			},
+			{
+				RecordCode: "CSO-2026-003", PlantID: pAt(1), RecordType: "cso_outfall",
+				PointName: "斜塘老镇西岸2#溢流堰口", DistrictName: "工业园区",
+				ElevationM: 1.72, WarnDepthCm: 0, MaxHistDepthCm: 0,
+				MobilePumpM3H: 0, SandbagCount: 50, DutyLeader: "陆建明",
+				OnePointPlan: "与斜塘河口调蓄池联调，雨后 24 小时内将初期雨水抽排回污水厂处理。",
+				RainfallMm: 38.0, OverflowMin: 64, OverflowVolM3: 2420, OverflowCodMgL: 196,
+				CodLoadKg: t49DrHyCalcCodLoadKg(2420, 196),
+				ResponseStatus: "cleared", LastDrillOrEventDate: prev3, Note: "经调蓄削减约 62% 初期污染负荷。",
+			},
+			{
+				RecordCode: "CSO-2026-004", PlantID: pAt(2), RecordType: "cso_outfall",
+				PointName: "木渎古镇南街合流溢流排口", DistrictName: "吴中区",
+				ElevationM: 1.78, WarnDepthCm: 0, MaxHistDepthCm: 0,
+				MobilePumpM3H: 0, SandbagCount: 40, DutyLeader: "顾晓峰",
+				OnePointPlan: "配置拦渣格栅与浮筒式液位监测仪，溢流发生时自动联动下游活水泵站稀释。",
+				RainfallMm: 31.2, OverflowMin: 48, OverflowVolM3: 1680, OverflowCodMgL: 215,
+				CodLoadKg: t49DrHyCalcCodLoadKg(1680, 215),
+				ResponseStatus: "standby", LastDrillOrEventDate: prev5, Note: "堰口清渣已完成，晴天无溢流。",
+			},
+			{
+				RecordCode: "CSO-2026-005", PlantID: pAt(2), RecordType: "cso_outfall",
+				PointName: "枫桥南街运河侧合流溢流口", DistrictName: "高新区",
+				ElevationM: 1.68, WarnDepthCm: 0, MaxHistDepthCm: 0,
+				MobilePumpM3H: 0, SandbagCount: 70, DutyLeader: "陈建国",
+				OnePointPlan: "依托截流干管提升泵站动态降水位预腾空，最大限度压减暴雨溢流历时。",
+				RainfallMm: 44.5, OverflowMin: 82, OverflowVolM3: 3140, OverflowCodMgL: 232,
+				CodLoadKg: t49DrHyCalcCodLoadKg(3140, 232),
+				ResponseStatus: "deployed", LastDrillOrEventDate: today, Note: "强降雨预警期间严阵以待。",
+			},
+		}
+		for _, r := range floodSeeds {
+			var cnt int64
+			if err := tx.Model(&T49DrainFloodCso{}).Where("record_code = ?", r.RecordCode).Count(&cnt).Error; err != nil {
+				return err
+			}
+			if cnt == 0 {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		// 6. 流域取水权与生态基流保障台账（6 条）
 		ecoSeeds := []struct {
 			code, basin, ctrl, period, recorder, measure, note string
 			plantIdx                                           int
@@ -2327,6 +3713,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			{"EF-202612-002", "吴淞江流域", "吴淞江排涝泵站控制断面", month, "陆建明", "按周动态校核引排调度方案", "实测流量接近生态基流上浮 10% 警戒带。", 1, 2400, 1980, 18.0, 18.8},
 			{"EF-202612-003", "太湖胥口水系", "胥口节制闸生态考核断面", month, "王慧敏", "", "受枯水期来水偏少影响，当前下泄流量低于核定基流，须立即补水调度。", 0, 1500, 1410, 10.0, 7.6},
 			{"EF-202612-004", "京杭大运河苏州段", "枫桥控制断面", month, "顾晓峰", "常态化开启引清调水通道", "生态基流保障率保持 100%。", 2, 3200, 2240, 22.0, 26.5},
+			{"EF-202612-005", "金鸡湖—斜塘河水系", "斜塘河节制闸生态断面", month, "陈建国", "启动金鸡湖生态活水轮换补水", "保障率稳定达标，有效改善下游水动力条件。", 1, 1600, 1120, 8.5, 11.2},
+			{"EF-202612-006", "太浦河引水通道", "七都跨省断面考核点", month, "周宏伟", "按流域联调指令动态核减非紧急取水", "取水权配额余量充足，生态下泄流量高于核定目标 18%。", 2, 4200, 2960, 28.0, 33.4},
 		}
 		for _, s := range ecoSeeds {
 			var cnt int64
@@ -2350,7 +3738,42 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 6. 河湖长巡河与闸泵维养台账
+		// 7. 现代化灌区干-支-斗三级轮灌配水与水价计量台账（7 条）
+		irrSeeds := []struct {
+			code, district, hierarchy, crop, round, drought, stage, mgr, note string
+			plantIdx                                                          int
+			area, head, quota, deliv, price, surcharge                        float64
+		}{
+			{"IRR-2026-001", "吴中太湖生态灌区", "西干渠 → 二支渠 → 陆巷3#斗口", "水稻", "第3轮灌", "mild", "settled", "周宏伟", "现代化防渗衬砌渠道运行平稳，渠系水利用系数高于 0.60 标杆。", 0, 2.45, 160.0, 105.0, 102.4, 0.12, 1.5},
+			{"IRR-2026-002", "常熟白茆灌区", "北干渠 → 四支渠 → 莫城1#斗口", "冬小麦", "第2轮灌", "normal", "settled", "顾晓峰", "本轮水量略超核定定额 18.0 万m³，按 1.5 倍执行超定额累进加价。", 1, 3.10, 210.0, 118.0, 136.0, 0.12, 1.5},
+			{"IRR-2026-003", "张家港永联灌区", "江边总干渠 → 一支渠 → 永合2#斗口", "设施蔬菜", "第4轮灌", "normal", "settled", "林志强", "支渠老旧土渠渗漏偏大，利用系数跌破 0.55 预警线，已列入防渗改造计划。", 2, 1.35, 125.0, 72.0, 64.5, 0.14, 1.6},
+			{"IRR-2026-004", "吴中太湖生态灌区", "东干渠 → 一支渠 → 东山茶园5#斗口", "太湖翠竹茶园", "第1轮灌", "moderate", "irrigating", "王慧敏", "抗旱保茶关键期实行分时段滴灌精配。", 0, 0.85, 68.0, 48.0, 43.2, 0.15, 1.5},
+			{"IRR-2026-005", "常熟白茆灌区", "南干渠 → 三支渠 → 古里4#斗口", "水稻", "第3轮灌", "mild", "irrigating", "陈建国", "斗口一体化测控闸门实时计量下放中。", 1, 2.80, 190.0, 120.0, 100.8, 0.12, 1.5},
+			{"IRR-2026-006", "昆山锦溪现代化灌区", "淀山湖干渠 → 二支渠 → 计家墩2#斗口", "水稻", "第4轮灌", "normal", "planned", "陆建明", "已完成轮灌配水调度令编制，待开启干渠节制闸。", 2, 1.95, 140.0, 92.0, 0, 0.12, 1.5},
+			{"IRR-2026-007", "太仓沙溪生态灌区", "杨林干渠 → 五支渠 → 庄西1#斗口", "冬小麦", "第2轮灌", "severe", "settled", "周宏伟", "重旱应急配水，末级支渠渗漏损失偏高且超定额 12 万m³，同步预警。", 1, 2.20, 180.0, 82.0, 94.0, 0.12, 1.8},
+		}
+		for _, s := range irrSeeds {
+			var cnt int64
+			if err := tx.Model(&T49HydroIrrigationPlan{}).Where("plan_code = ?", s.code).Count(&cnt).Error; err != nil {
+				return err
+			}
+			if cnt == 0 {
+				eff, feeWan := t49DrHyCalcIrrigation(s.head, s.quota, s.deliv, s.price, s.surcharge)
+				rec := T49HydroIrrigationPlan{
+					PlanCode: s.code, PlantID: pAt(s.plantIdx), DistrictName: s.district,
+					CanalHierarchy: s.hierarchy, CropType: s.crop, IrrAreaWanMu: s.area,
+					RotationRound: s.round, HeadIntakeWanM3: s.head, QuotaWanM3: s.quota,
+					TerminalDeliveredWanM3: s.deliv, CanalEfficiency: eff,
+					BaseWaterPrice: s.price, ExcessSurchargeRate: s.surcharge, TotalWaterFeeWan: feeWan,
+					DroughtLevel: s.drought, Stage: s.stage, ManagerName: s.mgr, Note: s.note,
+				}
+				if err := tx.Create(&rec).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		// 8. 河湖长巡河“四乱”与闸泵维养台账（10 条：5 巡河 + 5 闸泵）
 		rgs := []T48HydroRiverGate{
 			{
 				ItemCode: "RG-202612-001", PlantID: pAt(0),
@@ -2363,8 +3786,31 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 			{
 				ItemCode: "RG-202612-002", PlantID: pAt(1),
 				ItemKind: "river_patrol", RiverOrStationName: "斜塘河东岸生态缓冲带",
-				ChiefOrMaintainer: "王慧敏", IssueOrTaskTitle: "发现疑似施工泥浆水临时漫溢隐患点",
+				ChiefOrMaintainer: "王慧敏", IssueOrTaskTitle: "疑似施工泥浆水临时漫溢“乱堆”隐患点",
 				Severity: "high", PatrolOrMaintDate: today, DueDate: next5,
+				RectifyMeasure: "", PhotoVoucherNo: "", Status: "open",
+			},
+			{
+				ItemCode: "RG-202612-005", PlantID: pAt(0),
+				ItemKind: "river_patrol", RiverOrStationName: "外城河齐门段北岸管理范围",
+				ChiefOrMaintainer: "林志强", IssueOrTaskTitle: "岸线违搭临时渔具棚“乱建”整改交办",
+				Severity: "high", PatrolOrMaintDate: prev5, DueDate: next5,
+				RectifyMeasure: "已完成执法告知及现场拆除警戒，计划明日清障。", PhotoVoucherNo: "",
+				WorkOrderCode: "WO-RG-261216-0008", Status: "processing",
+			},
+			{
+				ItemCode: "RG-202612-006", PlantID: pAt(2),
+				ItemKind: "river_patrol", RiverOrStationName: "京杭大运河枫桥段西堤",
+				ChiefOrMaintainer: "顾晓峰", IssueOrTaskTitle: "河坡非法“乱占”菜地复绿整治验收",
+				Severity: "medium", PatrolOrMaintDate: prev10, DueDate: prev2,
+				RectifyMeasure: "清理违规菜地 280㎡ 并补植耐湿草坪与垂柳。", PhotoVoucherNo: "IMG-FQ-20261206",
+				Status: "closed", VerifierName: "周宏伟",
+			},
+			{
+				ItemCode: "RG-202612-007", PlantID: pAt(1),
+				ItemKind: "river_patrol", RiverOrStationName: "阳澄湖西湖岸滩涂",
+				ChiefOrMaintainer: "陈建国", IssueOrTaskTitle: "发现未经许可“乱采”围网养殖残桩清理",
+				Severity: "medium", PatrolOrMaintDate: prev2, DueDate: next10,
 				RectifyMeasure: "", PhotoVoucherNo: "", Status: "open",
 			},
 			{
@@ -2373,7 +3819,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ChiefOrMaintainer: "苏州水利闸泵运维中心", IssueOrTaskTitle: "2号孔启闭机钢丝绳防腐涂油与行程限位校验",
 				Severity: "medium", PatrolOrMaintDate: prev3, DueDate: next10,
 				RectifyMeasure: "已完成钢丝绳去锈涂油，待复测启闭行程零位。", PhotoVoucherNo: "",
-				Status: "processing",
+				WorkOrderCode: "WO-RG-261217-0011", Status: "processing",
 			},
 			{
 				ItemCode: "RG-202612-004", PlantID: pAt(2),
@@ -2381,6 +3827,30 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ChiefOrMaintainer: "苏州水利闸泵运维中心", IssueOrTaskTitle: "1#、3#轴流泵电机绝缘电阻测试及拍门密封核查",
 				Severity: "high", PatrolOrMaintDate: prev7, DueDate: next5,
 				RectifyMeasure: "", PhotoVoucherNo: "", Status: "open",
+			},
+			{
+				ItemCode: "RG-202612-008", PlantID: pAt(0),
+				ItemKind: "gate_maint", RiverOrStationName: "胥口节制闸",
+				ChiefOrMaintainer: "太湖水系机电保障班", IssueOrTaskTitle: "液压启闭缸密封圈更换与油位补注",
+				Severity: "high", PatrolOrMaintDate: prev10, DueDate: prev3,
+				RectifyMeasure: "更换主油缸密封组件并保压试验 4h 无渗漏。", PhotoVoucherNo: "IMG-XK-20261208",
+				Status: "closed", VerifierName: "周宏伟",
+			},
+			{
+				ItemCode: "RG-202612-009", PlantID: pAt(1),
+				ItemKind: "gate_maint", RiverOrStationName: "斜塘河口排涝闸站",
+				ChiefOrMaintainer: "园区机电运维班", IssueOrTaskTitle: "PLC 远程测控终端与水位计防雷模块年度校验",
+				Severity: "low", PatrolOrMaintDate: prev3, DueDate: next5,
+				RectifyMeasure: "已更换防雷浪涌保护器，正在联调 SCADA 遥测精度。", PhotoVoucherNo: "",
+				WorkOrderCode: "WO-RG-261218-0015", Status: "processing",
+			},
+			{
+				ItemCode: "RG-202612-010", PlantID: pAt(2),
+				ItemKind: "gate_maint", RiverOrStationName: "七都跨省引水泵站",
+				ChiefOrMaintainer: "太湖水系机电保障班", IssueOrTaskTitle: "清污机齿耙链条张紧度调节与备用柴油机组带载演练",
+				Severity: "medium", PatrolOrMaintDate: prev7, DueDate: prev1,
+				RectifyMeasure: "齿耙链条张紧合格，柴发机组 30min 满载试验正常运行。", PhotoVoucherNo: "IMG-QD-20261210",
+				Status: "closed", VerifierName: "顾晓峰",
 			},
 		}
 		for _, r := range rgs {
