@@ -215,8 +215,11 @@ func init() {
 func iotBoot(h *H) {
 	time.Sleep(iotBootDelay)
 	iotEnsureBizMenu(h)
-	if err := iotSeed(h); err != nil {
-		log.Printf("[iot] seed: %v", err)
+	// 仅在启用演示数据时执行物联网演示设备播种；真实 MQTT 订阅仍独立启动。
+	if h.DemoSeedEnabled() {
+		if err := iotSeed(h); err != nil {
+			log.Printf("[iot] seed: %v", err)
+		}
 	}
 	iotReadyOnce.Do(func() { close(iotReady) })
 	if !iotEnabled() {

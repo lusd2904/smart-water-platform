@@ -276,7 +276,9 @@ func (h *H) t29d3Migrate() {
 		log.Print("[dispatch-plan] migration failed")
 		return
 	}
-	t29d3SeedPlansIfEmpty(h.DB)
+	if h.DemoSeedEnabled() {
+		t29d3SeedPlansIfEmpty(h.DB)
+	}
 }
 
 // 请求路径只检查依赖，不迁移、不生成种子。

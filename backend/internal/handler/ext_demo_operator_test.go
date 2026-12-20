@@ -97,3 +97,32 @@ func TestBindDemoOperatorRecords(t *testing.T) {
 		t.Fatalf("unrelated inspections modified: bound=%+v other=%+v", gotInsBound, gotInsOther)
 	}
 }
+
+func TestDemoOperatorSkippedWhenDemoSeedDisabled(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:demo_operator_disabled?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&model.Org{}, &model.Plant{}, &model.Role{}, &model.User{}, &SwMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	org := model.Org{Path: "/1/2/"}
+	db.Create(&org)
+	role := model.Role{Code: "operator", Name: "运行班组"}
+	db.Create(&role)
+	db.Create(&model.User{Username: "jinhu", Name: "厂长", Password: "synthetic-hash-marker", OrgID: org.ID, RoleID: role.ID})
+
+	disabled := false
+	h := &H{DB: db, DemoSeed: &disabled}
+	h.registerDemoOperator()
+
+	var userCnt, migCnt int64
+	db.Model(&model.User{}).Where("username = ?", "banzu").Count(&userCnt)
+	db.Model(&SwMigration{}).Where("`key` IN ?", []string{"t25_opt_operator_user", "t25_opt_operator_bind"}).Count(&migCnt)
+	if userCnt != 0 {
+		t.Fatalf("expected no banzu user when DemoSeed=false, got %d", userCnt)
+	}
+	if migCnt != 0 {
+		t.Fatalf("expected no sw_migrations keys written when DemoSeed=false, got %d", migCnt)
+	}
+}

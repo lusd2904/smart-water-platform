@@ -66,6 +66,10 @@ func p5bMigrate(h *H) error {
 	if err := h.DB.AutoMigrate(&P5BDrCatalog{}, &P5BSupCatalog{}, &P5BHydCatalog{}, &SwMigration{}); err != nil {
 		return err
 	}
+	// 关闭演示数据开关时跳过 P5 目录演示播种，且不写入 sw_migrations 键。
+	if !h.DemoSeedEnabled() {
+		return nil
+	}
 	_, err := h.migrateOnce(p5bMigration, func(tx *gorm.DB) error {
 		var plants []model.Plant
 		// Up to ten plants x three objects x fifteen kinds + at most sixty reservoir files <= 510; 8 plants x 3 x 15 + 12 reservoirs = 372 rows.

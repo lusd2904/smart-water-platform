@@ -184,6 +184,10 @@ func mdMigrate(h *H) {
 	if err := h.mdSeedMetrics(); err != nil {
 		log.Printf("[metric-dict] metrics: %v", err)
 	}
+	// 排污许可限值默认演示行仅在启用演示数据时写入；静态指标口径定义 mdSeedMetrics 始终保留。
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	if err := h.mdSeedPermits(); err != nil {
 		log.Printf("[metric-dict] permits: %v", err)
 	}

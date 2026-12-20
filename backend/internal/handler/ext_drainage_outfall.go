@@ -319,6 +319,9 @@ func drOutfallExtMigrate(h *H) {
 		log.Printf("[drainage-outfall] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	drSeedOutfallMetaIfEmpty(h)
 	drSeedBlackOdorIfEmpty(h)
 }

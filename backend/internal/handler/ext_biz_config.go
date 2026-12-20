@@ -174,7 +174,9 @@ func (h *H) bizRegConfig(g *gin.RouterGroup) {
 	bizR(g, "POST", "/report-tpls", "新增报表模板", bizNeed("config.edit"), h.bizReportTplSave)
 	bizR(g, "PUT", "/report-tpls/:id", "修改报表模板", bizNeed("config.edit"), h.bizReportTplSave)
 	bizR(g, "GET", "/report-tpls/:id/preview", "报表模板预览", h.bizReportTplPreview)
-	h.bizSeedConfig()
+	if h.DemoSeedEnabled() {
+		h.bizSeedConfig()
+	}
 }
 
 // ---------------------------------------------------------------- 表单设计

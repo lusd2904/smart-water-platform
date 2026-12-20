@@ -422,6 +422,10 @@ func hydF1Migrate(h *H) error {
 	if err := h.DB.AutoMigrate(&SwMigration{}, &HydReservoirFeat{}, &HydStorageCurve{}, &HydGateCurve{}, &HydSafetyPoint{}, &HydAppraisal{}); err != nil {
 		return err
 	}
+	// 关闭演示数据开关时跳过播种，且不写入 sw_migrations 键。
+	if !h.DemoSeedEnabled() {
+		return nil
+	}
 	var n int64
 	if err := h.DB.Model(&HydReservoir{}).Count(&n).Error; err != nil {
 		return err

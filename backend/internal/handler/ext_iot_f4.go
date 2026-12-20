@@ -68,6 +68,10 @@ func (h *H) iotF4Install() error {
 	if err := h.DB.AutoMigrate(&IotF4AlarmRule{}, &SwMigration{}); err != nil {
 		return err
 	}
+	// 关闭演示数据开关时跳过告警联动演示规则播种，且不写入 sw_migrations 键。
+	if !h.DemoSeedEnabled() {
+		return nil
+	}
 	_, err := h.migrateOnce(iotF4MigKey, iotF4SeedRules)
 	return err
 }

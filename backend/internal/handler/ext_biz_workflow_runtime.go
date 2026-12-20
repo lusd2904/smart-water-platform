@@ -192,7 +192,7 @@ func (h *H) t29b7Register(a *gin.RouterGroup) {
 }
 
 func (h *H) t29b7SeedOnce() {
-	if h.DB == nil {
+	if h.DB == nil || !h.DemoSeedEnabled() {
 		return
 	}
 	for _, d := range bizFlowDefaults {

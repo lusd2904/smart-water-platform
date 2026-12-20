@@ -259,6 +259,9 @@ func hydMigrate(h *H) {
 		log.Printf("[hydro] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var n int64
 	h.DB.Model(&HydStation{}).Count(&n)
 	if n > 0 {

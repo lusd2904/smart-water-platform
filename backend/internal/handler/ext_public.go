@@ -412,6 +412,10 @@ func (h *H) pubSetup() error {
 	if err := h.DB.AutoMigrate(&PubAppeal{}, &PubDiscloseItem{}, &PubDiscloseRecord{}, &PubSession{}, &PubBooking{}, &PubScience{}); err != nil {
 		return err
 	}
+	// 关闭演示数据开关时仅保留建表迁移，跳过公众服务 4 步演示造数。
+	if !h.DemoSeedEnabled() {
+		return nil
+	}
 	plants := h.pubPlantAll()
 	if len(plants) == 0 {
 		return nil // 空库由 seed 负责，下次启动再造

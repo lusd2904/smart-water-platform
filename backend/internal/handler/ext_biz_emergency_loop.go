@@ -286,6 +286,10 @@ func (h *H) t29b6Register(a *gin.RouterGroup) {
 
 // t29b6SeedOnce 仅在表为空时一次性写入初始应急队伍与示例调拨单，不定时写入
 func (h *H) t29b6SeedOnce() {
+	// 关闭演示数据开关时跳过播种，且不写入 sw_migrations 键（保留 RBAC 按钮迁移）。
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	if _, err := h.migrateOnce("t29b6_seed_teams_v1", func(tx *gorm.DB) error {
 		var cnt int64
 		tx.Model(&t29b6EmergencyTeam{}).Count(&cnt)

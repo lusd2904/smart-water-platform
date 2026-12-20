@@ -420,6 +420,9 @@ func supT25Migrate(h *H) {
 		log.Printf("[supply-t25] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var plN int64
 	h.DB.Model(&SupPlant{}).Count(&plN)
 	if plN == 0 {

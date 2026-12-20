@@ -471,8 +471,12 @@ func drMigrate(h *H) {
 		log.Printf("[drainage] rural sample source migration: %v", err)
 		return
 	}
-	drSeedExtra(h)
 	drDispatchSimMigrate(h)
+	// 关闭演示数据开关时仅保留建表、检查井视窗索引与数据规范迁移，跳过排水演示造数。
+	if !h.DemoSeedEnabled() {
+		return
+	}
+	drSeedExtra(h)
 	var n int64
 	h.DB.Model(&DrWaterlogPoint{}).Count(&n)
 	if n > 0 {

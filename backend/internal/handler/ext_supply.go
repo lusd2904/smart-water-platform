@@ -227,6 +227,9 @@ func supMigrate(h *H) {
 		log.Printf("[supply] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var n int64
 	h.DB.Model(&SupPlant{}).Count(&n)
 	if n > 0 {

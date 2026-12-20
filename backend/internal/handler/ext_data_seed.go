@@ -23,6 +23,10 @@ func dataMigrate(h *H) {
 		log.Printf("[data] automigrate: %v", err)
 		return
 	}
+	// 关闭演示数据开关时仅保留建表迁移，跳过 12 步演示造数与指标调度播种。
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var plants []model.Plant
 	h.DB.Order("id").Find(&plants)
 	now := time.Now().Truncate(time.Minute)

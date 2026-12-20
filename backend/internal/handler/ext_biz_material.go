@@ -168,7 +168,9 @@ func (h *H) bizRegMaterial(g *gin.RouterGroup) {
 	bizR(g, "POST", "/purchases", "提交采购申请", bizNeed("material.purchase.apply"), h.bizPurchaseCreate)
 	bizR(g, "POST", "/purchases/:id/approve", "采购审批", bizNeed("material.purchase.approve"), h.bizPurchaseApprove)
 	bizR(g, "POST", "/purchases/:id/receive", "采购到货入库", bizNeed("material.txn"), h.bizPurchaseReceive)
-	h.bizSeedMaterial()
+	if h.DemoSeedEnabled() {
+		h.bizSeedMaterial()
+	}
 }
 
 // ---------------------------------------------------------------- 物资台账

@@ -125,7 +125,9 @@ func drTwinMigrate(h *H) {
 		log.Printf("[drainage-twin] automigrate: %v", err)
 		return
 	}
-	drSeedHouseholdTelemetryIfEmpty(h)
+	if h.DemoSeedEnabled() {
+		drSeedHouseholdTelemetryIfEmpty(h)
+	}
 }
 
 func drSeedHouseholdTelemetryIfEmpty(h *H) {

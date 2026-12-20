@@ -127,7 +127,9 @@ func drPumpExtMigrate(h *H) {
 		log.Printf("[drainage-pump] automigrate: %v", err)
 		return
 	}
-	drSeedPumpEnvIfEmpty(h)
+	if h.DemoSeedEnabled() {
+		drSeedPumpEnvIfEmpty(h)
+	}
 }
 
 // 仅在接口读取时消费新的实测快照；不启动轮询器，不修改物联网最新值表。

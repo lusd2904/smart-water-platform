@@ -159,6 +159,10 @@ func hydF2Migrate(h *H) {
 		log.Printf("[hydro-f2] migration table: %v", err)
 		return
 	}
+	// 关闭演示数据开关时跳过播种，且不写入 sw_migrations 键。
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var n int64
 	if err := h.DB.Model(&HydLevee{}).Count(&n).Error; err != nil {
 		log.Printf("[hydro-f2] levees: %v", err)

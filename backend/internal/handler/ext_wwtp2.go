@@ -165,7 +165,9 @@ func init() {
 		if err := h.DB.AutoMigrate(&WwControlLog{}, &WwGasReading{}, &WwConfinedPermit{}, &WwHazard{}, &WwEmergencyPlan{}, &WwDrill{}, &WwStaff{}); err != nil {
 			fmt.Println("wwtp2 automigrate:", err)
 		}
-		h.w2Seed()
+		if h.DemoSeedEnabled() {
+			h.w2Seed()
+		}
 		a.GET("/wwtp/control/:id/suggest", h.w2Suggest)
 		a.POST("/wwtp/control/:id/adopt", mw.RequirePerm(h.DB, "control.issue"), h.w2Adopt)
 		a.GET("/wwtp/control/logs", h.w2ControlLogs)
@@ -487,7 +489,9 @@ func (h *H) w2Suggest(c *gin.Context) {
 	if !ok {
 		return
 	}
-	h.wwEnsureT25Seeds()
+	if h.DemoSeedEnabled() {
+		h.wwEnsureT25Seeds()
+	}
 	var pl model.Plant
 	h.DB.First(&pl, id)
 	loc := eqLoc()
