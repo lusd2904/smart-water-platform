@@ -1,0 +1,17 @@
+[package]
+name = "sw-iot-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sw-iot-core = { path = "../core" }
+async-trait.workspace = true
+chrono.workspace = true
+dashmap.workspace = true
+redis.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

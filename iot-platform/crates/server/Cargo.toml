@@ -1,0 +1,22 @@
+[package]
+name = "sw-iot-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sw-iot-core = { path = "../core" }
+sw-iot-protocols = { path = "../protocols" }
+sw-iot-storage = { path = "../storage" }
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+dashmap.workspace = true
+rumqttc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true

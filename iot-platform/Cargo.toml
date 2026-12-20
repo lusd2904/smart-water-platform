@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/protocols"]
+members = ["crates/core", "crates/protocols", "crates/storage", "crates/server"]
 
 [workspace.package]
 edition = "2021"
@@ -17,3 +17,13 @@ sha2 = "0.10"
 hex = "0.4"
 bytes = "1"
 subtle = "2"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "mysql", "chrono", "json", "tls-rustls-ring"] }
+axum = "0.8"
+rumqttc = { version = "0.24", default-features = false, features = ["use-rustls"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4"] }
+url = "2"
