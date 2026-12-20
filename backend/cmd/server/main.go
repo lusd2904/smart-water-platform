@@ -19,6 +19,7 @@ import (
 	"swplatform/internal/db"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
+	"swplatform/internal/migrate"
 	"swplatform/internal/seed"
 	"swplatform/internal/ts"
 
@@ -74,6 +75,8 @@ func main() {
 		log.Fatalf("数据库连接初始化失败: %v", err)
 	}
 	var demoPolishReady atomic.Bool
+	var schemaVersion atomic.Value
+	schemaVersion.Store("")
 	syncDemoPolish := strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SYNC_DEMO_POLISH")), "true")
 	if !cfg.SeedDemo {
 		demoPolishReady.Store(true)
@@ -111,9 +114,21 @@ func main() {
 		if ready {
 			status = "ready"
 		}
-		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": status, "ready": ready, "cache": cacheStore.Mode()}})
+		schemaVer, _ := schemaVersion.Load().(string)
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": status, "ready": ready, "cache": cacheStore.Mode(), "schemaVersion": schemaVer}})
 	})
 	h.Register(r)
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SKIP_SQL_MIGRATE")), "true") {
+		migRes, err := migrate.Run(context.Background(), g)
+		if err != nil {
+			log.Fatalf("[migrate] SQL 迁移失败: %v", err)
+		}
+		schemaVersion.Store(migRes.LatestVersion)
+		log.Printf("[migrate] SQL 迁移完成 version=%s applied=%v duration=%dms", migRes.LatestVersion, migRes.Applied, migRes.DurationMs)
+	} else {
+		schemaVersion.Store(migrate.LatestVersion(context.Background(), g))
+		log.Printf("[migrate] 已按 SW_SKIP_SQL_MIGRATE=true 跳过自动 SQL 迁移")
+	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	var polishDone chan struct{}
 	handler.RegisterShutdown(func() {
