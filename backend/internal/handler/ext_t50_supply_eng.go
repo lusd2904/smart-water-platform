@@ -239,7 +239,7 @@ type T50PipeValve struct {
 	ZoneCode         string  `gorm:"column:zone_code;size:48;index" json:"zoneCode"`
 	PipeDn           int     `gorm:"column:pipe_dn" json:"pipeDn"`
 	ValveType        string  `gorm:"column:valve_type;size:24;index" json:"valveType"` // gate|butterfly|prv|air|check
-	TurnDir          string  `gorm:"column:turn_dir;size:16" json:"turnDir"`         // clockwise|ccw
+	TurnDir          string  `gorm:"column:turn_dir;size:16" json:"turnDir"`           // clockwise|ccw
 	FullTurns        int     `gorm:"column:full_turns" json:"fullTurns"`
 	CurrentTurns     int     `gorm:"column:current_turns" json:"currentTurns"`
 	OpenPct          float64 `gorm:"column:open_pct" json:"openPct"`
@@ -1127,19 +1127,19 @@ func (h *H) t50SupEngInstallAdvance(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Action            string  `json:"action"` // survey|quote|start|test-accept|connect|reject
-		SurveyCoord       string  `json:"surveyCoord"`
-		SurveyorName      string  `json:"surveyorName"`
-		ApproverName      string  `json:"approverName"`
-		RedlineOutsideFee float64 `json:"redlineOutsideFee"`
-		InsideBudgetWan   float64 `json:"insideBudgetWan"`
-		PaidFlag          *bool   `json:"paidFlag"`
-		PressureTestMpa   float64 `json:"pressureTestMpa"`
-		DisinfectClMgL    float64 `json:"disinfectClMgL"`
-		DisinfectHours    float64 `json:"disinfectHours"`
+		Action            string   `json:"action"` // survey|quote|start|test-accept|connect|reject
+		SurveyCoord       string   `json:"surveyCoord"`
+		SurveyorName      string   `json:"surveyorName"`
+		ApproverName      string   `json:"approverName"`
+		RedlineOutsideFee float64  `json:"redlineOutsideFee"`
+		InsideBudgetWan   float64  `json:"insideBudgetWan"`
+		PaidFlag          *bool    `json:"paidFlag"`
+		PressureTestMpa   float64  `json:"pressureTestMpa"`
+		DisinfectClMgL    float64  `json:"disinfectClMgL"`
+		DisinfectHours    float64  `json:"disinfectHours"`
 		ElapsedDays       *float64 `json:"elapsedDays"`
-		RejectReason      string  `json:"rejectReason"`
-		Note              string  `json:"note"`
+		RejectReason      string   `json:"rejectReason"`
+		Note              string   `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.Fail(c, http.StatusBadRequest, "流转参数解析失败")
@@ -2370,7 +2370,7 @@ func PolishT50SupplyEngDemoData(db *gorm.DB) error {
 				SlaStatus: "on_time", DesignDn: 50, DailyDemandM3: 35.0, SurveyCoord: "东山大道南侧临时红线",
 				RedlineOutsideFee: 0, InsideBudgetWan: 0, Stage: "rejected",
 				RejectReason: "申报地块暂未取得建设工程规划许可证，待补齐证件后重新受理",
-				Note: "已一次性告知补正清单",
+				Note:         "已一次性告知补正清单",
 			},
 		}
 		for _, it := range installSeeds {
@@ -2486,19 +2486,19 @@ func PolishT50SupplyEngDemoData(db *gorm.DB) error {
 
 		// 3. 二供水箱五步洗消与 CMA 复检记录（14条）
 		cleanSeeds := []struct {
-			Code      string
-			RoomCode  string
-			DaysAgo   int
-			SoakCl    float64
-			SoakMin   int
-			Turb      float64
-			RinseCl   float64
-			ColiPass  bool
-			Status    string
-			LabNo     string
-			Exec      string
-			Verif     string
-			Note      string
+			Code     string
+			RoomCode string
+			DaysAgo  int
+			SoakCl   float64
+			SoakMin  int
+			Turb     float64
+			RinseCl  float64
+			ColiPass bool
+			Status   string
+			LabNo    string
+			Exec     string
+			Verif    string
+			Note     string
 		}{
 			{"QX-2026-001", "EG-GS-001", 195, 58.0, 35, 0.22, 0.55, true, "qualified", "CMA-3205-260101", "李建强", "陈明磊", "上次半年周期洗消合格"},
 			{"QX-2026-002", "EG-GS-002", 35, 62.0, 40, 0.16, 0.48, true, "qualified", "CMA-3205-260205", "李建强", "顾建华", "新建交付前全项消毒复检合格"},

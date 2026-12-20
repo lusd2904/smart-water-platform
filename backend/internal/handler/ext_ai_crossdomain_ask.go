@@ -1993,7 +1993,10 @@ func (h *H) aiAskVisionFalseRate(sc *mw.Scope, msg string) gin.H {
 			[]string{"今日 AI 识别事件汇总"}, nil)
 	}
 
-	type stat struct{ name string; total, confirmed, fals, pending int }
+	type stat struct {
+		name                            string
+		total, confirmed, fals, pending int
+	}
 	byAlgo := map[string]*stat{}
 	totConfirmed, totFalse, totPending := 0, 0, 0
 	for _, e := range evs {

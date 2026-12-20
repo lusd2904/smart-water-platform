@@ -1160,7 +1160,7 @@ func PolishT42PipeGisDemoData(db *gorm.DB) error {
 				"其他":    672,
 			})
 			matJSON, _ := json.Marshal(map[string]int{
-				"PE管":    24531,
+				"PE管":   24531,
 				"球墨铸铁管": 11065,
 				"钢管":    558,
 				"其他":    128,

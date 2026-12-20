@@ -1,12 +1,12 @@
 // ext_t48_polish_clean.go T48-01 存量业务数据幂等纠偏清洗器。
 //
 // 用于对已运行过 T41~T47 历史种子的存量库（MySQL/SQLite）执行幂等校准：
-//   1. 修正 t41_finance_settlements 单位错误、产能倒挂及旧 STL-T41-* 编号；
-//   2. 校准 t41_finance_power_bills 中三厂雷同 540,000 kWh 电费行；
-//   3. 校准 wwtp_permit_limits 与 t45_env_permits 一本账对齐、消除冬季氨氮 15 及「待许可证核对」；
-//   4. 升级 metric_defs 中 leak_rate_rbl 控制上限 12 -> 9（建办城〔2022〕2号）；
-//   5. 补齐 t41_hse_permits 中 working/suspended/closed 但缺审批的违章记录并清洗历史 DEMO/演示* 字样；
-//   6. 清洗 t41_lims_*、t42_hotline_tickets、t45_env_*、t45_carbon_*、t45_green_energy_ledger 遗留 DEMO 编码。
+//  1. 修正 t41_finance_settlements 单位错误、产能倒挂及旧 STL-T41-* 编号；
+//  2. 校准 t41_finance_power_bills 中三厂雷同 540,000 kWh 电费行；
+//  3. 校准 wwtp_permit_limits 与 t45_env_permits 一本账对齐、消除冬季氨氮 15 及「待许可证核对」；
+//  4. 升级 metric_defs 中 leak_rate_rbl 控制上限 12 -> 9（建办城〔2022〕2号）；
+//  5. 补齐 t41_hse_permits 中 working/suspended/closed 但缺审批的违章记录并清洗历史 DEMO/演示* 字样；
+//  6. 清洗 t41_lims_*、t42_hotline_tickets、t45_env_*、t45_carbon_*、t45_green_energy_ledger 遗留 DEMO 编码。
 //
 // 严格遵守空库守卫：db == nil 或无 plants 表或 plants 为 0 行时直接 return nil，绝不 AutoMigrate、绝不写数。
 package handler
@@ -200,16 +200,16 @@ func t48CleanPowerBills(tx *gorm.DB, plantByID map[uint]model.Plant, plantIdx ma
 		vol := t41ResolvePlantVolume(tx, p, r.PeriodMonth, loadFactor)
 		peak, flat, valley, totKwh, pFee, fFee, vFee, totFee, unitKwh, unitCost := t41CalcPowerBillByCap(p.Capacity, vol)
 		if err := tx.Model(&T41FinancePowerBill{}).Where("id = ?", r.ID).Updates(map[string]any{
-			"peak_kwh":            peak,
-			"flat_kwh":            flat,
-			"valley_kwh":          valley,
-			"total_kwh":           totKwh,
-			"peak_fee_yuan":       pFee,
-			"flat_fee_yuan":       fFee,
-			"valley_fee_yuan":     vFee,
-			"total_fee_yuan":      totFee,
-			"water_volume_wan_t":  vol,
-			"unit_kwh_per_t":      unitKwh,
+			"peak_kwh":             peak,
+			"flat_kwh":             flat,
+			"valley_kwh":           valley,
+			"total_kwh":            totKwh,
+			"peak_fee_yuan":        pFee,
+			"flat_fee_yuan":        fFee,
+			"valley_fee_yuan":      vFee,
+			"total_fee_yuan":       totFee,
+			"water_volume_wan_t":   vol,
+			"unit_kwh_per_t":       unitKwh,
 			"unit_cost_yuan_per_t": unitCost,
 		}).Error; err != nil {
 			return err

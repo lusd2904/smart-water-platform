@@ -1011,16 +1011,16 @@ func (h *H) t48WwtpOverview(c *gin.Context) {
 			pacCnt++
 		}
 		powerSeries = append(powerSeries, gin.H{
-			"plantId":     p.PlantID,
-			"plantName":   pnames[p.PlantID],
-			"period":      p.Period,
-			"planPower":   p.PlanPowerKwhM3,
-			"actualPower": p.ActualPowerKwhM3,
-			"planCarbon":  p.PlanCarbonGM3,
+			"plantId":      p.PlantID,
+			"plantName":    pnames[p.PlantID],
+			"period":       p.Period,
+			"planPower":    p.PlanPowerKwhM3,
+			"actualPower":  p.ActualPowerKwhM3,
+			"planCarbon":   p.PlanCarbonGM3,
 			"actualCarbon": p.ActualCarbonGM3,
-			"planPac":     p.PlanPacGM3,
-			"actualPac":   p.ActualPacGM3,
-			"loadRatePct": p.LoadRatePct,
+			"planPac":      p.PlanPacGM3,
+			"actualPac":    p.ActualPacGM3,
+			"loadRatePct":  p.LoadRatePct,
 		})
 	}
 	var planCompletionPct any
@@ -2288,32 +2288,71 @@ func (h *H) t48WwtpBioDiagDetail(c *gin.Context) {
 	metrics := []gin.H{
 		{
 			"key": "svi", "name": "污泥体积指数 SVI", "value": rec.SviMlG, "unit": "mL/g",
-			"target": "80 ~ 150", "status": func() string { if rec.SviMlG > 150 { return "red" }; if rec.SviMlG < 60 { return "orange" }; return "green" }(),
+			"target": "80 ~ 150", "status": func() string {
+				if rec.SviMlG > 150 {
+					return "red"
+				}
+				if rec.SviMlG < 60 {
+					return "orange"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("%.1f%% × 10000 / %.0f = %.2f mL/g", rec.Sv30Pct, rec.MlssMgL, rec.SviMlG),
 		},
 		{
 			"key": "fm", "name": "污泥负荷食微比 F:M", "value": rec.FmRatio, "unit": "kgBOD5/(kgMLVSS·d)",
-			"target": "0.05 ~ 0.18", "status": func() string { if rec.FmRatio > 0.18 || rec.FmRatio < 0.05 { return "orange" }; return "green" }(),
+			"target": "0.05 ~ 0.18", "status": func() string {
+				if rec.FmRatio > 0.18 || rec.FmRatio < 0.05 {
+					return "orange"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("(%.0f × %.1f) / (%.0f × %.0f × %.2f) = %.3f", rec.InflowM3D, rec.InBod5MgL, rec.AerobicVolM3, rec.MlssMgL, rec.MlvssRatio, rec.FmRatio),
 		},
 		{
 			"key": "cn", "name": "进水碳氮比 C/N (BOD5/TN)", "value": rec.CnRatio, "unit": "-",
-			"target": "≥ 4.0", "status": func() string { if rec.CnRatio < 4.0 { return "orange" }; return "green" }(),
+			"target": "≥ 4.0", "status": func() string {
+				if rec.CnRatio < 4.0 {
+					return "orange"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("%.1f / %.1f = %.2f", rec.InBod5MgL, rec.InTnMgL, rec.CnRatio),
 		},
 		{
 			"key": "airWater", "name": "精确曝气气水比", "value": rec.AirWaterRatio, "unit": "Nm³/m³",
-			"target": "4.0 ~ 6.5（>7.0 过曝气）", "status": func() string { if rec.AirWaterRatio > 7.0 { return "red" }; if rec.AirWaterRatio > 6.5 { return "orange" }; return "green" }(),
+			"target": "4.0 ~ 6.5（>7.0 过曝气）", "status": func() string {
+				if rec.AirWaterRatio > 7.0 {
+					return "red"
+				}
+				if rec.AirWaterRatio > 6.5 {
+					return "orange"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("%.0f / %.0f = %.2f", rec.AirFlowNm3D, rec.InflowM3D, rec.AirWaterRatio),
 		},
 		{
 			"key": "carbon", "name": "乙酸钠碳源 理论/实投", "value": rec.TheoryCarbonKgD, "actual": rec.ActualCarbonKgD, "savePct": rec.CarbonSavePct, "saveKg": httputil.Round2(saveKg), "unit": "kg/d",
-			"target": "偏差 ≤ 25%", "status": func() string { if rec.ActualCarbonKgD > 0 && rec.CarbonSavePct > 25 { return "red" }; return "green" }(),
+			"target": "偏差 ≤ 25%", "status": func() string {
+				if rec.ActualCarbonKgD > 0 && rec.CarbonSavePct > 25 {
+					return "red"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("ΔTN=%.1f mg/L，缺口折算理论 %.1f kg/d，实投 %.1f kg/d（节药空间 %.1f%%）", deltaTn, rec.TheoryCarbonKgD, rec.ActualCarbonKgD, rec.CarbonSavePct),
 		},
 		{
 			"key": "alp", "name": "化学除磷铝磷摩尔比 Al/P", "value": rec.AlPMolarRatio, "unit": "mol/mol",
-			"target": "1.5 ~ 2.5（>3.0 过投）", "status": func() string { if rec.AlPMolarRatio > 3.0 { return "red" }; if rec.AlPMolarRatio > 2.5 { return "orange" }; return "green" }(),
+			"target": "1.5 ~ 2.5（>3.0 过投）", "status": func() string {
+				if rec.AlPMolarRatio > 3.0 {
+					return "red"
+				}
+				if rec.AlPMolarRatio > 2.5 {
+					return "orange"
+				}
+				return "green"
+			}(),
 			"formula": fmt.Sprintf("实投10%% PAC %.0f kg/d，按25%%化学除磷核算 Al/P = %.2f", rec.ActualPacKgD, rec.AlPMolarRatio),
 		},
 	}
@@ -3230,30 +3269,30 @@ func (h *H) t48WwtpSupplyLogDetail(c *gin.Context) {
 		}
 	}
 	statement := gin.H{
-		"statementNo":       "STM-" + rec.LogCode,
-		"period":            rec.Period,
-		"supplierName":      pnames[rec.PlantID],
-		"customerName":      rec.CustomerName,
-		"contractNo":        contractNo,
-		"pipelineDn":        pipelineDn,
-		"contactName":       contactName,
-		"standardCode":      stdCode,
-		"standardTitle":     stdTitle,
-		"suppliedWanM3":     rec.SuppliedWanM3,
-		"selfUsedWanM3":     rec.SelfUsedWanM3,
-		"unitPriceYuan":     rec.UnitPriceYuan,
-		"amountWanYuan":     rec.RevenueWan,
-		"amountYuan":        httputil.Round2(rec.RevenueWan * 10000.0),
-		"freshWaterRefYuan": t48WwtpFreshWaterRefPrice,
-		"savedUnitYuan":     httputil.Round2(savedUnit),
-		"freshWaterSavedWan": rec.FreshWaterSavedWan,
-		"qualityPass":       rec.QualityPass,
+		"statementNo":         "STM-" + rec.LogCode,
+		"period":              rec.Period,
+		"supplierName":        pnames[rec.PlantID],
+		"customerName":        rec.CustomerName,
+		"contractNo":          contractNo,
+		"pipelineDn":          pipelineDn,
+		"contactName":         contactName,
+		"standardCode":        stdCode,
+		"standardTitle":       stdTitle,
+		"suppliedWanM3":       rec.SuppliedWanM3,
+		"selfUsedWanM3":       rec.SelfUsedWanM3,
+		"unitPriceYuan":       rec.UnitPriceYuan,
+		"amountWanYuan":       rec.RevenueWan,
+		"amountYuan":          httputil.Round2(rec.RevenueWan * 10000.0),
+		"freshWaterRefYuan":   t48WwtpFreshWaterRefPrice,
+		"savedUnitYuan":       httputil.Round2(savedUnit),
+		"freshWaterSavedWan":  rec.FreshWaterSavedWan,
+		"qualityPass":         rec.QualityPass,
 		"overallStandardPass": allPass,
-		"status":            rec.Status,
-		"statusName":        rec.StatusName,
-		"qualityNote":       rec.QualityNote,
-		"generatedAt":       bizNow().Format("2006-01-02 15:04"),
-		"formulaText":       fmt.Sprintf("应收水费 = %.2f 万m³ × %.2f 元/m³ = %.2f 万元；节水效益 = %.2f×(%.2f-%.2f) + %.2f×%.2f = %.2f 万元", rec.SuppliedWanM3, rec.UnitPriceYuan, rec.RevenueWan, rec.SuppliedWanM3, t48WwtpFreshWaterRefPrice, rec.UnitPriceYuan, rec.SelfUsedWanM3, t48WwtpFreshWaterRefPrice, rec.FreshWaterSavedWan),
+		"status":              rec.Status,
+		"statusName":          rec.StatusName,
+		"qualityNote":         rec.QualityNote,
+		"generatedAt":         bizNow().Format("2006-01-02 15:04"),
+		"formulaText":         fmt.Sprintf("应收水费 = %.2f 万m³ × %.2f 元/m³ = %.2f 万元；节水效益 = %.2f×(%.2f-%.2f) + %.2f×%.2f = %.2f 万元", rec.SuppliedWanM3, rec.UnitPriceYuan, rec.RevenueWan, rec.SuppliedWanM3, t48WwtpFreshWaterRefPrice, rec.UnitPriceYuan, rec.SelfUsedWanM3, t48WwtpFreshWaterRefPrice, rec.FreshWaterSavedWan),
 	}
 	resp.OK(c, gin.H{
 		"log":                 rec,
@@ -3513,8 +3552,8 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-001", PlantID: p0.ID, ProcessUnit: "a2o_bio",
 				ParamName: "好氧区溶解氧DO", ParamUnit: "mg/L", BeforeVal: "1.8", AfterVal: "2.4",
 				ChangeReason: "低温季进水氨氮升高至42mg/L，需提升DO保障硝化菌活性并延长污泥龄SRT",
-				RiskLevel: "high", RiskAssessment: "鼓风机能耗预计上升约4.5%，若末段DO过高可能影响内回流反硝化脱氮效率。",
-				RollbackPlan: "一旦缺氧区ORP高于-50mV或出水TN连续2小时超8.5mg/L，立即将DO设定回退至1.8mg/L并复核鼓风机导叶开度。",
+				RiskLevel:    "high", RiskAssessment: "鼓风机能耗预计上升约4.5%，若末段DO过高可能影响内回流反硝化脱氮效率。",
+				RollbackPlan:  "一旦缺氧区ORP高于-50mV或出水TN连续2小时超8.5mg/L，立即将DO设定回退至1.8mg/L并复核鼓风机导叶开度。",
 				ApplicantName: "许晨曦", ApproverName: "张维明", ExecutorName: "工艺运行一班",
 				Status: "applied", AppliedAt: &appliedAt1,
 				ReviewNote: "低温应急保质方案充分，准予执行并加强缺氧区ORP巡检。",
@@ -3523,8 +3562,8 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-002", PlantID: p1.ID, ProcessUnit: "chem_dosing",
 				ParamName: "乙酸钠投加系数", ParamUnit: "g/gNO3-N", BeforeVal: "3.8", AfterVal: "4.6",
 				ChangeReason: "低碳氮比进水（C/N=3.1）导致反硝化滤池出水总氮逼近10mg/L控制红线",
-				RiskLevel: "high", RiskAssessment: "碳源过量投加可能造成出水COD短时反弹，需同步盯防排口COD在线趋势。",
-				RollbackPlan: "如反硝化滤池出水COD单小时升高超过4mg/L或日均值大于22mg/L，立即切回3.8并关闭备用加药计量泵。",
+				RiskLevel:    "high", RiskAssessment: "碳源过量投加可能造成出水COD短时反弹，需同步盯防排口COD在线趋势。",
+				RollbackPlan:  "如反硝化滤池出水COD单小时升高超过4mg/L或日均值大于22mg/L，立即切回3.8并关闭备用加药计量泵。",
 				ApplicantName: "周建平", ApproverName: "", ExecutorName: "",
 				Status: "submitted",
 			},
@@ -3532,18 +3571,18 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-003", PlantID: p2.ID, ProcessUnit: "mbr_mem",
 				ParamName: "膜通量设定", ParamUnit: "LMH", BeforeVal: "15.5", AfterVal: "17.0",
 				ChangeReason: "晚高峰进水量短暂攀升，需适度提高膜组通量避免调节池高液位溢流",
-				RiskLevel: "normal", RiskAssessment: "跨膜压差TMP当前稳定在18kPa，短期提升1.5LMH在膜组安全运行窗口内。",
-				RollbackPlan: "TMP升至30kPa以上时自动恢复15.5LMH并触发在线维护性化学清洗。",
+				RiskLevel:    "normal", RiskAssessment: "跨膜压差TMP当前稳定在18kPa，短期提升1.5LMH在膜组安全运行窗口内。",
+				RollbackPlan:  "TMP升至30kPa以上时自动恢复15.5LMH并触发在线维护性化学清洗。",
 				ApplicantName: "林静雯", ApproverName: "吴志强", ExecutorName: "",
-				Status: "approved",
+				Status:     "approved",
 				ReviewNote: "同意晚高峰期间动态微调，注意记录TMP爬升速率。",
 			},
 			{
 				ChangeCode: "PC-202612-004", PlantID: p0.ID, ProcessUnit: "blower",
 				ParamName: "硝化液内回流比", ParamUnit: "%", BeforeVal: "220", AfterVal: "280",
 				ChangeReason: "前期试运行提升总氮去除率，观察对缺氧区溶解氧夹带影响",
-				RiskLevel: "normal", RiskAssessment: "内回流泵电流处于额定85%以内。",
-				RollbackPlan: "缺氧区DO超过0.4mg/L时恢复至220%。",
+				RiskLevel:    "normal", RiskAssessment: "内回流泵电流处于额定85%以内。",
+				RollbackPlan:  "缺氧区DO超过0.4mg/L时恢复至220%。",
 				ApplicantName: "陆凯旋", ApproverName: "张维明", ExecutorName: "工艺运行一班",
 				Status: "rolled_back", AppliedAt: &appliedAt2, RolledBackAt: &rolledAt,
 				ReviewNote: "【回退留痕】试运行后缺氧区DO升至0.55mg/L影响脱氮，已按预案回退至220%。",
@@ -3552,18 +3591,18 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-005", PlantID: p3.ID, ProcessUnit: "chem_dosing",
 				ParamName: "PAC投加比", ParamUnit: "g/m³", BeforeVal: "24", AfterVal: "18",
 				ChangeReason: "拟降低高效沉淀池除磷剂投加比压降药耗",
-				RiskLevel: "normal", RiskAssessment: "进水总磷仍波动在4.2mg/L，削减幅度偏大存在出水超标风险。",
-				RollbackPlan: "总磷高于0.25mg/L时恢复24g/m³。",
+				RiskLevel:    "normal", RiskAssessment: "进水总磷仍波动在4.2mg/L，削减幅度偏大存在出水超标风险。",
+				RollbackPlan:  "总磷高于0.25mg/L时恢复24g/m³。",
 				ApplicantName: "陈启明", ApproverName: "吴志强",
-				Status: "rejected",
+				Status:     "rejected",
 				ReviewNote: "当前进水总磷偏高，直接下调25%风险过大，建议改为先试探性下调至22g/m³并补报验证方案。",
 			},
 			{
 				ChangeCode: "PC-202612-006", PlantID: p2.ID, ProcessUnit: "blower",
 				ParamName: "精确曝气气水比上限", ParamUnit: "Nm³/m³", BeforeVal: "7.8", AfterVal: "5.8",
 				ChangeReason: "生化诊断提示虎丘厂气水比偏高存在过曝气浪费，拟优化鼓风机导叶控制上限",
-				RiskLevel: "high", RiskAssessment: "预计日节电约1800kWh；需防局部低DO区氨氮瞬时波动。",
-				RollbackPlan: "若好氧末段DO低于1.5mg/L持续30分钟或出水氨氮大于1.5mg/L，立即放开至6.8并启动备用风机。",
+				RiskLevel:    "high", RiskAssessment: "预计日节电约1800kWh；需防局部低DO区氨氮瞬时波动。",
+				RollbackPlan:  "若好氧末段DO低于1.5mg/L持续30分钟或出水氨氮大于1.5mg/L，立即放开至6.8并启动备用风机。",
 				ApplicantName: "林静雯", ApproverName: "", ExecutorName: "",
 				Status: "submitted",
 			},
@@ -3571,8 +3610,8 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-007", PlantID: p4.ID, ProcessUnit: "denitr_filter",
 				ParamName: "反硝化滤池反冲洗周期", ParamUnit: "h", BeforeVal: "24", AfterVal: "30",
 				ChangeReason: "近期进水SS偏低，滤池水头损失爬升缓慢，拟适当延长反洗周期降低自用水率",
-				RiskLevel: "normal", RiskAssessment: "需同步观测出水SS及亚硝酸盐累积。",
-				RollbackPlan: "滤层压差达18kPa或出水浊度超1.5NTU时立即恢复24h强制反洗。",
+				RiskLevel:    "normal", RiskAssessment: "需同步观测出水SS及亚硝酸盐累积。",
+				RollbackPlan:  "滤层压差达18kPa或出水浊度超1.5NTU时立即恢复24h强制反洗。",
 				ApplicantName: "陆凯旋", ApproverName: "张维明", ExecutorName: "深度处理班",
 				Status: "applied", AppliedAt: &appliedAt3,
 				ReviewNote: "准予试行，注意对比反洗水量下降幅度。",
@@ -3581,8 +3620,8 @@ func PolishT48WwtpReclaimedDemoData(db *gorm.DB) error {
 				ChangeCode: "PC-202612-008", PlantID: p1.ID, ProcessUnit: "disinfect",
 				ParamName: "紫外消毒模块功率档位", ParamUnit: "%", BeforeVal: "80", AfterVal: "90",
 				ChangeReason: "拟应对再生水大用户余氯联控前道生物负荷波动，起草提档预案",
-				RiskLevel: "normal", RiskAssessment: "电耗预计增加约0.004 kWh/m³。",
-				RollbackPlan: "连续7日粪大肠菌群远低于限值时回调至80%。",
+				RiskLevel:    "normal", RiskAssessment: "电耗预计增加约0.004 kWh/m³。",
+				RollbackPlan:  "连续7日粪大肠菌群远低于限值时回调至80%。",
 				ApplicantName: "周建平", ApproverName: "", ExecutorName: "",
 				Status: "draft",
 			},

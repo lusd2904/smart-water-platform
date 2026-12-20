@@ -125,9 +125,9 @@ func (h *H) registerT41Lims(a *gin.RouterGroup) {
 	g.POST("/hazwaste", needEdit, h.t41HazwasteSave)
 	g.PUT("/hazwaste/:id", needEdit, h.t41HazwasteSave)
 }
-func t41LimsID(c *gin.Context) uint                 { n, _ := strconv.ParseUint(c.Param("id"), 10, 64); return uint(n) }
+func t41LimsID(c *gin.Context) uint             { n, _ := strconv.ParseUint(c.Param("id"), 10, 64); return uint(n) }
 func t41PlantOK(c *gin.Context, pid uint) bool  { return bizHasPlant(mw.Get(c), pid) }
-func t41LimsBind(c *gin.Context, v any) bool        { return c.ShouldBindJSON(v) == nil }
+func t41LimsBind(c *gin.Context, v any) bool    { return c.ShouldBindJSON(v) == nil }
 func t41Err(c *gin.Context, code int, s string) { resp.Fail(c, code, s) }
 
 func (h *H) t41Samples(c *gin.Context) {

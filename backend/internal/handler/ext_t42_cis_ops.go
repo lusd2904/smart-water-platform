@@ -32,13 +32,13 @@ func init() {
 }
 
 var (
-	t42CisSeq            uint32
-	t42CisMonthRe        = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
-	t42CisCustomerTypes  = map[string]bool{"居民": true, "商业": true, "工业": true, "市政": true}
-	t42CisAccountStatus  = map[string]bool{"normal": true, "arrears": true, "suspended": true}
-	t42CisReadingStatus  = map[string]bool{"draft": true, "pending_verify": true, "verified": true, "billed": true}
-	t42CisInstallStatus  = map[string]bool{"applied": true, "surveyed": true, "budgeted": true, "contracted": true, "constructed": true, "meter_installed": true, "accepted": true}
-	t42CisInstallNext    = map[string]string{
+	t42CisSeq           uint32
+	t42CisMonthRe       = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+	t42CisCustomerTypes = map[string]bool{"居民": true, "商业": true, "工业": true, "市政": true}
+	t42CisAccountStatus = map[string]bool{"normal": true, "arrears": true, "suspended": true}
+	t42CisReadingStatus = map[string]bool{"draft": true, "pending_verify": true, "verified": true, "billed": true}
+	t42CisInstallStatus = map[string]bool{"applied": true, "surveyed": true, "budgeted": true, "contracted": true, "constructed": true, "meter_installed": true, "accepted": true}
+	t42CisInstallNext   = map[string]string{
 		"applied":         "surveyed",
 		"surveyed":        "budgeted",
 		"budgeted":        "contracted",

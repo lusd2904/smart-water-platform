@@ -707,21 +707,21 @@ func t51McCalibrateGovReportPackages(db *gorm.DB, plantByID map[uint]model.Plant
 
 		if changed {
 			if err := db.Model(&T50GovReportPackage{}).Where("id = ?", pkg.ID).Updates(map[string]any{
-				"water_vol_wan_m3":          pkg.WaterVolWanM3,
-				"cod_reduced_t":             pkg.CodReducedT,
-				"dry_sludge_t":              pkg.DrySludgeT,
+				"water_vol_wan_m3":           pkg.WaterVolWanM3,
+				"cod_reduced_t":              pkg.CodReducedT,
+				"dry_sludge_t":               pkg.DrySludgeT,
 				"sludge_ratio_kg_per_kg_cod": pkg.SludgeRatioKgPerKgCod,
-				"power_kwh_m3":              pkg.PowerKwhM3,
-				"online_valid_rate_pct":     pkg.OnlineValidRatePct,
-				"lab_pass_rate_pct":         pkg.LabPassRatePct,
-				"pending_mark_count":        pkg.PendingMarkCount,
-				"checks_json":               pkg.ChecksJson,
-				"passed_checks":             pkg.PassedChecks,
-				"failed_checks":             pkg.FailedChecks,
-				"blocker_count":             pkg.BlockerCount,
-				"pkg_status":                pkg.PkgStatus,
-				"receipt_no":                pkg.ReceiptNo,
-				"submitted_at":              pkg.SubmittedAt,
+				"power_kwh_m3":               pkg.PowerKwhM3,
+				"online_valid_rate_pct":      pkg.OnlineValidRatePct,
+				"lab_pass_rate_pct":          pkg.LabPassRatePct,
+				"pending_mark_count":         pkg.PendingMarkCount,
+				"checks_json":                pkg.ChecksJson,
+				"passed_checks":              pkg.PassedChecks,
+				"failed_checks":              pkg.FailedChecks,
+				"blocker_count":              pkg.BlockerCount,
+				"pkg_status":                 pkg.PkgStatus,
+				"receipt_no":                 pkg.ReceiptNo,
+				"submitted_at":               pkg.SubmittedAt,
 			}).Error; err != nil {
 				return err
 			}

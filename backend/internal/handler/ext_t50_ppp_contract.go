@@ -2665,17 +2665,17 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 
 		// 2. 6 笔水价法定联动调价单
 		adjSeeds := []struct {
-			code          string
-			projCode      string
+			code               string
+			projCode           string
 			wP, wC, wL, wI, wF float64
 			dP, dC, dL, dI     float64
-			approvedPrice float64
-			hearingRef    string
-			applicant     string
-			approver      string
-			stage         string
-			effDate       string
-			note          string
+			approvedPrice      float64
+			hearingRef         string
+			applicant          string
+			approver           string
+			stage              string
+			effDate            string
+			note               string
 		}{
 			{"PA-2026-001", "TOT-SZ-2018-03", 0.28, 0.16, 0.22, 0.19, 0.15, 8.8, 11.2, 9.5, 3.8, 2.1500, "苏发改价〔2025〕18号", "陈志远", "黄芳", "approved", "2025-01-15", "经价格听证会全票通过，已同步回写主表基本水价。"},
 			{"PA-2026-002", "BOT-SZ-2019-02", 0.30, 0.18, 0.20, 0.17, 0.15, 9.4, 14.5, 8.6, 4.2, 0, "吴发改听〔2026〕07号", "林晓峰", "", "hearing", "", "综合指数超 7.8%，正在开展成本监审与公众听证。"},
@@ -2696,10 +2696,10 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 				AdjustCode: a.code, PlantID: con.PlantID, ConcessionID: con.ID,
 				ProjectCode: con.ProjectCode, ProjectName: con.ProjectName,
 				OldPriceYuan: oldP,
-				WeightPower: a.wP, WeightChem: a.wC, WeightLabor: a.wL, WeightCpi: a.wI, WeightFixed: a.wF,
+				WeightPower:  a.wP, WeightChem: a.wC, WeightLabor: a.wL, WeightCpi: a.wI, WeightFixed: a.wF,
 				DeltaPowerPct: a.dP, DeltaChemPct: a.dC, DeltaLaborPct: a.dL, DeltaCpiPct: a.dI,
 				CompositeIndexPct: comp, ProposedPriceYuan: propP,
-				TriggerMet: comp >= con.TriggerThresholdPct-1e-9,
+				TriggerMet:        comp >= con.TriggerThresholdPct-1e-9,
 				ApprovedPriceYuan: a.approvedPrice, HearingRefNo: a.hearingRef,
 				ApplicantName: a.applicant, ApproverName: a.approver,
 				AdjustStage: a.stage, EffectiveDate: a.effDate, Note: a.note,
@@ -2834,20 +2834,20 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 
 		// 5. 24 个合同付款/收款里程碑节点
 		msSeeds := []struct {
-			code       string
-			ctNo       string
-			seq        int
-			name       string
-			ratio      float64
-			due        string
-			actual     float64
-			inv        string
-			voucher    string
-			applicant  string
-			approver   string
-			status     string
-			paidDate   string
-			note       string
+			code      string
+			ctNo      string
+			seq       int
+			name      string
+			ratio     float64
+			due       string
+			actual    float64
+			inv       string
+			voucher   string
+			applicant string
+			approver  string
+			status    string
+			paidDate  string
+			note      string
 		}{
 			{"MS-2601-01", "HT-SZ-2026-001", 1, "1.第一季度特许经营服务费回款 20%", 20, "2026-04-15", 1680.00, "FP-202604-001", "BK-202604-110", "陈志远", "黄芳", "paid", "2026-04-12", "财政直拨到账"},
 			{"MS-2601-02", "HT-SZ-2026-001", 2, "2.第二季度特许经营服务费回款 40%", 40, "2026-07-15", 3360.00, "FP-202607-008", "BK-202607-205", "陈志远", "黄芳", "paid", "2026-07-14", "按效核定足额回款"},

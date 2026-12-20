@@ -302,10 +302,10 @@ func TestT44HubEmptyAndMissingTables(t *testing.T) {
 	// 2. 通过 HTTP 接口调用 /summary 与 /redlines
 	r := t44HubTestRouter(h, 1, "admin", "/1/", groupOrg, []uint{1, 2})
 	var sumResp struct {
-		Items        []t44HubItem     `json:"items"`
-		DomainCounts map[string]int64 `json:"domainCounts"`
+		Items        []t44HubItem        `json:"items"`
+		DomainCounts map[string]int64    `json:"domainCounts"`
 		Redlines     []t44HubRedlineItem `json:"redlines"`
-		Counts       map[string]int64 `json:"counts"`
+		Counts       map[string]int64    `json:"counts"`
 	}
 	t44HubTestDecode(t, t44HubTestGet(r, "/api/biz/t44-hub/summary"), &sumResp)
 	if len(sumResp.Items) != 0 || len(sumResp.Redlines) != 0 || sumResp.Counts["total"] != 0 {

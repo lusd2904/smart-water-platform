@@ -65,7 +65,9 @@ func TestEquipmentW08ProfilesAndPlantScope(t *testing.T) {
 
 func TestWwtpT25W11SeparatesMeasuredAndEstimated(t *testing.T) {
 	h, _, _, plantTok := ckTestEnv(t)
-	if err := h.DB.AutoMigrate(&WwUnitSensor{}, &WwQualityFlag{}); err != nil { t.Fatal(err) }
+	if err := h.DB.AutoMigrate(&WwUnitSensor{}, &WwQualityFlag{}); err != nil {
+		t.Fatal(err)
+	}
 	var plant model.Plant
 	if err := h.DB.First(&plant).Error; err != nil {
 		t.Fatal(err)

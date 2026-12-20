@@ -31,7 +31,7 @@ func init() {
 }
 
 var (
-	t43DataSeq               uint32
+	t43DataSeq                uint32
 	t43DataErrIssueDispatched = errors.New("该质量问题已派发整改工单，禁止重复派单")
 )
 

@@ -348,7 +348,7 @@ func TestCrossDomainAskSeededFullMatrixAndScopeIsolation(t *testing.T) {
 	db.Create(&[]HydDemoAssetReading{
 		{Kind: "reservoir", ObjectID: 701, PlantID: 1, Value: 14.95, UpdatedAt: now}, // 超汛限 +0.45m
 		{Kind: "reservoir", ObjectID: 704, PlantID: 4, Value: 11.40, UpdatedAt: now}, // 未超汛限
-		{Kind: "levee", ObjectID: 801, PlantID: 1, Value: 3.92, UpdatedAt: now},     // 超警戒 +0.12m
+		{Kind: "levee", ObjectID: 801, PlantID: 1, Value: 3.92, UpdatedAt: now},      // 超警戒 +0.12m
 		{Kind: "levee", ObjectID: 804, PlantID: 4, Value: 3.10, UpdatedAt: now},
 	})
 	endUTC := now.UTC().Truncate(time.Hour)

@@ -45,9 +45,9 @@ const (
 	t44HubDomainAssetFinance  = "asset_finance"  // 设备大修与经营
 	t44HubDomainDataAI        = "data_ai"        // 数据治理与 AI 协同
 
-	t44HubSludgeDiffThreshold  = 3.0  // 污泥三段平衡超差红线阈值（%）
-	t44HubOverBudgetTolerance  = 1.10 // 大中小修决算超预算容忍度（+10%）
-	t44HubLimitPerTable        = 80   // 单表聚合上限，避免极端大库拖慢首页
+	t44HubSludgeDiffThreshold = 3.0  // 污泥三段平衡超差红线阈值（%）
+	t44HubOverBudgetTolerance = 1.10 // 大中小修决算超预算容忍度（+10%）
+	t44HubLimitPerTable       = 80   // 单表聚合上限，避免极端大库拖慢首页
 )
 
 var t44HubDomainOrder = []string{
@@ -592,7 +592,7 @@ func (h *H) t44HubCollectRich(sc *mw.Scope, menus map[string]bool, names map[uin
 			for _, r := range rows {
 				pname := t44HubPlantLabel(names, r.PlantID)
 				stText := t44HubMapLookup(t44HubBurstStatusNames, r.Status, "未复水")
-				overdue := r.OutageHours >= 12 || (r.CreatedAt.Add(12*time.Hour).Before(now))
+				overdue := r.OutageHours >= 12 || (r.CreatedAt.Add(12 * time.Hour).Before(now))
 				addItem(t44HubItem{
 					bizWorkItem: bizWorkItem{
 						Kind:    "burst_valve",
@@ -2123,14 +2123,14 @@ func (h *H) t44HubSummary(c *gin.Context) {
 		"plantRanking": plantRanking,
 		"redlines":     redlineItems,
 		"counts": gin.H{
-			"total":    len(filtered),
-			"allTotal": len(allItems),
-			"redlines": len(redlineItems),
+			"total":            len(filtered),
+			"allTotal":         len(allItems),
+			"redlines":         len(redlineItems),
 			"filteredRedlines": redlineCnt,
-			"plants":   len(involvedPlants),
-			"dataAi":   domainCounts[t44HubDomainDataAI],
-			"urgent":   urgentCnt,
-			"overdue":  overdueCnt,
+			"plants":           len(involvedPlants),
+			"dataAi":           domainCounts[t44HubDomainDataAI],
+			"urgent":           urgentCnt,
+			"overdue":          overdueCnt,
 		},
 	})
 }

@@ -152,8 +152,8 @@ type T50DamIncident struct {
 	DamName         string `gorm:"column:dam_name;size:128;index" json:"damName"`
 	PointID         uint   `gorm:"column:point_id;index" json:"pointId"`
 	PointCode       string `gorm:"column:point_code;size:48" json:"pointCode"`
-	IncidentType    string `gorm:"column:incident_type;size:32;index" json:"incidentType"`     // uplift_high|seepage_muddy|crest_settle|flood_limit_exceed
-	Severity        string `gorm:"column:severity_grade;size:24;index" json:"severity"`        // general|major|critical
+	IncidentType    string `gorm:"column:incident_type;size:32;index" json:"incidentType"` // uplift_high|seepage_muddy|crest_settle|flood_limit_exceed
+	Severity        string `gorm:"column:severity_grade;size:24;index" json:"severity"`    // general|major|critical
 	LimitRunMeasure string `gorm:"column:limit_run_measure;size:512" json:"limitRunMeasure"`
 	RescueTeam      string `gorm:"column:rescue_team;size:128" json:"rescueTeam"`
 	WorkOrderID     uint   `gorm:"column:work_order_id;index" json:"workOrderId"`
@@ -1072,16 +1072,16 @@ func (h *H) t50JntDamOverview(c *gin.Context) {
 
 	resp.OK(c, gin.H{
 		"storm": gin.H{
-			"simCount":          len(sims),
-			"dispatchedSimCnt":  dispatchedSimCnt,
-			"reviewedSimCnt":    reviewedSimCnt,
-			"avgReducePct":      avgReducePct,
-			"cmdCount":          len(cmds),
-			"pendingCmdCnt":     pendingCmdCnt,
-			"reviewedCmdCnt":    reviewedCmdCnt,
-			"avgCmdErrorPct":    avgCmdErrorPct,
-			"simCompare":        simCompare,
-			"featuredSim":       featuredSim,
+			"simCount":         len(sims),
+			"dispatchedSimCnt": dispatchedSimCnt,
+			"reviewedSimCnt":   reviewedSimCnt,
+			"avgReducePct":     avgReducePct,
+			"cmdCount":         len(cmds),
+			"pendingCmdCnt":    pendingCmdCnt,
+			"reviewedCmdCnt":   reviewedCmdCnt,
+			"avgCmdErrorPct":   avgCmdErrorPct,
+			"simCompare":       simCompare,
+			"featuredSim":      featuredSim,
 		},
 		"dam": gin.H{
 			"pointCount":        len(points),

@@ -1306,10 +1306,10 @@ func (h *H) t41BigMeterList(c *gin.Context) {
 		"list":  filtered[start:end],
 		"total": total,
 		"summary": gin.H{
-			"total":        len(all),
-			"activeCount":  activeCnt,
-			"dueSoonCount": dueSoonCnt,
-			"overdueCount": overdueCnt,
+			"total":         len(all),
+			"activeCount":   activeCnt,
+			"dueSoonCount":  dueSoonCnt,
+			"overdueCount":  overdueCnt,
 			"replacedCount": replacedCnt,
 		},
 	})

@@ -240,7 +240,7 @@ type T49HydroIrrigationPlan struct {
 	ExcessSurchargeRate    float64 `gorm:"column:excess_surcharge_rate" json:"excessSurchargeRate"`
 	TotalWaterFeeWan       float64 `gorm:"column:total_water_fee_wan" json:"totalWaterFeeWan"`
 	DroughtLevel           string  `gorm:"column:drought_level;size:16;index" json:"droughtLevel"` // normal|mild|moderate|severe
-	Stage                  string  `gorm:"column:plan_stage;size:24;index" json:"stage"`         // planned|irrigating|settled
+	Stage                  string  `gorm:"column:plan_stage;size:24;index" json:"stage"`           // planned|irrigating|settled
 	ManagerName            string  `gorm:"column:manager_name;size:64" json:"managerName"`
 	Note                   string  `gorm:"column:remark_note;size:512" json:"note"`
 	PlantName              string  `gorm:"-" json:"plantName,omitempty"`
@@ -3343,7 +3343,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ApplicantName: "陆建明", ApproverName: "顾晓峰", Stage: "suspended",
 				SuspendReason: "实测管线沉降达 22.4mm（超 20mm 安全限值）且局部冒浆，已责令立即停工注浆加固。",
 				WorkOrderCode: "WO-TP-261215-0012",
-				Note: "已联动执法巡查工单，完成 CCTV 内窥复核及注浆稳固前严禁复工。",
+				Note:          "已联动执法巡查工单，完成 CCTV 内窥复核及注浆稳固前严禁复工。",
 			},
 		}
 		protIDByCode := map[string]uint{}
@@ -3590,7 +3590,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.85, WarnDepthCm: 15, MaxHistDepthCm: 48,
 				MobilePumpM3H: 1500, SandbagCount: 400, DutyLeader: "周宏伟",
 				OnePointPlan: "降雨超 20mm/h 自动启动限行红灯；前移 1500m³/h 龙吸水泵车驻守东侧引道，双路电源热备并同步开启立交泵站全速强排。",
-				RainfallMm: 36.5, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				RainfallMm:   36.5, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
 				ResponseStatus: "deployed", LastDrillOrEventDate: today, Note: "汛期重点包保一类下穿立交。",
 			},
 			{
@@ -3599,7 +3599,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 2.10, WarnDepthCm: 20, MaxHistDepthCm: 35,
 				MobilePumpM3H: 1000, SandbagCount: 280, DutyLeader: "陆建明",
 				OnePointPlan: "液位计达 15cm 推送短信预警，达 20cm 联动交警封闭慢车道；启用移动排水子母车抽排至金鸡湖雨水总渠。",
-				RainfallMm: 42.0, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				RainfallMm:   42.0, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
 				ResponseStatus: "draining", LastDrillOrEventDate: today, Note: "强降雨过后正在收尾强排。",
 			},
 			{
@@ -3608,7 +3608,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 2.25, WarnDepthCm: 15, MaxHistDepthCm: 28,
 				MobilePumpM3H: 600, SandbagCount: 350, DutyLeader: "王慧敏",
 				OnePointPlan: "由社区网格员前置防汛挡水板与 350 只沙袋，架设便携式潜水电泵就近接入 DN600 市政雨水管。",
-				RainfallMm: 18.2, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				RainfallMm:   18.2, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
 				ResponseStatus: "standby", LastDrillOrEventDate: prev5, Note: "已完成季度防汛演练。",
 			},
 			{
@@ -3617,7 +3617,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 2.02, WarnDepthCm: 20, MaxHistDepthCm: 42,
 				MobilePumpM3H: 1200, SandbagCount: 300, DutyLeader: "顾晓峰",
 				OnePointPlan: "暴雨橙色预警前置大流量移动泵车，联动上游雨水闸门错峰调蓄，清障车值守清除落叶篦污。",
-				RainfallMm: 29.4, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				RainfallMm:   29.4, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
 				ResponseStatus: "cleared", LastDrillOrEventDate: prev2, Note: "上轮降雨积水 25min 内退清。",
 			},
 			{
@@ -3626,7 +3626,7 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.92, WarnDepthCm: 18, MaxHistDepthCm: 52,
 				MobilePumpM3H: 1800, SandbagCount: 500, DutyLeader: "陈建国",
 				OnePointPlan: "设置电子水尺与高清球机 24h 盯防，涵洞入口安装升降限高防溺水栏杆，配双机热备龙吸水。",
-				RainfallMm: 12.6, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
+				RainfallMm:   12.6, OverflowMin: 0, OverflowVolM3: 0, OverflowCodMgL: 0, CodLoadKg: 0,
 				ResponseStatus: "standby", LastDrillOrEventDate: prev7, Note: "设备保养完好，油料储备充足。",
 			},
 			{
@@ -3635,8 +3635,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.65, WarnDepthCm: 0, MaxHistDepthCm: 0,
 				MobilePumpM3H: 0, SandbagCount: 60, DutyLeader: "林志强",
 				OnePointPlan: "降雨初 15mm 优先截流至干将路地下调蓄池；超堰顶溢流时同步开启自动水质采样与受纳河道曝气补氧。",
-				RainfallMm: 46.8, OverflowMin: 95, OverflowVolM3: 3850, OverflowCodMgL: 245,
-				CodLoadKg: t49DrHyCalcCodLoadKg(3850, 245),
+				RainfallMm:   46.8, OverflowMin: 95, OverflowVolM3: 3850, OverflowCodMgL: 245,
+				CodLoadKg:      t49DrHyCalcCodLoadKg(3850, 245),
 				ResponseStatus: "cleared", LastDrillOrEventDate: prev2, Note: "本轮溢流已溯源登记污染负荷。",
 			},
 			{
@@ -3645,8 +3645,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.58, WarnDepthCm: 0, MaxHistDepthCm: 0,
 				MobilePumpM3H: 0, SandbagCount: 80, DutyLeader: "周宏伟",
 				OnePointPlan: "采用智能限流堰与雨污分流截流井联动控制，超汛限水位自动记录历时与溢流量。",
-				RainfallMm: 52.3, OverflowMin: 128, OverflowVolM3: 5200, OverflowCodMgL: 268,
-				CodLoadKg: t49DrHyCalcCodLoadKg(5200, 268),
+				RainfallMm:   52.3, OverflowMin: 128, OverflowVolM3: 5200, OverflowCodMgL: 268,
+				CodLoadKg:      t49DrHyCalcCodLoadKg(5200, 268),
 				ResponseStatus: "draining", LastDrillOrEventDate: today, Note: "重点监测 CSO 排口，COD 负荷较高。",
 			},
 			{
@@ -3655,8 +3655,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.72, WarnDepthCm: 0, MaxHistDepthCm: 0,
 				MobilePumpM3H: 0, SandbagCount: 50, DutyLeader: "陆建明",
 				OnePointPlan: "与斜塘河口调蓄池联调，雨后 24 小时内将初期雨水抽排回污水厂处理。",
-				RainfallMm: 38.0, OverflowMin: 64, OverflowVolM3: 2420, OverflowCodMgL: 196,
-				CodLoadKg: t49DrHyCalcCodLoadKg(2420, 196),
+				RainfallMm:   38.0, OverflowMin: 64, OverflowVolM3: 2420, OverflowCodMgL: 196,
+				CodLoadKg:      t49DrHyCalcCodLoadKg(2420, 196),
 				ResponseStatus: "cleared", LastDrillOrEventDate: prev3, Note: "经调蓄削减约 62% 初期污染负荷。",
 			},
 			{
@@ -3665,8 +3665,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.78, WarnDepthCm: 0, MaxHistDepthCm: 0,
 				MobilePumpM3H: 0, SandbagCount: 40, DutyLeader: "顾晓峰",
 				OnePointPlan: "配置拦渣格栅与浮筒式液位监测仪，溢流发生时自动联动下游活水泵站稀释。",
-				RainfallMm: 31.2, OverflowMin: 48, OverflowVolM3: 1680, OverflowCodMgL: 215,
-				CodLoadKg: t49DrHyCalcCodLoadKg(1680, 215),
+				RainfallMm:   31.2, OverflowMin: 48, OverflowVolM3: 1680, OverflowCodMgL: 215,
+				CodLoadKg:      t49DrHyCalcCodLoadKg(1680, 215),
 				ResponseStatus: "standby", LastDrillOrEventDate: prev5, Note: "堰口清渣已完成，晴天无溢流。",
 			},
 			{
@@ -3675,8 +3675,8 @@ func PolishT48DrainHydroDemoData(db *gorm.DB) error {
 				ElevationM: 1.68, WarnDepthCm: 0, MaxHistDepthCm: 0,
 				MobilePumpM3H: 0, SandbagCount: 70, DutyLeader: "陈建国",
 				OnePointPlan: "依托截流干管提升泵站动态降水位预腾空，最大限度压减暴雨溢流历时。",
-				RainfallMm: 44.5, OverflowMin: 82, OverflowVolM3: 3140, OverflowCodMgL: 232,
-				CodLoadKg: t49DrHyCalcCodLoadKg(3140, 232),
+				RainfallMm:   44.5, OverflowMin: 82, OverflowVolM3: 3140, OverflowCodMgL: 232,
+				CodLoadKg:      t49DrHyCalcCodLoadKg(3140, 232),
 				ResponseStatus: "deployed", LastDrillOrEventDate: today, Note: "强降雨预警期间严阵以待。",
 			},
 		}

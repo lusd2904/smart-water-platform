@@ -131,14 +131,14 @@ var (
 		"settled":   "已决算",
 	}
 	t42EamAbcClassAlias = map[string]string{
-		"A":         "A类(核心关键)",
-		"A类":        "A类(核心关键)",
+		"A":        "A类(核心关键)",
+		"A类":       "A类(核心关键)",
 		"A类(核心关键)": "A类(核心关键)",
-		"B":         "B类(常规消耗)",
-		"B类":        "B类(常规消耗)",
+		"B":        "B类(常规消耗)",
+		"B类":       "B类(常规消耗)",
 		"B类(常规消耗)": "B类(常规消耗)",
-		"C":         "C类(低值易耗)",
-		"C类":        "C类(低值易耗)",
+		"C":        "C类(低值易耗)",
+		"C类":       "C类(低值易耗)",
 		"C类(低值易耗)": "C类(低值易耗)",
 	}
 	t42EamAbcStatusName = map[string]string{
@@ -1163,12 +1163,12 @@ func (h *H) t42EamAbcList(c *gin.Context) {
 	for _, cls := range classes {
 		a := aggMap[cls]
 		byClass = append(byClass, gin.H{
-			"abcClass":       cls,
-			"count":          a.Count,
-			"applied":        a.Applied,
-			"bookValueYuan":  httputil.Round2(a.BookVal),
+			"abcClass":        cls,
+			"count":           a.Count,
+			"applied":         a.Applied,
+			"bookValueYuan":   httputil.Round2(a.BookVal),
 			"actualValueYuan": httputil.Round2(a.ActualVal),
-			"diffValueYuan":  httputil.Round2(a.DiffVal),
+			"diffValueYuan":   httputil.Round2(a.DiffVal),
 		})
 	}
 
@@ -1416,9 +1416,9 @@ func (h *H) t42EamAbcApply(c *gin.Context) {
 	actor := t42EamClip(t42EamActor(c), 64)
 
 	var (
-		rec     T42EamSpareAbc
-		txn     BizMaterialTxn
-		afterM  BizMaterial
+		rec    T42EamSpareAbc
+		txn    BizMaterialTxn
+		afterM BizMaterial
 	)
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
 		if err := t42EamTxLock(tx).First(&rec, id).Error; err != nil {

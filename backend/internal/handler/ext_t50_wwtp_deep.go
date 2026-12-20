@@ -969,10 +969,10 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 			"totalSettlementWan": httputil.Round(totalSettleWan, 2),
 			"totalCarbonTco2e":   httputil.Round(totalCarbonTco2e, 2),
 		},
-		"indFeeSeries":       entSeries,
-		"membraneTmpSeries":  memSeries,
-		"sludgeRouteSeries":  routeSeries,
-		"sludgePlantSeries":  plantSludgeSeries,
+		"indFeeSeries":      entSeries,
+		"membraneTmpSeries": memSeries,
+		"sludgeRouteSeries": routeSeries,
+		"sludgePlantSeries": plantSludgeSeries,
 	})
 }
 
@@ -2488,22 +2488,22 @@ func PolishT50WwtpDeepDemoData(db *gorm.DB) error {
 
 		// 3. MBR / UF / RO 膜组台账（10 套）
 		type trainSeedSpec struct {
-			Code      string
-			PlantIdx  int
-			Stage     string
-			Brand     string
-			Modules   int
-			Area      float64
-			Install   string
-			LifeY     float64
-			CostWan   float64
-			Flux      float64
-			Tmp       float64
-			BasePerm  float64
-			CurrPerm  float64
-			LastCip   string
-			NextCip   string
-			Note      string
+			Code     string
+			PlantIdx int
+			Stage    string
+			Brand    string
+			Modules  int
+			Area     float64
+			Install  string
+			LifeY    float64
+			CostWan  float64
+			Flux     float64
+			Tmp      float64
+			BasePerm float64
+			CurrPerm float64
+			LastCip  string
+			NextCip  string
+			Note     string
 		}
 		trainSpecs := []trainSeedSpec{
 			{"MBR-PJ-01", 0, "mbr_bio", "碧水源 RF-150 增强型 PVDF 中空纤维", 48, 19200, "2021-03-15", 6, 360, 14.8, 39.5, 165, 86, "2026-11-12", "2026-12-22", "膜丝已运行近5年8个月，不可逆有机污染累积显著，需规划资本化换膜。"},
@@ -2620,22 +2620,22 @@ func PolishT50WwtpDeepDemoData(db *gorm.DB) error {
 
 		// 5. 污泥干基质量守恒与资源化处置批次（12 批）
 		type sludgeSeedSpec struct {
-			Code      string
-			PlantIdx  int
-			Period    string
-			Route     string
-			Receiver  string
-			WetIn     float64
-			MoistIn   float64
-			WetOut    float64
-			MoistOut  float64
-			Heat      float64
-			Pass      bool
-			Cert      string
-			PriceDry  float64
-			Status    string
-			Auditor   string
-			Note      string
+			Code     string
+			PlantIdx int
+			Period   string
+			Route    string
+			Receiver string
+			WetIn    float64
+			MoistIn  float64
+			WetOut   float64
+			MoistOut float64
+			Heat     float64
+			Pass     bool
+			Cert     string
+			PriceDry float64
+			Status   string
+			Auditor  string
+			Note     string
 		}
 		sludgeSpecs := []sludgeSeedSpec{
 			{"SLR-202612-001", 0, curPeriod, "incineration", "苏州工业园区蓝天热电有限公司", 1840, 80.0, 618, 41.2, 2480, true, "SZLAB-2026-8801", 1120, "settled", "张维明", "干化至41.2%含水率协同焚烧发电，热值达标，质量守恒偏差1.3%。"},

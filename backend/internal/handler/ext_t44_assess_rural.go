@@ -489,12 +489,12 @@ func (h *H) t44AssessDeductionList(c *gin.Context) {
 		"list":  pageRows,
 		"total": total,
 		"summary": gin.H{
-			"total":          total,
-			"pendingCount":   pendingCnt,
-			"paidCount":      paidCnt,
-			"totalDeduct":    httputil.Round2(sumDeduct),
-			"totalAdjust":    httputil.Round2(sumAdjust),
-			"totalPayable":   httputil.Round2(sumPayable),
+			"total":        total,
+			"pendingCount": pendingCnt,
+			"paidCount":    paidCnt,
+			"totalDeduct":  httputil.Round2(sumDeduct),
+			"totalAdjust":  httputil.Round2(sumAdjust),
+			"totalPayable": httputil.Round2(sumPayable),
 		},
 	})
 }

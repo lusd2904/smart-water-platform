@@ -63,32 +63,32 @@ func (T48CisTariffPlan) TableName() string { return "t48_cis_tariff_plans" }
 // T48CisBill 水费核算账单与收缴台账
 type T48CisBill struct {
 	model.Base
-	BillCode     string     `gorm:"column:bill_code;size:48;uniqueIndex" json:"billCode"`
-	PlantID      uint       `gorm:"column:plant_id;index" json:"plantId"`
-	AccountNo    string     `gorm:"column:account_no;size:48;index" json:"accountNo"`
-	CustomerName string     `gorm:"column:customer_name;size:128" json:"customerName"`
-	UserCategory string     `gorm:"column:user_category;size:24;index" json:"userCategory"`
-	PlanCode     string     `gorm:"column:plan_code;size:48;index" json:"planCode"`
-	MeterNo      string     `gorm:"column:meter_no;size:48" json:"meterNo"`
-	Period       string     `gorm:"column:bill_period;size:7;index" json:"period"` // YYYY-MM
-	PrevReading  float64    `gorm:"column:prev_reading" json:"prevReading"`
-	CurrReading  float64    `gorm:"column:curr_reading" json:"currReading"`
-	UsageM3      float64    `gorm:"column:usage_m3" json:"usageM3"`
-	Tier1M3      float64    `gorm:"column:tier1_m3" json:"tier1M3"`
-	Tier2M3      float64    `gorm:"column:tier2_m3" json:"tier2M3"`
-	Tier3M3      float64    `gorm:"column:tier3_m3" json:"tier3M3"`
-	BaseWaterFee float64    `gorm:"column:base_water_fee" json:"baseWaterFee"`
-	SewageFee    float64    `gorm:"column:sewage_fee" json:"sewageFee"`
-	ResourceFee  float64    `gorm:"column:resource_fee" json:"resourceFee"`
-	LateFee      float64    `gorm:"column:late_fee" json:"lateFee"`
-	TotalAmount  float64    `gorm:"column:total_amount" json:"totalAmount"`
-	PaidAmount   float64    `gorm:"column:paid_amount" json:"paidAmount"`
-	UnpaidAmount float64    `gorm:"column:unpaid_amount" json:"unpaidAmount"`
-	DueDate      string     `gorm:"column:due_date;size:10" json:"dueDate"`
-	OverdueDays  int        `gorm:"column:overdue_days" json:"overdueDays"`
-	Status       string     `gorm:"column:status;size:16;index" json:"status"` // unpaid|partial|paid|overdue
-	PayChannel   string     `gorm:"column:pay_channel;size:32" json:"payChannel"`
-	InvoiceNo    string     `gorm:"column:invoice_no;size:64" json:"invoiceNo"`
+	BillCode      string     `gorm:"column:bill_code;size:48;uniqueIndex" json:"billCode"`
+	PlantID       uint       `gorm:"column:plant_id;index" json:"plantId"`
+	AccountNo     string     `gorm:"column:account_no;size:48;index" json:"accountNo"`
+	CustomerName  string     `gorm:"column:customer_name;size:128" json:"customerName"`
+	UserCategory  string     `gorm:"column:user_category;size:24;index" json:"userCategory"`
+	PlanCode      string     `gorm:"column:plan_code;size:48;index" json:"planCode"`
+	MeterNo       string     `gorm:"column:meter_no;size:48" json:"meterNo"`
+	Period        string     `gorm:"column:bill_period;size:7;index" json:"period"` // YYYY-MM
+	PrevReading   float64    `gorm:"column:prev_reading" json:"prevReading"`
+	CurrReading   float64    `gorm:"column:curr_reading" json:"currReading"`
+	UsageM3       float64    `gorm:"column:usage_m3" json:"usageM3"`
+	Tier1M3       float64    `gorm:"column:tier1_m3" json:"tier1M3"`
+	Tier2M3       float64    `gorm:"column:tier2_m3" json:"tier2M3"`
+	Tier3M3       float64    `gorm:"column:tier3_m3" json:"tier3M3"`
+	BaseWaterFee  float64    `gorm:"column:base_water_fee" json:"baseWaterFee"`
+	SewageFee     float64    `gorm:"column:sewage_fee" json:"sewageFee"`
+	ResourceFee   float64    `gorm:"column:resource_fee" json:"resourceFee"`
+	LateFee       float64    `gorm:"column:late_fee" json:"lateFee"`
+	TotalAmount   float64    `gorm:"column:total_amount" json:"totalAmount"`
+	PaidAmount    float64    `gorm:"column:paid_amount" json:"paidAmount"`
+	UnpaidAmount  float64    `gorm:"column:unpaid_amount" json:"unpaidAmount"`
+	DueDate       string     `gorm:"column:due_date;size:10" json:"dueDate"`
+	OverdueDays   int        `gorm:"column:overdue_days" json:"overdueDays"`
+	Status        string     `gorm:"column:status;size:16;index" json:"status"` // unpaid|partial|paid|overdue
+	PayChannel    string     `gorm:"column:pay_channel;size:32" json:"payChannel"`
+	InvoiceNo     string     `gorm:"column:invoice_no;size:64" json:"invoiceNo"`
 	PaidAt        *time.Time `gorm:"column:paid_at" json:"paidAt"`
 	PlantName     string     `gorm:"-" json:"plantName,omitempty"`
 	PopExpandedM3 float64    `gorm:"-" json:"popExpandedM3,omitempty"`
@@ -3650,16 +3650,16 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 		b4Calc := t48CisSplitTariff(tariffs[0], 29, 12.8)
 		b5Calc := t48CisSplitTariff(tariffs[3], 640, 0)
 		b6Calc := t48CisSplitTariff(tariffs[2], 310, 0)
-		b7Calc := t48CisSplitTariffWithPop(tariffs[0], 34, 0, popByAcct["KH-GS-126508"])  // 6口之家扩容+10m³
-		b8Calc := t48CisSplitTariffWithPop(tariffs[0], 26, 0, popByAcct["KH-GS-100912"])  // 5口之家扩容+5m³
-		b9Calc := t48CisSplitTariffWithPop(tariffs[0], 39, 0, popByAcct["KH-PJ-138801"])  // 7口合表扩容+15m³
-		b10Calc := t48CisSplitTariff(tariffs[0], 15, 0)                                   // 居民一阶
-		b11Calc := t48CisSplitTariff(tariffs[0], 23, 0)                                   // 居民二阶
-		b12Calc := t48CisSplitTariff(tariffs[1], 1620, 0)                                 // 工业 2026-10
-		b13Calc := t48CisSplitTariff(tariffs[1], 1910, 0)                                 // 工业 2026-12
-		b14Calc := t48CisSplitTariff(tariffs[2], 268, 18.4)                               // 洗车特种 2026-12
-		b15Calc := t48CisSplitTariff(tariffs[3], 720, 0)                                  // 学校公益 2026-10
-		b16Calc := t48CisSplitTariff(tariffs[1], 880, 0)                                  // 商业 2026-12
+		b7Calc := t48CisSplitTariffWithPop(tariffs[0], 34, 0, popByAcct["KH-GS-126508"]) // 6口之家扩容+10m³
+		b8Calc := t48CisSplitTariffWithPop(tariffs[0], 26, 0, popByAcct["KH-GS-100912"]) // 5口之家扩容+5m³
+		b9Calc := t48CisSplitTariffWithPop(tariffs[0], 39, 0, popByAcct["KH-PJ-138801"]) // 7口合表扩容+15m³
+		b10Calc := t48CisSplitTariff(tariffs[0], 15, 0)                                  // 居民一阶
+		b11Calc := t48CisSplitTariff(tariffs[0], 23, 0)                                  // 居民二阶
+		b12Calc := t48CisSplitTariff(tariffs[1], 1620, 0)                                // 工业 2026-10
+		b13Calc := t48CisSplitTariff(tariffs[1], 1910, 0)                                // 工业 2026-12
+		b14Calc := t48CisSplitTariff(tariffs[2], 268, 18.4)                              // 洗车特种 2026-12
+		b15Calc := t48CisSplitTariff(tariffs[3], 720, 0)                                 // 学校公益 2026-10
+		b16Calc := t48CisSplitTariff(tariffs[1], 880, 0)                                 // 商业 2026-12
 		tPaidOct1 := now.AddDate(0, -1, -18)
 		tPaidOct2 := now.AddDate(0, -1, -14)
 		tPaidNov3 := now.AddDate(0, 0, -10)
@@ -3855,7 +3855,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				AccountNo: adjResBill.AccountNo, CustomerName: adjResBill.CustomerName,
 				AdjType: "leak_waiver", AdjustAmount: 28.60,
 				ReasonDetail: "表后卫生间暗漏经维修师傅现场核验出具凭证，按集团暗漏减免政策核减部分二三阶梯差价。",
-				EvidenceNo: "WX-SZGS-202612-041", ApplicantName: "顾明诚", Status: "submitted",
+				EvidenceNo:   "WX-SZGS-202612-041", ApplicantName: "顾明诚", Status: "submitted",
 			},
 			{
 				AdjCode: "ADJ-202612-002", PlantID: adjComBill.PlantID,
@@ -3863,7 +3863,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				AccountNo: adjComBill.AccountNo, CustomerName: adjComBill.CustomerName,
 				AdjType: "credit_reduce", AdjustAmount: 196.00,
 				ReasonDetail: "人工复核抄表照片发现末位估抄多计 40m³，核减基本水费及代征费用。",
-				EvidenceNo: "CB-PH-202612-1102", ApplicantName: "周建平", ApproverName: "沈佳宁",
+				EvidenceNo:   "CB-PH-202612-1102", ApplicantName: "周建平", ApproverName: "沈佳宁",
 				Status: "approved", ApprovedAt: &tApprove1, ReviewNote: "照片复核属实，准予按实核减。",
 			},
 			{
@@ -3872,7 +3872,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				AccountNo: adjPubBill.AccountNo, CustomerName: adjPubBill.CustomerName,
 				AdjType: "debit_supplement", AdjustAmount: 118.50,
 				ReasonDetail: "副表漏抄 30m³，补发漏抄补收调账单。",
-				EvidenceNo: "CB-PH-202612-1156", ApplicantName: "顾明诚", Status: "submitted",
+				EvidenceNo:   "CB-PH-202612-1156", ApplicantName: "顾明诚", Status: "submitted",
 			},
 			{
 				AdjCode: "ADJ-202612-004", PlantID: adjSpcBill.PlantID,
@@ -3880,7 +3880,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				AccountNo: adjSpcBill.AccountNo, CustomerName: adjSpcBill.CustomerName,
 				AdjType: "leak_waiver", AdjustAmount: 120.00,
 				ReasonDetail: "洗车机进水软管夜间爆裂，次日清晨关闭总阀并提交维修发票申请减免。",
-				EvidenceNo: "FP-WX-202612-0884", ApplicantName: "孙志华", Status: "submitted",
+				EvidenceNo:   "FP-WX-202612-0884", ApplicantName: "孙志华", Status: "submitted",
 			},
 			{
 				AdjCode: "ADJ-202612-005", PlantID: adjIndBill.PlantID,
@@ -3888,7 +3888,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				AccountNo: adjIndBill.AccountNo, CustomerName: adjIndBill.CustomerName,
 				AdjType: "red_reverse", AdjustAmount: 450.00,
 				ReasonDetail: "上期预存冲抵重复计收，财务复核后局部冲红退补。",
-				EvidenceNo: "CW-CZ-202612-0071", ApplicantName: "周建平", ApproverName: "钱慧敏",
+				EvidenceNo:   "CW-CZ-202612-0071", ApplicantName: "周建平", ApproverName: "钱慧敏",
 				Status: "approved", ApprovedAt: &tPaid2, ReviewNote: "财务对账确认无误，已冲减账单应收。",
 			},
 		}
@@ -3929,7 +3929,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				NoticeChannel: "EMS 函告", NoticeSentAt: &tNoticeMid,
 				ApplicantName: "顾明诚", ApproverName: "沈佳宁", ExecutorName: "陆文博",
 				ShutoffReason: "商业综合体部分付款后余款逾期 42 天，已下发 EMS 律师函催告。",
-				Status: "approved", ApprovedAt: &tApprove1,
+				Status:        "approved", ApprovedAt: &tApprove1,
 			},
 			{
 				OrderCode: "SO-202611-009", PlantID: spcBill.PlantID,
@@ -3939,8 +3939,8 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				NoticeChannel: "电话告知+纸质催告单", NoticeSentAt: &tNoticeOld,
 				ApplicantName: "周建平", ApproverName: "沈佳宁", ExecutorName: "陆文博",
 				ShutoffReason: "特种行业欠费逾期超 30 天，经审批执行限流关阀后达成还款协议复水。",
-				RestoreBasis: "分期协议：FQ-SZ-202612-018",
-				Status: "restored", ApprovedAt: &tApprove1, ShutoffAt: &tShut1, RestoredAt: &tRestore1,
+				RestoreBasis:  "分期协议：FQ-SZ-202612-018",
+				Status:        "restored", ApprovedAt: &tApprove1, ShutoffAt: &tShut1, RestoredAt: &tRestore1,
 			},
 			{
 				OrderCode: "SO-202612-004", PlantID: spcDecBill.PlantID,
@@ -3951,7 +3951,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				ApplicantName: "顾明诚", ApproverName: "沈佳宁", ExecutorName: "陆文博",
 				WorkOrderCode: "WO-CS-2612150910-0012",
 				ShutoffReason: "洗车行特种行业用水逾期满 35 天未缴，已完成关阀停水并派发外勤工单。",
-				Status: "shutoff", ApprovedAt: &tApprove1, ShutoffAt: &tShut1,
+				Status:        "shutoff", ApprovedAt: &tApprove1, ShutoffAt: &tShut1,
 			},
 			{
 				OrderCode: "SO-202612-005", PlantID: resNovBill.PlantID,
@@ -3961,7 +3961,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				NoticeChannel: "短信+纸质催告单", NoticeSentAt: &tNoticeMid,
 				ApplicantName: "周建平",
 				ShutoffReason: "居民户前期催缴预警（逾期未满 60 天，仅记录催告，系统红线拦截停水审批）。",
-				Status: "reminded",
+				Status:        "reminded",
 			},
 			{
 				OrderCode: "SO-202612-006", PlantID: comDecBill.PlantID,
@@ -3971,7 +3971,7 @@ func PolishT48CisMeterDemoData(db *gorm.DB) error {
 				NoticeChannel: "EMS 函告", NoticeSentAt: &tNoticeMid,
 				ApplicantName: "孙志华", ApproverName: "钱慧敏",
 				ShutoffReason: "商业户逾期 31 天完成催告与双人审批，待外勤班组排期执行。",
-				Status: "approved", ApprovedAt: &tApprove1,
+				Status:        "approved", ApprovedAt: &tApprove1,
 			},
 		}
 		for _, so := range shutoffs {

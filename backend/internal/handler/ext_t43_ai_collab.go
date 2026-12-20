@@ -75,8 +75,8 @@ type T43AiProposal struct {
 	model.Base
 	ProposalCode      string     `gorm:"size:48;uniqueIndex" json:"proposalCode"`
 	PlantID           uint       `gorm:"index" json:"plantId"`
-	Domain            string     `gorm:"size:32;index" json:"domain"`     // 供水调度|污水工艺|排水防汛|设备运维
-	TargetType        string     `gorm:"size:24" json:"targetType"`       // work_order|dispatch_draft
+	Domain            string     `gorm:"size:32;index" json:"domain"` // 供水调度|污水工艺|排水防汛|设备运维
+	TargetType        string     `gorm:"size:24" json:"targetType"`   // work_order|dispatch_draft
 	Title             string     `gorm:"size:160" json:"title"`
 	Diagnosis         string     `gorm:"type:text" json:"diagnosis"`
 	ActionPlan        string     `gorm:"type:text" json:"actionPlan"`

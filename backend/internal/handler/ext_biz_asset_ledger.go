@@ -1121,8 +1121,8 @@ func (h *H) t29b3PlantCreate(c *gin.Context) {
 		return h.t29b3SaveBinding(tx, T29B3AssetBinding{
 			AssetType: "plant", AssetID: pl.ID, PlantID: pl.ID, AssetCode: code, AssetName: pl.Name,
 			FacilityType: fac, ModelRef: strings.TrimSpace(in.ModelRef),
-			SceneCode: t29b3Fallback(in.SceneCode, t29b3DefaultScene["plant"]),
-			GisLayer:  t29b3Fallback(in.GisLayer, t29b3DefaultLayer["plant"]),
+			SceneCode:   t29b3Fallback(in.SceneCode, t29b3DefaultScene["plant"]),
+			GisLayer:    t29b3Fallback(in.GisLayer, t29b3DefaultLayer["plant"]),
 			GisObjectID: strings.TrimSpace(in.GisObjectID), Lng: in.Lng, Lat: in.Lat, Source: "manual",
 		})
 	})
@@ -1180,8 +1180,8 @@ func (h *H) t29b3PlantUpdate(c *gin.Context) {
 		return h.t29b3SaveBinding(tx, T29B3AssetBinding{
 			AssetType: "plant", AssetID: pl.ID, PlantID: pl.ID, AssetCode: org.Code, AssetName: pl.Name,
 			FacilityType: in.FacilityType, ModelRef: strings.TrimSpace(in.ModelRef),
-			SceneCode: t29b3Fallback(in.SceneCode, t29b3DefaultScene["plant"]),
-			GisLayer:  t29b3Fallback(in.GisLayer, t29b3DefaultLayer["plant"]),
+			SceneCode:   t29b3Fallback(in.SceneCode, t29b3DefaultScene["plant"]),
+			GisLayer:    t29b3Fallback(in.GisLayer, t29b3DefaultLayer["plant"]),
 			GisObjectID: strings.TrimSpace(in.GisObjectID), Lng: in.Lng, Lat: in.Lat, Source: "manual",
 		})
 	})
@@ -3040,8 +3040,8 @@ func (h *H) t29b3ImportOneRow(assetType string, pid uint, allowedPlants []uint, 
 		_ = h.t29b3SaveBinding(h.DB, T29B3AssetBinding{
 			AssetType: "device", AssetID: d.ID, PlantID: pid, AssetCode: d.Code, AssetName: d.Name,
 			FacilityType: fac, ModelRef: modelRef,
-			SceneCode: t29b3Fallback(cell(row, "sceneCode"), t29b3DefaultScene["device"]),
-			GisLayer:  t29b3Fallback(cell(row, "gisLayer"), t29b3DefaultLayer["device"]),
+			SceneCode:   t29b3Fallback(cell(row, "sceneCode"), t29b3DefaultScene["device"]),
+			GisLayer:    t29b3Fallback(cell(row, "gisLayer"), t29b3DefaultLayer["device"]),
 			GisObjectID: gisID, Lng: lng, Lat: lat, Source: "import",
 		})
 		return isNew, ""

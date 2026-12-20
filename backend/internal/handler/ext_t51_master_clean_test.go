@@ -234,10 +234,10 @@ func TestT51MasterPlantsFilterAndDashboard(t *testing.T) {
 	}
 	var dash struct {
 		Data struct {
-			PlantCount int         `json:"plantCount"`
-			Capacity   float64     `json:"capacity"`
+			PlantCount int           `json:"plantCount"`
+			Capacity   float64       `json:"capacity"`
 			Plants     []model.Plant `json:"plants"`
-			PlantOrgs  []model.Org `json:"plantOrgs"`
+			PlantOrgs  []model.Org   `json:"plantOrgs"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &dash); err != nil {

@@ -40,21 +40,21 @@ type T41HydroReservoir struct {
 	OrgPath             string  `gorm:"size:255;index" json:"orgPath"`
 	ResCode             string  `gorm:"size:32;uniqueIndex" json:"resCode"`
 	ResName             string  `gorm:"size:128;index" json:"resName"`
-	DamType             string  `gorm:"size:32" json:"damType"`            // 均质土坝|心墙坝|面板堆石坝|重力坝|拱坝
-	ScaleLevel          string  `gorm:"size:16;index" json:"scaleLevel"`   // 大(1)|大(2)|中型|小(1)|小(2)
-	SafetyClass         string  `gorm:"size:16;index" json:"safetyClass"`  // 一类坝|二类坝|三类坝
-	RestrictedOperation bool    `json:"restrictedOperation"`               // 是否限制运用
-	RestrictNote        string  `gorm:"size:255" json:"restrictNote"`      // 限制运用原因及管控要求
-	DowngradeVerified   bool    `json:"downgradeVerified"`                 // 是否已完成除险加固降等验收
-	FloodLimitM         float64 `json:"floodLimitM"`                       // 汛限水位 (m)
-	AdminOwner          string  `gorm:"size:64" json:"adminOwner"`         // 行政责任人
-	TechOwner           string  `gorm:"size:64" json:"techOwner"`          // 技术责任人
-	PatrolOwner         string  `gorm:"size:64" json:"patrolOwner"`        // 巡查责任人
-	Matrix4FullScore    float64 `json:"matrix4FullScore"`                  // 四全评分（全覆盖/全要素/全天候/全周期）
-	Matrix4SysScore     float64 `json:"matrix4SysScore"`                   // 四制评分（体制/机制/法制/责任制）
-	Matrix4PredScore    float64 `json:"matrix4PredScore"`                  // 四预评分（预报/预警/预演/预案）
-	Matrix4CtrlScore    float64 `json:"matrix4CtrlScore"`                  // 四管评分（除险/体检/维护/安全）
-	Defense3Score       float64 `json:"defense3Score"`                     // 三道防线达标分
+	DamType             string  `gorm:"size:32" json:"damType"`           // 均质土坝|心墙坝|面板堆石坝|重力坝|拱坝
+	ScaleLevel          string  `gorm:"size:16;index" json:"scaleLevel"`  // 大(1)|大(2)|中型|小(1)|小(2)
+	SafetyClass         string  `gorm:"size:16;index" json:"safetyClass"` // 一类坝|二类坝|三类坝
+	RestrictedOperation bool    `json:"restrictedOperation"`              // 是否限制运用
+	RestrictNote        string  `gorm:"size:255" json:"restrictNote"`     // 限制运用原因及管控要求
+	DowngradeVerified   bool    `json:"downgradeVerified"`                // 是否已完成除险加固降等验收
+	FloodLimitM         float64 `json:"floodLimitM"`                      // 汛限水位 (m)
+	AdminOwner          string  `gorm:"size:64" json:"adminOwner"`        // 行政责任人
+	TechOwner           string  `gorm:"size:64" json:"techOwner"`         // 技术责任人
+	PatrolOwner         string  `gorm:"size:64" json:"patrolOwner"`       // 巡查责任人
+	Matrix4FullScore    float64 `json:"matrix4FullScore"`                 // 四全评分（全覆盖/全要素/全天候/全周期）
+	Matrix4SysScore     float64 `json:"matrix4SysScore"`                  // 四制评分（体制/机制/法制/责任制）
+	Matrix4PredScore    float64 `json:"matrix4PredScore"`                 // 四预评分（预报/预警/预演/预案）
+	Matrix4CtrlScore    float64 `json:"matrix4CtrlScore"`                 // 四管评分（除险/体检/维护/安全）
+	Defense3Score       float64 `json:"defense3Score"`                    // 三道防线达标分
 }
 
 func (T41HydroReservoir) TableName() string { return "t41_hydro_reservoirs" }
@@ -96,12 +96,12 @@ type T41HydroMountainAlert struct {
 	TownName            string     `gorm:"size:64;index" json:"townName"`
 	VillageName         string     `gorm:"size:64;index" json:"villageName"`
 	RainfallMm          float64    `json:"rainfallMm"`
-	WhoOrganize         string     `gorm:"size:128" json:"whoOrganize"`    // 谁组织
-	WhoEvacuate         string     `gorm:"size:255" json:"whoEvacuate"`    // 转移谁
-	WhenEvacuate        string     `gorm:"size:128" json:"whenEvacuate"`   // 何时转
-	WhereToGo           string     `gorm:"size:255" json:"whereToGo"`      // 转何处
-	NoReturnRule        string     `gorm:"size:255" json:"noReturnRule"`   // 不擅返承诺
-	ResponseDeadlineMin int        `json:"responseDeadlineMin"`            // 应答时限（分钟）
+	WhoOrganize         string     `gorm:"size:128" json:"whoOrganize"`  // 谁组织
+	WhoEvacuate         string     `gorm:"size:255" json:"whoEvacuate"`  // 转移谁
+	WhenEvacuate        string     `gorm:"size:128" json:"whenEvacuate"` // 何时转
+	WhereToGo           string     `gorm:"size:255" json:"whereToGo"`    // 转何处
+	NoReturnRule        string     `gorm:"size:255" json:"noReturnRule"` // 不擅返承诺
+	ResponseDeadlineMin int        `json:"responseDeadlineMin"`          // 应答时限（分钟）
 	IssuedAt            *time.Time `json:"issuedAt"`
 	AckedBy             string     `gorm:"size:64" json:"ackedBy"`
 	AckedAt             *time.Time `json:"ackedAt"`
@@ -150,14 +150,14 @@ func (T41HydroIrrigation) TableName() string { return "t41_hydro_irrigations" }
 // ---------------------------------------------------------------- 常量与校验规则
 
 var (
-	t41ScaleLevels    = map[string]bool{"大(1)": true, "大(2)": true, "中型": true, "小(1)": true, "小(2)": true}
-	t41SafetyClasses  = map[string]bool{"一类坝": true, "二类坝": true, "三类坝": true}
-	t41DispatchTypes  = map[string]bool{"pre_release": true, "flood_control": true, "eco_flow": true}
-	t41SiluanCats     = map[string]bool{"乱占": true, "乱采": true, "乱堆": true, "乱建": true}
-	t41IrrigStatuses  = map[string]bool{"planned": true, "supplying": true, "settled": true}
-	t41DispatchNext   = map[string]string{"draft": "issued", "issued": "acked", "acked": "executing", "executing": "completed"}
-	t41MountainNext   = map[string]string{"issued": "acked", "acked": "evacuated", "evacuated": "closed"}
-	t41SiluanNext     = map[string]string{"registered": "rectifying", "rectifying": "verified", "verified": "closed"}
+	t41ScaleLevels   = map[string]bool{"大(1)": true, "大(2)": true, "中型": true, "小(1)": true, "小(2)": true}
+	t41SafetyClasses = map[string]bool{"一类坝": true, "二类坝": true, "三类坝": true}
+	t41DispatchTypes = map[string]bool{"pre_release": true, "flood_control": true, "eco_flow": true}
+	t41SiluanCats    = map[string]bool{"乱占": true, "乱采": true, "乱堆": true, "乱建": true}
+	t41IrrigStatuses = map[string]bool{"planned": true, "supplying": true, "settled": true}
+	t41DispatchNext  = map[string]string{"draft": "issued", "issued": "acked", "acked": "executing", "executing": "completed"}
+	t41MountainNext  = map[string]string{"issued": "acked", "acked": "evacuated", "evacuated": "closed"}
+	t41SiluanNext    = map[string]string{"registered": "rectifying", "rectifying": "verified", "verified": "closed"}
 )
 
 func t41PtrFloat(v float64) *float64 {
@@ -1582,14 +1582,14 @@ func PolishT41HydroOpsDemoData(db *gorm.DB) error {
 				OrgPath: orgPath, AlertCode: "HYD-MTN-2026-01", TownName: "光福镇", VillageName: "冲山自然村",
 				RainfallMm: 64.5, WhoOrganize: "镇包片领导张副镇长及村支书李强", WhoEvacuate: "沿沟低洼区及独居老人 38 户 112 人",
 				WhenEvacuate: "收到叫应后 20 分钟内完成全员转移", WhereToGo: "光福中心小学防汛应急安置点",
-				NoReturnRule: "暴雨橙色预警未解除及镇防指未发布解除令前，严禁任何人员擅自返回危险区",
+				NoReturnRule:        "暴雨橙色预警未解除及镇防指未发布解除令前，严禁任何人员擅自返回危险区",
 				ResponseDeadlineMin: 15, IssuedAt: t41PtrTime(now.Add(-45 * time.Minute)), IsTimeout: true, Status: "issued",
 			},
 			{
 				OrgPath: orgPath, AlertCode: "HYD-MTN-2026-02", TownName: "东山镇", VillageName: "莫厘峰东沟组",
 				RainfallMm: 52.0, WhoOrganize: "东山镇防汛专干王敏与网格员", WhoEvacuate: "山洪灾害高风险点 16 户 47 人",
 				WhenEvacuate: "1 小时累计雨量超 45mm 立即敲锣吹哨组织转移", WhereToGo: "东山文化站二楼避险点",
-				NoReturnRule: "必须经村级责任人逐户清点确认地质稳固后方可分批返回",
+				NoReturnRule:        "必须经村级责任人逐户清点确认地质稳固后方可分批返回",
 				ResponseDeadlineMin: 15, IssuedAt: t41PtrTime(now.Add(-2 * time.Hour)),
 				AckedBy: "东山镇网格员王敏", AckedAt: t41PtrTime(now.Add(-112 * time.Minute)), IsTimeout: false, Status: "evacuated",
 			},
@@ -1597,7 +1597,7 @@ func PolishT41HydroOpsDemoData(db *gorm.DB) error {
 				OrgPath: orgPath, AlertCode: "HYD-MTN-2026-03", TownName: "西山镇", VillageName: "缥缈峰南麓村",
 				RainfallMm: 38.6, WhoOrganize: "西山镇应急办主任赵刚", WhoEvacuate: "临崖农家乐游客及住户 24 人",
 				WhenEvacuate: "预警发布后 15 分钟内有序撤离", WhereToGo: "金庭镇综合文体中心安置点",
-				NoReturnRule: "严禁私自折返抢搬财物，安置点设专人值守",
+				NoReturnRule:        "严禁私自折返抢搬财物，安置点设专人值守",
 				ResponseDeadlineMin: 20, IssuedAt: t41PtrTime(now.Add(-4 * time.Hour)),
 				AckedBy: "西山镇值班室", AckedAt: t41PtrTime(now.Add(-230 * time.Minute)), IsTimeout: false, Status: "closed",
 			},

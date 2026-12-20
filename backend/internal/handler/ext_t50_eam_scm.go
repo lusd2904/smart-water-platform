@@ -199,12 +199,12 @@ type t50EamScmBidQuote struct {
 }
 
 type t50EamScmDepScheduleItem struct {
-	MonthSeq     int     `json:"monthSeq"`
-	Label        string  `json:"label"`
-	DepWan       float64 `json:"depWan"`
-	AccumDepWan  float64 `json:"accumDepWan"`
-	NetBookWan   float64 `json:"netBookWan"`
-	SwitchStraight bool  `json:"switchStraight,omitempty"`
+	MonthSeq       int     `json:"monthSeq"`
+	Label          string  `json:"label"`
+	DepWan         float64 `json:"depWan"`
+	AccumDepWan    float64 `json:"accumDepWan"`
+	NetBookWan     float64 `json:"netBookWan"`
+	SwitchStraight bool    `json:"switchStraight,omitempty"`
 }
 
 var (
@@ -1160,18 +1160,18 @@ func (h *H) t50EamScmAssetDetail(c *gin.Context) {
 		formulaText = fmt.Sprintf("年限平均法（直线法）：月折旧 = 原值 %.4f × (1 - %.1f%%) ÷ %d月 = %.4f 万元", row.OriginalValWan, row.SalvageRatePct, totalMonths, nextDep)
 	}
 	resp.OK(c, gin.H{
-		"asset":              row,
-		"salvageWan":         salvageWan,
-		"totalMonths":        totalMonths,
-		"remainingMonths":    int(math.Max(0, float64(totalMonths-row.DepreciatedMonths))),
-		"depProgressPct":     depProgressPct,
-		"nextMonthlyDepWan":  nextDep,
-		"switchStraight":     switchStraight,
-		"fullyDepreciated":   fullyDep,
-		"formulaText":        formulaText,
+		"asset":               row,
+		"salvageWan":          salvageWan,
+		"totalMonths":         totalMonths,
+		"remainingMonths":     int(math.Max(0, float64(totalMonths-row.DepreciatedMonths))),
+		"depProgressPct":      depProgressPct,
+		"nextMonthlyDepWan":   nextDep,
+		"switchStraight":      switchStraight,
+		"fullyDepreciated":    fullyDep,
+		"formulaText":         formulaText,
 		"capitalizeThreshWan": httputil.Round2(row.OriginalValWan * 0.20),
-		"schedule":           t50EamScmProjectSchedule(&row, 12),
-		"rcmHistory":         rcmList,
+		"schedule":            t50EamScmProjectSchedule(&row, 12),
+		"rcmHistory":          rcmList,
 	})
 }
 
@@ -1581,22 +1581,22 @@ func (h *H) t50EamScmRcmDetail(c *gin.Context) {
 		{
 			"key": "viscosity", "name": "40℃运动粘度", "value": row.OilViscosityCst, "unit": "cSt",
 			"threshold": "46 ±15% (39.1~52.9)",
-			"status": map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[math.Abs(viscDevPct) > 8]}[math.Abs(viscDevPct) > 15],
+			"status":    map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[math.Abs(viscDevPct) > 8]}[math.Abs(viscDevPct) > 15],
 		},
 		{
 			"key": "water", "name": "水分含量", "value": row.OilWaterPpm, "unit": "ppm",
 			"threshold": "≤250正常 / >500乳化 / ≥800停机",
-			"status": map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.OilWaterPpm > 250]}[row.OilWaterPpm > 500],
+			"status":    map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.OilWaterPpm > 250]}[row.OilWaterPpm > 500],
 		},
 		{
 			"key": "iron", "name": "铁谱磨粒浓度", "value": row.IronWearPpm, "unit": "ppm",
 			"threshold": "≤60正常 / >100磨损 / ≥180危急",
-			"status": map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.IronWearPpm > 60]}[row.IronWearPpm > 100],
+			"status":    map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.IronWearPpm > 60]}[row.IronWearPpm > 100],
 		},
 		{
 			"key": "temp", "name": "轴承运行温度", "value": row.BearingTempC, "unit": "℃",
 			"threshold": "<75正常 / ≥85预警 / ≥95停机",
-			"status": map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.BearingTempC >= 75]}[row.BearingTempC >= 85],
+			"status":    map[bool]string{true: "danger", false: map[bool]string{true: "warn", false: "ok"}[row.BearingTempC >= 75]}[row.BearingTempC >= 85],
 		},
 	}
 	var history []T50RcmOilHealth
@@ -2018,12 +2018,12 @@ func (h *H) t50EamScmBiddingDetail(c *gin.Context) {
 		return liveQuotes[i].QuoteWan < liveQuotes[j].QuoteWan
 	})
 	resp.OK(c, gin.H{
-		"bidding":       row,
-		"quotes":        liveQuotes,
-		"validCount":    validCount,
-		"disqualCount":  len(liveQuotes) - validCount,
-		"canAward":      (row.BidStatus == "evaluating" || row.BidStatus == "recommended") && validCount >= 2,
-		"actorName":     t50EamScmActor(c),
+		"bidding":      row,
+		"quotes":       liveQuotes,
+		"validCount":   validCount,
+		"disqualCount": len(liveQuotes) - validCount,
+		"canAward":     (row.BidStatus == "evaluating" || row.BidStatus == "recommended") && validCount >= 2,
+		"actorName":    t50EamScmActor(c),
 	})
 }
 
@@ -2504,9 +2504,9 @@ func PolishT50EamScmDemoData(db *gorm.DB) error {
 
 		// 2. RCM 可靠性与油液铁谱化验记录 10 条（覆盖 A/B/C/D 全等级）
 		rcmSeeds := []struct {
-			code, aCode, pm, sDate, fmea, advice                        string
-			runH, downH, visc, water, iron, temp                        float64
-			fails                                                       int
+			code, aCode, pm, sDate, fmea, advice string
+			runH, downH, visc, water, iron, temp float64
+			fails                                int
 		}{
 			{"RCM-202612-001", "FA-2021-CN-001", curMonth, curMonth + "-12", "驱动端滚动轴承内圈剥落/润滑油乳化", "铁谱磨粒浓度达 215 ppm 且水分 860 ppm，建议立即停机泄油检修轴承并排查冷却器渗漏。", 612, 42, 33.4, 860, 215, 96.8, 3},
 			{"RCM-202612-002", "FA-2022-CN-002", curMonth, curMonth + "-11", "齿轮箱润滑油氧化乳化导致粘度骤升", "水分超 500 ppm 且运动粘度偏高 18.7%，纳入本周计划性停机真空滤油换油。", 648, 22, 54.6, 560, 128, 86.2, 2},

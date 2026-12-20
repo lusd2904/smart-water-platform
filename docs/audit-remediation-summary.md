@@ -98,5 +98,5 @@ flowchart LR
 - **运行态可观测诊断 API**：新增只读接口 `GET /api/biz/data/runtime/health`（`backend/internal/handler/ext_t57_runtime_api.go`），受 `data` 菜单权限保护，零 `AutoMigrate`、零敏感字段输出，返回 Go 运行时内存与协程指标、数据库连接池统计、缓存模式、SQL 迁移版本与最新 `dp_elt_runs` 摘要。
 - **前端数据中台状态 UI 闭环**：前端数据中台视图接入真实 ELT 执行状态、版本化 SQL 迁移状态及物联引擎运行态展示，形成可观测闭环。
 - **领域子包拆分试点**：抽离首个独立领域子包 `internal/domain/publicopen`，推进 `handler` 单包渐进式模块化治理。
-- **数值舍入重复代码清理**：清理 42 个重复私有舍入函数，统一收敛至 `internal/httputil`，AST 棘轮基线由 `52` 下调至 `10`。
+- **数值舍入重复代码清理**：彻底删除 40 个重复私有舍入函数并将 2 个跨文件引用函数改为 `httputil.Round` 薄转发（共替换 1,366 处调用），AST 棘轮基线由 `52` 下调至 `12`（降幅 `76.9%`）。
 - **自动化守护脚本**：新增 `scripts/e2e_platform_guard.py`，固化关键接口、权限与运行态回归检查。
