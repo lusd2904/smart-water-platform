@@ -1987,7 +1987,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 		p0, p1, p2 := pAt(0), pAt(1), pAt(2)
 		greenSeeds := []T45GreenEnergyLedger{
 			{
-				LedgerCode:     "GRN-T45-DEMO-01",
+				LedgerCode:     "GRN-202612-01",
 				PlantID:        p0.ID,
 				Month:          curMonth,
 				SourceType:     "pv",
@@ -2002,7 +2002,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:         "verified",
 			},
 			{
-				LedgerCode:     "GRN-T45-DEMO-02",
+				LedgerCode:     "GRN-202612-02",
 				PlantID:        p0.ID,
 				Month:          curMonth,
 				SourceType:     "biogas_chp",
@@ -2017,7 +2017,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:         "verified",
 			},
 			{
-				LedgerCode:     "GRN-T45-DEMO-03",
+				LedgerCode:     "GRN-202612-03",
 				PlantID:        p1.ID,
 				Month:          curMonth,
 				SourceType:     "heat_pump",
@@ -2032,7 +2032,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:         "verified",
 			},
 			{
-				LedgerCode:     "GRN-T45-DEMO-04",
+				LedgerCode:     "GRN-202612-04",
 				PlantID:        p2.ID,
 				Month:          curMonth,
 				SourceType:     "pv",
@@ -2045,7 +2045,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:         "draft",
 			},
 			{
-				LedgerCode:     "GRN-T45-DEMO-05",
+				LedgerCode:     "GRN-202611-05",
 				PlantID:        p0.ID,
 				Month:          prevMonth,
 				SourceType:     "pv",
@@ -2060,7 +2060,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:         "verified",
 			},
 			{
-				LedgerCode:     "GRN-T45-DEMO-06",
+				LedgerCode:     "GRN-202611-06",
 				PlantID:        p1.ID,
 				Month:          prevMonth,
 				SourceType:     "biogas_chp",
@@ -2158,12 +2158,12 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			loadFactor                         float64
 		}
 		invSeeds := []invSeed{
-			{code: "INV-T45-DEMO-01", plant: p0, month: curMonth, loadFactor: 0.81, status: "submitted", subBy: "王工"},
-			{code: "INV-T45-DEMO-02", plant: p1, month: curMonth, loadFactor: 0.81, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-03", plant: p2, month: curMonth, loadFactor: 0.80, status: "draft"},
-			{code: "INV-T45-DEMO-04", plant: p0, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "王工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-05", plant: p1, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
-			{code: "INV-T45-DEMO-06", plant: p0, month: twoMonthsAgo, loadFactor: 0.80, status: "certified", subBy: "王工", certBy: "环保总师林华"},
+			{code: "INV-202612-PJ", plant: p0, month: curMonth, loadFactor: 0.81, status: "submitted", subBy: "王工"},
+			{code: "INV-202612-02", plant: p1, month: curMonth, loadFactor: 0.81, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
+			{code: "INV-202612-03", plant: p2, month: curMonth, loadFactor: 0.80, status: "draft"},
+			{code: "INV-202611-PJ", plant: p0, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "王工", certBy: "环保总师林华"},
+			{code: "INV-202611-02", plant: p1, month: prevMonth, loadFactor: 0.82, status: "certified", subBy: "陈工", certBy: "环保总师林华"},
+			{code: "INV-202610-PJ", plant: p0, month: twoMonthsAgo, loadFactor: 0.80, status: "certified", subBy: "王工", certBy: "环保总师林华"},
 		}
 		for _, sd := range invSeeds {
 			inflow, power, pac, carbon, srcs := t45CarbonResolveMonthData(sd.plant, sd.month, sd.loadFactor)
@@ -2298,7 +2298,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 		// 4. 节能降碳技改项目与 MRV 核验台账（5 条，覆盖 5 类技改与 4 种状态）
 		projSeeds := []T45EnergySavingProject{
 			{
-				ProjCode:              "PRJ-T45-DEMO-01",
+				ProjCode:              "PRJ-ES-2026-01",
 				PlantID:               p0.ID,
 				ProjName:              "平江厂二期生化池 DO-氨氮精准曝气闭环改造",
 				Category:              "精准曝气",
@@ -2313,7 +2313,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				VerifiedAt:            &certifiedTime,
 			},
 			{
-				ProjCode:              "PRJ-T45-DEMO-02",
+				ProjCode:              "PRJ-ES-2026-02",
 				PlantID:               p1.ID,
 				ProjName:              "阳澄厂 2# 高效磁悬浮离心鼓风机替代项目",
 				Category:              "高效磁悬浮风机",
@@ -2326,7 +2326,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:                "verifying",
 			},
 			{
-				ProjCode:              "PRJ-T45-DEMO-03",
+				ProjCode:              "PRJ-ES-2026-03",
 				PlantID:               p2.ID,
 				ProjName:              "虎丘厂二沉池柔性支架光伏扩建工程（800kWp）",
 				Category:              "光伏扩建",
@@ -2336,7 +2336,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:                "implementing",
 			},
 			{
-				ProjCode:              "PRJ-T45-DEMO-04",
+				ProjCode:              "PRJ-ES-2026-04",
 				PlantID:               p0.ID,
 				ProjName:              "进水提升泵房高压变频群控改造",
 				Category:              "泵组变频",
@@ -2346,7 +2346,7 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				Status:                "planned",
 			},
 			{
-				ProjCode:              "PRJ-T45-DEMO-05",
+				ProjCode:              "PRJ-ES-2026-05",
 				PlantID:               p1.ID,
 				ProjName:              "出水余热污水源热泵供暖制冷联供站",
 				Category:              "热泵余热",

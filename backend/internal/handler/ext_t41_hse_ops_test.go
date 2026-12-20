@@ -212,22 +212,25 @@ func TestT41HseOpsPolishEmptyAndIdempotent(t *testing.T) {
 		t.Fatalf("演示样本不完整：%v", first)
 	}
 	var okPermit, stale T41HsePermit
-	if err := db.Where("code = ?", "T41-DEMO-CS-OK").First(&okPermit).Error; err != nil {
+	if err := db.Where("code = ?", "HSE-CS-202612-01").First(&okPermit).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !okPermit.LastGasPass || okPermit.LastGasAt == nil || time.Since(*okPermit.LastGasAt) > 30*time.Minute || okPermit.PermitType != "confined_space" {
-		t.Fatalf("缺少 30 分钟内合格的受限空间演示票：%+v", okPermit)
+		t.Fatalf("缺少 30 分钟内合格的受限空间作业票：%+v", okPermit)
 	}
-	if err := db.Where("code = ?", "T41-DEMO-CS-TIMEOUT").First(&stale).Error; err != nil {
+	if okPermit.ApprovedBy == "" || okPermit.ApprovedAt == nil || okPermit.ApprovedBy == okPermit.Applicant {
+		t.Fatalf("作业中票据必须具备合法审批人与审批时间：%+v", okPermit)
+	}
+	if err := db.Where("code = ?", "HSE-CS-202612-02").First(&stale).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stale.LastGasAt == nil || time.Since(*stale.LastGasAt) <= 30*time.Minute {
-		t.Fatalf("超时演示票应超出 30 分钟：%+v", stale)
+		t.Fatalf("超时作业票应超出 30 分钟：%+v", stale)
 	}
 	var hot int64
 	db.Model(&T41HsePermit{}).Where("permit_type = ?", "hot_work").Count(&hot)
 	if hot == 0 {
-		t.Fatal("缺少动火作业演示票")
+		t.Fatal("缺少动火作业票")
 	}
 	var expired int64
 	db.Model(&T41HseWorkerCert{}).Where("cert_no = ? AND status = ?", "T41-CERT-EXPIRED", "expired").Count(&expired)
@@ -235,7 +238,7 @@ func TestT41HseOpsPolishEmptyAndIdempotent(t *testing.T) {
 		t.Fatalf("过期持证样本异常：%d", expired)
 	}
 	var handover T41OpsHandover
-	if err := db.Where("key_events LIKE ?", "%T41-DEMO-HANDOVER-NOW%").First(&handover).Error; err != nil {
+	if err := db.Where("key_events LIKE ?", "%HB-202612-NOW%").First(&handover).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(handover.PlantSnapshot, "takenAt") {

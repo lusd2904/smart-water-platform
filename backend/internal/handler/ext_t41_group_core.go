@@ -1110,9 +1110,73 @@ func (h *H) t41PaymentUpdate(c *gin.Context) {
 
 // ---------------------------------------------------------------- 按效水费与电费
 
+// t41SettleFee 计算按效水费实付金额（万元）。
+// volumeWanT 为处理水量（万吨），price 为基准单价（元/吨），factor 为水质绩效系数，penaltyYuan 为扣款（元）。
+// 扣款先按 元÷10000 折算为万元，再从应收总额（万元）中扣除；结果下限为 0，保留 2 位小数。
 func t41SettleFee(volumeWanT, price, factor, penaltyYuan float64) float64 {
-	grossYuan := volumeWanT * 10000 * price * factor
-	return t41GroupRound((grossYuan-penaltyYuan)/10000, 4)
+	grossWan := volumeWanT * price * factor
+	netWan := grossWan - penaltyYuan/10000.0
+	if netWan < 0 {
+		netWan = 0
+	}
+	return t41GroupRound(netWan, 2)
+}
+
+func t41DaysInMonth(month string) int {
+	t, err := time.ParseInLocation("2006-01", month, time.Local)
+	if err != nil {
+		return 30
+	}
+	return t.AddDate(0, 1, -1).Day()
+}
+
+// t41ResolvePlantVolume 优先取 t29b4_monthly_reports 同期处理量（m³÷10000），否则按设计规模×当月天数×负荷率估算。
+func t41ResolvePlantVolume(db *gorm.DB, p model.Plant, month string, loadFactor float64) float64 {
+	if db != nil && db.Migrator().HasTable("t29b4_monthly_reports") {
+		var row struct {
+			InflowTotal *float64 `gorm:"column:inflow_total"`
+		}
+		if err := db.Table("t29b4_monthly_reports").
+			Select("inflow_total").
+			Where("plant_id = ? AND month = ?", p.ID, month).
+			Limit(1).Scan(&row).Error; err == nil && row.InflowTotal != nil && *row.InflowTotal > 0 {
+			return t41GroupRound(*row.InflowTotal/10000.0, 2)
+		}
+	}
+	capWan := p.Capacity
+	if capWan <= 0 {
+		capWan = 10.0
+	}
+	return t41GroupRound(capWan*float64(t41DaysInMonth(month))*loadFactor, 2)
+}
+
+// t41CalcPowerBillByCap 按厂站设计规模体现吨水电耗与峰谷平结构差异（大厂规模效应明显、谷电占比更高）。
+func t41CalcPowerBillByCap(capWan, volWan float64) (peak, flat, valley, totKwh, pFee, fFee, vFee, totFee, unitKwh, unitCost float64) {
+	if capWan <= 0 {
+		capWan = 10.0
+	}
+	var unitRate, peakRatio, flatRatio float64
+	switch {
+	case capWan >= 12:
+		unitRate, peakRatio, flatRatio = 0.30, 0.26, 0.38
+	case capWan >= 8:
+		unitRate, peakRatio, flatRatio = 0.33, 0.30, 0.40
+	default:
+		unitRate, peakRatio, flatRatio = 0.36, 0.34, 0.41
+	}
+	totKwh = t41GroupRound(volWan*10000.0*unitRate, 0)
+	peak = math.Round(totKwh * peakRatio)
+	flat = math.Round(totKwh * flatRatio)
+	valley = totKwh - peak - flat
+	pFee = t41GroupRound(peak*1.08, 2)
+	fFee = t41GroupRound(flat*0.72, 2)
+	vFee = t41GroupRound(valley*0.38, 2)
+	totFee = t41GroupRound(pFee+fFee+vFee, 2)
+	if volWan > 0 {
+		unitKwh = t41GroupRound(totKwh/(volWan*10000.0), 3)
+		unitCost = t41GroupRound(totFee/(volWan*10000.0), 3)
+	}
+	return
 }
 
 func (h *H) t41Settlements(c *gin.Context) {
@@ -1811,35 +1875,37 @@ func t41PolishGroupBizDemo(db *gorm.DB) error {
 		})
 	}
 	for i, p := range ps {
-		scode := fmt.Sprintf("STL-T41-%s-%d", now.Format("200601"), p.ID)
+		loadFactor := 0.82 - float64(i%3)*0.01
+		vol := t41ResolvePlantVolume(db, p, month, loadFactor)
+		scode := fmt.Sprintf("JS-%s-P%02d", now.Format("200601"), p.ID)
 		var st T41FinanceSettlement
 		if db.Where("settle_code = ?", scode).First(&st).Error != nil {
-			vol := 165.0 + float64(i)*35
-			factor := 1.02 - float64(i)*0.02
-			penalty := float64(i) * 0.8
-			total := math.Round((vol*1.85*factor-penalty)*100) / 100
+			factor := 1.02 - float64(i%3)*0.02
+			penaltyYuan := 0.0
+			if i == 1 {
+				penaltyYuan = 8000
+			} else if i == 2 {
+				penaltyYuan = 5000
+			}
+			total := t41SettleFee(vol, 1.85, factor, penaltyYuan)
 			db.Create(&T41FinanceSettlement{
 				SettleCode: scode, PlantID: p.ID, PeriodMonth: month,
 				VolumeWanT: vol, BasePriceYuan: 1.85, QualityFactor: factor,
-				PenaltyYuan: penalty, TotalFeeWan: total, Status: "confirmed",
-				Creator: "业财核算", Confirmer: "财务复核",
+				PenaltyYuan: penaltyYuan, TotalFeeWan: total, Status: "confirmed",
+				Creator: "林晓峰", Confirmer: "赵雪梅",
 			})
 		}
 		var pb T41FinancePowerBill
 		if db.Where("plant_id = ? AND period_month = ?", p.ID, month).First(&pb).Error != nil {
-			peak, flat, valley := 185000.0, 210000.0, 145000.0
-			totKwh := peak + flat + valley
-			pFee, fFee, vFee := peak*1.08, flat*0.72, valley*0.38
-			totFee := pFee + fFee + vFee
-			vol := 165.0 + float64(i)*35
+			peak, flat, valley, totKwh, pFee, fFee, vFee, totFee, unitKwh, unitCost := t41CalcPowerBillByCap(p.Capacity, vol)
 			db.Create(&T41FinancePowerBill{
 				PlantID: p.ID, PeriodMonth: month,
 				PeakKwh: peak, FlatKwh: flat, ValleyKwh: valley, TotalKwh: totKwh,
 				PeakFeeYuan: pFee, FlatFeeYuan: fFee, ValleyFeeYuan: vFee, TotalFeeYuan: totFee,
-				WaterVolumeWanT: vol,
-				UnitKwhPerT:     math.Round((totKwh/(vol*10000))*1000) / 1000,
-				UnitCostYuanPerT: math.Round((totFee/(vol*10000))*1000) / 1000,
-				Status:          "checked",
+				WaterVolumeWanT:  vol,
+				UnitKwhPerT:      unitKwh,
+				UnitCostYuanPerT: unitCost,
+				Status:           "checked",
 			})
 		}
 	}

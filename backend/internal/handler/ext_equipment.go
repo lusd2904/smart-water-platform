@@ -4,7 +4,7 @@ package handler
 //   GET /devices/:id/phm      单台设备 PHM 结论（剩余寿命、建议、拟合与外推线）
 //   GET /devices/phm/rank     数据范围内振动趋势风险排行（按距该机型停机阈值天数升序）
 //   GET /devices/vibration-profiles  已配置机型的振动烈度分区（带来源标准）
-// 分区只使用已配置的机型标准（ISO 10816-3 / GB/T 6075.3 刚性支承）。
+// 分区只使用已配置的机型标准（ISO 10816-3 / GB/T 29531-2013 刚性支承）。
 // 功率或类别对不上配置档的设备不套用 2.3/4.5/7.1 示例区界，也不进入全厂排序。
 
 import (
@@ -27,10 +27,10 @@ import (
 
 const (
 	t29eqStdCode = "ISO 10816-3"
-	t29eqStdGB   = "GB/T 6075.3-2011"
-	// ISO 10816-3:2009 表 1 / GB/T 6075.3-2011：刚性支承速度有效值区界（mm/s）。
-	t29eqGroup1Cite = "ISO 10816-3:2009 / GB/T 6075.3-2011 表1，第1组（额定功率大于 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=2.3、B/C=4.5、C/D=7.1。柔性支承未配置，不套用 3.5/7.1/11.0。"
-	t29eqGroup2Cite = "ISO 10816-3:2009 / GB/T 6075.3-2011 表1，第2组（15 kW 至 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=1.4、B/C=2.8、C/D=4.5。柔性支承未配置，不套用 2.3/4.5/7.1。"
+	t29eqStdGB   = "GB/T 29531-2013"
+	// ISO 10816-3:2009 表 1 / GB/T 29531-2013《泵的振动测量与评价方法》：刚性支承速度有效值区界（mm/s）。
+	t29eqGroup1Cite = "ISO 10816-3:2009 / GB/T 29531-2013 表1，第1组（额定功率大于 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=2.3、B/C=4.5、C/D=7.1。柔性支承未配置，不套用 3.5/7.1/11.0。"
+	t29eqGroup2Cite = "ISO 10816-3:2009 / GB/T 29531-2013 表1，第2组（15 kW 至 300 kW），刚性支承，非旋转部件振动速度有效值（mm/s）。区界 A/B=1.4、B/C=2.8、C/D=4.5。柔性支承未配置，不套用 2.3/4.5/7.1。"
 	t29eqFresh      = 15 * time.Minute
 )
 
@@ -498,16 +498,16 @@ func (h *H) devicePHMRank(c *gin.Context) {
 func (h *H) t29eqPhmUnconfigured(d *model.Device) gin.H {
 	var n int64
 	h.DB.Model(&model.DeviceReading{}).Where("device_id = ? AND code = ?", d.ID, "vibration").Count(&n)
-	conclusion := "未配置适用的机型振动标准（ISO 10816-3 / GB/T 6075.3），不划分 A/B/C/D 区，不参与全厂排序"
+	conclusion := "未配置适用的机型振动标准（ISO 10816-3 / GB/T 29531-2013），不划分 A/B/C/D 区，不参与全厂排序"
 	if n > 0 {
-		conclusion = fmt.Sprintf("已有 %d 条振动读数，但未配置适用的机型振动标准（ISO 10816-3 / GB/T 6075.3），不划分 A/B/C/D 区，不参与全厂排序", n)
+		conclusion = fmt.Sprintf("已有 %d 条振动读数，但未配置适用的机型振动标准（ISO 10816-3 / GB/T 29531-2013），不划分 A/B/C/D 区，不参与全厂排序", n)
 	}
 	out := gin.H{
 		"deviceId": d.ID, "code": d.Code, "name": d.Name, "health": d.Health,
 		"hasData": false, "configured": false, "level": "normal",
 		"conclusion": conclusion,
 		"advice": []string{
-			"该机型未列入 ISO 10816-3 / GB/T 6075.3 刚性支承配置档（类别未识别，或额定功率低于 15 kW）",
+			"该机型未列入 ISO 10816-3 / GB/T 29531-2013 刚性支承配置档（类别未识别，或额定功率低于 15 kW）",
 			"未配置前不使用 2.3/4.5/7.1 mm/s 示例区界外推剩余寿命，也不进入全厂排序",
 		},
 		"method":          "无适用振动烈度标准，不做分区与外推",

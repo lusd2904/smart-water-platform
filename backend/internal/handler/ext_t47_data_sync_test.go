@@ -375,16 +375,20 @@ func TestT47EnvCarbonOneLedgerAndSupplyConsistency(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 验证 8 张排污许可证配额与产能严格正比（3.65 × 30 = 109.5 t/(万m³/d)）
+	// 验证 8 张排污许可证配额按厂站实际执行标准与产能严格正比（特标 COD=30、一级A COD=50）
 	var permits []T45EnvPermit
 	db.Order("plant_id ASC").Find(&permits)
 	if len(permits) != 8 {
 		t.Fatalf("expected 8 permits, got %d", len(permits))
 	}
 	for i, pm := range permits {
-		wantCod := math.Round(caps[i]*3.65*30*10) / 10
+		prof := resolveWwtpStdProfile(model.Plant{Name: names[i] + "污水处理厂", ShortName: names[i] + "厂"})
+		wantCod := math.Round(caps[i]*3.65*prof.codDaily*10) / 10
 		if math.Abs(pm.AnnualCodLimitT-wantCod) > 0.1 {
-			t.Fatalf("plant %d (cap %.0f) annualCodLimitT = %.1f, want %.1f", pm.PlantID, caps[i], pm.AnnualCodLimitT, wantCod)
+			t.Fatalf("plant %d (cap %.0f, std %s) annualCodLimitT = %.1f, want %.1f", pm.PlantID, caps[i], prof.stdName, pm.AnnualCodLimitT, wantCod)
+		}
+		if pm.StandardName != prof.stdName {
+			t.Fatalf("plant %d standardName = %s, want %s", pm.PlantID, pm.StandardName, prof.stdName)
 		}
 		if i == 0 && math.Abs(pm.AnnualCodLimitT-1314.0) > 0.1 {
 			t.Fatalf("pingjiang COD limit = %.1f, want 1314.0", pm.AnnualCodLimitT)
@@ -392,8 +396,8 @@ func TestT47EnvCarbonOneLedgerAndSupplyConsistency(t *testing.T) {
 		if i == 1 && math.Abs(pm.AnnualCodLimitT-2190.0) > 0.1 {
 			t.Fatalf("jinhu COD limit = %.1f, want 2190.0", pm.AnnualCodLimitT)
 		}
-		if i == 2 && math.Abs(pm.AnnualCodLimitT-547.5) > 0.1 {
-			t.Fatalf("huqiu COD limit = %.1f, want 547.5", pm.AnnualCodLimitT)
+		if i == 2 && math.Abs(pm.AnnualCodLimitT-912.5) > 0.1 {
+			t.Fatalf("huqiu (一级A) COD limit = %.1f, want 912.5", pm.AnnualCodLimitT)
 		}
 	}
 
@@ -422,9 +426,9 @@ func TestT47EnvCarbonOneLedgerAndSupplyConsistency(t *testing.T) {
 
 	// 验证平江上月水量在 月报 / 排污报告 / 双碳盘查 三表一致
 	var pjEnv T45EnvExecReport
-	db.Where("report_code = ?", "RPT-T45-DEMO-01").First(&pjEnv)
+	db.Where("report_code = ?", "RPT-202611-PJ").First(&pjEnv)
 	var pjCarbon T45CarbonInventory
-	db.Where("inv_code = ?", "INV-T45-DEMO-04").First(&pjCarbon)
+	db.Where("inv_code = ?", "INV-202611-PJ").First(&pjCarbon)
 	wantWan := 298.5
 	if math.Abs(pjEnv.InflowWanM3-wantWan) > 0.01 || math.Abs(pjCarbon.InflowWanM3-wantWan) > 0.01 {
 		t.Fatalf("three-table mismatch for pingjiang %s: monthly=%.2f env=%.2f carbon=%.2f",

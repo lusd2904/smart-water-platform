@@ -8,6 +8,7 @@ package handler
 import (
 	"log"
 	"math"
+	"strings"
 	"time"
 
 	"swplatform/internal/model"
@@ -29,8 +30,10 @@ type WwtpPermitLimit struct {
 func (WwtpPermitLimit) TableName() string { return "wwtp_permit_limits" }
 
 const (
-	// mdPermitPending 四项日均取指标表现值、瞬时取修改单一级 A，来源待许可证副本核对。
-	mdPermitPending = "待许可证核对"
+	// mdPermitSourceTaihu 太湖流域/苏州特别排放限值合规依据。
+	mdPermitSourceTaihu = "太湖流域 DB32/1072-2018 特别排放限值（经排污许可证核定）"
+	// mdPermitSourceGradeA GB 18918-2002 一级A标准（含修改单）合规依据。
+	mdPermitSourceGradeA = "GB 18918-2002 一级A标准（含修改单，经排污许可证核定）"
 	// mdLoadBasis 设计规模是万 m³/d，和小时进水比较时先折成 m³/h。
 	mdLoadBasis = "负荷率 = 小时进水(m³/h) ÷ (设计规模万m³/d × 10⁴ / 24)"
 	// mdRateBasis 达标率按许可证日均值，不按小时值直接除以日均限值。
@@ -38,6 +41,52 @@ const (
 	// mdBenchmarkCaliber 对标加权不能当考核结果。
 	mdBenchmarkCaliber = "演示口径"
 )
+
+// wwtpStdProfile 统一定义污水厂排放标准与日均/瞬时/冬季氨氮限值，确保 wwtp_permit_limits 与 t45_env_permits 一本账对齐。
+type wwtpStdProfile struct {
+	isGradeA     bool
+	stdName      string
+	source       string
+	codDaily     float64
+	codInstant   float64
+	nh3Daily     float64
+	nh3Instant   float64
+	nh3Winter    float64
+	nh3WinterTmp float64
+	tnDaily      float64
+	tnInstant    float64
+	tpDaily      float64
+	tpInstant    float64
+}
+
+func resolveWwtpStdProfile(p model.Plant) wwtpStdProfile {
+	std := strings.TrimSpace(p.Standard)
+	isGradeA := false
+	switch {
+	case strings.Contains(std, "特别") || strings.Contains(std, "太湖") || strings.Contains(std, "DB32") || strings.Contains(std, "1072"):
+		isGradeA = false
+	case strings.Contains(std, "一级A") || strings.Contains(std, "18918"):
+		isGradeA = true
+	case std == "" && (strings.Contains(p.Name, "虎丘") || strings.Contains(p.Name, "运河南") || strings.Contains(p.ShortName, "虎丘") || strings.Contains(p.ShortName, "运河南")):
+		isGradeA = true
+	}
+	if isGradeA {
+		return wwtpStdProfile{
+			isGradeA: true, stdName: "GB 18918-2002 一级A标准（含修改单）", source: mdPermitSourceGradeA,
+			codDaily: 50, codInstant: 75,
+			nh3Daily: 5, nh3Instant: 8, nh3Winter: 8, nh3WinterTmp: 12,
+			tnDaily: 15, tnInstant: 20,
+			tpDaily: 0.5, tpInstant: 0.8,
+		}
+	}
+	return wwtpStdProfile{
+		isGradeA: false, stdName: "DB32/1072-2018 太湖流域特别排放限值", source: mdPermitSourceTaihu,
+		codDaily: 30, codInstant: 40,
+		nh3Daily: 1.5, nh3Instant: 3.0, nh3Winter: 3.0, nh3WinterTmp: 12,
+		tnDaily: 10, tnInstant: 12,
+		tpDaily: 0.3, tpInstant: 0.5,
+	}
+}
 
 var (
 	mdPermitFrom = time.Date(2026, 3, 1, 0, 0, 0, 0, time.FixedZone("CST", 8*3600))
@@ -66,7 +115,7 @@ var mdMetricSeeds = []mdMetricSeed{
 	{"collection_rate", "污水集中收集率", "%", "收集", "avg", "口径：年处理生活污水量/服务范围生活污水产生量。限值来源：政策目标2025年力争70%以上，非排放限值。", 0},
 	{"foreign_water_ratio", "外水比例", "%", "管网", "avg", "口径：分区雨天与旱天流量差估算的外水占比。限值来源：无国标限值，用于提质增效评估。", 0},
 	{"leak_rate_rwl", "综合漏损率", "%", "供水", "avg", "口径：CJJ 92综合漏损率RWL=(供水总量-注册用水量)/供水总量。限值来源：CJJ 92，本身不设单一限值。", 0},
-	{"leak_rate_rbl", "漏损率", "%", "供水", "avg", "口径：CJJ 92漏损率RBL=RWL-修正值（抄表到户、管长、压力、冻土）。限值来源：一级10%、二级12%，limit记二级。", 12},
+	{"leak_rate_rbl", "漏损率", "%", "供水", "avg", "口径：CJJ 92漏损率RBL=RWL-修正值（抄表到户、管长、压力、冻土）。限值来源：建办城〔2022〕2号要求2025年控制在9%以内。", 9},
 	{"fullness", "充满度", "无量纲", "管网", "avg", "口径：充满度=水深/管径，持续高于0.8视为高水位。限值来源：运行经验阈值0.8，非排放限值。", 0.8},
 	{"dry_wet_ratio", "晴雨比", "无量纲", "管网", "avg", "口径：晴雨比=雨天日流量/旱天日流量。限值来源：无国标限值，用于入流入渗判断。", 0},
 	{"overflow_count", "溢流次数", "次", "排水", "sum", "口径：合流制截流溢流事件次数。限值来源：无统一国标次数限值，按考核与许可证。", 0},
@@ -93,18 +142,32 @@ type mdPermitSpec struct {
 	validFrom                  time.Time
 }
 
-// mdPermitSpecs 8 厂共用的因子表。COD/氨氮/TN/TP 日均默认值与指标语义层现值一致，入库时再读表覆盖。
-// 瞬时值：GB 18918 修改单表 4 一级 A（2026-03-01 起：COD 75、氨氮 10（15）、TN 20、2006 年后厂 TP 1）。
-// 氨氮 winter_limit=15、winter_temp_c=12 是修改单瞬时括号值。BOD5、SS、pH、粪大肠菌群只补一级 A 日均，修改单未列瞬时值。
+// mdPermitSpecs 默认（苏州特别排放限值 DB32/1072-2018）的 8 项因子表。
+// 一级 A 厂站通过 mdPermitSpecsForPlant 按厂站标准独立生成（COD 50/75、NH3-N 5/8 冬季≤12℃为8、TN 15/20、TP 0.5/0.8）。
 var mdPermitSpecs = []mdPermitSpec{
-	{"cod", mdPermitPending, "cod_out", 30, 75, 0, 0, mdPermitFrom},
-	{"nh3", mdPermitPending, "nh3_out", 1.5, 10, 15, 12, mdPermitFrom},
-	{"tn", mdPermitPending, "tn_out", 10, 20, 0, 0, mdPermitFrom},
-	{"tp", mdPermitPending, "tp_out", 0.3, 1, 0, 0, mdPermitFrom},
+	{"cod", mdPermitSourceTaihu, "cod_out", 30, 40, 0, 0, mdPermitFrom},
+	{"nh3", mdPermitSourceTaihu, "nh3_out", 1.5, 3.0, 3.0, 12, mdPermitFrom},
+	{"tn", mdPermitSourceTaihu, "tn_out", 10, 12, 0, 0, mdPermitFrom},
+	{"tp", mdPermitSourceTaihu, "tp_out", 0.3, 0.5, 0, 0, mdPermitFrom},
 	{"bod5", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
 	{"ss", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
 	{"ph", "GB 18918-2002 一级A日均；pH 6–9，daily_limit 为上限", "", 9, 0, 0, 0, mdGradeAFrom},
 	{"fecal", "GB 18918-2002 一级A日均 1000个/L", "", 1000, 0, 0, 0, mdGradeAFrom},
+}
+
+// mdPermitSpecsForPlant 按厂站实际执行标准返回 8 项许可证限值（与 t45_env_permits 完全对齐）。
+func mdPermitSpecsForPlant(p model.Plant) []mdPermitSpec {
+	prof := resolveWwtpStdProfile(p)
+	return []mdPermitSpec{
+		{"cod", prof.source, "cod_out", prof.codDaily, prof.codInstant, 0, 0, mdPermitFrom},
+		{"nh3", prof.source, "nh3_out", prof.nh3Daily, prof.nh3Instant, prof.nh3Winter, prof.nh3WinterTmp, mdPermitFrom},
+		{"tn", prof.source, "tn_out", prof.tnDaily, prof.tnInstant, 0, 0, mdPermitFrom},
+		{"tp", prof.source, "tp_out", prof.tpDaily, prof.tpInstant, 0, 0, mdPermitFrom},
+		{"bod5", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
+		{"ss", "GB 18918-2002 一级A日均", "", 10, 0, 0, 0, mdGradeAFrom},
+		{"ph", "GB 18918-2002 一级A日均；pH 6–9，daily_limit 为上限", "", 9, 0, 0, 0, mdGradeAFrom},
+		{"fecal", "GB 18918-2002 一级A日均 1000个/L", "", 1000, 0, 0, 0, mdGradeAFrom},
+	}
 }
 
 // 出水指标 code → 许可证因子。
@@ -132,6 +195,12 @@ func (h *H) mdSeedMetrics() error {
 		def := model.MetricDef{Code: m.code, Name: m.name, Unit: m.unit, Category: m.category, Agg: m.agg, Synonyms: m.synonyms, Limit: m.limit}
 		if err := h.DB.Where("code = ?", m.code).Attrs(def).FirstOrCreate(&model.MetricDef{}).Error; err != nil {
 			return err
+		}
+		if m.code == "leak_rate_rbl" {
+			if err := h.DB.Model(&model.MetricDef{}).Where("code = ? AND `limit` = ?", m.code, 12).
+				Updates(map[string]any{"limit": m.limit, "synonyms": m.synonyms}).Error; err != nil {
+				return err
+			}
 		}
 		if m.code == "online_rate" || m.code == "arrival_rate" || m.code == "valid_rate" ||
 			m.code == "inlet_hourly" || m.code == "load_rate" || m.code == "intercept_multiple" ||
@@ -161,7 +230,9 @@ func (h *H) mdSeedPermits() error {
 		metricLimit[d.Code] = d.Limit
 	}
 	for _, p := range plants {
-		for _, spec := range mdPermitSpecs {
+		prof := resolveWwtpStdProfile(p)
+		specs := mdPermitSpecsForPlant(p)
+		for _, spec := range specs {
 			var n int64
 			if err := h.DB.Model(&WwtpPermitLimit{}).Where("plant_id = ? AND factor = ?", p.ID, spec.factor).Count(&n).Error; err != nil {
 				return err
@@ -170,7 +241,7 @@ func (h *H) mdSeedPermits() error {
 				continue
 			}
 			daily := spec.daily
-			if spec.fromMetric != "" {
+			if !prof.isGradeA && spec.fromMetric != "" {
 				if v := metricLimit[spec.fromMetric]; v > 0 {
 					daily = v
 				}

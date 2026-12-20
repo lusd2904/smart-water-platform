@@ -30,7 +30,7 @@ func TestT29eqProfileUsesMachineStandard(t *testing.T) {
 	if p.zoneThresholds["aMax"] != 1.4 || p.zoneThresholds["bMax"] != 2.8 || p.zoneThresholds["cMax"] != 4.5 || p.tripThreshold != 4.5 || p.t29eqAlarm != 2.8 {
 		t.Fatalf("group 2 bounds: %+v", p)
 	}
-	if !strings.Contains(p.t29eqCitation, "ISO 10816-3:2009") || !strings.Contains(p.t29eqCitation, "GB/T 6075.3-2011") || !strings.Contains(p.t29eqCitation, "第2组") {
+	if !strings.Contains(p.t29eqCitation, "ISO 10816-3:2009") || !strings.Contains(p.t29eqCitation, "GB/T 29531-2013") || !strings.Contains(p.t29eqCitation, "第2组") {
 		t.Fatalf("group 2 citation: %s", p.t29eqCitation)
 	}
 	if vibrationZoneFor(1.4, p) != "A" || vibrationZoneFor(2.0, p) != "B" || vibrationZoneFor(3.0, p) != "C" || vibrationZoneFor(4.5, p) != "C" || vibrationZoneFor(4.6, p) != "D" {
@@ -116,7 +116,7 @@ func TestT29eqUnconfiguredStayOutOfRank(t *testing.T) {
 	if row["asOf"] == nil || row["asOf"] == "" {
 		t.Fatalf("asOf missing: %v", row["asOf"])
 	}
-	if !strings.Contains(row["standardCitation"].(string), "GB/T 6075.3-2011") || !strings.Contains(row["conclusion"].(string), "不作为告警事实") {
+	if !strings.Contains(row["standardCitation"].(string), "GB/T 29531-2013") || !strings.Contains(row["conclusion"].(string), "不作为告警事实") {
 		t.Fatalf("citation or demo note missing: %v", row)
 	}
 	if row["zone"] == nil || row["machineGroup"] == nil || !strings.Contains(row["machineGroup"].(string), "Group 2") {

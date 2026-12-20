@@ -532,7 +532,7 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 	retainUntil := now.Add(72 * time.Hour)
 	samplePoints := []string{"取水口原水样点", "清水池出厂水样点", "城区末梢监测点", "总排口出水监测点"}
 	for i, p := range ps {
-		bar := fmt.Sprintf("T41-DEMO-%d", p.ID)
+		bar := fmt.Sprintf("LAB-202612-P%02d", p.ID)
 		var s T41LimsSample
 		if db.Where("barcode = ?", bar).First(&s).Error != nil {
 			st := []string{"raw", "finished", "terminal", "wwtp_out"}[i%4]
@@ -548,7 +548,7 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 			}
 			db.Create(&s)
 		}
-		code := fmt.Sprintf("T41-DEMO-ITEM-%d", p.ID)
+		code := fmt.Sprintf("WQ-TURB-P%02d", p.ID)
 		var w T41LimsWorksheet
 		if db.Where("item_code = ? AND plant_id = ?", code, p.ID).First(&w).Error != nil {
 			w = T41LimsWorksheet{
@@ -561,7 +561,7 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 			t41Calc(&w)
 			db.Create(&w)
 		}
-		draftCode := fmt.Sprintf("T41-DEMO-DRAFT-%d", p.ID)
+		draftCode := fmt.Sprintf("WQ-COD-P%02d", p.ID)
 		var wd T41LimsWorksheet
 		if db.Where("item_code = ? AND plant_id = ?", draftCode, p.ID).First(&wd).Error != nil {
 			wd = T41LimsWorksheet{
@@ -575,7 +575,7 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 			t41Calc(&wd)
 			db.Create(&wd)
 		}
-		cb := fmt.Sprintf("T41-DEMO-CMP-%d", p.ID)
+		cb := fmt.Sprintf("COD在线分析仪-P%02d", p.ID)
 		var x T41LimsCompare
 		if db.Where("instrument_name = ? AND plant_id = ?", cb, p.ID).First(&x).Error != nil {
 			db.Create(&T41LimsCompare{
@@ -584,7 +584,7 @@ func PolishT41LimsDemoData(db *gorm.DB) error {
 				IsOverDiff: true, CompareAt: &now, Creator: "李化验",
 			})
 		}
-		hb := fmt.Sprintf("T41-DEMO-HW49-%d", p.ID)
+		hb := fmt.Sprintf("HW49-202612-P%02d", p.ID)
 		var z T41LimsHazwaste
 		if db.Where("batch_no = ?", hb).First(&z).Error != nil {
 			db.Create(&T41LimsHazwaste{

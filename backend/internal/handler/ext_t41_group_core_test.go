@@ -553,6 +553,18 @@ func TestT41GroupCorePolishEmptyAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestT41SettleFeeUnitConversion(t *testing.T) {
+	if got := t41SettleFee(100, 2.0, 1.0, 50000); got != 195.0 {
+		t.Fatalf("100万t*2.0*1.0 - 50000元 应为 195.0 万元，实际 %v", got)
+	}
+	if got := t41SettleFee(200, 1.85, 1.0, 8000); got != 369.2 {
+		t.Fatalf("200万t*1.85*1.0 - 8000元 应为 369.2 万元，实际 %v", got)
+	}
+	if got := t41SettleFee(10, 1.0, 1.0, 500000); got != 0 {
+		t.Fatalf("扣款超出应收时实付应钳制为 0，实际 %v", got)
+	}
+}
+
 func t41OnlineRate(t *testing.T, db *gorm.DB) (int, int) {
 	t.Helper()
 	var devs []IotDevice

@@ -2016,7 +2016,7 @@ func PolishT42CisDemoData(db *gorm.DB) error {
 				TicketCode: "T42-RX-002", PlantID: p1, HotlineNo: "96011", CallerName: "吴先生",
 				CallerPhone: "13812603311", Category: "水压偏低", Address: "姑苏区十全街 88 号 6 楼",
 				Content: "晚高峰 19:00-21:00 顶层水压不足", Urgency: "普通",
-				WorkOrderCode: "WO-DEMO-9602", Status: "dispatched", Creator: "96011坐席02",
+				WorkOrderCode: "WO-CS-9602", Status: "dispatched", Creator: "96011坐席02",
 			},
 			{
 				TicketCode: "T42-RX-003", PlantID: p1, HotlineNo: "96011", CallerName: "精工财务",

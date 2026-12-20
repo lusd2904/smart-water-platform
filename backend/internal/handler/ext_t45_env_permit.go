@@ -1954,41 +1954,31 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 	}
 
 	return db.Transaction(func(tx *gorm.DB) error {
-		// 1. 排污许可证台账（覆盖全部厂站，年配额严格按 产能 × 365 × 日均限值 动态计算，杜绝倒挂）
-		const (
-			stdCodDaily   = 30.0
-			stdCodInstant = 40.0
-			stdNh3Daily   = 1.5
-			stdNh3Instant = 3.0
-			stdTnDaily    = 10.0
-			stdTpDaily    = 0.3
-		)
+		// 1. 排污许可证台账（按各厂实际执行标准与 wwtp_permit_limits 一本账对齐；年配额 = 产能 × 365 × 日均限值）
 		permitSeeds := make([]T45EnvPermit, 0, len(plants))
 		for i, pl := range plants {
 			cap := t45EnvPlantCap(pl)
+			prof := resolveWwtpStdProfile(pl)
 			permitNo := fmt.Sprintf("91320500MA1T45D%03d", i+1)
 			issuer := "苏州市生态环境局"
-			stdName := "GB 18918-2002 一级A + 2025第24号修改单"
+			stdName := prof.stdName
 			validFrom := "2023-07-01"
 			validTo := "2028-06-30"
 			plan := "总排口 COD/NH3-N/TN/TP/pH/流量 24h 自动在线监测；手工比对每月 1 次，污泥重金属每季 1 次"
 			status := "active"
 			switch i {
 			case 1:
-				stdName = "DB32/1072-2018 太湖流域一级标准"
 				validFrom = "2022-02-01"
 				validTo = now.AddDate(0, 0, 58).Format("2006-01-02")
 				plan = "出水总排口在线监测并联网省平台；厂界硫化氢/氨/臭气每季度委托第三方 CMA 检测"
 				status = "expiring"
 			case 2:
 				issuer = "江苏省生态环境厅"
-				stdName = "GB 18918-2002 一级A + 苏州特别排放限值"
 				validFrom = "2024-01-01"
 				validTo = "2028-12-31"
 				plan = "在线监测按 HJ 355-2019 执行质控，每 7 日开展一次零点/量程自动校准与留痕"
 				status = "active"
 			case 3:
-				stdName = "GB 18918-2002 一级A"
 				validFrom = "2021-10-01"
 				validTo = now.AddDate(0, 0, -10).Format("2006-01-02")
 				plan = "许可证已过有效期，须尽快完成延续换证及应急预案备案更新"
@@ -2001,16 +1991,16 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				StandardName:    stdName,
 				ValidFrom:       validFrom,
 				ValidTo:         validTo,
-				AnnualCodLimitT: t45EnvAnnualQuota(cap, stdCodDaily, 1),
-				AnnualNh3LimitT: t45EnvAnnualQuota(cap, stdNh3Daily, 1),
-				AnnualTnLimitT:  t45EnvAnnualQuota(cap, stdTnDaily, 1),
-				AnnualTpLimitT:  t45EnvAnnualQuota(cap, stdTpDaily, 2),
-				CodDailyLimit:   stdCodDaily,
-				CodInstantLimit: stdCodInstant,
-				Nh3DailyLimit:   stdNh3Daily,
-				Nh3InstantLimit: stdNh3Instant,
-				TnDailyLimit:    stdTnDaily,
-				TpDailyLimit:    stdTpDaily,
+				AnnualCodLimitT: t45EnvAnnualQuota(cap, prof.codDaily, 1),
+				AnnualNh3LimitT: t45EnvAnnualQuota(cap, prof.nh3Daily, 1),
+				AnnualTnLimitT:  t45EnvAnnualQuota(cap, prof.tnDaily, 1),
+				AnnualTpLimitT:  t45EnvAnnualQuota(cap, prof.tpDaily, 2),
+				CodDailyLimit:   prof.codDaily,
+				CodInstantLimit: prof.codInstant,
+				Nh3DailyLimit:   prof.nh3Daily,
+				Nh3InstantLimit: prof.nh3Instant,
+				TnDailyLimit:    prof.tnDaily,
+				TpDailyLimit:    prof.tpDaily,
 				SelfMonitorPlan: plan,
 				Status:          status,
 			})
@@ -2025,9 +2015,10 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				}
 				permitByNo[p.PermitNo] = p
 			} else {
-				// 幂等覆盖校准历史倒挂配额与限值
+				// 幂等覆盖校准历史倒挂配额、执行标准与限值
 				upd := map[string]any{
 					"plant_id":           p.PlantID,
+					"standard_name":      p.StandardName,
 					"annual_cod_limit_t": p.AnnualCodLimitT,
 					"annual_nh3_limit_t": p.AnnualNh3LimitT,
 					"annual_tn_limit_t":  p.AnnualTnLimitT,
@@ -2043,6 +2034,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 					return err
 				}
 				existing.PlantID = p.PlantID
+				existing.StandardName = p.StandardName
 				existing.AnnualCodLimitT = p.AnnualCodLimitT
 				existing.AnnualNh3LimitT = p.AnnualNh3LimitT
 				existing.AnnualTnLimitT = p.AnnualTnLimitT
@@ -2060,7 +2052,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		// 2. 在线监测异常法定标记（4 条）
 		markSeeds := []T45EnvOnlineMark{
 			{
-				MarkCode:        "MRK-T45-DEMO-01",
+				MarkCode:        "MRK-202612-01",
 				PlantID:         pAt(0).ID,
 				PointName:       "总排口 DW001",
 				MetricCode:      "cod_out",
@@ -2079,7 +2071,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				ReviewNote:      "标液证书与校准曲线齐全，准予法定标记",
 			},
 			{
-				MarkCode:        "MRK-T45-DEMO-02",
+				MarkCode:        "MRK-202612-02",
 				PlantID:         pAt(1).ID,
 				PointName:       "总排口 DW002",
 				MetricCode:      "nh3_out",
@@ -2095,7 +2087,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				SubmittedBy:     "周文杰",
 			},
 			{
-				MarkCode:        "MRK-T45-DEMO-03",
+				MarkCode:        "MRK-202612-03",
 				PlantID:         pAt(2).ID,
 				PointName:       "总排口 DW003",
 				MetricCode:      "tn_out",
@@ -2114,7 +2106,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				ReviewNote:      "维护工单及前后对比数据一致，核准通过",
 			},
 			{
-				MarkCode:        "MRK-T45-DEMO-04",
+				MarkCode:        "MRK-202612-04",
 				PlantID:         pAt(3).ID,
 				PointName:       "总排口 DW004",
 				MetricCode:      "tp_out",
@@ -2186,11 +2178,11 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		}
 		qLabel := fmt.Sprintf("%d-Q%d", now.Year(), (int(now.Month())-1)/3+1)
 		reportSeeds := []T45EnvExecReport{
-			buildRpt("RPT-T45-DEMO-01", p1, pAt(0), "monthly", prevMonth, 0.82, 16.5, 0.58, 7.6, 0.17, 1, 2.0, "archived", "陈志远", "林晓梅", &archivedAt,
+			buildRpt("RPT-202611-PJ", p1, pAt(0), "monthly", prevMonth, 0.82, 16.5, 0.58, 7.6, 0.17, 1, 2.0, "archived", "陈志远", "林晓梅", &archivedAt,
 				"上月出水各项污染物日均值与瞬时值均稳定达标，总量配额占用 %.1f%% 处于受控区间，在线监测运转率 99.7%%。"),
-			buildRpt("RPT-T45-DEMO-02", p2, pAt(1), "monthly", curMonth, 0.81, 17.8, 0.65, 8.1, 0.19, 1, 6.0, "submitted", "周文杰", "", nil,
+			buildRpt("RPT-202612-02", p2, pAt(1), "monthly", curMonth, 0.81, 17.8, 0.65, 8.1, 0.19, 1, 6.0, "submitted", "周文杰", "", nil,
 				"本月截至昨日排污总量配额占用 %.1f%%，许可证将于 60 日内到期，已启动延续换证预审工作。"),
-			buildRpt("RPT-T45-DEMO-03", p3, pAt(2), "quarterly", qLabel, 0.80, 16.8, 0.61, 7.8, 0.18, 1, 4.0, "draft", "", "", nil,
+			buildRpt("RPT-2026Q4-03", p3, pAt(2), "quarterly", qLabel, 0.80, 16.8, 0.61, 7.8, 0.18, 1, 4.0, "draft", "", "", nil,
 				"本季度执行情况草稿汇总，总量配额占用 %.1f%% 处于受控区间，待补充季度噪声与厂界臭气监测附件后提交审核。"),
 		}
 		for _, r := range reportSeeds {
@@ -2222,7 +2214,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 		// 4. 环保督察检查与整改销号台账（4 项）
 		inspectSeeds := []T45EnvInspection{
 			{
-				InspectCode:   "INS-T45-DEMO-01",
+				InspectCode:   "INS-202612-01",
 				PlantID:       pAt(1).ID,
 				SourceOrg:     "生态环境部太湖流域督察组",
 				Severity:      "major",
@@ -2232,7 +2224,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				Status:        "open",
 			},
 			{
-				InspectCode:   "INS-T45-DEMO-02",
+				InspectCode:   "INS-202612-02",
 				PlantID:       pAt(0).ID,
 				SourceOrg:     "江苏省生态环境厅",
 				Severity:      "normal",
@@ -2242,7 +2234,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				Status:        "rectifying",
 			},
 			{
-				InspectCode:   "INS-T45-DEMO-03",
+				InspectCode:   "INS-202612-03",
 				PlantID:       pAt(2).ID,
 				SourceOrg:     "苏州市生态环境局",
 				Severity:      "normal",
@@ -2253,7 +2245,7 @@ func PolishT45EnvPermitDemoData(db *gorm.DB) error {
 				Status:        "verified",
 			},
 			{
-				InspectCode:   "INS-T45-DEMO-04",
+				InspectCode:   "INS-202612-04",
 				PlantID:       pAt(0).ID,
 				SourceOrg:     "苏州市生态环境局",
 				Severity:      "major",

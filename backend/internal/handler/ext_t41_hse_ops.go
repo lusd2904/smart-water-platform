@@ -606,9 +606,9 @@ func PolishT41HseOpsDemoData(db *gorm.DB) error {
 		h := &H{DB: tx}
 		now := time.Now()
 		certs := []T41HseWorkerCert{
-			{PlantID: plant.ID, PersonName: "演示监护人", CertType: "监护作业", CertNo: "T41-CERT-VALID", ExpireAt: now.Add(400 * 24 * time.Hour)},
-			{PlantID: plant.ID, PersonName: "演示作业人", CertType: "受限空间", CertNo: "T41-CERT-EXPIRING", ExpireAt: now.Add(15 * 24 * time.Hour)},
-			{PlantID: plant.ID, PersonName: "过期焊工", CertType: "动火作业", CertNo: "T41-CERT-EXPIRED", ExpireAt: now.Add(-10 * 24 * time.Hour)},
+			{PlantID: plant.ID, PersonName: "林晓峰", CertType: "监护作业", CertNo: "T41-CERT-VALID", ExpireAt: now.Add(400 * 24 * time.Hour)},
+			{PlantID: plant.ID, PersonName: "陈志远", CertType: "受限空间", CertNo: "T41-CERT-EXPIRING", ExpireAt: now.Add(15 * 24 * time.Hour)},
+			{PlantID: plant.ID, PersonName: "孙明辉", CertType: "动火作业", CertNo: "T41-CERT-EXPIRED", ExpireAt: now.Add(-10 * 24 * time.Hour)},
 		}
 		certByNo := map[string]uint{}
 		for i := range certs {
@@ -622,27 +622,31 @@ func PolishT41HseOpsDemoData(db *gorm.DB) error {
 		validIDs := t41CertIDsJSON([]uint{certByNo["T41-CERT-VALID"], certByNo["T41-CERT-EXPIRING"]})
 		expiredIDs := t41CertIDsJSON([]uint{certByNo["T41-CERT-EXPIRED"]})
 		fresh := now.Add(-10 * time.Minute)
+		csApprovedAt := now.Add(-20 * time.Minute)
+		hwApprovedAt := now.Add(-5 * time.Minute)
 		staleIssue := now.Add(-45 * time.Minute)
 		staleRetest := now.Add(-150 * time.Minute)
+		hwRetestApprovedAt := now.Add(-165 * time.Minute)
 		suspendedAt := now.Add(-90 * time.Minute)
+		csSuspendApprovedAt := now.Add(-95 * time.Minute)
 		gasBeforeSuspend := now.Add(-100 * time.Minute)
 		type demoPermit struct {
 			row T41HsePermit
 			gas T41HseGasLog
 		}
 		samples := []demoPermit{
-			{row: T41HsePermit{Code: "T41-DEMO-CS-OK", PlantID: plant.ID, PermitType: "confined_space", Title: "进水泵房集水井清淤", WorkArea: "进水泵房集水井", Applicant: "演示申请人", Guardian: "演示监护人", WorkerCertIDs: validIDs, Status: "working", LastGasAt: &fresh, LastGasPass: true},
-				gas: T41HseGasLog{Phase: "periodic", O2Pct: 20.8, LelPct: 0.2, H2sPpm: 0.4, CoPpm: 1.2, Passed: true, Tester: "演示检测员", MeasuredAt: fresh, Remark: "T41-DEMO-GAS-T41-DEMO-CS-OK"}},
-			{row: T41HsePermit{Code: "T41-DEMO-CS-TIMEOUT", PlantID: plant.ID, PermitType: "confined_space", Title: "储泥池清掏（测气已超 30 分钟）", WorkArea: "储泥池", Applicant: "演示申请人", Guardian: "演示监护人", WorkerCertIDs: validIDs, Status: "draft", LastGasAt: &staleIssue, LastGasPass: true},
-				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.6, LelPct: 0.4, H2sPpm: 0.6, CoPpm: 2.0, Passed: true, Tester: "演示检测员", MeasuredAt: staleIssue, Remark: "T41-DEMO-GAS-T41-DEMO-CS-TIMEOUT"}},
-			{row: T41HsePermit{Code: "T41-DEMO-HW-OK", PlantID: plant.ID, PermitType: "hot_work", Title: "脱水机房管道焊接", WorkArea: "脱水机房", Applicant: "演示申请人", Guardian: "演示监护人", WorkerCertIDs: validIDs, Status: "approved", LastGasAt: &fresh, LastGasPass: true, ApprovedBy: "演示审批人", ApprovedAt: &fresh},
-				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.1, H2sPpm: 0.2, CoPpm: 0.8, Passed: true, Tester: "演示检测员", MeasuredAt: fresh, Remark: "T41-DEMO-GAS-T41-DEMO-HW-OK"}},
-			{row: T41HsePermit{Code: "T41-DEMO-HW-RETEST", PlantID: plant.ID, PermitType: "hot_work", Title: "加药间支架动火（复测已超 120 分钟）", WorkArea: "加药间", Applicant: "演示申请人", Guardian: "演示监护人", WorkerCertIDs: validIDs, Status: "working", LastGasAt: &staleRetest, LastGasPass: true},
-				gas: T41HseGasLog{Phase: "periodic", O2Pct: 20.7, LelPct: 0.3, H2sPpm: 0.5, CoPpm: 1.5, Passed: true, Tester: "演示检测员", MeasuredAt: staleRetest, Remark: "T41-DEMO-GAS-T41-DEMO-HW-RETEST"}},
-			{row: T41HsePermit{Code: "T41-DEMO-CS-SUSPEND", PlantID: plant.ID, PermitType: "confined_space", Title: "生物池检修（中断已超 60 分钟）", WorkArea: "生物池", Applicant: "演示申请人", Guardian: "演示监护人", WorkerCertIDs: validIDs, Status: "suspended", LastGasAt: &gasBeforeSuspend, LastGasPass: true, SuspendedAt: &suspendedAt},
-				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.2, H2sPpm: 0.3, CoPpm: 1.0, Passed: true, Tester: "演示检测员", MeasuredAt: gasBeforeSuspend, Remark: "T41-DEMO-GAS-T41-DEMO-CS-SUSPEND"}},
-			{row: T41HsePermit{Code: "T41-DEMO-CS-CERT", PlantID: plant.ID, PermitType: "confined_space", Title: "格栅井检修（持证已过期）", WorkArea: "粗格栅", Applicant: "演示申请人", Guardian: "过期焊工", WorkerCertIDs: expiredIDs, Status: "draft", LastGasAt: &fresh, LastGasPass: true},
-				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.1, H2sPpm: 0.2, CoPpm: 0.6, Passed: true, Tester: "演示检测员", MeasuredAt: fresh, Remark: "T41-DEMO-GAS-T41-DEMO-CS-CERT"}},
+			{row: T41HsePermit{Code: "HSE-CS-202612-01", PlantID: plant.ID, PermitType: "confined_space", Title: "进水泵房集水井清淤", WorkArea: "进水泵房集水井", Applicant: "陈志远", Guardian: "林晓峰", WorkerCertIDs: validIDs, Status: "working", LastGasAt: &fresh, LastGasPass: true, ApprovedBy: "沈建国", ApprovedAt: &csApprovedAt},
+				gas: T41HseGasLog{Phase: "periodic", O2Pct: 20.8, LelPct: 0.2, H2sPpm: 0.4, CoPpm: 1.2, Passed: true, Tester: "王海涛", MeasuredAt: fresh, Remark: "GAS-HSE-CS-202612-01"}},
+			{row: T41HsePermit{Code: "HSE-CS-202612-02", PlantID: plant.ID, PermitType: "confined_space", Title: "储泥池清掏（测气已超 30 分钟）", WorkArea: "储泥池", Applicant: "周文杰", Guardian: "林晓峰", WorkerCertIDs: validIDs, Status: "draft", LastGasAt: &staleIssue, LastGasPass: true},
+				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.6, LelPct: 0.4, H2sPpm: 0.6, CoPpm: 2.0, Passed: true, Tester: "王海涛", MeasuredAt: staleIssue, Remark: "GAS-HSE-CS-202612-02"}},
+			{row: T41HsePermit{Code: "HSE-HW-202612-03", PlantID: plant.ID, PermitType: "hot_work", Title: "脱水机房管道焊接", WorkArea: "脱水机房", Applicant: "陈志远", Guardian: "林晓峰", WorkerCertIDs: validIDs, Status: "approved", LastGasAt: &fresh, LastGasPass: true, ApprovedBy: "沈建国", ApprovedAt: &hwApprovedAt},
+				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.1, H2sPpm: 0.2, CoPpm: 0.8, Passed: true, Tester: "王海涛", MeasuredAt: fresh, Remark: "GAS-HSE-HW-202612-03"}},
+			{row: T41HsePermit{Code: "HSE-HW-202612-04", PlantID: plant.ID, PermitType: "hot_work", Title: "加药间支架动火（复测已超 120 分钟）", WorkArea: "加药间", Applicant: "周文杰", Guardian: "林晓峰", WorkerCertIDs: validIDs, Status: "working", LastGasAt: &staleRetest, LastGasPass: true, ApprovedBy: "沈建国", ApprovedAt: &hwRetestApprovedAt},
+				gas: T41HseGasLog{Phase: "periodic", O2Pct: 20.7, LelPct: 0.3, H2sPpm: 0.5, CoPpm: 1.5, Passed: true, Tester: "王海涛", MeasuredAt: staleRetest, Remark: "GAS-HSE-HW-202612-04"}},
+			{row: T41HsePermit{Code: "HSE-CS-202612-05", PlantID: plant.ID, PermitType: "confined_space", Title: "生物池检修（中断已超 60 分钟）", WorkArea: "生物池", Applicant: "陈志远", Guardian: "林晓峰", WorkerCertIDs: validIDs, Status: "suspended", LastGasAt: &gasBeforeSuspend, LastGasPass: true, ApprovedBy: "沈建国", ApprovedAt: &csSuspendApprovedAt, SuspendedAt: &suspendedAt},
+				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.2, H2sPpm: 0.3, CoPpm: 1.0, Passed: true, Tester: "王海涛", MeasuredAt: gasBeforeSuspend, Remark: "GAS-HSE-CS-202612-05"}},
+			{row: T41HsePermit{Code: "HSE-CS-202612-06", PlantID: plant.ID, PermitType: "confined_space", Title: "格栅井检修（持证已过期）", WorkArea: "粗格栅", Applicant: "周文杰", Guardian: "孙明辉", WorkerCertIDs: expiredIDs, Status: "draft", LastGasAt: &fresh, LastGasPass: true},
+				gas: T41HseGasLog{Phase: "pre_approve", O2Pct: 20.9, LelPct: 0.1, H2sPpm: 0.2, CoPpm: 0.6, Passed: true, Tester: "王海涛", MeasuredAt: fresh, Remark: "GAS-HSE-CS-202612-06"}},
 		}
 		for _, sample := range samples {
 			saved, err := t41UpsertPermit(tx, sample.row)
@@ -658,28 +662,28 @@ func PolishT41HseOpsDemoData(db *gorm.DB) error {
 		prevCarry := []t41CarryItem{{Kind: "prev", Title: "曝气机异响未消缺，待下一班复核振动", Closed: false}}
 		prevDate := now.Add(-24 * time.Hour).Format("2006-01-02")
 		prev := T41OpsHandover{
-			PlantID: plant.ID, ShiftDate: prevDate, ShiftName: "晚班", HandoverFrom: "演示夜班长", HandoverTo: "演示早班长",
-			CarryoverItems: t41Encode(prevCarry), KeyEvents: "T41-DEMO-HANDOVER-PREV 上一班已确认，遗留事项继续滚存",
+			PlantID: plant.ID, ShiftDate: prevDate, ShiftName: "晚班", HandoverFrom: "王海涛", HandoverTo: "赵雪梅",
+			CarryoverItems: t41Encode(prevCarry), KeyEvents: "HB-202612-PREV 上一班已确认，遗留事项继续滚存",
 			Status: "confirmed", ConfirmedAt: &gasBeforeSuspend,
 		}
 		prev.PlantSnapshot = t41Encode(h.t41BuildSnapshot(plant.ID))
-		if _, err := t41UpsertHandover(tx, prev, "T41-DEMO-HANDOVER-PREV"); err != nil {
+		if _, err := t41UpsertHandover(tx, prev, "HB-202612-PREV"); err != nil {
 			return err
 		}
 		current := T41OpsHandover{
-			PlantID: plant.ID, ShiftDate: now.Format("2006-01-02"), ShiftName: "早班", HandoverFrom: "演示早班长", HandoverTo: "演示中班长",
-			KeyEvents: "T41-DEMO-HANDOVER-NOW 当班工况已自动抓取，待接班人确认", Status: "pending",
+			PlantID: plant.ID, ShiftDate: now.Format("2006-01-02"), ShiftName: "早班", HandoverFrom: "赵雪梅", HandoverTo: "林晓峰",
+			KeyEvents: "HB-202612-NOW 当班工况已自动抓取，待接班人确认", Status: "pending",
 		}
 		current.PlantSnapshot = t41Encode(h.t41BuildSnapshot(plant.ID))
 		current.CarryoverItems = t41Encode(h.t41BuildCarryover(plant.ID))
-		if _, err := t41UpsertHandover(tx, current, "T41-DEMO-HANDOVER-NOW"); err != nil {
+		if _, err := t41UpsertHandover(tx, current, "HB-202612-NOW"); err != nil {
 			return err
 		}
 		issuedAt := now.Add(-2 * time.Hour)
 		verifiedAt := now.Add(-30 * time.Minute)
 		adjusts := []T41OpsProcessAdjust{
-			{PlantID: plant.ID, UnitName: "好氧池", ParamName: "溶解氧", BeforeVal: 1.2, TargetVal: 2.0, Reason: "T41-DEMO 好氧池溶解氧偏低，上调曝气量", Status: "tracking", Operator: "演示工艺员", IssuedAt: &issuedAt},
-			{PlantID: plant.ID, UnitName: "二沉池", ParamName: "回流比", BeforeVal: 80, TargetVal: 100, Reason: "T41-DEMO 回流比上调并完成 24 小时核验", Track24hResult: "出水氨氮由 1.8 mg/L 降至 0.6 mg/L，污泥沉降未见恶化", EffectVerdict: "有效", Status: "verified", Operator: "演示工艺员", IssuedAt: &issuedAt, VerifiedAt: &verifiedAt},
+			{PlantID: plant.ID, UnitName: "好氧池", ParamName: "溶解氧", BeforeVal: 1.2, TargetVal: 2.0, Reason: "好氧池溶解氧偏低，上调曝气量", Status: "tracking", Operator: "赵雪梅", IssuedAt: &issuedAt},
+			{PlantID: plant.ID, UnitName: "二沉池", ParamName: "回流比", BeforeVal: 80, TargetVal: 100, Reason: "回流比上调并完成 24 小时核验", Track24hResult: "出水氨氮由 1.8 mg/L 降至 0.6 mg/L，污泥沉降未见恶化", EffectVerdict: "有效", Status: "verified", Operator: "赵雪梅", IssuedAt: &issuedAt, VerifiedAt: &verifiedAt},
 		}
 		for _, row := range adjusts {
 			if _, err := t41UpsertAdjust(tx, row); err != nil {
@@ -688,8 +692,8 @@ func PolishT41HseOpsDemoData(db *gorm.DB) error {
 		}
 		occurred := now.Add(-3 * time.Hour)
 		reports := []T41OpsEnvReport{
-			{PlantID: plant.ID, ReportCode: "T41-ENV-DEMO-001", EventType: "出水超标", MetricName: "出水COD", MeasuredVal: 46, StandardLimit: 30, ReportTarget: "生态环境局", MeasureTaken: "加大碳源投加并加密出水化验，已电话报备值班负责人", Status: "reported", Reporter: "演示环保员", OccurredAt: &occurred},
-			{PlantID: plant.ID, ReportCode: "T41-ENV-DEMO-002", EventType: "污泥外运异常", MetricName: "含水率", MeasuredVal: 82, StandardLimit: 80, ReportTarget: "集团生产调度", MeasureTaken: "暂停外运，回调脱水机差速", Status: "draft", Reporter: "演示环保员", OccurredAt: &occurred},
+			{PlantID: plant.ID, ReportCode: "ENV-202612-001", EventType: "出水超标", MetricName: "出水COD", MeasuredVal: 46, StandardLimit: 30, ReportTarget: "生态环境局", MeasureTaken: "加大碳源投加并加密出水化验，已电话报备值班负责人", Status: "reported", Reporter: "孙明辉", OccurredAt: &occurred},
+			{PlantID: plant.ID, ReportCode: "ENV-202612-002", EventType: "污泥外运异常", MetricName: "含水率", MeasuredVal: 82, StandardLimit: 80, ReportTarget: "集团生产调度", MeasureTaken: "暂停外运，回调脱水机差速", Status: "draft", Reporter: "孙明辉", OccurredAt: &occurred},
 		}
 		for _, row := range reports {
 			if _, err := t41UpsertEnv(tx, row); err != nil {
