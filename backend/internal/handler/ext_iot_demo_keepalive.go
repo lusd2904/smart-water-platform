@@ -23,6 +23,11 @@ func PolishIotOverviewDemoData(db *gorm.DB) error {
 			return err
 		}
 	}
+	if db.Migrator().HasTable("iot_device") {
+		if err := db.Model(&IotDevice{}).Where("online = ?", true).Update("last_seen", now).Error; err != nil {
+			return err
+		}
+	}
 	if !db.Migrator().HasTable("iot_stats_hour") || !db.Migrator().HasTable("iot_device") ||
 		!db.Migrator().HasTable("iot_bind") || !db.Migrator().HasTable("iot_property") {
 		return nil
@@ -111,16 +116,29 @@ func PolishIotOverviewDemoData(db *gorm.DB) error {
 	}).CreateInBatches(&rows, 200).Error
 }
 
-// StartIotDemoKeepalive refreshes demo gateway and current-hour snapshots every five minutes.
+// StartIotDemoKeepalive 每 90 秒刷新演示网关、在线设备心跳（防 3×60s 超时掉线）与当前小时快照。
 func StartIotDemoKeepalive(db *gorm.DB) {
 	if db == nil {
 		return
 	}
+	stop := make(chan struct{})
+	RegisterShutdown(func() {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+	})
 	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
+		ticker := time.NewTicker(90 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			_ = PolishIotOverviewDemoData(db)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				_ = PolishIotOverviewDemoData(db)
+			}
 		}
 	}()
 }

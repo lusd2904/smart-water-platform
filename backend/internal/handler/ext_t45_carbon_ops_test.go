@@ -83,9 +83,9 @@ func t45CarbonTestEnv(t *testing.T, withCrossTables bool) *t45CarbonTestEnvCtx {
 	api := ctx.r.Group("/api", func(c *gin.Context) {
 		c.Set("sw.scope", &mw.Scope{
 			UserID:   ctx.userID,
-			Role:     "plant_mgr",
-			Org:      orgs[1],
-			RootPath: "/1/2/",
+			Role:     "group_mgr",
+			Org:      orgs[0],
+			RootPath: "/1/",
 			PlantIDs: []uint{1},
 		})
 		c.Next()

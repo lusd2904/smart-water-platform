@@ -627,7 +627,7 @@ func (h *H) aiQuery(c *gin.Context) {
 		resp.Fail(c, 400, "问题不能为空")
 		return
 	}
-	resp.OK(c, h.aiAskCore(c, in.Question))
+	resp.OK(c, h.aiAskWithT47Guards(c, in.Question))
 }
 
 // =====================================================================
@@ -1639,7 +1639,7 @@ func (h *H) aiAssistant(c *gin.Context) {
 		sugg = []string{"金湖厂2号鼓风机状态", "今天有哪些未处理的预警", "出水总氮超标怎么处理"}
 		conf = 1
 	case "ask":
-		r := h.aiAskCore(c, msg)
+		r := h.aiAskWithT47Guards(c, msg)
 		res, hasRes := r["result"].(*dsl.Result)
 		ok := hasRes && res != nil
 		sum := "未取到数据"

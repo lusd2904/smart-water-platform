@@ -433,27 +433,27 @@ func (h *H) registerT45CarbonOps(a *gin.RouterGroup) {
 
 	// 2. 排放因子版本库（草稿/锁定/废止/派生）
 	bizR(g, "GET", "/factors", "查询碳排放因子版本库", h.t45CarbonFactorList)
-	bizR(g, "POST", "/factors", "新建碳排放因子草稿", h.t45CarbonFactorCreate)
-	bizR(g, "PUT", "/factors/:id", "编辑碳排放因子草稿", h.t45CarbonFactorUpdate)
-	bizR(g, "POST", "/factors/:id/lock", "锁定碳排放因子版本", h.t45CarbonFactorLock)
-	bizR(g, "POST", "/factors/:id/fork", "派生碳排放因子新版本", h.t45CarbonFactorFork)
+	bizR(g, "POST", "/factors", "新建碳排放因子草稿", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonFactorCreate)
+	bizR(g, "PUT", "/factors/:id", "编辑碳排放因子草稿", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonFactorUpdate)
+	bizR(g, "POST", "/factors/:id/lock", "锁定碳排放因子版本", bizNeedAny("finance.approve", "assess.score"), h.t45CarbonFactorLock)
+	bizR(g, "POST", "/factors/:id/fork", "派生碳排放因子新版本", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonFactorFork)
 
 	// 3. 厂站月度碳盘查与核证签发
 	bizR(g, "GET", "/inventories", "查询月度碳盘查核算单", h.t45CarbonInvList)
-	bizR(g, "POST", "/inventories/calculate", "执行月度碳盘查核算", h.t45CarbonInvCalculate)
-	bizR(g, "POST", "/inventories/:id/submit", "提交月度碳盘查报告", h.t45CarbonInvSubmit)
-	bizR(g, "POST", "/inventories/:id/certify", "异人核证签发碳盘查报告", h.t45CarbonInvCertify)
+	bizR(g, "POST", "/inventories/calculate", "执行月度碳盘查核算", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonInvCalculate)
+	bizR(g, "POST", "/inventories/:id/submit", "提交月度碳盘查报告", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonInvSubmit)
+	bizR(g, "POST", "/inventories/:id/certify", "异人核证签发碳盘查报告", bizNeedAny("finance.approve", "assess.score"), h.t45CarbonInvCertify)
 
 	// 4. 绿电/沼气CHP/水源热泵抵扣台账
 	bizR(g, "GET", "/green-energy", "查询绿电核证抵扣台账", h.t45CarbonGreenList)
-	bizR(g, "POST", "/green-energy", "登记绿电/沼气/热泵台账", h.t45CarbonGreenCreate)
-	bizR(g, "POST", "/green-energy/:id/verify", "核证签发绿电抵扣资格", h.t45CarbonGreenVerify)
+	bizR(g, "POST", "/green-energy", "登记绿电/沼气/热泵台账", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonGreenCreate)
+	bizR(g, "POST", "/green-energy/:id/verify", "核证签发绿电抵扣资格", bizNeedAny("finance.approve", "assess.score"), h.t45CarbonGreenVerify)
 
 	// 5. 节能降碳技改项目与 MRV 核验
 	bizR(g, "GET", "/projects", "查询节能降碳技改项目台账", h.t45CarbonProjList)
-	bizR(g, "POST", "/projects", "新增节能降碳技改项目", h.t45CarbonProjCreate)
-	bizR(g, "POST", "/projects/:id/advance", "推进节能技改项目阶段", h.t45CarbonProjAdvance)
-	bizR(g, "POST", "/projects/:id/mrv-verify", "节能技改项目MRV核验确认", h.t45CarbonProjMrvVerify)
+	bizR(g, "POST", "/projects", "新增节能降碳技改项目", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonProjCreate)
+	bizR(g, "POST", "/projects/:id/advance", "推进节能技改项目阶段", bizNeedAny("finance.edit", "finance.approve", "assess.score"), h.t45CarbonProjAdvance)
+	bizR(g, "POST", "/projects/:id/mrv-verify", "节能技改项目MRV核验确认", bizNeedAny("finance.approve", "assess.score"), h.t45CarbonProjMrvVerify)
 }
 
 // ---------------------------------------------------------------- 1. 总览看板

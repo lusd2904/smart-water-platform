@@ -510,22 +510,22 @@ func (h *H) registerT45EnvPermit(a *gin.RouterGroup) {
 	bizR(g, "GET", "/overview", "查询排污许可合规总览", h.t45EnvOverview)
 
 	bizR(g, "GET", "/permits", "查询排污许可证台账", h.t45EnvPermitList)
-	bizR(g, "POST", "/permits", "新增排污许可证台账", h.t45EnvPermitCreate)
-	bizR(g, "PUT", "/permits/:id", "更新排污许可证台账", h.t45EnvPermitUpdate)
+	bizR(g, "POST", "/permits", "新增排污许可证台账", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvPermitCreate)
+	bizR(g, "PUT", "/permits/:id", "更新排污许可证台账", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvPermitUpdate)
 
 	bizR(g, "GET", "/online-marks", "查询在线监测异常标记台账", h.t45EnvMarkList)
-	bizR(g, "POST", "/online-marks", "新增在线监测异常标记", h.t45EnvMarkCreate)
-	bizR(g, "POST", "/online-marks/:id/review", "审核在线监测异常标记", h.t45EnvMarkReview)
+	bizR(g, "POST", "/online-marks", "新增在线监测异常标记", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvMarkCreate)
+	bizR(g, "POST", "/online-marks/:id/review", "审核在线监测异常标记", bizNeedAny("report.daily.approve", "report.env.approve"), h.t45EnvMarkReview)
 
 	bizR(g, "GET", "/exec-reports", "查询排污许可执行报告列表", h.t45EnvReportList)
-	bizR(g, "POST", "/exec-reports/generate", "聚合生成排污许可执行报告", h.t45EnvReportGenerate)
-	bizR(g, "POST", "/exec-reports/:id/submit", "提交排污许可执行报告", h.t45EnvReportSubmit)
-	bizR(g, "POST", "/exec-reports/:id/archive", "审核归档排污许可执行报告", h.t45EnvReportArchive)
+	bizR(g, "POST", "/exec-reports/generate", "聚合生成排污许可执行报告", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvReportGenerate)
+	bizR(g, "POST", "/exec-reports/:id/submit", "提交排污许可执行报告", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvReportSubmit)
+	bizR(g, "POST", "/exec-reports/:id/archive", "审核归档排污许可执行报告", bizNeedAny("report.daily.approve", "report.env.approve"), h.t45EnvReportArchive)
 
 	bizR(g, "GET", "/inspections", "查询环保督察整改台账", h.t45EnvInspectList)
-	bizR(g, "POST", "/inspections", "登记环保督察检查问题", h.t45EnvInspectCreate)
-	bizR(g, "POST", "/inspections/:id/dispatch", "环保督察问题一键派工单", h.t45EnvInspectDispatch)
-	bizR(g, "POST", "/inspections/:id/close", "环保督察问题佐证销号", h.t45EnvInspectClose)
+	bizR(g, "POST", "/inspections", "登记环保督察检查问题", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvInspectCreate)
+	bizR(g, "POST", "/inspections/:id/dispatch", "环保督察问题一键派工单", bizNeedAny("report.daily.edit", "report.env.approve"), h.t45EnvInspectDispatch)
+	bizR(g, "POST", "/inspections/:id/close", "环保督察问题佐证销号", bizNeedAny("report.daily.approve", "report.env.approve"), h.t45EnvInspectClose)
 }
 
 // ---------------------------------------------------------------- 总览

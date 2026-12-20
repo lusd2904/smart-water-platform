@@ -563,7 +563,7 @@ function TwinContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, clear
           const r = p.n ? p.v / p.n * 100 : 0
           return <HudBar key={p.k} name={`${PT_KIND[p.k] || p.k} ${p.v}/${p.n}`} v={r} max={100} unit="%" c={r < 93 ? 'warn' : 'ok'} />
         })}</div>
-        <div className="drh-online-note"><CaliberNote text={iotD ? "分项条按 monitor_points.online；总在线率读物联网排水类设备" : sd.onlineRate.note} style={{ marginTop: 6 }} /></div>
+        <div className="drh-online-note"><CaliberNote text={iotD ? "分项条按真实排水监测点有效采集；总在线率读物联网排水类设备" : sd.onlineRate.note} style={{ marginTop: 6 }} /></div>
       </>}
     </HudPanel>
     <HudPanel className="drh-household-panel" title="排水户态势监控" icon="building"

@@ -119,6 +119,8 @@ func t47NewRouter(h *H, userID uint, role string, org model.Org, plantIDs []uint
 	h.registerT43AiCollab(api)
 	h.registerT44AssessRural(api)
 	h.registerT44UnifiedHub(api)
+	h.registerT45EnvPermit(api)
+	h.registerT45CarbonOps(api)
 	h.registerT45MobileOps(api)
 	h.registerT45SafetyDoc(api)
 	return r
@@ -184,6 +186,8 @@ func TestT47OperatorMenuAndApproveRBAC(t *testing.T) {
 		"/api/biz/t43-data/quality/runs",
 		"/api/biz/t43-ai/overview",
 		"/api/biz/t44-assess/deductions",
+		"/api/biz/t45-carbon/overview",
+		"/api/biz/t45-carbon/inventories",
 		"/api/biz/t45-safety-doc/handovers",
 		"/api/biz/t45-safety-doc/tech-docs",
 	}
@@ -209,6 +213,9 @@ func TestT47OperatorMenuAndApproveRBAC(t *testing.T) {
 		{http.MethodPost, "/api/biz/t41-hydro/dispatches", `{"reservoirId":1}`},
 		{http.MethodPost, "/api/biz/t42-eam/locks/1/unlock", `{}`},
 		{http.MethodPost, "/api/biz/t42-field/reviews/generate", `{}`},
+		{http.MethodPost, "/api/biz/t45-env/online-marks/1/review", `{}`},
+		{http.MethodPost, "/api/biz/t45-env/exec-reports/1/archive", `{}`},
+		{http.MethodPost, "/api/biz/t45-env/inspections/1/close", `{}`},
 	}
 	for _, tc := range forbiddenWrites {
 		w := t47DoReq(rOp, tc.method, tc.path, tc.body)
@@ -249,6 +256,8 @@ func TestT47OperatorMenuAndApproveRBAC(t *testing.T) {
 			"/api/biz/t43-data/quality/runs",
 			"/api/biz/t43-ai/overview",
 			"/api/biz/t44-assess/deductions",
+			"/api/biz/t45-carbon/overview",
+			"/api/biz/t45-env/overview",
 			"/api/biz/t45-safety-doc/handovers",
 		} {
 			if w := t47DoReq(rr, http.MethodGet, p, ""); w.Code != http.StatusOK {

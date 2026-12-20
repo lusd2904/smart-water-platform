@@ -106,7 +106,7 @@ export default function EnvPermitOps() {
   const topPlantId = qs('plantId')
   const ov = useLoad(() => biz.get('/t45-env/overview', { plantId: topPlantId }), [topPlantId])
   const envReportsSt = useLoad(
-    () => biz.get('/t41-hse/env-reports', { plantId: topPlantId, page: 1, size: 10 }).catch(() => null),
+    () => biz.get('/t41-ops/env-reports', { plantId: topPlantId, page: 1, size: 10 }).catch(() => null),
     [topPlantId],
   )
   const d = ov.data
@@ -286,7 +286,7 @@ function EnvReportsLinkPanel({ st, focusId }) {
       style={{ marginTop: 14 }}
       className="t45-no-print"
       title="环保快报与台账联动（只读对照）"
-      sub={`数据来源：GET /api/biz/t41-hse/env-reports（t41_ops_env_reports${total != null ? ` · 共 ${total} 条` : ''}），与排污许可执行报告同屏对照`}
+      sub={`数据来源：GET /api/biz/t41-ops/env-reports（t41_ops_env_reports${total != null ? ` · 共 ${total} 条` : ''}），与排污许可执行报告同屏对照`}
       icon="clipboard"
       ext={<Btn sm icon="refresh" onClick={st.reload}>刷新联动</Btn>}
     >

@@ -980,6 +980,14 @@ func (h *H) bizWorkHome(c *gin.Context) {
 		}
 		return todo[i].Time.After(todo[j].Time)
 	})
+	var domainTotal int64
+	for _, n := range domainCounts {
+		domainTotal += n
+	}
+	todoCount := int(domainTotal)
+	if todoCount == 0 {
+		todoCount = len(todo)
+	}
 	if len(todo) > 120 {
 		todo = todo[:120]
 	}
@@ -989,7 +997,7 @@ func (h *H) bizWorkHome(c *gin.Context) {
 		byKind[t.Kind]++
 	}
 	resp.OK(c, gin.H{"todo": todo, "done": done, "mine": mine, "messages": msgs, "todoByKind": byKind, "domainCounts": domainCounts,
-		"counts": gin.H{"todo": len(todo), "done": len(done), "mine": len(mine), "unread": unread}})
+		"counts": gin.H{"todo": todoCount, "done": len(done), "mine": len(mine), "unread": unread}})
 }
 
 func (h *H) bizMessages(c *gin.Context) {
