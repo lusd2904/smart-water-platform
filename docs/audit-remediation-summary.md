@@ -89,3 +89,14 @@ flowchart LR
 5. **会话与密钥底线**：
    - 前端禁止重新引入 `localStorage` 持久化 JWT（`sw_token`）或 URL query 令牌；所有同源 API 与瓦片请求必须依赖 HttpOnly Cookie。
    - 严禁向仓库提交任何真实生产口令、JWT 密钥或数据库连接串。
+
+## 5. T57 生产加固与工程减重
+
+在完成 26/26 审计整改闭环后，T57 围绕可观测性、安全防泄漏、代码减重与端到端守护开展进一步生产加固：
+
+- **敏感 Query 日志脱敏中间件**：新增 `backend/internal/middleware/logger.go`（`SanitizeQueryPath`、`SanitizedLogger`、`SanitizedLoggerWithWriter`），在 `backend/cmd/server/main.go` 替换默认 `gin.Logger()`，对 `token`/`access_token`/`password`/`secret`/`api_key`/`cookie`/`session`/`sig` 等 17 类敏感查询参数（含大小写混合、URL 编码与异常分隔符兜底）直出 `[REDACTED]`，同时保留普通业务参数与 Gin 标准日志格式。
+- **运行态可观测诊断 API**：新增只读接口 `GET /api/biz/data/runtime/health`（`backend/internal/handler/ext_t57_runtime_api.go`），受 `data` 菜单权限保护，零 `AutoMigrate`、零敏感字段输出，返回 Go 运行时内存与协程指标、数据库连接池统计、缓存模式、SQL 迁移版本与最新 `dp_elt_runs` 摘要。
+- **前端数据中台状态 UI 闭环**：前端数据中台视图接入真实 ELT 执行状态、版本化 SQL 迁移状态及物联引擎运行态展示，形成可观测闭环。
+- **领域子包拆分试点**：抽离首个独立领域子包 `internal/domain/publicopen`，推进 `handler` 单包渐进式模块化治理。
+- **数值舍入重复代码清理**：清理 42 个重复私有舍入函数，统一收敛至 `internal/httputil`，AST 棘轮基线由 `52` 下调至 `10`。
+- **自动化守护脚本**：新增 `scripts/e2e_platform_guard.py`，固化关键接口、权限与运行态回归检查。
