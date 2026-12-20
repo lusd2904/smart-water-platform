@@ -622,6 +622,7 @@ func (h *H) registerT48CisMeter(a *gin.RouterGroup) {
 
 	// 总览
 	bizR(g, "GET", "/overview", "营销营业与表务总览", h.t48CisOverview)
+	bizR(g, "GET", "/cis-accounts", "查询营业户档选户列表", h.t48CisAccountOptions)
 
 	// 1. 水价方案与账单
 	bizR(g, "GET", "/tariffs", "查询阶梯水价方案", h.t48CisTariffList)
@@ -3318,6 +3319,30 @@ func (h *H) t48CisMeterVerify(c *gin.Context) {
 	resp.OK(c, meter)
 }
 
+func (h *H) t48CisAccountOptions(c *gin.Context) {
+	sc := mw.Get(c)
+	rows := []T42CisAccount{}
+	if h == nil || h.DB == nil || sc == nil || len(sc.PlantIDs) == 0 || !h.DB.Migrator().HasTable(&T42CisAccount{}) {
+		resp.OK(c, gin.H{"list": rows, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T42CisAccount{}).Where("plant_id IN ?", sc.PlantIDs)
+	q, ok := t48CisCheckPlantQuery(c, sc, q, "营业户档")
+	if !ok {
+		return
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("(account_code LIKE ? OR customer_name LIKE ? OR meter_code LIKE ? OR address LIKE ?)", like, like, like, like)
+	}
+	q.Order("id DESC").Limit(100).Find(&rows)
+	pMap := t48CisPlantMap(h.DB, sc.PlantIDs)
+	for i := range rows {
+		rows[i].PlantName = pMap[rows[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
 func (h *H) t48CisMeterRotate(c *gin.Context) {
 	sc := mw.Get(c)
 	id, ok := t48CisID(c)
@@ -3338,16 +3363,25 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 		return
 	}
 	var in struct {
-		OldEndReading float64 `json:"oldEndReading"`
-		NewMeterCode  string  `json:"newMeterCode"`
-		Note          string  `json:"note"`
+		OldEndReading  *float64 `json:"oldEndReading"`
+		NewInitReading *float64 `json:"newInitReading"`
+		NewMeterCode   string   `json:"newMeterCode"`
+		Note           string   `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		resp.Fail(c, http.StatusBadRequest, "到期轮换参数格式错误")
 		return
 	}
-	if in.OldEndReading < meter.LastReading {
-		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("旧表拆表止度（%.2f）不得小于上次抄见底度（%.2f）", in.OldEndReading, meter.LastReading))
+	oldEnd := meter.LastReading
+	if in.OldEndReading != nil {
+		oldEnd = *in.OldEndReading
+	}
+	if oldEnd < meter.LastReading {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("旧表拆表止度（%.2f）不得小于上次抄见底度（%.2f）", oldEnd, meter.LastReading))
+		return
+	}
+	if in.NewInitReading != nil && *in.NewInitReading < 0 {
+		resp.Fail(c, http.StatusBadRequest, "新表初始底度不得小于 0")
 		return
 	}
 	newCode := t48CisClip(in.NewMeterCode, 48)
@@ -3377,9 +3411,10 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 		}
 	}
 
-	delta := t48CisRound2(in.OldEndReading - meter.LastReading)
+	delta := t48CisRound2(oldEnd - meter.LastReading)
+	accountUpdated := false
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
-		meter.LastReading = t48CisRound2(in.OldEndReading)
+		meter.LastReading = t48CisRound2(oldEnd)
 		meter.TotalVolumeM3 = t48CisRound2(meter.TotalVolumeM3 + delta)
 		meter.ReplacedByCode = newCode
 		meter.Status = "scrapped"
@@ -3394,7 +3429,31 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 			newMeter.CustomerName = meter.CustomerName
 			newMeter.InstallAddr = meter.InstallAddr
 			newMeter.Status = "installed"
-			return tx.Save(&newMeter).Error
+			if in.NewInitReading != nil {
+				newMeter.LastReading = t48CisRound2(*in.NewInitReading)
+			}
+			if err := tx.Save(&newMeter).Error; err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(meter.AccountNo) != "" && tx.Migrator().HasTable(&T42CisAccount{}) {
+			updates := map[string]any{
+				"meter_code": newCode,
+			}
+			if in.NewInitReading != nil {
+				initR := t48CisRound2(*in.NewInitReading)
+				updates["prev_reading"] = initR
+				updates["last_reading"] = initR
+			} else if in.OldEndReading != nil {
+				endR := t48CisRound2(oldEnd)
+				updates["prev_reading"] = endR
+				updates["last_reading"] = endR
+			}
+			res := tx.Model(&T42CisAccount{}).Where("account_code = ? AND plant_id = ?", meter.AccountNo, meter.PlantID).Updates(updates)
+			if res.Error != nil {
+				return res.Error
+			}
+			accountUpdated = res.RowsAffected > 0
 		}
 		return nil
 	})
@@ -3404,7 +3463,7 @@ func (h *H) t48CisMeterRotate(c *gin.Context) {
 	}
 	pMap := t48CisPlantMap(h.DB, []uint{meter.PlantID})
 	meter.PlantName = pMap[meter.PlantID]
-	resp.OK(c, gin.H{"oldMeter": meter, "newMeter": newMeter})
+	resp.OK(c, gin.H{"oldMeter": meter, "newMeter": newMeter, "accountUpdated": accountUpdated})
 }
 
 // ---------------------------------------------------------------- 幂等业务基线数据（含严格空库守卫）

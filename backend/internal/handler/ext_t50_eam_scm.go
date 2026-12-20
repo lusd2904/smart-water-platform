@@ -57,6 +57,10 @@ type T50FixedAssetCard struct {
 	AssetStatus          string  `gorm:"size:24;index" json:"assetStatus"` // in_use|idle|capital_repair|scrapped
 	CustodianName        string  `gorm:"size:64" json:"custodianName"`
 	Note                 string  `gorm:"size:512" json:"note"`
+	EquipmentID          uint    `gorm:"column:equipment_id;index" json:"equipmentId"`
+	EquipmentCode        string  `gorm:"column:equipment_code;size:64;index" json:"equipmentCode"`
+	ProjectID            uint    `gorm:"column:project_id;index" json:"projectId"`
+	ProjectCode          string  `gorm:"column:project_code;size:64;index" json:"projectCode"`
 	PlantName            string  `gorm:"-" json:"plantName,omitempty"`
 }
 
@@ -164,6 +168,7 @@ type T50ChemVmiStock struct {
 	StockAlert        string  `gorm:"size:24;index" json:"stockAlert"` // normal|rop_reorder|critical_low
 	LastReplenishDate string  `gorm:"size:10" json:"lastReplenishDate"`
 	PendingOrderT     float64 `json:"pendingOrderT"`
+	LastPurchaseCode  string  `gorm:"column:last_purchase_code;size:48" json:"lastPurchaseCode"`
 	PlantName         string  `gorm:"-" json:"plantName,omitempty"`
 }
 
@@ -819,6 +824,7 @@ func (h *H) registerT50EamScm(a *gin.RouterGroup) {
 
 	// 综合总览（按 equip / material 权限裁剪）
 	bizR(g, "GET", "/overview", "EAM资产折旧RCM与供应链招采VMI总览", h.t50EamScmOverview)
+	bizR(g, "GET", "/link-options", "查询EAM关联设备与工程下拉选项", h.t50EamScmLinkOptions)
 
 	// 1. EAM 固定资产全生命周期折旧卡片与大修资本化
 	needEquipWrite := bizNeedAny("equip.inspect.edit", "equip.spare.txn", "equip.asset.edit")
@@ -826,6 +832,7 @@ func (h *H) registerT50EamScm(a *gin.RouterGroup) {
 	bizR(g, "GET", "/assets", "查询固定资产折旧卡片台账", bizMenuGuard("equip"), h.t50EamScmAssetList)
 	bizR(g, "GET", "/assets/:id/detail", "查询固定资产卡片折旧详情与预测曲线", bizMenuGuard("equip"), h.t50EamScmAssetDetail)
 	bizR(g, "POST", "/assets", "新增固定资产卡片", bizMenuGuard("equip"), needEquipWrite, h.t50EamScmAssetCreate)
+	bizR(g, "POST", "/assets/sync-from-projects", "从已转固工程幂等补建折旧卡片", bizMenuGuard("equip"), needEquipWrite, h.t50EamScmSyncAssetsFromProjects)
 	bizR(g, "POST", "/assets/:id/depreciate", "按月计提固定资产折旧", bizMenuGuard("equip"), needEquipWrite, h.t50EamScmAssetDepreciate)
 	bizR(g, "POST", "/assets/:id/capitalize", "固定资产大修支出资本化判定与入账", bizMenuGuard("equip"), needEquipWrite, h.t50EamScmAssetCapitalize)
 
@@ -1262,6 +1269,129 @@ func (h *H) t50EamScmAssetCreate(c *gin.Context) {
 	}
 	row.PlantName = t50EamScmPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
 	resp.OK(c, row)
+}
+
+func (h *H) t50EamScmLinkOptions(c *gin.Context) {
+	sc := mw.Get(c)
+	devices := []model.Device{}
+	projects := []T41WaterProject{}
+	if sc != nil && len(sc.PlantIDs) > 0 {
+		if h.DB.Migrator().HasTable(&model.Device{}) {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id DESC").Limit(80).Find(&devices)
+		}
+		if h.DB.Migrator().HasTable(&T41WaterProject{}) {
+			h.DB.Where("plant_id IN ?", sc.PlantIDs).Order("id DESC").Find(&projects)
+		}
+	}
+	resp.OK(c, gin.H{
+		"devices":  devices,
+		"projects": projects,
+	})
+}
+
+func (h *H) t50EamScmSyncAssetsFromProjects(c *gin.Context) {
+	sc := mw.Get(c)
+	if sc == nil || len(sc.PlantIDs) == 0 || !h.DB.Migrator().HasTable(&T41WaterProject{}) {
+		resp.OK(c, gin.H{"createdCount": 0, "skippedCount": 0})
+		return
+	}
+	var projects []T41WaterProject
+	h.DB.Where("plant_id IN ? AND status = ?", sc.PlantIDs, "transferred").Order("id ASC").Find(&projects)
+
+	hasDevTable := h.DB.Migrator().HasTable(&model.Device{})
+	commDate := bizNow().Format("2006-01-02")
+	actor := t50EamScmActor(c)
+	createdCount := 0
+	skippedCount := 0
+
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		for _, p := range projects {
+			var devs []model.Device
+			if hasDevTable && strings.TrimSpace(p.AssetPrefix) != "" {
+				tx.Where("plant_id = ? AND code LIKE ?", p.PlantID, strings.TrimSpace(p.AssetPrefix)+"-%").Order("id ASC").Find(&devs)
+			}
+			if len(devs) > 0 {
+				unitVal := (p.ContractWan + p.ChangeAccumWan) / float64(len(devs))
+				if unitVal <= 0 {
+					unitVal = math.Max(10, p.BudgetWan/float64(len(devs)))
+				}
+				unitVal = t50EamScmRound2(unitVal)
+				for i, dev := range devs {
+					assetCode := t50EamScmClip(fmt.Sprintf("FA-PRJ-%s-%d", p.ProjCode, i+1), 48)
+					var exist int64
+					tx.Model(&T50FixedAssetCard{}).Where("asset_code = ?", assetCode).Count(&exist)
+					if exist > 0 {
+						skippedCount++
+						continue
+					}
+					card := T50FixedAssetCard{
+						AssetCode:      assetCode,
+						PlantID:        p.PlantID,
+						AssetName:      t50EamScmClip(dev.Name, 128),
+						AssetCategory:  t41MapAssetCategory(dev.Category),
+						OriginalValWan: unitVal,
+						SalvageRatePct: 5,
+						UsefulYears:    15,
+						DepMethod:      "straight_line",
+						CommissionDate: commDate,
+						AssetStatus:    "in_use",
+						CustodianName:  t50EamScmClip(actor, 64),
+						Note:           t50EamScmClip(fmt.Sprintf("已转固工程补建折旧卡（工程 %s · %s）", p.ProjCode, p.ProjName), 512),
+						EquipmentID:    dev.ID,
+						EquipmentCode:  t50EamScmClip(dev.Code, 64),
+						ProjectID:      p.ID,
+						ProjectCode:    t50EamScmClip(p.ProjCode, 64),
+					}
+					t50EamScmSyncAssetMetrics(&card)
+					if err := tx.Create(&card).Error; err != nil {
+						return err
+					}
+					createdCount++
+				}
+				continue
+			}
+
+			// 若已转固工程暂无关联设备明细，则按工程整体幂等补建一张折旧卡片
+			assetCode := t50EamScmClip(fmt.Sprintf("FA-PRJ-%s-1", p.ProjCode), 48)
+			var exist int64
+			tx.Model(&T50FixedAssetCard{}).Where("asset_code = ? OR project_id = ?", assetCode, p.ID).Count(&exist)
+			if exist > 0 {
+				skippedCount++
+				continue
+			}
+			val := p.ContractWan + p.ChangeAccumWan
+			if val <= 0 {
+				val = math.Max(10, p.BudgetWan)
+			}
+			card := T50FixedAssetCard{
+				AssetCode:      assetCode,
+				PlantID:        p.PlantID,
+				AssetName:      t50EamScmClip(p.ProjName, 128),
+				AssetCategory:  t41MapAssetCategory(p.ProjType),
+				OriginalValWan: t50EamScmRound2(val),
+				SalvageRatePct: 5,
+				UsefulYears:    15,
+				DepMethod:      "straight_line",
+				CommissionDate: commDate,
+				AssetStatus:    "in_use",
+				CustodianName:  t50EamScmClip(actor, 64),
+				Note:           t50EamScmClip(fmt.Sprintf("已转固工程补建折旧卡（工程 %s · %s）", p.ProjCode, p.ProjName), 512),
+				ProjectID:      p.ID,
+				ProjectCode:    t50EamScmClip(p.ProjCode, 64),
+			}
+			t50EamScmSyncAssetMetrics(&card)
+			if err := tx.Create(&card).Error; err != nil {
+				return err
+			}
+			createdCount++
+		}
+		return nil
+	})
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "补建工程折旧卡片失败："+err.Error())
+		return
+	}
+	resp.OK(c, gin.H{"createdCount": createdCount, "skippedCount": skippedCount})
 }
 
 func (h *H) t50EamScmAssetDepreciate(c *gin.Context) {
@@ -2241,16 +2371,72 @@ func (h *H) t50EamScmVmiReplenish(c *gin.Context) {
 	}
 	row.LastReplenishDate = bizNow().Format("2006-01-02")
 	t50EamScmCalcVmi(&row)
-	if err := h.DB.Save(&row).Error; err != nil {
+
+	var purchaseCode string
+	actor := t50EamScmActor(c)
+	var applicantID uint
+	if b := bizGet(c); b != nil {
+		applicantID = b.User.ID
+	}
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable(&BizPurchaseReq{}) && tx.Migrator().HasTable(&BizPurchaseItem{}) {
+			baseCode := fmt.Sprintf("PR-VMI-%s-%d", bizNow().Format("20060102-150405"), row.ID)
+			if len(baseCode) > 32 {
+				baseCode = baseCode[:32]
+			}
+			purchaseCode = baseCode
+			var dup int64
+			if tx.Model(&BizPurchaseReq{}).Where("code = ?", purchaseCode).Count(&dup); dup > 0 {
+				seq := atomic.AddUint32(&t50EamScmSeq, 1) % 1000
+				purchaseCode = fmt.Sprintf("PR-VMI-%s-%d-%03d", bizNow().Format("060102150405"), row.ID, seq)
+				if len(purchaseCode) > 32 {
+					purchaseCode = purchaseCode[:32]
+				}
+			}
+			qty := t50EamScmRound2(req.OrderQtyT)
+			price := t50EamScmRound2(row.UnitPriceYuanT)
+			amt := t50EamScmRound2(req.OrderQtyT * row.UnitPriceYuanT)
+			pr := BizPurchaseReq{
+				Code:        purchaseCode,
+				Title:       t50EamScmClip(fmt.Sprintf("VMI智能补货：%s %.2f 吨", row.ChemName, qty), 255),
+				PlantID:     row.PlantID,
+				OrgPath:     t50EamScmOrgPath(tx, row.PlantID),
+				Applicant:   t50EamScmClip(actor, 64),
+				ApplicantID: applicantID,
+				Amount:      amt,
+				Reason:      t50EamScmClip(fmt.Sprintf("药剂 VMI 再订货点智补（台账 %s，供应商 %s，可用 %.1f 天）%s", row.StockCode, row.SupplierName, row.DaysOfSupply, strings.TrimSpace(req.Note)), 512),
+				Status:      "pending_region",
+			}
+			if err := tx.Create(&pr).Error; err != nil {
+				return err
+			}
+			item := BizPurchaseItem{
+				ReqID:  pr.ID,
+				Name:   t50EamScmClip(row.ChemName, 128),
+				Spec:   t50EamScmClip(row.SpecGrade, 128),
+				Unit:   "吨",
+				Qty:    qty,
+				Price:  price,
+				Amount: amt,
+			}
+			if err := tx.Create(&item).Error; err != nil {
+				return err
+			}
+			row.LastPurchaseCode = purchaseCode
+		}
+		return tx.Save(&row).Error
+	})
+	if err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "药剂VMI补货下单失败："+err.Error())
 		return
 	}
 	row.PlantName = t50EamScmPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
 	resp.OK(c, gin.H{
-		"stock":       row,
-		"orderQtyT":   t50EamScmRound2(req.OrderQtyT),
-		"estCostWan":  t50EamScmRound2(req.OrderQtyT * row.UnitPriceYuanT / 10000.0),
-		"receiveMode": map[bool]string{true: "到罐入库", false: "在途补货"}[req.ReceiveNow],
+		"stock":        row,
+		"orderQtyT":    t50EamScmRound2(req.OrderQtyT),
+		"estCostWan":   t50EamScmRound2(req.OrderQtyT * row.UnitPriceYuanT / 10000.0),
+		"receiveMode":  map[bool]string{true: "到罐入库", false: "在途补货"}[req.ReceiveNow],
+		"purchaseCode": purchaseCode,
 	})
 }
 

@@ -125,6 +125,8 @@ type T50PppTakeOrPay struct {
 	PerfFactor       float64 `gorm:"column:perf_factor" json:"perfFactor"`
 	PayableFeeWan    float64 `gorm:"column:payable_fee_wan" json:"payableFeeWan"`
 	SettleStatus     string  `gorm:"column:settle_status;size:24;index" json:"settleStatus"` // draft|confirmed|paid
+	ArLedgerID       uint    `gorm:"column:ar_ledger_id;index" json:"arLedgerId"`
+	ArLedgerCode     string  `gorm:"column:ar_ledger_code;size:64" json:"arLedgerCode"`
 	Note             string  `gorm:"column:note;size:512" json:"note"`
 	PlantName        string  `gorm:"-" json:"plantName,omitempty"`
 	ProjectName      string  `gorm:"-" json:"projectName,omitempty"`
@@ -184,6 +186,9 @@ type T50ContractMilestone struct {
 	ApproverName   string  `gorm:"column:approver_name;size:64" json:"approverName"`
 	NodeStatus     string  `gorm:"column:node_status;size:24;index" json:"nodeStatus"` // pending|submitted|paid|rejected
 	PaidDate       string  `gorm:"column:paid_date;size:10" json:"paidDate"`
+	BudgetID       uint    `gorm:"column:budget_id;index" json:"budgetId"`
+	BudgetCode     string  `gorm:"column:budget_code;size:64" json:"budgetCode"`
+	BudgetTxnCode  string  `gorm:"column:budget_txn_code;size:64" json:"budgetTxnCode"`
 	Note           string  `gorm:"column:note;size:512" json:"note"`
 	PlantName      string  `gorm:"-" json:"plantName,omitempty"`
 	ContractName   string  `gorm:"-" json:"contractName,omitempty"`
@@ -1742,34 +1747,88 @@ func (h *H) t50PppConConfirmTakeOrPay(c *gin.Context) {
 	}
 
 	var row T50PppTakeOrPay
-	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
-		resp.Fail(c, http.StatusNotFound, "未找到该保底水量结算单")
-		return
-	}
-	if !bizHasPlant(sc, row.PlantID) {
-		resp.Fail(c, http.StatusForbidden, "无权确认该厂站保底水量结算单")
-		return
-	}
+	var httpErr int
+	var errMsg string
+	actor := t50PppConActor(c)
 
-	switch action {
-	case "confirm":
-		if row.SettleStatus != "draft" {
-			resp.Fail(c, http.StatusBadRequest, "仅草稿状态可执行政府对账确认")
+	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+		if t50PppConLockForUpdate(tx).Limit(1).Find(&row, id); row.ID == 0 {
+			httpErr = http.StatusNotFound
+			errMsg = "未找到该保底水量结算单"
+			return fmt.Errorf("%s", errMsg)
+		}
+		if !bizHasPlant(sc, row.PlantID) {
+			httpErr = http.StatusForbidden
+			errMsg = "无权确认该厂站保底水量结算单"
+			return fmt.Errorf("%s", errMsg)
+		}
+
+		switch action {
+		case "confirm":
+			if row.SettleStatus != "draft" {
+				httpErr = http.StatusBadRequest
+				errMsg = "仅草稿状态可执行政府对账确认"
+				return fmt.Errorf("%s", errMsg)
+			}
+			row.SettleStatus = "confirmed"
+			if tx.Migrator().HasTable(&T48ArAgingLedger{}) {
+				ledgerCode := t50PppConClip("AR-PPP-"+row.SettleCode, 48)
+				var ar T48ArAgingLedger
+				tx.Where("ledger_code = ?", ledgerCode).Limit(1).Find(&ar)
+				if ar.ID == 0 {
+					custName := "政府财政付费方"
+					var con T50PppConcession
+					if tx.Limit(1).Find(&con, row.ConcessionID); con.ID > 0 {
+						if strings.TrimSpace(con.GrantorGov) != "" {
+							custName = strings.TrimSpace(con.GrantorGov)
+						} else if strings.TrimSpace(con.ProjectName) != "" {
+							custName = strings.TrimSpace(con.ProjectName)
+						}
+					}
+					ar = T48ArAgingLedger{
+						LedgerCode:      ledgerCode,
+						PlantID:         row.PlantID,
+						CustomerName:    t50PppConClip(custName, 128),
+						CustomerType:    "gov_ppp",
+						ContractNo:      t50PppConClip(row.ProjectCode, 64),
+						Period:          t50PppConClip(row.PeriodMonth, 7),
+						ReceivableWan:   t50PppConRound2(row.PayableFeeWan),
+						CollectedWan:    0,
+						OutstandingWan:  t50PppConRound2(row.PayableFeeWan),
+						AgingBucket:     "0-30",
+						OverdueDays:     0,
+						DunningStatus:   "normal",
+						OwnerName:       t50PppConClip(actor, 64),
+						LastDunningNote: t50PppConClip(fmt.Sprintf("PPP保底水量结算确认自动入应收（结算单 %s，账期 %s）", row.SettleCode, row.PeriodMonth), 512),
+					}
+					t48BudSafCalcAr(&ar)
+					if err := tx.Create(&ar).Error; err != nil {
+						return err
+					}
+				}
+				row.ArLedgerID = ar.ID
+				row.ArLedgerCode = ar.LedgerCode
+			}
+		case "pay":
+			if row.SettleStatus != "confirmed" {
+				httpErr = http.StatusBadRequest
+				errMsg = "仅已确认状态可标记为财政拨付结清"
+				return fmt.Errorf("%s", errMsg)
+			}
+			row.SettleStatus = "paid"
+		default:
+			httpErr = http.StatusBadRequest
+			errMsg = "不支持的结算单动作"
+			return fmt.Errorf("%s", errMsg)
+		}
+		row.Note = t50PppConAppendNote(row.Note, req.Note, 512)
+		return tx.Save(&row).Error
+	})
+	if txErr != nil {
+		if httpErr > 0 {
+			resp.Fail(c, httpErr, errMsg)
 			return
 		}
-		row.SettleStatus = "confirmed"
-	case "pay":
-		if row.SettleStatus != "confirmed" {
-			resp.Fail(c, http.StatusBadRequest, "仅已确认状态可标记为财政拨付结清")
-			return
-		}
-		row.SettleStatus = "paid"
-	default:
-		resp.Fail(c, http.StatusBadRequest, "不支持的结算单动作")
-		return
-	}
-	row.Note = t50PppConAppendNote(row.Note, req.Note, 512)
-	if err := h.DB.Save(&row).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "更新保底水量结算状态失败")
 		return
 	}
@@ -2388,6 +2447,82 @@ func (h *H) t50PppConPayMilestone(c *gin.Context) {
 				"exec_pct":        ct.ExecPct,
 			}).Error; err != nil {
 				return err
+			}
+
+			// 支出合同付款自动扣减全面预算并生成已核准预算流水
+			if ct.Direction == "expense" && tx.Migrator().HasTable(&T48AnnualBudget{}) && tx.Migrator().HasTable(&T49BudgetTxn{}) {
+				payYear := bizNow().Year()
+				if len(paidDate) >= 4 {
+					if y, err := strconv.Atoi(paidDate[:4]); err == nil && y > 2000 {
+						payYear = y
+					}
+				}
+				prefCat := ""
+				switch ct.Category {
+				case "chemical":
+					prefCat = "药剂费"
+				case "sludge":
+					prefCat = "污泥处置"
+				case "engineering", "om_outsource":
+					prefCat = "维修大修"
+				}
+				var bud T48AnnualBudget
+				if prefCat != "" {
+					t50PppConLockForUpdate(tx).Where("plant_id = ? AND status = ? AND budget_year = ? AND category = ?", ct.PlantID, "active", payYear, prefCat).Order("id DESC").Limit(1).Find(&bud)
+				}
+				if bud.ID == 0 {
+					t50PppConLockForUpdate(tx).Where("plant_id = ? AND status = ? AND budget_year = ?", ct.PlantID, "active", payYear).Order("id DESC").Limit(1).Find(&bud)
+				}
+				if bud.ID == 0 && prefCat != "" {
+					t50PppConLockForUpdate(tx).Where("plant_id = ? AND status = ? AND category = ?", ct.PlantID, "active", prefCat).Order("budget_year DESC, id DESC").Limit(1).Find(&bud)
+				}
+				if bud.ID == 0 {
+					t50PppConLockForUpdate(tx).Where("plant_id = ? AND status = ?", ct.PlantID, "active").Order("budget_year DESC, id DESC").Limit(1).Find(&bud)
+				}
+				if bud.ID > 0 {
+					txnCode := t50PppConClip(fmt.Sprintf("BTX-CON-%s", m.MilestoneCode), 48)
+					var dup int64
+					if tx.Model(&T49BudgetTxn{}).Where("txn_code = ?", txnCode).Count(&dup); dup > 0 {
+						txnCode = t50PppConClip(t50PppConNextCode("BTX-CON"), 48)
+					}
+					txn := T49BudgetTxn{
+						TxnCode:       txnCode,
+						PlantID:       ct.PlantID,
+						BudgetID:      bud.ID,
+						BudgetCode:    bud.BudgetCode,
+						TxnType:       "expense",
+						AmountWan:     m.ActualAmtWan,
+						RefDocNo:      t50PppConClip(ct.ContractNo+"/"+m.MilestoneCode, 64),
+						Summary:       t50PppConClip(fmt.Sprintf("支出合同 %s 里程碑 %s 付款自动扣减预算（%s）", ct.ContractNo, m.MilestoneCode, m.NodeName), 512),
+						ApplicantName: t50PppConClip(m.ApplicantName, 64),
+						ApproverName:  t50PppConClip(approver, 64),
+						TxnStatus:     "approved",
+						TxnDate:       paidDate,
+						ReviewNote:    t50PppConClip(fmt.Sprintf("来自合同 %s + 里程碑 %s 核准付款自动入账", ct.ContractNo, m.MilestoneCode), 512),
+					}
+					if err := tx.Create(&txn).Error; err != nil {
+						return err
+					}
+					bud.ExecutedWan = t50PppConRound2(bud.ExecutedWan + m.ActualAmtWan)
+					t48BudSafCalcBudget(&bud)
+					if err := tx.Model(&T48AnnualBudget{}).Where("id = ?", bud.ID).Updates(map[string]any{
+						"executed_wan":  bud.ExecutedWan,
+						"exec_rate_pct": bud.ExecRatePct,
+						"alert_level":   bud.AlertLevel,
+					}).Error; err != nil {
+						return err
+					}
+					m.BudgetID = bud.ID
+					m.BudgetCode = bud.BudgetCode
+					m.BudgetTxnCode = txn.TxnCode
+					if err := tx.Model(&T50ContractMilestone{}).Where("id = ?", m.ID).Updates(map[string]any{
+						"budget_id":       m.BudgetID,
+						"budget_code":     m.BudgetCode,
+						"budget_txn_code": m.BudgetTxnCode,
+					}).Error; err != nil {
+						return err
+					}
+				}
 			}
 
 		default:

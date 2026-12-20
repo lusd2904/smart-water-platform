@@ -428,6 +428,20 @@ func t41DeviceCode(prefix, code string, idx int) string {
 	return t41Clip(full, 64)
 }
 
+func t41MapAssetCategory(cat string) string {
+	s := strings.ToLower(strings.TrimSpace(cat))
+	switch {
+	case strings.Contains(s, "仪表") || strings.Contains(s, "自控") || strings.Contains(s, "传感") || strings.Contains(s, "plc") || strings.Contains(s, "scada") || strings.Contains(s, "流量"):
+		return "instrument_it"
+	case strings.Contains(s, "电") || strings.Contains(s, "配电") || strings.Contains(s, "变压") || strings.Contains(s, "开关"):
+		return "power_equip"
+	case strings.Contains(s, "管") || strings.Contains(s, "渠") || strings.Contains(s, "构筑") || strings.Contains(s, "池") || strings.Contains(s, "土建"):
+		return "pipe_civil"
+	default:
+		return "process_equip"
+	}
+}
+
 func (h *H) t41LoadProject(c *gin.Context) (T41WaterProject, bool) {
 	var p T41WaterProject
 	id, ok := t41GroupID(c)
@@ -717,6 +731,45 @@ func (h *H) t41ProjectTransfer(c *gin.Context) {
 				return err
 			}
 			created = append(created, dev)
+		}
+		if len(created) > 0 && tx.Migrator().HasTable(&T50FixedAssetCard{}) {
+			unitVal := (p.ContractWan + p.ChangeAccumWan) / float64(len(created))
+			if unitVal <= 0 {
+				unitVal = math.Max(10, p.BudgetWan/float64(len(created)))
+			}
+			unitVal = t41GroupRound(unitVal, 2)
+			commDate := bizNow().Format("2006-01-02")
+			custodian := t41GroupActor(c)
+			for i, dev := range created {
+				assetCode := t41Clip(fmt.Sprintf("FA-PRJ-%s-%d", p.ProjCode, i+1), 48)
+				var exist int64
+				tx.Model(&T50FixedAssetCard{}).Where("asset_code = ?", assetCode).Count(&exist)
+				if exist > 0 {
+					continue
+				}
+				card := T50FixedAssetCard{
+					AssetCode:      assetCode,
+					PlantID:        p.PlantID,
+					AssetName:      t41Clip(dev.Name, 128),
+					AssetCategory:  t41MapAssetCategory(dev.Category),
+					OriginalValWan: unitVal,
+					SalvageRatePct: 5,
+					UsefulYears:    15,
+					DepMethod:      "straight_line",
+					CommissionDate: commDate,
+					AssetStatus:    "in_use",
+					CustodianName:  t41Clip(custodian, 64),
+					Note:           t41Clip(fmt.Sprintf("工程竣工转固自动建卡（工程 %s · %s）", p.ProjCode, p.ProjName), 512),
+					EquipmentID:    dev.ID,
+					EquipmentCode:  t41Clip(dev.Code, 64),
+					ProjectID:      p.ID,
+					ProjectCode:    t41Clip(p.ProjCode, 64),
+				}
+				t50EamScmSyncAssetMetrics(&card)
+				if err := tx.Create(&card).Error; err != nil {
+					return err
+				}
+			}
 		}
 		return tx.Model(&T41WaterProject{}).Where("id = ?", p.ID).Updates(map[string]any{
 			"transferred_to_asset": true,
