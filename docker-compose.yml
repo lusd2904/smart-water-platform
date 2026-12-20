@@ -108,6 +108,7 @@ services:
       GIN_MODE: release
       TZ: Asia/Shanghai
       SW_TILE_CACHE: /app/tile_cache
+      SW_UPLOAD_DIR: /app/uploads
       # SW_TILE_URL: 自定义底图瓦片模板（含 {s}{x}{y}{z}），默认高德
       SW_IOT_ENABLE: ${SW_IOT_ENABLE:-false}
       SW_IOT_MQTT_URL: ${SW_IOT_MQTT_URL:-mqtt://emqx:1883}
@@ -120,7 +121,7 @@ services:
       SW_TDENGINE_URL: ${SW_TDENGINE_URL:-http://tdengine:6041}
       SW_TDENGINE_USER: ${SW_TDENGINE_USER:-root}
       SW_TDENGINE_PASSWORD: ${SW_TDENGINE_PASSWORD:-}
-    volumes: [tile-cache:/app/tile_cache]
+    volumes: [tile-cache:/app/tile_cache, uploads-data:/app/uploads]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/healthz >/dev/null || exit 1"]
       interval: 10s
@@ -182,6 +183,7 @@ services:
 volumes:
   mysql-data:
   tile-cache:
+  uploads-data:
   emqx-data:
     name: sw-platform_emqx-data
   emqx-log:

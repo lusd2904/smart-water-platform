@@ -85,6 +85,11 @@ const PRIV = {
   xCircle: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
   loader: '<path d="M12 3a9 9 0 1 0 9 9"/>',
   corner: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
+  paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6M14 11v6"/>',
+  externalLink: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14 21 3"/>',
 }
 export function BizIcon({ n, s = 16, c = 'currentColor', w = 1.8, fill, style, className, title }) {
   if (!PRIV[n]) return <Icon n={n} s={s} c={c} w={w} style={style} className={className} title={title} />
@@ -348,10 +353,23 @@ export function Check({ checked, onChange, children, disabled }) {
   return <label className="biz-check" style={disabled ? { opacity: .5, cursor: 'not-allowed' } : null}>
     <input type="checkbox" checked={!!checked} disabled={disabled} onChange={e => onChange(e.target.checked)} />{children}</label>
 }
-export function PlantSelect({ value, onChange, all = '全部厂站', plants }) {
+const PLANT_BIZ_LABEL = { supply: '供水', wwtp: '污水', hydro: '水利', rural: '农水' }
+const plantBizType = p => (p?.bizType || '').trim() || 'wwtp'
+export function PlantSelect({ value, onChange, all = '全部厂站', plants, bizType }) {
   const ps = plants || usePlants()
+  const filtered = useMemo(() => {
+    if (!bizType || (Array.isArray(bizType) && !bizType.length)) return ps
+    const allow = new Set((Array.isArray(bizType) ? bizType : [bizType]).map(x => String(x || '').trim()).filter(Boolean))
+    if (!allow.size) return ps
+    return ps.filter(p => allow.has(plantBizType(p)))
+  }, [ps, bizType])
+  const multiType = useMemo(() => new Set(filtered.map(plantBizType)).size > 1, [filtered])
   return <Select value={value} onChange={onChange} all={all === false ? undefined : all} style={{ minWidth: 160 }}
-    options={ps.map(p => ({ v: String(p.id), n: p.shortName || p.name }))} />
+    options={filtered.map(p => {
+      const base = p.shortName || p.name
+      const suffix = multiType && PLANT_BIZ_LABEL[plantBizType(p)] ? ` · ${PLANT_BIZ_LABEL[plantBizType(p)]}` : ''
+      return { v: String(p.id), n: base + suffix }
+    })} />
 }
 // 搜索框：回车或失焦提交
 export function Search({ value, onChange, placeholder = '关键字' }) {
@@ -459,4 +477,241 @@ export function BizChart({ option, height = 280, onClick, style }) {
   const o = useMemo(() => option ? light(option) : null, [option])
   if (!o) return <div className="biz-chart" style={{ height, ...style }}><Empty text="暂无图表数据" icon="chart" /></div>
   return <div className="biz-chart" style={{ height, ...style }}><Chart option={o} onClick={onClick} /></div>
+}
+
+// ---------------------------------------------------------------- 统一附件 / 影像留证面板
+const ATT_ACCEPT = '.jpg,.jpeg,.png,.webp,.svg,.pdf,.doc,.docx,.xls,.xlsx,.csv'
+const ATT_MAX_BYTES = 10 * 1024 * 1024
+const ATT_CAT_LABEL = {
+  evidence: '影像留证',
+  report: '检测报告',
+  manifest: '转移联单',
+  contract: '合同要件',
+  agreement: '协议凭证',
+  filing: '上报回执',
+  photo: '现场照片',
+  other: '其他附件',
+}
+function attAuthHeaders() {
+  const h = {}
+  const t = localStorage.getItem('sw_token')
+  if (t) h.Authorization = 'Bearer ' + t
+  const org = localStorage.getItem('sw_org')
+  if (org) h['X-Org-ID'] = org
+  return h
+}
+function attFmtSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB'
+  return Math.max(0.1, n / 1024).toFixed(1) + ' KB'
+}
+function attExt(name) {
+  const s = String(name || '')
+  const i = s.lastIndexOf('.')
+  return i >= 0 ? s.slice(i).toLowerCase() : ''
+}
+function attIcon(name) {
+  const ext = attExt(name)
+  if (['.jpg', '.jpeg', '.png', '.webp', '.svg'].includes(ext)) return 'camera'
+  if (['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.csv'].includes(ext)) return 'file'
+  return 'paperclip'
+}
+export function AttachPanel({ bizType, bizId, plantId = 0, category = 'evidence', canEdit = true, title = '佐证附件与影像留档' }) {
+  const idNum = Number(bizId) || 0
+  const inputRef = useRef(null)
+  const [list, setList] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [preview, setPreview] = useState(null)
+
+  const closePreview = useCallback(() => {
+    setPreview(prev => {
+      if (prev?.url) URL.revokeObjectURL(prev.url)
+      return null
+    })
+  }, [])
+
+  useEffect(() => () => {
+    setPreview(prev => {
+      if (prev?.url) URL.revokeObjectURL(prev.url)
+      return null
+    })
+  }, [])
+
+  const loadFiles = useCallback(async () => {
+    if (!bizType || idNum <= 0) { setList([]); return }
+    setLoading(true)
+    try {
+      const res = await biz.get('/files', { bizType, bizId: idNum })
+      setList(res?.list || res?.items || [])
+    } catch (e) {
+      toast.err(e.message || '加载附件失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [bizType, idNum])
+
+  useEffect(() => { loadFiles() }, [loadFiles])
+
+  const handleUpload = async e => {
+    const file = e.target.files?.[0]
+    if (e.target) e.target.value = ''
+    if (!file) return
+    if (file.size > ATT_MAX_BYTES) {
+      toast.err('单文件最大支持 10MB')
+      return
+    }
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('bizType', bizType || '')
+    fd.append('bizId', String(idNum))
+    fd.append('plantId', String(Number(plantId) || 0))
+    fd.append('category', category || 'evidence')
+    setUploading(true)
+    try {
+      const res = await fetch('/api/biz/files/upload', {
+        method: 'POST',
+        headers: attAuthHeaders(),
+        body: fd,
+      })
+      if (res.status === 401) {
+        localStorage.removeItem('sw_token')
+        location.href = '/login'
+        return
+      }
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || json.code !== 0) {
+        throw new Error(json.msg || `上传失败（${res.status}）`)
+      }
+      toast.ok('附件已上传')
+      await loadFiles()
+    } catch (err) {
+      toast.err(err.message || '上传失败')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const handlePreview = async item => {
+    try {
+      const res = await fetch(`/api/biz/files/${item.id}/preview`, { headers: attAuthHeaders() })
+      if (res.status === 401) {
+        localStorage.removeItem('sw_token')
+        location.href = '/login'
+        return
+      }
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.msg || `预览失败（${res.status}）`)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const ext = attExt(item.origName || item.storedName)
+      const mime = String(item.mimeType || blob.type || '').toLowerCase()
+      const mode = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? 'img'
+        : (ext === '.svg' || ext === '.pdf' || mime.includes('svg') || mime.includes('pdf')) ? 'frame'
+          : 'other'
+      setPreview(prev => {
+        if (prev?.url) URL.revokeObjectURL(prev.url)
+        return { item, url, mode }
+      })
+    } catch (err) {
+      toast.err(err.message || '预览失败')
+    }
+  }
+
+  const handleDownload = async item => {
+    try {
+      const res = await fetch(`/api/biz/files/${item.id}/download`, { headers: attAuthHeaders() })
+      if (res.status === 401) {
+        localStorage.removeItem('sw_token')
+        location.href = '/login'
+        return
+      }
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.msg || `下载失败（${res.status}）`)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = item.origName || 'attachment'
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (err) {
+      toast.err(err.message || '下载失败')
+    }
+  }
+
+  const handleDelete = async item => {
+    if (!window.confirm(`确定删除附件「${item.origName}」吗？删除后不可恢复。`)) return
+    try {
+      await biz.post(`/files/${item.id}/delete`, {})
+      toast.ok('附件已删除')
+      if (preview?.item?.id === item.id) closePreview()
+      await loadFiles()
+    } catch (err) {
+      toast.err(err.message || '删除失败')
+    }
+  }
+
+  if (idNum <= 0) {
+    return <Card title={title} icon="paperclip">
+      <div className="biz-muted" style={{ fontSize: 13 }}>保存单据后可上传佐证附件</div>
+    </Card>
+  }
+
+  return <>
+    <Card title={title} icon="paperclip" sub={list.length ? `共 ${list.length} 份` : undefined}
+      ext={canEdit && <>
+        <input ref={inputRef} type="file" accept={ATT_ACCEPT} style={{ display: 'none' }} onChange={handleUpload} />
+        <Btn sm kind="soft" icon="refresh" onClick={loadFiles} disabled={loading} title="刷新附件" />
+        <Btn sm kind="pri" icon="upload" loading={uploading} onClick={() => inputRef.current?.click()}>上传附件</Btn>
+      </>}>
+      {loading && !list.length ? <Loading />
+        : !list.length ? <Empty icon="paperclip" text="暂无佐证附件" sub={canEdit ? '支持图片、SVG、PDF、Office 与 CSV，单文件不超过 10MB' : undefined} />
+          : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {list.map(it => <div key={it.id} style={{
+              display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
+              border: '1px solid #e6ecf5', borderRadius: 8, background: '#f8fafc', flexWrap: 'wrap',
+            }}>
+              <BizIcon n={attIcon(it.origName)} s={18} c="#1677ff" />
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 500, color: '#0f172a', wordBreak: 'break-all' }}>{it.origName}</span>
+                  <Tag c="blue">{ATT_CAT_LABEL[it.category] || it.category || '附件'}</Tag>
+                </div>
+                <div className="biz-muted" style={{ fontSize: 12, marginTop: 2 }}>
+                  <span>{attFmtSize(it.sizeBytes)}</span>
+                  {it.sha256Hex && <span title={`SHA-256: ${it.sha256Hex}`}> · SHA256 {it.sha256Hex.slice(0, 10)}</span>}
+                  <span> · {it.uploaderName || '未知'}</span>
+                  <span> · {fmtT(it.createdAt)}</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Btn sm kind="link" icon="eye" onClick={() => handlePreview(it)}>预览</Btn>
+                <Btn sm kind="link" icon="download" onClick={() => handleDownload(it)}>下载</Btn>
+                {canEdit && <Btn sm kind="link" icon="trash" style={{ color: '#ef4444' }} onClick={() => handleDelete(it)}>删除</Btn>}
+              </div>
+            </div>)}
+          </div>}
+    </Card>
+    {preview && <Modal title={preview.item.origName || '附件预览'} width={820} onClose={closePreview}
+      footer={<>
+        <span className="biz-muted" style={{ marginRight: 'auto', fontSize: 12 }}>
+          {attFmtSize(preview.item.sizeBytes)}{preview.item.sha256Hex ? ` · SHA256 ${preview.item.sha256Hex.slice(0, 10)}` : ''}
+        </span>
+        <Btn icon="download" onClick={() => handleDownload(preview.item)}>下载原件</Btn>
+        <Btn kind="pri" onClick={closePreview}>关闭</Btn>
+      </>}>
+      {preview.mode === 'img'
+        ? <img src={preview.url} alt={preview.item.origName} style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto', borderRadius: 6 }} />
+        : preview.mode === 'frame'
+          ? <iframe src={preview.url} title={preview.item.origName} sandbox="" style={{ width: '100%', height: '70vh', border: '1px solid #e2e8f0', borderRadius: 6, background: '#fff' }} />
+          : <Empty icon="file" text="该格式暂不支持在线预览" sub="请点击下方「下载原件」在本地应用中查看" />}
+    </Modal>}
+  </>
 }
