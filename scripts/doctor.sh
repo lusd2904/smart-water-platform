@@ -110,6 +110,11 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t48-wwtp/overview
 /api/biz/t48-drain-hydro/overview
 /api/biz/t48-budget-safety/overview
+/api/biz/t48-supply-rural/filter-disinfect
+/api/biz/t48-cis/meter-verifies
+/api/biz/t48-wwtp/bio-diagnostics
+/api/biz/t48-drain-hydro/irrigations
+/api/biz/t48-budget-safety/budget-txns
 /api/open/quality
 /api/open/t44/service-stats'
   while IFS= read -r endpoint; do
