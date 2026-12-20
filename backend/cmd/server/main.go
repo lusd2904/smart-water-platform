@@ -13,6 +13,7 @@ import (
 
 	"swplatform/internal/ai"
 	"swplatform/internal/auth"
+	"swplatform/internal/cache"
 	"swplatform/internal/config"
 	"swplatform/internal/db"
 	"swplatform/internal/handler"
@@ -29,6 +30,12 @@ func main() {
 	if err := cfg.ValidateSecurity(); err != nil {
 		log.Fatalf("安全配置错误: %v", err)
 	}
+	cacheStore, err := cache.Open(cfg)
+	if err != nil {
+		log.Fatalf("缓存初始化失败: %v", err)
+	}
+	handler.RegisterShutdown(func() { _ = cacheStore.Close() })
+	middleware.SetCache(cacheStore)
 	g, err := db.Open(cfg)
 	if err != nil {
 		log.Fatalf("数据库连接失败: %v", err)
@@ -56,7 +63,8 @@ func main() {
 		log.Fatalf("可信代理配置错误: %v", err)
 	}
 	r.Use(gin.Recovery(), gin.Logger(), middleware.CORSWithOrigins(cfg.CORSOrigins))
-	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg)}
+	seedDemo := cfg.SeedDemo
+	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg), Cache: cacheStore, DemoSeed: &seedDemo, Config: &cfg}
 	sqlDB, err := g.DB()
 	if err != nil {
 		log.Fatalf("数据库连接初始化失败: %v", err)
@@ -68,7 +76,13 @@ func main() {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable"}})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ok"}})
+		if cacheStore.Mode() == "redis" {
+			if err := cacheStore.Ping(ctx); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable", "cache": "redis", "redis": "unavailable"}})
+				return
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ok", "cache": cacheStore.Mode()}})
 	})
 	h.Register(r)
 	if cfg.SeedDemo {

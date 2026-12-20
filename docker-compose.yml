@@ -19,11 +19,17 @@ services:
       interval: 5s
       retries: 30
 
-  # 后端 Go 代码没有使用 Redis，默认不启动，避免演示环境多占一个容器。需要时：docker compose --profile redis up -d
+  # 缓存与限流/吊销底座：默认随主栈启动，仅对 Docker 内网暴露，不向宿主机映射 6379 端口
   redis:
     image: redis:7-alpine
-    profiles: ["redis"]
     restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   # 演示系统默认不启动物联网链路（emqx / iot-sim 归 iot profile）。需要时在 .env 设 SW_IOT_ENABLE=true，再 docker compose --profile iot up -d
   emqx:
@@ -89,13 +95,19 @@ services:
     restart: unless-stopped
     depends_on:
       mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
       emqx: { condition: service_healthy, required: false }
     environment:
       SW_ADDR: ":8080"
       SW_DB_DRIVER: mysql
       SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(${SW_DB_HOST:-mysql}:${SW_DB_PORT:-3306})/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
       SW_JWT_SECRET: ${SW_JWT_SECRET:?请在 .env 设置 SW_JWT_SECRET}
+      SW_REDIS_ADDR: ${SW_REDIS_ADDR:-redis:6379}
+      SW_REDIS_PASSWORD: ${SW_REDIS_PASSWORD:-}
+      SW_REDIS_DB: ${SW_REDIS_DB:-0}
       SW_SEED_DEMO: "${SW_SEED_DEMO:-true}"
+      SW_ALLOW_PROD_DEMO: ${SW_ALLOW_PROD_DEMO:-false}
+      SW_DEMO_RESET_PASSWORDS: ${SW_DEMO_RESET_PASSWORDS:-false}
       # T29-I1 停用演示数据续写；种子数据仅启动时生成一次。
       SW_DEMO_FEED: ${SW_DEMO_FEED:-false}
       SW_DEMO_FEED_KEEP_DAYS: ${SW_DEMO_FEED_KEEP_DAYS:-45}
@@ -104,6 +116,7 @@ services:
       SW_LLM_BASE_URL: ${SW_LLM_BASE_URL:-}
       SW_LLM_API_KEY: ${SW_LLM_API_KEY:-}
       SW_LLM_MODEL: ${SW_LLM_MODEL:-}
+      SW_LLM_ALLOW_NO_KEY: ${SW_LLM_ALLOW_NO_KEY:-false}
       SW_LLM_DISPLAY_NAME: ${SW_LLM_DISPLAY_NAME:-苏水智脑·水务大模型}
       GIN_MODE: release
       TZ: Asia/Shanghai

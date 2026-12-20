@@ -2,13 +2,16 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"swplatform/internal/auth"
+	"swplatform/internal/cache"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -17,82 +20,162 @@ import (
 )
 
 type Scope struct {
-	UserID   uint
-	Role     string
-	RootPath string
-	Org      model.Org
-	PlantIDs []uint
+	UserID       uint
+	Role         string
+	RootPath     string
+	Org          model.Org
+	PlantIDs     []uint
+	JTI          string
+	TokenVersion uint
+	ExpiresAt    time.Time
 }
 
-const scopeKey = "sw.scope"
-const scopeCacheTTL = 30 * time.Second
+type userSnapshot struct {
+	RoleCode     string `json:"roleCode"`
+	TokenVersion uint   `json:"tokenVersion"`
+	Disabled     bool   `json:"disabled"`
+	Found        bool   `json:"found"`
+}
+
+type cachedScope struct {
+	RootPath string    `json:"rootPath"`
+	Org      model.Org `json:"org"`
+	PlantIDs []uint    `json:"plantIds"`
+}
+
+const (
+	scopeKey          = "sw.scope"
+	scopeCacheTTL     = 30 * time.Second
+	userCacheTTL      = 30 * time.Second
+	roleCacheTTL      = 60 * time.Second
+	cachePrefixScope  = "auth:scope:"
+	cachePrefixUser   = "auth:user:"
+	cachePrefixRole   = "auth:role:"
+	cachePrefixRevoke = "auth:revoked:"
+)
+
+var defaultCache atomic.Pointer[cache.Store]
+
+func init() {
+	defaultCache.Store(cache.NewMemory())
+}
+
+func getCache() *cache.Store {
+	if s := defaultCache.Load(); s != nil {
+		return s
+	}
+	m := cache.NewMemory()
+	if defaultCache.CompareAndSwap(nil, m) {
+		return m
+	}
+	return defaultCache.Load()
+}
+
+// SetCache 设置中间件使用的缓存实例；传入 nil 时回退为独立内存缓存。
+func SetCache(store *cache.Store) {
+	if store == nil {
+		defaultCache.Store(cache.NewMemory())
+		return
+	}
+	defaultCache.Store(store)
+}
 
 func Get(c *gin.Context) *Scope { return c.MustGet(scopeKey).(*Scope) }
 
-type cacheEntry[T any] struct {
-	value   T
-	expires time.Time
-}
-type authScopeCache struct {
-	mu     sync.Mutex
-	orgs   map[uint]cacheEntry[model.Org]
-	plants map[string]cacheEntry[[]uint]
-}
-
-var scopeCaches = struct {
-	sync.Mutex
-	all map[*authScopeCache]struct{}
-}{all: map[*authScopeCache]struct{}{}}
-
-// InvalidateScopeCache 清空所有 Auth 实例的组织与厂站权限缓存。
-func InvalidateScopeCache() {
-	scopeCaches.Lock()
-	defer scopeCaches.Unlock()
-	for cache := range scopeCaches.all {
-		cache.mu.Lock()
-		cache.orgs = map[uint]cacheEntry[model.Org]{}
-		cache.plants = map[string]cacheEntry[[]uint]{}
-		cache.mu.Unlock()
+// RevokeToken 将指定 JWT jti 加入吊销黑名单直至其自然过期。
+func RevokeToken(ctx context.Context, jti string, ttl time.Duration) error {
+	if strings.TrimSpace(jti) == "" || ttl <= 0 {
+		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return getCache().Set(ctx, cachePrefixRevoke+jti, "1", ttl)
+}
+
+// InvalidateUserCache 立即失效指定用户的实时状态与范围缓存。
+func InvalidateUserCache(uid uint) {
+	ctx := context.Background()
+	s := getCache()
+	_ = s.Del(ctx, cachePrefixUser+strconv.FormatUint(uint64(uid), 10))
+	_ = s.DelPrefix(ctx, cachePrefixScope+strconv.FormatUint(uint64(uid), 10)+":")
+}
+
+// InvalidateRoleCache 立即失效指定角色的权限缓存。
+func InvalidateRoleCache(roleCode string) {
+	if roleCode == "" {
+		return
+	}
+	_ = getCache().Del(context.Background(), cachePrefixRole+roleCode)
+}
+
+// InvalidateScopeCache 清空全部组织范围、用户状态与角色权限缓存。
+func InvalidateScopeCache() {
+	ctx := context.Background()
+	s := getCache()
+	_ = s.DelPrefix(ctx, cachePrefixScope)
+	_ = s.DelPrefix(ctx, cachePrefixUser)
+	_ = s.DelPrefix(ctx, cachePrefixRole)
+}
+
+func loadUserSnapshot(ctx context.Context, db *gorm.DB, uid uint) (userSnapshot, bool, error) {
+	if db == nil || !db.Migrator().HasTable(&model.User{}) {
+		return userSnapshot{Found: false}, false, nil
+	}
+	s := getCache()
+	key := cachePrefixUser + strconv.FormatUint(uint64(uid), 10)
+	var snap userSnapshot
+	if ok, err := s.GetJSON(ctx, key, &snap); err == nil && ok {
+		return snap, false, nil
+	}
+
+	hasDisabled := db.Migrator().HasColumn(&model.User{}, "disabled")
+	hasTV := db.Migrator().HasColumn(&model.User{}, "token_version")
+	cols := "id, role_id"
+	if hasDisabled {
+		cols += ", disabled"
+	}
+	if hasTV {
+		cols += ", token_version"
+	}
+	var row struct {
+		ID           uint `gorm:"column:id"`
+		RoleID       uint `gorm:"column:role_id"`
+		Disabled     bool `gorm:"column:disabled"`
+		TokenVersion uint `gorm:"column:token_version"`
+	}
+	err := db.Model(&model.User{}).Select(cols).Where("id = ?", uid).Take(&row).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			var total int64
+			if cntErr := db.Model(&model.User{}).Limit(1).Count(&total).Error; cntErr != nil {
+				return userSnapshot{}, false, cntErr
+			}
+			if total == 0 {
+				// 仅在纯合成最小单测（users 表空）时回退 JWT claim，避免误伤未建用户行的测试。
+				return userSnapshot{Found: false}, false, nil
+			}
+			return userSnapshot{Found: false}, true, nil
+		}
+		return userSnapshot{}, false, err
+	}
+
+	snap = userSnapshot{
+		TokenVersion: row.TokenVersion,
+		Disabled:     row.Disabled,
+		Found:        true,
+	}
+	if row.RoleID > 0 && db.Migrator().HasTable(&model.Role{}) {
+		var r model.Role
+		if db.Select("code").First(&r, row.RoleID).Error == nil {
+			snap.RoleCode = r.Code
+		}
+	}
+	_ = s.SetJSON(ctx, key, snap, userCacheTTL)
+	return snap, false, nil
 }
 
 func Auth(s *auth.Signer, db *gorm.DB) gin.HandlerFunc {
-	cache := &authScopeCache{orgs: map[uint]cacheEntry[model.Org]{}, plants: map[string]cacheEntry[[]uint]{}}
-	scopeCaches.Lock()
-	scopeCaches.all[cache] = struct{}{}
-	scopeCaches.Unlock()
-	loadOrg := func(id uint) (model.Org, error) {
-		now := time.Now()
-		cache.mu.Lock()
-		e, ok := cache.orgs[id]
-		cache.mu.Unlock()
-		if ok && now.Before(e.expires) {
-			return e.value, nil
-		}
-		var org model.Org
-		if err := db.First(&org, id).Error; err != nil {
-			return org, err
-		}
-		cache.mu.Lock()
-		cache.orgs[id] = cacheEntry[model.Org]{org, now.Add(scopeCacheTTL)}
-		cache.mu.Unlock()
-		return org, nil
-	}
-	loadPlants := func(cur model.Org) []uint {
-		now := time.Now()
-		cache.mu.Lock()
-		e, ok := cache.plants[cur.Path]
-		cache.mu.Unlock()
-		if ok && now.Before(e.expires) {
-			return append([]uint(nil), e.value...)
-		}
-		var ids []uint
-		db.Model(&model.Plant{}).Joins("JOIN orgs ON orgs.id = plants.org_id").Where("orgs.path LIKE ?", cur.Path+"%").Pluck("plants.id", &ids)
-		cache.mu.Lock()
-		cache.plants[cur.Path] = cacheEntry[[]uint]{append([]uint(nil), ids...), now.Add(scopeCacheTTL)}
-		cache.mu.Unlock()
-		return ids
-	}
 	return func(c *gin.Context) {
 		h := c.GetHeader("Authorization")
 		tok := strings.TrimPrefix(h, "Bearer ")
@@ -104,37 +187,148 @@ func Auth(s *auth.Signer, db *gorm.DB) gin.HandlerFunc {
 			resp.Fail(c, http.StatusUnauthorized, "未登录或登录已过期")
 			return
 		}
-		root, err := loadOrg(cl.OrgID)
-		if err != nil {
+		ctx := c.Request.Context()
+		if cl.ID != "" {
+			if _, revoked, rErr := getCache().Get(ctx, cachePrefixRevoke+cl.ID); rErr == nil && revoked {
+				resp.Fail(c, http.StatusUnauthorized, "登录已失效，请重新登录")
+				return
+			}
+		}
+
+		effectiveRole := cl.Role
+		snap, deleted, uErr := loadUserSnapshot(ctx, db, cl.UserID)
+		if uErr != nil {
+			resp.Fail(c, http.StatusUnauthorized, "登录已失效，请重新登录")
+			return
+		}
+		if deleted {
+			resp.Fail(c, http.StatusUnauthorized, "登录已失效，请重新登录")
+			return
+		}
+		if snap.Found {
+			if snap.Disabled || cl.TokenVersion < snap.TokenVersion {
+				resp.Fail(c, http.StatusUnauthorized, "登录已失效，请重新登录")
+				return
+			}
+			if snap.RoleCode != "" {
+				effectiveRole = snap.RoleCode
+			}
+		}
+
+		var expiresAt time.Time
+		if cl.ExpiresAt != nil {
+			expiresAt = cl.ExpiresAt.Time
+		}
+
+		rawOrg := strings.TrimSpace(c.GetHeader("X-Org-ID"))
+		orgKey := rawOrg
+		if orgKey == "" {
+			orgKey = "root"
+		}
+		scopeCacheKey := cachePrefixScope + strconv.FormatUint(uint64(cl.UserID), 10) + ":" + orgKey
+		var cs cachedScope
+		if ok, cErr := getCache().GetJSON(ctx, scopeCacheKey, &cs); cErr == nil && ok {
+			c.Set(scopeKey, &Scope{
+				UserID:       cl.UserID,
+				Role:         effectiveRole,
+				RootPath:     cs.RootPath,
+				Org:          cs.Org,
+				PlantIDs:     append([]uint(nil), cs.PlantIDs...),
+				JTI:          cl.ID,
+				TokenVersion: cl.TokenVersion,
+				ExpiresAt:    expiresAt,
+			})
+			c.Next()
+			return
+		}
+
+		var root model.Org
+		if err := db.First(&root, cl.OrgID).Error; err != nil {
 			resp.Fail(c, http.StatusForbidden, "组织不存在")
 			return
 		}
 		cur := root
-		if v := c.GetHeader("X-Org-ID"); v != "" {
-			id, _ := strconv.Atoi(v)
-			o, err := loadOrg(uint(id))
-			if err == nil && strings.HasPrefix(o.Path, root.Path) {
+		if rawOrg != "" {
+			id, convErr := strconv.Atoi(rawOrg)
+			if convErr != nil || id <= 0 {
+				resp.Fail(c, http.StatusForbidden, "无权访问该组织")
+				return
+			}
+			var o model.Org
+			if err := db.First(&o, uint(id)).Error; err == nil && strings.HasPrefix(o.Path, root.Path) {
 				cur = o
 			} else {
 				resp.Fail(c, http.StatusForbidden, "无权访问该组织")
 				return
 			}
 		}
-		c.Set(scopeKey, &Scope{UserID: cl.UserID, Role: cl.Role, RootPath: root.Path, Org: cur, PlantIDs: loadPlants(cur)})
+		var ids []uint
+		db.Model(&model.Plant{}).Joins("JOIN orgs ON orgs.id = plants.org_id").Where("orgs.path LIKE ?", cur.Path+"%").Pluck("plants.id", &ids)
+		cs = cachedScope{
+			RootPath: root.Path,
+			Org:      cur,
+			PlantIDs: append([]uint(nil), ids...),
+		}
+		_ = getCache().SetJSON(ctx, scopeCacheKey, cs, scopeCacheTTL)
+
+		c.Set(scopeKey, &Scope{
+			UserID:       cl.UserID,
+			Role:         effectiveRole,
+			RootPath:     cs.RootPath,
+			Org:          cs.Org,
+			PlantIDs:     append([]uint(nil), cs.PlantIDs...),
+			JTI:          cl.ID,
+			TokenVersion: cl.TokenVersion,
+			ExpiresAt:    expiresAt,
+		})
 		c.Next()
 	}
+}
+
+func loadRolePerms(ctx context.Context, db *gorm.DB, roleCode string) string {
+	if roleCode == "" || db == nil {
+		return ""
+	}
+	key := cachePrefixRole + roleCode
+	if perms, ok, err := getCache().Get(ctx, key); err == nil && ok {
+		return perms
+	}
+	var r model.Role
+	if err := db.Where("code = ?", roleCode).First(&r).Error; err != nil {
+		return ""
+	}
+	_ = getCache().Set(ctx, key, r.Perms, roleCacheTTL)
+	return r.Perms
+}
+
+func hasPerm(perms, perm string) bool {
+	return perms == "*" || strings.Contains(","+perms+",", ","+perm+",")
 }
 
 func RequirePerm(db *gorm.DB, perm string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sc := Get(c)
-		var r model.Role
-		db.Where("code = ?", sc.Role).First(&r)
-		if r.Perms == "*" || strings.Contains(","+r.Perms+",", ","+perm+",") {
+		perms := loadRolePerms(c.Request.Context(), db, sc.Role)
+		if hasPerm(perms, perm) {
 			c.Next()
 			return
 		}
 		resp.Fail(c, http.StatusForbidden, "无操作权限: "+perm)
+	}
+}
+
+// RequireAnyPerm 要求当前角色至少拥有给定权限码之一。
+func RequireAnyPerm(db *gorm.DB, perms ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sc := Get(c)
+		rolePerms := loadRolePerms(c.Request.Context(), db, sc.Role)
+		for _, perm := range perms {
+			if hasPerm(rolePerms, perm) {
+				c.Next()
+				return
+			}
+		}
+		resp.Fail(c, http.StatusForbidden, "无操作权限")
 	}
 }
 

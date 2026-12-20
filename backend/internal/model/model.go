@@ -78,12 +78,13 @@ type Role struct {
 
 type User struct {
 	Base
-	Username string `gorm:"size:64;uniqueIndex" json:"username"`
-	Password string `gorm:"size:128" json:"-"`
-	Name     string `gorm:"size:64" json:"name"`
-	RoleID   uint   `json:"roleId"`
-	OrgID    uint   `json:"orgId"` // 数据权限根节点
-	Role     *Role  `gorm:"-" json:"role,omitempty"`
+	Username     string `gorm:"size:64;uniqueIndex" json:"username"`
+	Password     string `gorm:"size:128" json:"-"`
+	Name         string `gorm:"size:64" json:"name"`
+	RoleID       uint   `json:"roleId"`
+	OrgID        uint   `json:"orgId"` // 数据权限根节点
+	TokenVersion uint   `gorm:"not null;default:0" json:"-"`
+	Role         *Role  `gorm:"-" json:"role,omitempty"`
 }
 
 // NavItem 一级/二级导航，status=reserved 表示预留（供水/水利）

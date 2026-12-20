@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -13,12 +14,22 @@ type Config struct {
 	DSN            string
 	JWTSecret      string
 	SeedDemo       bool
+	AllowProdDemo  bool
 	CORSOrigins    string
 	Env            string
+	RedisAddr      string
+	RedisPassword  string
+	RedisDB        int
 	LLMDisplayName string
 	LLMBaseURL     string
 	LLMAPIKey      string
 	LLMModel       string
+	LLMAllowNoKey  bool
+	LoginMaxFails  int
+	LoginLockMin   int
+	LoginIPPer5Min int
+	AIRatePerMin   int
+	AIRatePerHour  int
 }
 
 func env(k, d string) string {
@@ -28,9 +39,45 @@ func env(k, d string) string {
 	return d
 }
 
+func envInt(k string, d int, allowZero bool) int {
+	raw := strings.TrimSpace(os.Getenv(k))
+	if raw == "" {
+		return d
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return d
+	}
+	if allowZero {
+		if v < 0 {
+			return d
+		}
+		return v
+	}
+	if v <= 0 {
+		return d
+	}
+	return v
+}
+
+func envBool(k string, d bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	default:
+		return d
+	}
+}
+
 func (c Config) ValidateSecurity() error {
 	if strings.TrimSpace(c.JWTSecret) == "" {
 		return fmt.Errorf("未配置环境变量 SW_JWT_SECRET，拒绝启动：请设置高强度随机 JWT 签名密钥")
+	}
+	envName := strings.ToLower(strings.TrimSpace(c.Env))
+	if (envName == "prod" || envName == "production") && c.SeedDemo && !c.AllowProdDemo {
+		return fmt.Errorf("生产环境禁止默认开启演示数据（SW_ENV=%s 且 SW_SEED_DEMO=true），请将 SW_SEED_DEMO 设为 false，或确需在生产演示时显式设置 SW_ALLOW_PROD_DEMO=true", envName)
 	}
 	return nil
 }
@@ -38,9 +85,19 @@ func (c Config) ValidateSecurity() error {
 func Load() Config {
 	return Config{
 		Addr: env("SW_ADDR", ":8080"), DBDriver: env("SW_DB_DRIVER", "sqlite"), DSN: env("SW_DSN", "sw_demo.db"),
-		JWTSecret: env("SW_JWT_SECRET", ""), SeedDemo: env("SW_SEED_DEMO", "true") == "true",
-		CORSOrigins: env("SW_CORS_ORIGINS", "*"), Env: env("SW_ENV", ""),
+		JWTSecret: env("SW_JWT_SECRET", ""), SeedDemo: envBool("SW_SEED_DEMO", true),
+		AllowProdDemo: envBool("SW_ALLOW_PROD_DEMO", false),
+		CORSOrigins:   env("SW_CORS_ORIGINS", "*"), Env: env("SW_ENV", ""),
+		RedisAddr:      strings.TrimSpace(env("SW_REDIS_ADDR", "")),
+		RedisPassword:  os.Getenv("SW_REDIS_PASSWORD"),
+		RedisDB:        envInt("SW_REDIS_DB", 0, true),
 		LLMDisplayName: env("SW_LLM_DISPLAY_NAME", "苏水智脑·水务大模型"), LLMBaseURL: env("SW_LLM_BASE_URL", ""),
 		LLMAPIKey: env("SW_LLM_API_KEY", ""), LLMModel: env("SW_LLM_MODEL", ""),
+		LLMAllowNoKey:  envBool("SW_LLM_ALLOW_NO_KEY", false),
+		LoginMaxFails:  envInt("SW_LOGIN_MAX_FAILS", 10, false),
+		LoginLockMin:   envInt("SW_LOGIN_LOCK_MIN", 10, false),
+		LoginIPPer5Min: envInt("SW_LOGIN_IP_PER_5MIN", 30, false),
+		AIRatePerMin:   envInt("SW_AI_RATE_PER_MIN", 30, false),
+		AIRatePerHour:  envInt("SW_AI_RATE_PER_HOUR", 300, false),
 	}
 }

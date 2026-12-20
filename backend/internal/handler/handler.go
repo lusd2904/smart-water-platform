@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"swplatform/internal/ai"
 	"swplatform/internal/auth"
+	"swplatform/internal/cache"
+	"swplatform/internal/config"
 	"swplatform/internal/dsl"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -37,10 +41,36 @@ var publicRoutes []func(h *H, p *gin.RouterGroup)
 func AddPublicRoutes(f func(h *H, p *gin.RouterGroup)) { publicRoutes = append(publicRoutes, f) }
 
 type H struct {
-	DB     *gorm.DB
-	Signer *auth.Signer
-	TS     ts.Store
-	AI     *ai.Engine
+	DB       *gorm.DB
+	Signer   *auth.Signer
+	TS       ts.Store
+	AI       *ai.Engine
+	Cache    *cache.Store
+	DemoSeed *bool
+	Config   *config.Config
+}
+
+var (
+	fallbackCacheOnce sync.Once
+	fallbackCache     *cache.Store
+)
+
+// DemoSeedEnabled 返回当前实例是否启用演示数据写入与校准。
+func (h *H) DemoSeedEnabled() bool {
+	if h != nil && h.DemoSeed != nil {
+		return *h.DemoSeed
+	}
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SEED_DEMO")), "false")
+}
+
+func (h *H) cacheStore() *cache.Store {
+	if h != nil && h.Cache != nil {
+		return h.Cache
+	}
+	fallbackCacheOnce.Do(func() {
+		fallbackCache = cache.NewMemory()
+	})
+	return fallbackCache
 }
 
 func (h *H) Register(r *gin.Engine) {
