@@ -66,7 +66,7 @@ func main() {
 	if err := r.SetTrustedProxies(proxies); err != nil {
 		log.Fatalf("可信代理配置错误: %v", err)
 	}
-	r.Use(gin.Recovery(), gin.Logger(), middleware.CORSWithOrigins(cfg.CORSOrigins))
+	r.Use(gin.Recovery(), gin.Logger(), middleware.CORSWithOrigins(cfg.CORSOrigins), middleware.MaxBodySize(cfg.MaxBodyBytes(), 50<<20))
 	seedDemo := cfg.SeedDemo
 	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg), Cache: cacheStore, DemoSeed: &seedDemo, Config: &cfg}
 	sqlDB, err := g.DB()
