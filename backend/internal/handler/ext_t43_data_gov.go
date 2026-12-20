@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -179,14 +180,6 @@ func t43DataTrunc(s string, maxRunes int) string {
 		return string(r)
 	}
 	return string(r[:maxRunes])
-}
-
-func t43DataRound(v float64, digits int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow10(digits)
-	return math.Round(v*p) / p
 }
 
 func t43DataNextCode(prefix string) string {
@@ -1152,14 +1145,14 @@ func (h *H) t43DataEvalPlantQuality(db *gorm.DB, plantID uint, month string) t43
 		for _, s := range scores {
 			sum += s.Score
 		}
-		eval.BaseScore = t43DataRound(sum/float64(len(scores)), 1)
+		eval.BaseScore = httputil.Round(sum/float64(len(scores)), 1)
 	} else {
 		// 无评分行但存在质量问题时按默认缺失基础分 70.0 起扣
 		eval.BaseScore = 70.0
 	}
 
 	deduct := float64(eval.OpenSevereCount)*8.0 + float64(eval.OtherOpenCount)*2.0
-	eval.CompositeScore = t43DataRound(math.Max(0, math.Min(100, eval.BaseScore-deduct)), 1)
+	eval.CompositeScore = httputil.Round(math.Max(0, math.Min(100, eval.BaseScore-deduct)), 1)
 
 	if len(scores) == 0 {
 		eval.Summary = fmt.Sprintf("缺失质量评分行，按默认基准分 70.0 扣减未闭环问题（严重 %d 条×8 + 一般/提示 %d 条×2），综合得分 %.1f 分",
@@ -1243,7 +1236,7 @@ func (h *H) t43DataQualityRuns(c *gin.Context) {
 		for _, d := range days {
 			trend = append(trend, scoreTrendPoint{
 				Day:   d,
-				Score: t43DataRound(daySum[d]/float64(dayCnt[d]), 1),
+				Score: httputil.Round(daySum[d]/float64(dayCnt[d]), 1),
 			})
 		}
 	}

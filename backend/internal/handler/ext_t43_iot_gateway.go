@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -213,14 +214,6 @@ func t43IotTrunc(s string, maxRunes int) string {
 	return string(r[:maxRunes])
 }
 
-func t43IotRound(v float64, digits int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
-}
-
 func t43IotActorName(b *bizCtx) string {
 	if b != nil {
 		if s := strings.TrimSpace(b.User.Name); s != "" {
@@ -343,7 +336,7 @@ func t43IotDecodeBCDFloat(data []byte, decimals int) (float64, error) {
 	if negative {
 		val = -val
 	}
-	return t43IotRound(val, decimals+1), nil
+	return httputil.Round(val, decimals+1), nil
 }
 
 // ---------------------------------------------------------------- CRC / 校验和与 4 协议帧真解码
@@ -632,13 +625,13 @@ func t43IotDecodeModbusTCP(rawFrame string) (*t43IotDecodeResult, error) {
 		"registers": regs,
 	}
 	if regCount >= 1 {
-		metrics["液位(m)"] = t43IotRound(float64(regs[0])/100.0, 2)
+		metrics["液位(m)"] = httputil.Round(float64(regs[0])/100.0, 2)
 	}
 	if regCount >= 2 {
-		metrics["浊度(NTU)"] = t43IotRound(float64(regs[1])/100.0, 2)
+		metrics["浊度(NTU)"] = httputil.Round(float64(regs[1])/100.0, 2)
 	}
 	if regCount >= 3 {
-		metrics["管道压力(MPa)"] = t43IotRound(float64(regs[2])/1000.0, 3)
+		metrics["管道压力(MPa)"] = httputil.Round(float64(regs[2])/1000.0, 3)
 	}
 
 	summary := fmt.Sprintf("Modbus-TCP 从站 #%d 功能码 %02X 解析 %d 个寄存器成功", unitID, funcCode, regCount)
@@ -881,7 +874,7 @@ func (h *H) t43IotOverview(c *gin.Context) {
 	}
 	suppRate := 0.0
 	if rawTotal > 0 {
-		suppRate = t43IotRound(float64(suppTotal)*100.0/float64(rawTotal), 1)
+		suppRate = httputil.Round(float64(suppTotal)*100.0/float64(rawTotal), 1)
 	}
 	actionDist := []gin.H{
 		{"action": "masked_maint", "name": "维护窗全屏蔽", "count": actCounts["masked_maint"]},
@@ -1696,7 +1689,7 @@ func (h *H) t43IotOfflineScan(c *gin.Context) {
 				if dev.LastSeen == nil || dev.LastSeen.After(cutoff) {
 					continue
 				}
-				offlineHours := t43IotRound(now.Sub(*dev.LastSeen).Hours(), 1)
+				offlineHours := httputil.Round(now.Sub(*dev.LastSeen).Hours(), 1)
 				if offlineHours < in.ThresholdHours {
 					continue
 				}

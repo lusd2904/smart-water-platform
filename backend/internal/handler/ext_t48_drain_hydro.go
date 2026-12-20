@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -313,23 +314,16 @@ var (
 	}
 )
 
-func t49DrHyRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
-}
-
 func t49DrHyCalcCodLoadKg(overflowVolM3, overflowCodMgL float64) float64 {
 	if overflowVolM3 <= 0 || overflowCodMgL <= 0 {
 		return 0
 	}
-	return t48DrHyRound2(overflowVolM3 * overflowCodMgL / 1000.0)
+	return httputil.Round2(overflowVolM3 * overflowCodMgL / 1000.0)
 }
 
 func t49DrHyCalcIrrigation(headIntakeWanM3, quotaWanM3, deliveredWanM3, basePrice, surchargeRate float64) (eff float64, feeWan float64) {
 	if headIntakeWanM3 > 0 && deliveredWanM3 >= 0 {
-		eff = t49DrHyRound4(deliveredWanM3 / headIntakeWanM3)
+		eff = httputil.Round4(deliveredWanM3 / headIntakeWanM3)
 	}
 	if deliveredWanM3 <= 0 || basePrice <= 0 {
 		return eff, 0
@@ -343,7 +337,7 @@ func t49DrHyCalcIrrigation(headIntakeWanM3, quotaWanM3, deliveredWanM3, basePric
 	} else {
 		feeWan = deliveredWanM3 * basePrice
 	}
-	return eff, t48DrHyRound2(feeWan)
+	return eff, httputil.Round2(feeWan)
 }
 
 func t49DrHyRiverThresholdItems(r T48DrainStorageRiver) []gin.H {
@@ -378,13 +372,6 @@ func t49DrHyRiverThresholdItems(r T48DrainStorageRiver) []gin.H {
 			"grade": judge(r.OrpMv, r.OrpMv < -200, r.OrpMv < 50),
 		},
 	}
-}
-
-func t48DrHyRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
 }
 
 func t48DrHyClip(s string, maxRunes int) string {
@@ -538,7 +525,7 @@ func t48DrHyCalcEcoStatus(minFlow, actualFlow float64) (status string, ratePct f
 		if r < 0 {
 			r = 0
 		}
-		ratePct = t48DrHyRound2(r)
+		ratePct = httputil.Round2(r)
 	}
 	if actualFlow < minFlow {
 		return "breach", ratePct
@@ -723,12 +710,12 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 		if pct > 100 {
 			pct = 100
 		}
-		dCompletePct = t48DrHyRound2(pct)
+		dCompletePct = httputil.Round2(pct)
 	}
 	out["desilting"] = gin.H{
 		"total": len(desilts), "verified": dVerified, "executing": dExec, "planned": dPlan,
-		"planLengthM": t48DrHyRound2(dPlanLen), "actualLengthM": t48DrHyRound2(dActLen),
-		"sludgeM3": t48DrHyRound2(dSludge), "completePct": dCompletePct,
+		"planLengthM": httputil.Round2(dPlanLen), "actualLengthM": httputil.Round2(dActLen),
+		"sludgeM3": httputil.Round2(dSludge), "completePct": dCompletePct,
 	}
 
 	// 2. 第三方施工保护
@@ -775,11 +762,11 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 	}
 	var mcClosePct any
 	if len(mcs) > 0 {
-		mcClosePct = t48DrHyRound2(float64(mcVer) * 100.0 / float64(len(mcs)))
+		mcClosePct = httputil.Round2(float64(mcVer) * 100.0 / float64(len(mcs)))
 	}
 	out["misconnections"] = gin.H{
 		"total": len(mcs), "found": mcFound, "rectifying": mcRect, "verified": mcVer,
-		"closePct": mcClosePct, "codReduceKgD": t48DrHyRound2(mcCod),
+		"closePct": mcClosePct, "codReduceKgD": httputil.Round2(mcCod),
 	}
 
 	// 4. 调蓄池与黑臭水体
@@ -821,7 +808,7 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 	}
 	var rClearPct any
 	if rTotal > 0 {
-		rClearPct = t48DrHyRound2(float64(rClear) * 100.0 / float64(rTotal))
+		rClearPct = httputil.Round2(float64(rClear) * 100.0 / float64(rTotal))
 	}
 	out["storageRivers"] = gin.H{
 		"tankTotal": tTotal, "tankStandby": tStandby, "tankCapture": tCapture, "tankFlush": tFlush,
@@ -854,11 +841,11 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 	}
 	var ePassPct any
 	if len(ecos) > 0 {
-		ePassPct = t48DrHyRound2(float64(eComp+eWarn) * 100.0 / float64(len(ecos)))
+		ePassPct = httputil.Round2(float64(eComp+eWarn) * 100.0 / float64(len(ecos)))
 	}
 	out["ecoFlows"] = gin.H{
 		"total": len(ecos), "compliant": eComp, "warning": eWarn, "breach": eBreach,
-		"passRatePct": ePassPct, "waterRightWanM3": t48DrHyRound2(eRight), "actualUseWanM3": t48DrHyRound2(eUse),
+		"passRatePct": ePassPct, "waterRightWanM3": httputil.Round2(eRight), "actualUseWanM3": httputil.Round2(eUse),
 	}
 
 	// 6. 巡河与闸泵维养
@@ -941,8 +928,8 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 	out["floodCso"] = gin.H{
 		"total": len(fcs), "floodTotal": fcFlood, "floodDeployed": fcDep, "floodDraining": fcDrain,
 		"floodStandby": fcStand, "floodCleared": fcClear, "csoTotal": fcCso,
-		"totalOverflowVolM3": t48DrHyRound2(fcOvVol), "totalCodLoadKg": t48DrHyRound2(fcCodLoad),
-		"totalPumpM3H": t48DrHyRound2(fcPump), "totalSandbags": fcSand,
+		"totalOverflowVolM3": httputil.Round2(fcOvVol), "totalCodLoadKg": httputil.Round2(fcCodLoad),
+		"totalPumpM3H": httputil.Round2(fcPump), "totalSandbags": fcSand,
 	}
 
 	// 8. 现代化灌区轮灌配水、渠系利用系数与水费
@@ -991,13 +978,13 @@ func (h *H) t48DrHyOverview(c *gin.Context) {
 	}
 	var avgEff any
 	if irEffCnt > 0 {
-		avgEff = t49DrHyRound4(irEffSum / float64(irEffCnt))
+		avgEff = httputil.Round4(irEffSum / float64(irEffCnt))
 	}
 	out["irrigation"] = gin.H{
 		"total": len(irrs), "planned": irPlan, "irrigating": irRun, "settled": irSet,
 		"avgEfficiency": avgEff, "leakageWarnCount": irLeak, "excessCount": irExcess,
-		"totalAreaWanMu": t48DrHyRound2(irArea), "totalHeadIntakeWanM3": t48DrHyRound2(irHead),
-		"totalDeliveredWanM3": t48DrHyRound2(irDeliv), "totalWaterFeeWan": t48DrHyRound2(irFee),
+		"totalAreaWanMu": httputil.Round2(irArea), "totalHeadIntakeWanM3": httputil.Round2(irHead),
+		"totalDeliveredWanM3": httputil.Round2(irDeliv), "totalWaterFeeWan": httputil.Round2(irFee),
 	}
 
 	out["charts"] = gin.H{
@@ -1103,7 +1090,7 @@ func (h *H) t48DrHyDesiltingCreate(c *gin.Context) {
 		RoadSection:  t48DrHyClip(road, 128),
 		FacilityType: ft,
 		PipeDn:       t48DrHyClip(in.PipeDn, 32),
-		PlanLengthM:  t48DrHyRound2(in.PlanLengthM),
+		PlanLengthM:  httputil.Round2(in.PlanLengthM),
 		TeamName:     t48DrHyClip(in.TeamName, 64),
 		PlannedDate:  t48DrHyClip(plannedDate, 10),
 		Status:       status,
@@ -1167,8 +1154,8 @@ func (h *H) t48DrHyDesiltingVerify(c *gin.Context) {
 	if doneDate == "" {
 		doneDate = t48DrHyTodayStr()
 	}
-	row.ActualLengthM = t48DrHyRound2(*in.ActualLengthM)
-	row.SludgeM3 = t48DrHyRound2(*in.SludgeM3)
+	row.ActualLengthM = httputil.Round2(*in.ActualLengthM)
+	row.SludgeM3 = httputil.Round2(*in.SludgeM3)
 	row.DisposalVoucher = t48DrHyClip(voucher, 64)
 	row.CompletedDate = t48DrHyClip(doneDate, 10)
 	row.VerifierName = t48DrHyClip(verifier, 64)
@@ -1263,7 +1250,7 @@ func (h *H) t48DrHyThirdPartyCreate(c *gin.Context) {
 		ProjectName:      t48DrHyClip(proj, 128),
 		ConstructorOrg:   t48DrHyClip(org, 128),
 		AffectedPipeDesc: t48DrHyClip(pipeDesc, 255),
-		DistanceToPipeM:  t48DrHyRound2(in.DistanceToPipeM),
+		DistanceToPipeM:  httputil.Round2(in.DistanceToPipeM),
 		RiskLevel:        risk,
 		ApplicantName:    t48DrHyClip(applicant, 64),
 		Stage:            "reported",
@@ -1428,7 +1415,7 @@ func (h *H) t48DrHyThirdPartyCheckin(c *gin.Context) {
 	}
 	settlement := row.SettlementMm
 	if in.SettlementMm != nil {
-		settlement = t48DrHyRound2(*in.SettlementMm)
+		settlement = httputil.Round2(*in.SettlementMm)
 	}
 	overLimit := settlement > 20.0
 	logRow := T49DrainTpCheckin{
@@ -1511,7 +1498,7 @@ func (h *H) t48DrHyThirdPartyAccept(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "完工复测管线沉降量超过 20mm 安全限值，须先整改或责令停工，不可直接通过验收")
 		return
 	}
-	row.SettlementMm = t48DrHyRound2(*in.SettlementMm)
+	row.SettlementMm = httputil.Round2(*in.SettlementMm)
 	row.Stage = "accepted"
 	if n := strings.TrimSpace(in.Note); n != "" {
 		row.Note = t48DrHyClip(n, 512)
@@ -1667,8 +1654,8 @@ func (h *H) t48DrHyMisconnCreate(c *gin.Context) {
 		AddressDesc:     t48DrHyClip(addr, 255),
 		MisconnType:     mt,
 		SourceUnit:      t48DrHyClip(unit, 128),
-		EstLeakM3D:      t48DrHyRound2(in.EstLeakM3D),
-		EstCodReduceKgD: t48DrHyRound2(in.EstCodReduceKgD),
+		EstLeakM3D:      httputil.Round2(in.EstLeakM3D),
+		EstCodReduceKgD: httputil.Round2(in.EstCodReduceKgD),
 		DesignPlan:      t48DrHyClip(in.DesignPlan, 512),
 		RectifyUnit:     t48DrHyClip(in.RectifyUnit, 128),
 		WaterTestPassed: false,
@@ -1882,8 +1869,8 @@ func (h *H) t48DrHyStorageRiverCreate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "旱季空池待命状态下当前蓄水量不得超过设计容积的 5%")
 			return
 		}
-		row.DesignVolM3 = t48DrHyRound2(in.DesignVolM3)
-		row.CurrentVolM3 = t48DrHyRound2(in.CurrentVolM3)
+		row.DesignVolM3 = httputil.Round2(in.DesignVolM3)
+		row.CurrentVolM3 = httputil.Round2(in.CurrentVolM3)
 		row.StorageMode = mode
 		row.FlushCompleted = in.FlushCompleted
 		if mode == "dry_standby" {
@@ -1894,10 +1881,10 @@ func (h *H) t48DrHyStorageRiverCreate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "透明度、溶解氧及氨氮实测值不能为负数")
 			return
 		}
-		row.TransparencyCm = t48DrHyRound2(in.TransparencyCm)
-		row.DoMgL = t48DrHyRound2(in.DoMgL)
-		row.Nh3nMgL = t48DrHyRound2(in.Nh3nMgL)
-		row.OrpMv = t48DrHyRound2(in.OrpMv)
+		row.TransparencyCm = httputil.Round2(in.TransparencyCm)
+		row.DoMgL = httputil.Round2(in.DoMgL)
+		row.Nh3nMgL = httputil.Round2(in.Nh3nMgL)
+		row.OrpMv = httputil.Round2(in.OrpMv)
 		// 严格由服务端按住建部标准自动判定，绝不采信前端传入等级
 		row.BlackOdorGrade = t48DrHyCalcBlackOdorGrade(row.TransparencyCm, row.DoMgL, row.Nh3nMgL, row.OrpMv)
 	}
@@ -1973,7 +1960,7 @@ func (h *H) t48DrHyStorageSwitchMode(c *gin.Context) {
 		flushDone = false
 	}
 	row.StorageMode = target
-	row.CurrentVolM3 = t48DrHyRound2(curVol)
+	row.CurrentVolM3 = httputil.Round2(curVol)
 	row.FlushCompleted = flushDone
 	if op := strings.TrimSpace(in.OperatorName); op != "" {
 		row.OperatorName = t48DrHyClip(op, 64)
@@ -2029,10 +2016,10 @@ func (h *H) t48DrHyRiverSample(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "透明度、溶解氧与氨氮实测值不能为负数")
 		return
 	}
-	row.TransparencyCm = t48DrHyRound2(*in.TransparencyCm)
-	row.DoMgL = t48DrHyRound2(*in.DoMgL)
-	row.Nh3nMgL = t48DrHyRound2(*in.Nh3nMgL)
-	row.OrpMv = t48DrHyRound2(*in.OrpMv)
+	row.TransparencyCm = httputil.Round2(*in.TransparencyCm)
+	row.DoMgL = httputil.Round2(*in.DoMgL)
+	row.Nh3nMgL = httputil.Round2(*in.Nh3nMgL)
+	row.OrpMv = httputil.Round2(*in.OrpMv)
 	row.BlackOdorGrade = t48DrHyCalcBlackOdorGrade(row.TransparencyCm, row.DoMgL, row.Nh3nMgL, row.OrpMv)
 	if sd := strings.TrimSpace(in.SampleDate); sd != "" {
 		row.SampleDate = t48DrHyClip(sd, 10)
@@ -2136,10 +2123,10 @@ func (h *H) t48DrHyEcoFlowCreate(c *gin.Context) {
 		PlantID:          pid,
 		BasinOrRiver:     t48DrHyClip(basin, 128),
 		ControlSection:   t48DrHyClip(ctrl, 128),
-		WaterRightWanM3:  t48DrHyRound2(in.WaterRightWanM3),
-		ActualUseWanM3:   t48DrHyRound2(in.ActualUseWanM3),
-		MinEcoFlowM3S:    t48DrHyRound2(in.MinEcoFlowM3S),
-		ActualFlowM3S:    t48DrHyRound2(in.ActualFlowM3S),
+		WaterRightWanM3:  httputil.Round2(in.WaterRightWanM3),
+		ActualUseWanM3:   httputil.Round2(in.ActualUseWanM3),
+		MinEcoFlowM3S:    httputil.Round2(in.MinEcoFlowM3S),
+		ActualFlowM3S:    httputil.Round2(in.ActualFlowM3S),
 		GuaranteeRatePct: ratePct,
 		EcoStatus:        ecoStatus,
 		DispatchMeasure:  t48DrHyClip(in.DispatchMeasure, 512),
@@ -2187,7 +2174,7 @@ func (h *H) t48DrHyEcoFlowDispatch(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "实测生态下泄流量不能为负数")
 			return
 		}
-		row.ActualFlowM3S = t48DrHyRound2(*in.ActualFlowM3S)
+		row.ActualFlowM3S = httputil.Round2(*in.ActualFlowM3S)
 	}
 	ecoStatus, ratePct := t48DrHyCalcEcoStatus(row.MinEcoFlowM3S, row.ActualFlowM3S)
 	// 已填写补水调度措施时，若实测流量仍未完全恢复，由 breach 缓解为 warning，达标后为 compliant
@@ -2458,11 +2445,11 @@ func (h *H) t49DrHyDesiltingDetail(c *gin.Context) {
 	row.PlantName = pm[row.PlantID]
 	var completePct float64
 	if row.PlanLengthM > 0 {
-		completePct = t48DrHyRound2(math.Min(100, row.ActualLengthM*100.0/row.PlanLengthM))
+		completePct = httputil.Round2(math.Min(100, row.ActualLengthM*100.0/row.PlanLengthM))
 	}
 	var sludgePer100m float64
 	if row.ActualLengthM > 0 {
-		sludgePer100m = t48DrHyRound2(row.SludgeM3 * 100.0 / row.ActualLengthM)
+		sludgePer100m = httputil.Round2(row.SludgeM3 * 100.0 / row.ActualLengthM)
 	}
 	resp.OK(c, gin.H{
 		"record":        row,
@@ -2505,7 +2492,7 @@ func (h *H) t49DrHyThirdPartyDetail(c *gin.Context) {
 	resp.OK(c, gin.H{
 		"record":         row,
 		"logs":           logs,
-		"maxSettlement":  t48DrHyRound2(maxSettlement),
+		"maxSettlement":  httputil.Round2(maxSettlement),
 		"limitMm":        20.0,
 		"overLimitCount": overLimitCount,
 	})
@@ -2529,8 +2516,8 @@ func (h *H) t49DrHyMisconnDetail(c *gin.Context) {
 	row.PlantName = pm[row.PlantID]
 	resp.OK(c, gin.H{
 		"record":           row,
-		"annualLeakM3":     t48DrHyRound2(row.EstLeakM3D * 365),
-		"annualCodReduceT": t48DrHyRound2(row.EstCodReduceKgD * 365 / 1000.0),
+		"annualLeakM3":     httputil.Round2(row.EstLeakM3D * 365),
+		"annualCodReduceT": httputil.Round2(row.EstCodReduceKgD * 365 / 1000.0),
 	})
 }
 
@@ -2554,11 +2541,11 @@ func (h *H) t49DrHyStorageRiverDetail(c *gin.Context) {
 	if row.RecordKind == "storage_tank" {
 		var ratioPct float64
 		if row.DesignVolM3 > 0 {
-			ratioPct = t48DrHyRound2(row.CurrentVolM3 * 100.0 / row.DesignVolM3)
+			ratioPct = httputil.Round2(row.CurrentVolM3 * 100.0 / row.DesignVolM3)
 		}
 		out["fillRatioPct"] = ratioPct
-		out["emptyLimitM3"] = t48DrHyRound2(row.DesignVolM3 * 0.05)
-		out["remainCapM3"] = t48DrHyRound2(math.Max(0, row.DesignVolM3-row.CurrentVolM3))
+		out["emptyLimitM3"] = httputil.Round2(row.DesignVolM3 * 0.05)
+		out["remainCapM3"] = httputil.Round2(math.Max(0, row.DesignVolM3-row.CurrentVolM3))
 		out["stateRules"] = []gin.H{
 			{"mode": "dry_standby", "name": "旱季空池待命", "rule": "余水量 ≤ 设计容积 5%，且已完成雨后门式冲洗。"},
 			{"mode": "rain_capture", "name": "降雨截流蓄水", "rule": "拦截初期雨污合流径流，严禁跳过冲洗直接恢复待命。"},
@@ -2697,17 +2684,17 @@ func (h *H) t49DrHyFloodCsoCreate(c *gin.Context) {
 		RecordType:           rt,
 		PointName:            t48DrHyClip(pointName, 128),
 		DistrictName:         t48DrHyClip(in.DistrictName, 64),
-		ElevationM:           t48DrHyRound2(in.ElevationM),
-		WarnDepthCm:          t48DrHyRound2(in.WarnDepthCm),
-		MaxHistDepthCm:       t48DrHyRound2(in.MaxHistDepthCm),
-		MobilePumpM3H:        t48DrHyRound2(in.MobilePumpM3H),
+		ElevationM:           httputil.Round2(in.ElevationM),
+		WarnDepthCm:          httputil.Round2(in.WarnDepthCm),
+		MaxHistDepthCm:       httputil.Round2(in.MaxHistDepthCm),
+		MobilePumpM3H:        httputil.Round2(in.MobilePumpM3H),
 		SandbagCount:         in.SandbagCount,
 		DutyLeader:           t48DrHyClip(in.DutyLeader, 64),
 		OnePointPlan:         t48DrHyClip(in.OnePointPlan, 1000),
-		RainfallMm:           t48DrHyRound2(in.RainfallMm),
-		OverflowMin:          t48DrHyRound2(in.OverflowMin),
-		OverflowVolM3:        t48DrHyRound2(in.OverflowVolM3),
-		OverflowCodMgL:       t48DrHyRound2(in.OverflowCodMgL),
+		RainfallMm:           httputil.Round2(in.RainfallMm),
+		OverflowMin:          httputil.Round2(in.OverflowMin),
+		OverflowVolM3:        httputil.Round2(in.OverflowVolM3),
+		OverflowCodMgL:       httputil.Round2(in.OverflowCodMgL),
 		CodLoadKg:            t49DrHyCalcCodLoadKg(in.OverflowVolM3, in.OverflowCodMgL),
 		ResponseStatus:       rs,
 		LastDrillOrEventDate: t48DrHyClip(evDate, 10),
@@ -2770,7 +2757,7 @@ func (h *H) t49DrHyFloodCsoDeploy(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "移动泵车排涝能力不能为负数")
 			return
 		}
-		row.MobilePumpM3H = t48DrHyRound2(*in.MobilePumpM3H)
+		row.MobilePumpM3H = httputil.Round2(*in.MobilePumpM3H)
 	}
 	if in.SandbagCount != nil {
 		if *in.SandbagCount < 0 {
@@ -2832,17 +2819,17 @@ func (h *H) t49DrHyFloodCsoRecordEvent(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "场次降雨量不能为负数")
 			return
 		}
-		row.RainfallMm = t48DrHyRound2(*in.RainfallMm)
+		row.RainfallMm = httputil.Round2(*in.RainfallMm)
 	}
 	if in.OverflowMin != nil {
 		if *in.OverflowMin < 0 {
 			resp.Fail(c, http.StatusBadRequest, "溢流历时不能为负数")
 			return
 		}
-		row.OverflowMin = t48DrHyRound2(*in.OverflowMin)
+		row.OverflowMin = httputil.Round2(*in.OverflowMin)
 	}
-	row.OverflowVolM3 = t48DrHyRound2(*in.OverflowVolM3)
-	row.OverflowCodMgL = t48DrHyRound2(*in.OverflowCodMgL)
+	row.OverflowVolM3 = httputil.Round2(*in.OverflowVolM3)
+	row.OverflowCodMgL = httputil.Round2(*in.OverflowCodMgL)
 	row.CodLoadKg = t49DrHyCalcCodLoadKg(row.OverflowVolM3, row.OverflowCodMgL)
 	if rs := strings.TrimSpace(in.ResponseStatus); rs != "" {
 		if !t49DrHyRespStatuses[rs] {
@@ -2884,14 +2871,14 @@ func (h *H) t49DrHyEcoFlowDetail(c *gin.Context) {
 	row.PlantName = pm[row.PlantID]
 	var quotaUsePct float64
 	if row.WaterRightWanM3 > 0 {
-		quotaUsePct = t48DrHyRound2(row.ActualUseWanM3 * 100.0 / row.WaterRightWanM3)
+		quotaUsePct = httputil.Round2(row.ActualUseWanM3 * 100.0 / row.WaterRightWanM3)
 	}
 	resp.OK(c, gin.H{
 		"record":      row,
 		"quotaUsePct": quotaUsePct,
-		"quotaLeft":   t48DrHyRound2(row.WaterRightWanM3 - row.ActualUseWanM3),
-		"flowGapM3S":  t48DrHyRound2(row.ActualFlowM3S - row.MinEcoFlowM3S),
-		"warnBandM3S": t48DrHyRound2(row.MinEcoFlowM3S * 1.1),
+		"quotaLeft":   httputil.Round2(row.WaterRightWanM3 - row.ActualUseWanM3),
+		"flowGapM3S":  httputil.Round2(row.ActualFlowM3S - row.MinEcoFlowM3S),
+		"warnBandM3S": httputil.Round2(row.MinEcoFlowM3S * 1.1),
 	})
 }
 
@@ -2965,22 +2952,22 @@ func (h *H) t49DrHyIrrDetail(c *gin.Context) {
 	}
 	pm := t48DrHyPlantMap(h.DB, []uint{row.PlantID})
 	row.PlantName = pm[row.PlantID]
-	lossWanM3 := t48DrHyRound2(math.Max(0, row.HeadIntakeWanM3-row.TerminalDeliveredWanM3))
+	lossWanM3 := httputil.Round2(math.Max(0, row.HeadIntakeWanM3-row.TerminalDeliveredWanM3))
 	excessWanM3 := 0.0
 	baseVol := row.TerminalDeliveredWanM3
 	if row.QuotaWanM3 > 0 && row.TerminalDeliveredWanM3 > row.QuotaWanM3 {
 		baseVol = row.QuotaWanM3
-		excessWanM3 = t48DrHyRound2(row.TerminalDeliveredWanM3 - row.QuotaWanM3)
+		excessWanM3 = httputil.Round2(row.TerminalDeliveredWanM3 - row.QuotaWanM3)
 	}
-	baseFeeWan := t48DrHyRound2(baseVol * row.BaseWaterPrice)
-	excessFeeWan := t48DrHyRound2(excessWanM3 * row.BaseWaterPrice * row.ExcessSurchargeRate)
+	baseFeeWan := httputil.Round2(baseVol * row.BaseWaterPrice)
+	excessFeeWan := httputil.Round2(excessWanM3 * row.BaseWaterPrice * row.ExcessSurchargeRate)
 	resp.OK(c, gin.H{
 		"record":       row,
 		"lossWanM3":    lossWanM3,
 		"leakWarn":     row.HeadIntakeWanM3 > 0 && row.CanalEfficiency > 0 && row.CanalEfficiency < 0.55,
 		"benchmarkEff": 0.60,
 		"warnEff":      0.55,
-		"baseVolWanM3": t48DrHyRound2(baseVol),
+		"baseVolWanM3": httputil.Round2(baseVol),
 		"excessWanM3":  excessWanM3,
 		"baseFeeWan":   baseFeeWan,
 		"excessFeeWan": excessFeeWan,
@@ -3075,14 +3062,14 @@ func (h *H) t49DrHyIrrCreate(c *gin.Context) {
 		DistrictName:           t48DrHyClip(district, 64),
 		CanalHierarchy:         t48DrHyClip(hierarchy, 255),
 		CropType:               t48DrHyClip(crop, 64),
-		IrrAreaWanMu:           t48DrHyRound2(in.IrrAreaWanMu),
+		IrrAreaWanMu:           httputil.Round2(in.IrrAreaWanMu),
 		RotationRound:          t48DrHyClip(round, 32),
-		HeadIntakeWanM3:        t48DrHyRound2(in.HeadIntakeWanM3),
-		QuotaWanM3:             t48DrHyRound2(in.QuotaWanM3),
-		TerminalDeliveredWanM3: t48DrHyRound2(in.TerminalDeliveredWanM3),
+		HeadIntakeWanM3:        httputil.Round2(in.HeadIntakeWanM3),
+		QuotaWanM3:             httputil.Round2(in.QuotaWanM3),
+		TerminalDeliveredWanM3: httputil.Round2(in.TerminalDeliveredWanM3),
 		CanalEfficiency:        eff,
-		BaseWaterPrice:         t49DrHyRound4(price),
-		ExcessSurchargeRate:    t48DrHyRound2(surcharge),
+		BaseWaterPrice:         httputil.Round4(price),
+		ExcessSurchargeRate:    httputil.Round2(surcharge),
 		TotalWaterFeeWan:       feeWan,
 		DroughtLevel:           dl,
 		Stage:                  "planned",
@@ -3140,14 +3127,14 @@ func (h *H) t49DrHyIrrAdvance(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "渠首引水量必须大于 0 万m³")
 			return
 		}
-		row.HeadIntakeWanM3 = t48DrHyRound2(*in.HeadIntakeWanM3)
+		row.HeadIntakeWanM3 = httputil.Round2(*in.HeadIntakeWanM3)
 	}
 	if in.TerminalDeliveredWanM3 != nil {
 		if *in.TerminalDeliveredWanM3 < 0 {
 			resp.Fail(c, http.StatusBadRequest, "末级斗口实配水量不能为负数")
 			return
 		}
-		row.TerminalDeliveredWanM3 = t48DrHyRound2(*in.TerminalDeliveredWanM3)
+		row.TerminalDeliveredWanM3 = httputil.Round2(*in.TerminalDeliveredWanM3)
 	}
 	if target == "settled" && row.TerminalDeliveredWanM3 <= 0 {
 		resp.Fail(c, http.StatusBadRequest, "计量结算须填写大于 0 的末级斗口实配水量")

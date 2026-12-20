@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -202,14 +203,6 @@ func (h *H) registerT42CisOps(a *gin.RouterGroup) {
 
 // ---------------------------------------------------------------- 通用工具（全部以 t42Cis 开头）
 
-func t42CisRound(v float64, digits int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(digits))
-	return math.Round(v*p) / p
-}
-
 func t42CisFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
@@ -293,13 +286,13 @@ func t42CisWaterPrice(custType string) float64 {
 }
 
 func t42CisEvalReading(rec *T42CisMeterReading, custType string) {
-	rec.LastIndex = t42CisRound(rec.LastIndex, 2)
-	rec.CurrIndex = t42CisRound(rec.CurrIndex, 2)
-	rec.PrevMonthUsageM3 = t42CisRound(rec.PrevMonthUsageM3, 2)
-	rec.UsageM3 = t42CisRound(rec.CurrIndex-rec.LastIndex, 2)
+	rec.LastIndex = httputil.Round(rec.LastIndex, 2)
+	rec.CurrIndex = httputil.Round(rec.CurrIndex, 2)
+	rec.PrevMonthUsageM3 = httputil.Round(rec.PrevMonthUsageM3, 2)
+	rec.UsageM3 = httputil.Round(rec.CurrIndex-rec.LastIndex, 2)
 
 	if rec.PrevMonthUsageM3 > 0 {
-		rec.SpikePct = t42CisRound((rec.UsageM3-rec.PrevMonthUsageM3)/rec.PrevMonthUsageM3*100, 2)
+		rec.SpikePct = httputil.Round((rec.UsageM3-rec.PrevMonthUsageM3)/rec.PrevMonthUsageM3*100, 2)
 	} else {
 		rec.SpikePct = 0
 	}
@@ -328,7 +321,7 @@ func t42CisEvalReading(rec *T42CisMeterReading, custType string) {
 	}
 
 	if rec.UsageM3 > 0 {
-		rec.WaterFeeYuan = t42CisRound(rec.UsageM3*t42CisWaterPrice(custType), 2)
+		rec.WaterFeeYuan = httputil.Round(rec.UsageM3*t42CisWaterPrice(custType), 2)
 	} else {
 		rec.WaterFeeYuan = 0
 	}
@@ -400,7 +393,7 @@ func (h *H) t42CisAccountList(c *gin.Context) {
 			"normalCount":      normalCnt,
 			"arrearsCount":     arrearsCnt,
 			"suspendedCount":   suspendedCnt,
-			"totalBalanceYuan": t42CisRound(totalBal, 2),
+			"totalBalanceYuan": httputil.Round(totalBal, 2),
 		},
 	})
 }
@@ -480,9 +473,9 @@ func (h *H) t42CisAccountCreate(c *gin.Context) {
 		Address:      in.Address,
 		MeterCode:    in.MeterCode,
 		MeterDnMm:    in.MeterDnMm,
-		PrevReading:  t42CisRound(in.PrevReading, 2),
-		LastReading:  t42CisRound(in.LastReading, 2),
-		BalanceYuan:  t42CisRound(in.BalanceYuan, 2),
+		PrevReading:  httputil.Round(in.PrevReading, 2),
+		LastReading:  httputil.Round(in.LastReading, 2),
+		BalanceYuan:  httputil.Round(in.BalanceYuan, 2),
 		ArrearsDays:  in.ArrearsDays,
 		Status:       in.Status,
 		BoundAt:      &now,
@@ -552,7 +545,7 @@ func (h *H) t42CisAccountUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "余额数值无效")
 			return
 		}
-		rec.BalanceYuan = t42CisRound(*in.BalanceYuan, 2)
+		rec.BalanceYuan = httputil.Round(*in.BalanceYuan, 2)
 	}
 	if in.ArrearsDays != nil && *in.ArrearsDays >= 0 {
 		rec.ArrearsDays = *in.ArrearsDays
@@ -644,8 +637,8 @@ func (h *H) t42CisReadingList(c *gin.Context) {
 			"pendingVerifyCount": pendingCnt,
 			"verifiedCount":      verifiedCnt,
 			"billedCount":        billedCnt,
-			"billedFeeYuan":      t42CisRound(billedFee, 2),
-			"totalUsageM3":       t42CisRound(totalUsage, 2),
+			"billedFeeYuan":      httputil.Round(billedFee, 2),
+			"totalUsageM3":       httputil.Round(totalUsage, 2),
 		},
 	})
 }
@@ -887,7 +880,7 @@ func (h *H) t42CisReadingBill(c *gin.Context) {
 			return errors.New("关联供水户表档案不存在")
 		}
 		if rec.UsageM3 > 0 {
-			rec.WaterFeeYuan = t42CisRound(rec.UsageM3*t42CisWaterPrice(acct.CustomerType), 2)
+			rec.WaterFeeYuan = httputil.Round(rec.UsageM3*t42CisWaterPrice(acct.CustomerType), 2)
 		} else {
 			rec.WaterFeeYuan = 0
 		}
@@ -897,7 +890,7 @@ func (h *H) t42CisReadingBill(c *gin.Context) {
 		}
 		acct.PrevReading = rec.LastIndex
 		acct.LastReading = rec.CurrIndex
-		acct.BalanceYuan = t42CisRound(acct.BalanceYuan-rec.WaterFeeYuan, 2)
+		acct.BalanceYuan = httputil.Round(acct.BalanceYuan-rec.WaterFeeYuan, 2)
 		if acct.BalanceYuan < 0 && acct.Status == "normal" {
 			acct.Status = "arrears"
 		}
@@ -1016,7 +1009,7 @@ func (h *H) t42CisInstallCreate(c *gin.Context) {
 		Phone:           in.Phone,
 		ProjectAddr:     in.ProjectAddr,
 		PipeDnMm:        in.PipeDnMm,
-		ExpectedFlowTpd: t42CisRound(in.ExpectedFlowTpd, 2),
+		ExpectedFlowTpd: httputil.Round(in.ExpectedFlowTpd, 2),
 		Status:          "applied",
 		Handler:         t42CisActor(b),
 		AppliedAt:       &now,
@@ -1080,7 +1073,7 @@ func (h *H) t42CisInstallUpdate(c *gin.Context) {
 		rec.PipeDnMm = in.PipeDnMm
 	}
 	if in.ExpectedFlowTpd != nil && t42CisFinite(*in.ExpectedFlowTpd) && *in.ExpectedFlowTpd >= 0 {
-		rec.ExpectedFlowTpd = t42CisRound(*in.ExpectedFlowTpd, 2)
+		rec.ExpectedFlowTpd = httputil.Round(*in.ExpectedFlowTpd, 2)
 	}
 	if err := h.DB.Save(&rec).Error; err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "更新报装信息失败")
@@ -1164,7 +1157,7 @@ func (h *H) t42CisInstallAdvance(c *gin.Context) {
 				if !t42CisFinite(*in.BudgetYuan) || *in.BudgetYuan <= 0 {
 					return errors.New("工程预算金额必须大于 0")
 				}
-				rec.BudgetYuan = t42CisRound(*in.BudgetYuan, 2)
+				rec.BudgetYuan = httputil.Round(*in.BudgetYuan, 2)
 			}
 			if rec.BudgetYuan <= 0 {
 				return errors.New("推进至工程预算阶段必须填写有效预算金额")
@@ -1327,7 +1320,7 @@ func (h *H) t42CisTicketList(c *gin.Context) {
 	}
 	avgScore := 0.0
 	if scoreCnt > 0 {
-		avgScore = t42CisRound(float64(scoreSum)/float64(scoreCnt), 2)
+		avgScore = httputil.Round(float64(scoreSum)/float64(scoreCnt), 2)
 	}
 
 	q := base.Session(&gorm.Session{})
@@ -1791,7 +1784,7 @@ func (h *H) t42CisHotlineStats(c *gin.Context) {
 	catList := make([]catAgg, 0, len(cats))
 	for _, ca := range cats {
 		if ca.scoreCnt > 0 {
-			ca.AvgScore = t42CisRound(float64(ca.scoreSum)/float64(ca.scoreCnt), 2)
+			ca.AvgScore = httputil.Round(float64(ca.scoreSum)/float64(ca.scoreCnt), 2)
 		}
 		catList = append(catList, *ca)
 	}
@@ -1815,8 +1808,8 @@ func (h *H) t42CisHotlineStats(c *gin.Context) {
 	avgScore := 0.0
 	satisfyRate := 0.0
 	if ratedCnt > 0 {
-		avgScore = t42CisRound(float64(totalScore)/float64(ratedCnt), 2)
-		satisfyRate = t42CisRound(float64(goodCnt)/float64(ratedCnt)*100, 1)
+		avgScore = httputil.Round(float64(totalScore)/float64(ratedCnt), 2)
+		satisfyRate = httputil.Round(float64(goodCnt)/float64(ratedCnt)*100, 1)
 	}
 
 	resp.OK(c, gin.H{

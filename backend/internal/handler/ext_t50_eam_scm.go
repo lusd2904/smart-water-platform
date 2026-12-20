@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -247,20 +248,6 @@ var (
 
 // ---------------------------------------------------------------- 工具函数
 
-func t50EamScmRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t50EamScmRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
-}
-
 func t50EamScmFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
@@ -392,7 +379,7 @@ func t50EamScmParsePage(c *gin.Context) (int, int) {
 
 // t50EamScmSalvageWan 预计净残值（万元）
 func t50EamScmSalvageWan(a *T50FixedAssetCard) float64 {
-	return t50EamScmRound4(a.OriginalValWan * a.SalvageRatePct / 100.0)
+	return httputil.Round4(a.OriginalValWan * a.SalvageRatePct / 100.0)
 }
 
 // t50EamScmComputeNextDep 按企业会计准则（CAS 4）计算下一期月折旧额（万元）
@@ -434,7 +421,7 @@ func t50EamScmComputeNextDep(originalWan, salvagePct float64, usefulYears, depre
 	if monthly < 0 {
 		monthly = 0
 	}
-	return t50EamScmRound4(monthly), switchStraight
+	return httputil.Round4(monthly), switchStraight
 }
 
 // t50EamScmSyncAssetMetrics 同步账面净值与当月折旧额，确保残值下限严格成立
@@ -463,10 +450,10 @@ func t50EamScmSyncAssetMetrics(a *T50FixedAssetCard) {
 	if a.AccumDepWan > maxDep {
 		a.AccumDepWan = maxDep
 	}
-	a.AccumDepWan = t50EamScmRound4(a.AccumDepWan)
-	a.NetBookValWan = t50EamScmRound4(a.OriginalValWan - a.AccumDepWan)
+	a.AccumDepWan = httputil.Round4(a.AccumDepWan)
+	a.NetBookValWan = httputil.Round4(a.OriginalValWan - a.AccumDepWan)
 	if a.NetBookValWan < salvageWan {
-		a.NetBookValWan = t50EamScmRound4(salvageWan)
+		a.NetBookValWan = httputil.Round4(salvageWan)
 	}
 	if a.DepreciatedMonths > totalMonths {
 		a.DepreciatedMonths = totalMonths
@@ -489,8 +476,8 @@ func t50EamScmProjectSchedule(a *T50FixedAssetCard, periods int) []t50EamScmDepS
 		if dep <= 0 {
 			break
 		}
-		acc = t50EamScmRound4(acc + dep)
-		nbv := t50EamScmRound4(math.Max(salvageWan, a.OriginalValWan-acc))
+		acc = httputil.Round4(acc + dep)
+		nbv := httputil.Round4(math.Max(salvageWan, a.OriginalValWan-acc))
 		depM++
 		out = append(out, t50EamScmDepScheduleItem{
 			MonthSeq:       depM,
@@ -519,11 +506,11 @@ func t50EamScmCalcRcm(r *T50RcmOilHealth) {
 	if denom < 1 {
 		denom = 1
 	}
-	r.MtbfHours = t50EamScmRound2(r.RunHours / float64(denom))
-	r.MttrHours = t50EamScmRound2(r.DowntimeHours / float64(denom))
+	r.MtbfHours = httputil.Round2(r.RunHours / float64(denom))
+	r.MttrHours = httputil.Round2(r.DowntimeHours / float64(denom))
 	totalSpan := r.RunHours + r.DowntimeHours
 	if totalSpan > 0 {
-		r.AvailRatePct = t50EamScmRound2(r.RunHours / totalSpan * 100.0)
+		r.AvailRatePct = httputil.Round2(r.RunHours / totalSpan * 100.0)
 	} else {
 		r.AvailRatePct = 0
 	}
@@ -542,7 +529,7 @@ func t50EamScmCalcRcm(r *T50RcmOilHealth) {
 	if perfFactor < 0.72 {
 		perfFactor = 0.72
 	}
-	r.OeePct = t50EamScmRound2(r.AvailRatePct * perfFactor * t50EamScmDefaultQualRate)
+	r.OeePct = httputil.Round2(r.AvailRatePct * perfFactor * t50EamScmDefaultQualRate)
 	if r.OeePct > 100 {
 		r.OeePct = 100
 	}
@@ -580,7 +567,7 @@ func t50EamScmCalcRcm(r *T50RcmOilHealth) {
 // t50EamScmCalcSupplier 严格按 40%/25%/20%/15% 加权计算总分、ABCD 评级与自动冻结
 func t50EamScmCalcSupplier(s *T50ScmSupplier, customFreezeReason string) {
 	total := s.QualityScore*0.40 + s.DeliveryScore*0.25 + s.PriceScore*0.20 + s.ServiceScore*0.15
-	s.TotalScore = t50EamScmRound2(total)
+	s.TotalScore = httputil.Round2(total)
 	switch {
 	case s.TotalScore >= 88:
 		s.RatingGrade = "A"
@@ -641,9 +628,9 @@ func t50EamScmEvalBidding(db *gorm.DB, b *T50ScmBidding, quotes []t50EamScmBidQu
 		q := t50EamScmBidQuote{
 			SupplierCode: t50EamScmClip(raw.SupplierCode, 48),
 			SupplierName: t50EamScmClip(raw.SupplierName, 128),
-			QuoteWan:     t50EamScmRound2(raw.QuoteWan),
-			TechScore:    t50EamScmRound2(raw.TechScore),
-			BizScore:     t50EamScmRound2(raw.BizScore),
+			QuoteWan:     httputil.Round2(raw.QuoteWan),
+			TechScore:    httputil.Round2(raw.TechScore),
+			BizScore:     httputil.Round2(raw.BizScore),
 		}
 		if q.SupplierCode == "" && q.SupplierName == "" {
 			continue
@@ -702,11 +689,11 @@ func t50EamScmEvalBidding(db *gorm.DB, b *T50ScmBidding, quotes []t50EamScmBidQu
 		if pScore > 100 {
 			pScore = 100
 		}
-		evaluated[i].PriceScore = t50EamScmRound2(pScore)
+		evaluated[i].PriceScore = httputil.Round2(pScore)
 		tot := evaluated[i].TechScore*(b.WeightTechPct/100.0) +
 			evaluated[i].BizScore*(b.WeightBizPct/100.0) +
 			evaluated[i].PriceScore*(b.WeightPricePct/100.0)
-		evaluated[i].TotalScore = t50EamScmRound2(tot)
+		evaluated[i].TotalScore = httputil.Round2(tot)
 		if evaluated[i].TotalScore > bestScore || (math.Abs(evaluated[i].TotalScore-bestScore) < 0.001 && bestIdx >= 0 && evaluated[i].QuoteWan < evaluated[bestIdx].QuoteWan) {
 			bestScore = evaluated[i].TotalScore
 			bestIdx = i
@@ -720,8 +707,8 @@ func t50EamScmEvalBidding(db *gorm.DB, b *T50ScmBidding, quotes []t50EamScmBidQu
 		b.WinnerCode = evaluated[bestIdx].SupplierCode
 		b.WinnerName = evaluated[bestIdx].SupplierName
 		b.WinQuoteWan = evaluated[bestIdx].QuoteWan
-		b.SaveAmountWan = t50EamScmRound2(b.BudgetCapWan - b.WinQuoteWan)
-		b.SaveRatePct = t50EamScmRound2(b.SaveAmountWan / b.BudgetCapWan * 100.0)
+		b.SaveAmountWan = httputil.Round2(b.BudgetCapWan - b.WinQuoteWan)
+		b.SaveRatePct = httputil.Round2(b.SaveAmountWan / b.BudgetCapWan * 100.0)
 		if b.BidStatus != "awarded" && b.BidStatus != "cancelled" {
 			if validCount >= 2 {
 				b.BidStatus = "recommended"
@@ -765,9 +752,9 @@ func t50EamScmCalcVmi(s *T50ChemVmiStock) {
 	if s.PendingOrderT < 0 {
 		s.PendingOrderT = 0
 	}
-	s.RopPointT = t50EamScmRound2(s.AvgDailyUseT * (s.LeadTimeDays + s.SafetyDays))
+	s.RopPointT = httputil.Round2(s.AvgDailyUseT * (s.LeadTimeDays + s.SafetyDays))
 	if s.AvgDailyUseT > 0 {
-		s.DaysOfSupply = t50EamScmRound2(s.CurrentStockT / s.AvgDailyUseT)
+		s.DaysOfSupply = httputil.Round2(s.CurrentStockT / s.AvgDailyUseT)
 	} else {
 		s.DaysOfSupply = 999
 	}
@@ -777,7 +764,7 @@ func t50EamScmCalcVmi(s *T50ChemVmiStock) {
 		if sug < 0 {
 			sug = 0
 		}
-		s.SuggestedOrderT = t50EamScmRound2(sug)
+		s.SuggestedOrderT = httputil.Round2(sug)
 	} else {
 		s.SuggestedOrderT = 0
 	}
@@ -950,30 +937,30 @@ func (h *H) t50EamScmOverview(c *gin.Context) {
 			assetCatChart = append(assetCatChart, gin.H{
 				"category":   k,
 				"label":      t50EamScmAssetCats[k],
-				"origWan":    t50EamScmRound2(agg.orig),
-				"accumWan":   t50EamScmRound2(agg.accum),
-				"netBookWan": t50EamScmRound2(agg.net),
+				"origWan":    httputil.Round2(agg.orig),
+				"accumWan":   httputil.Round2(agg.accum),
+				"netBookWan": httputil.Round2(agg.net),
 			})
 		}
 
 		avgOee := 0.0
 		avgMtbf := 0.0
 		if rcmCount > 0 {
-			avgOee = t50EamScmRound2(oeeSum / float64(rcmCount))
-			avgMtbf = t50EamScmRound2(mtbfSum / float64(rcmCount))
+			avgOee = httputil.Round2(oeeSum / float64(rcmCount))
+			avgMtbf = httputil.Round2(mtbfSum / float64(rcmCount))
 		}
 		depRatioPct := 0.0
 		if totalOrigWan > 0 {
-			depRatioPct = t50EamScmRound2(totalAccumWan / totalOrigWan * 100.0)
+			depRatioPct = httputil.Round2(totalAccumWan / totalOrigWan * 100.0)
 		}
 
 		out["eam"] = gin.H{
 			"assetCount":         assetCount,
-			"totalOriginalWan":   t50EamScmRound2(totalOrigWan),
-			"totalAccumDepWan":   t50EamScmRound2(totalAccumWan),
-			"totalNetBookWan":    t50EamScmRound2(totalNetWan),
-			"totalMonthlyDepWan": t50EamScmRound2(totalMonthlyDepWan),
-			"totalCapRepairWan":  t50EamScmRound2(totalCapRepairWan),
+			"totalOriginalWan":   httputil.Round2(totalOrigWan),
+			"totalAccumDepWan":   httputil.Round2(totalAccumWan),
+			"totalNetBookWan":    httputil.Round2(totalNetWan),
+			"totalMonthlyDepWan": httputil.Round2(totalMonthlyDepWan),
+			"totalCapRepairWan":  httputil.Round2(totalCapRepairWan),
 			"depRatioPct":        depRatioPct,
 			"rcmCount":           rcmCount,
 			"rcmAlertCount":      rcmAlertCount,
@@ -1068,7 +1055,7 @@ func (h *H) t50EamScmOverview(c *gin.Context) {
 
 		avgSaveRate := 0.0
 		if awardedRateCnt > 0 {
-			avgSaveRate = t50EamScmRound2(saveRateSum / float64(awardedRateCnt))
+			avgSaveRate = httputil.Round2(saveRateSum / float64(awardedRateCnt))
 		}
 		supGradeChart := make([]gin.H, 0, len(t50EamScmGradeOrder))
 		for _, gr := range t50EamScmGradeOrder {
@@ -1081,12 +1068,12 @@ func (h *H) t50EamScmOverview(c *gin.Context) {
 			"frozenCount":       frozenCount,
 			"bidCount":          bidCount,
 			"awardedCount":      awardedCount,
-			"totalSaveWan":      t50EamScmRound2(totalSaveWan),
+			"totalSaveWan":      httputil.Round2(totalSaveWan),
 			"avgSaveRatePct":    avgSaveRate,
 			"vmiCount":          vmiCount,
 			"vmiRopCount":       vmiRopCount,
 			"vmiCriticalCount":  vmiCriticalCount,
-			"totalSuggestedWan": t50EamScmRound2(totalSuggestedWan),
+			"totalSuggestedWan": httputil.Round2(totalSuggestedWan),
 		}
 		charts["supplierGrades"] = supGradeChart
 		charts["bidSavings"] = bidChart
@@ -1156,7 +1143,7 @@ func (h *H) t50EamScmAssetDetail(c *gin.Context) {
 	salvageWan := t50EamScmSalvageWan(&row)
 	depProgressPct := 0.0
 	if totalMonths > 0 {
-		depProgressPct = t50EamScmRound2(float64(row.DepreciatedMonths) / float64(totalMonths) * 100.0)
+		depProgressPct = httputil.Round2(float64(row.DepreciatedMonths) / float64(totalMonths) * 100.0)
 	}
 	nextDep, switchStraight := t50EamScmComputeNextDep(row.OriginalValWan, row.SalvageRatePct, row.UsefulYears, row.DepreciatedMonths, row.AccumDepWan, row.DepMethod)
 	fullyDep := row.DepreciatedMonths >= totalMonths || row.NetBookValWan <= salvageWan+0.0001
@@ -1182,7 +1169,7 @@ func (h *H) t50EamScmAssetDetail(c *gin.Context) {
 		"switchStraight":     switchStraight,
 		"fullyDepreciated":   fullyDep,
 		"formulaText":        formulaText,
-		"capitalizeThreshWan": t50EamScmRound2(row.OriginalValWan * 0.20),
+		"capitalizeThreshWan": httputil.Round2(row.OriginalValWan * 0.20),
 		"schedule":           t50EamScmProjectSchedule(&row, 12),
 		"rcmHistory":         rcmList,
 	})
@@ -1255,8 +1242,8 @@ func (h *H) t50EamScmAssetCreate(c *gin.Context) {
 		PlantID:        req.PlantID,
 		AssetName:      name,
 		AssetCategory:  req.AssetCategory,
-		OriginalValWan: t50EamScmRound2(req.OriginalValWan),
-		SalvageRatePct: t50EamScmRound2(req.SalvageRatePct),
+		OriginalValWan: httputil.Round2(req.OriginalValWan),
+		SalvageRatePct: httputil.Round2(req.SalvageRatePct),
 		UsefulYears:    req.UsefulYears,
 		DepMethod:      req.DepMethod,
 		CommissionDate: commDate,
@@ -1317,7 +1304,7 @@ func (h *H) t50EamScmSyncAssetsFromProjects(c *gin.Context) {
 				if unitVal <= 0 {
 					unitVal = math.Max(10, p.BudgetWan/float64(len(devs)))
 				}
-				unitVal = t50EamScmRound2(unitVal)
+				unitVal = httputil.Round2(unitVal)
 				for i, dev := range devs {
 					assetCode := t50EamScmClip(fmt.Sprintf("FA-PRJ-%s-%d", p.ProjCode, i+1), 48)
 					var exist int64
@@ -1370,7 +1357,7 @@ func (h *H) t50EamScmSyncAssetsFromProjects(c *gin.Context) {
 				PlantID:        p.PlantID,
 				AssetName:      t50EamScmClip(p.ProjName, 128),
 				AssetCategory:  t41MapAssetCategory(p.ProjType),
-				OriginalValWan: t50EamScmRound2(val),
+				OriginalValWan: httputil.Round2(val),
 				SalvageRatePct: 5,
 				UsefulYears:    15,
 				DepMethod:      "straight_line",
@@ -1432,12 +1419,12 @@ func (h *H) t50EamScmAssetDepreciate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "当前可计提折旧额为 0，已达到净残值保护下限")
 		return
 	}
-	maxDep := t50EamScmRound4(row.OriginalValWan - salvageWan)
+	maxDep := httputil.Round4(row.OriginalValWan - salvageWan)
 	if row.AccumDepWan+periodDep > maxDep {
-		periodDep = t50EamScmRound4(maxDep - row.AccumDepWan)
+		periodDep = httputil.Round4(maxDep - row.AccumDepWan)
 	}
 	row.DepreciatedMonths++
-	row.AccumDepWan = t50EamScmRound4(row.AccumDepWan + periodDep)
+	row.AccumDepWan = httputil.Round4(row.AccumDepWan + periodDep)
 	t50EamScmSyncAssetMetrics(&row)
 	if note := t50EamScmClip(req.Note, 120); note != "" {
 		row.Note = t50EamScmClip(fmt.Sprintf("%s｜%s计提%.4f万:%s", row.Note, bizNow().Format("2006-01"), periodDep, note), 500)
@@ -1504,8 +1491,8 @@ func (h *H) t50EamScmAssetCapitalize(c *gin.Context) {
 
 	oldOrig := row.OriginalValWan
 	oldMonthly := row.MonthlyDepWan
-	row.OriginalValWan = t50EamScmRound2(row.OriginalValWan + req.RepairAmountWan)
-	row.CapitalizedRepairWan = t50EamScmRound2(row.CapitalizedRepairWan + req.RepairAmountWan)
+	row.OriginalValWan = httputil.Round2(row.OriginalValWan + req.RepairAmountWan)
+	row.CapitalizedRepairWan = httputil.Round2(row.CapitalizedRepairWan + req.RepairAmountWan)
 	row.UsefulYears += req.ExtendYears
 	row.AssetStatus = "in_use"
 	reasonTag := fmt.Sprintf("[%s 大修资本化 +%.2f万/延寿%d年]", bizNow().Format("2006-01-02"), req.RepairAmountWan, req.ExtendYears)
@@ -1525,7 +1512,7 @@ func (h *H) t50EamScmAssetCapitalize(c *gin.Context) {
 		"newOriginalWan":   row.OriginalValWan,
 		"oldMonthlyDepWan": oldMonthly,
 		"newMonthlyDepWan": row.MonthlyDepWan,
-		"ratioPct":         t50EamScmRound2(ratioPct),
+		"ratioPct":         httputil.Round2(ratioPct),
 		"triggerRule":      map[bool]string{true: "支出超原值20%", false: "延长寿命≥2年"}[exceeds20],
 	})
 }
@@ -1589,7 +1576,7 @@ func (h *H) t50EamScmRcmDetail(c *gin.Context) {
 			asset = &a
 		}
 	}
-	viscDevPct := t50EamScmRound2((row.OilViscosityCst - t50EamScmNominalViscosityCst) / t50EamScmNominalViscosityCst * 100.0)
+	viscDevPct := httputil.Round2((row.OilViscosityCst - t50EamScmNominalViscosityCst) / t50EamScmNominalViscosityCst * 100.0)
 	indicators := []gin.H{
 		{
 			"key": "viscosity", "name": "40℃运动粘度", "value": row.OilViscosityCst, "unit": "cSt",
@@ -1692,14 +1679,14 @@ func (h *H) t50EamScmRcmCreate(c *gin.Context) {
 		AssetCode:       asset.AssetCode,
 		AssetName:       asset.AssetName,
 		PeriodMonth:     pm,
-		RunHours:        t50EamScmRound2(req.RunHours),
+		RunHours:        httputil.Round2(req.RunHours),
 		FailureCount:    req.FailureCount,
-		DowntimeHours:   t50EamScmRound2(req.DowntimeHours),
+		DowntimeHours:   httputil.Round2(req.DowntimeHours),
 		OilSampleDate:   sd,
-		OilViscosityCst: t50EamScmRound2(req.OilViscosityCst),
-		OilWaterPpm:     t50EamScmRound2(req.OilWaterPpm),
-		IronWearPpm:     t50EamScmRound2(req.IronWearPpm),
-		BearingTempC:    t50EamScmRound2(req.BearingTempC),
+		OilViscosityCst: httputil.Round2(req.OilViscosityCst),
+		OilWaterPpm:     httputil.Round2(req.OilWaterPpm),
+		IronWearPpm:     httputil.Round2(req.IronWearPpm),
+		BearingTempC:    httputil.Round2(req.BearingTempC),
 		FmeaMode:        t50EamScmClip(req.FmeaMode, 250),
 		ActionAdvice:    t50EamScmClip(req.ActionAdvice, 500),
 	}
@@ -1880,11 +1867,11 @@ func (h *H) t50EamScmSupplierCreate(c *gin.Context) {
 		SupplierName:      name,
 		Category:          req.Category,
 		CreditCode:        t50EamScmClip(req.CreditCode, 32),
-		QualityScore:      t50EamScmRound2(req.QualityScore),
-		DeliveryScore:     t50EamScmRound2(req.DeliveryScore),
-		PriceScore:        t50EamScmRound2(req.PriceScore),
-		ServiceScore:      t50EamScmRound2(req.ServiceScore),
-		AnnualContractWan: t50EamScmRound2(math.Max(0, req.AnnualContractWan)),
+		QualityScore:      httputil.Round2(req.QualityScore),
+		DeliveryScore:     httputil.Round2(req.DeliveryScore),
+		PriceScore:        httputil.Round2(req.PriceScore),
+		ServiceScore:      httputil.Round2(req.ServiceScore),
+		AnnualContractWan: httputil.Round2(math.Max(0, req.AnnualContractWan)),
 		ContactName:       t50EamScmClip(req.ContactName, 64),
 	}
 	t50EamScmCalcSupplier(&row, req.FreezeReason)
@@ -1932,10 +1919,10 @@ func (h *H) t50EamScmSupplierRate(c *gin.Context) {
 			return
 		}
 	}
-	row.QualityScore = t50EamScmRound2(req.QualityScore)
-	row.DeliveryScore = t50EamScmRound2(req.DeliveryScore)
-	row.PriceScore = t50EamScmRound2(req.PriceScore)
-	row.ServiceScore = t50EamScmRound2(req.ServiceScore)
+	row.QualityScore = httputil.Round2(req.QualityScore)
+	row.DeliveryScore = httputil.Round2(req.DeliveryScore)
+	row.PriceScore = httputil.Round2(req.PriceScore)
+	row.ServiceScore = httputil.Round2(req.ServiceScore)
 	row.FreezeReason = ""
 	t50EamScmCalcSupplier(&row, req.FreezeReason)
 	if err := h.DB.Save(&row).Error; err != nil {
@@ -2098,10 +2085,10 @@ func (h *H) t50EamScmBiddingCreate(c *gin.Context) {
 		PlantID:        req.PlantID,
 		BidTitle:       title,
 		Category:       req.Category,
-		BudgetCapWan:   t50EamScmRound2(req.BudgetCapWan),
-		WeightTechPct:  t50EamScmRound2(req.WeightTechPct),
-		WeightBizPct:   t50EamScmRound2(req.WeightBizPct),
-		WeightPricePct: t50EamScmRound2(req.WeightPricePct),
+		BudgetCapWan:   httputil.Round2(req.BudgetCapWan),
+		WeightTechPct:  httputil.Round2(req.WeightTechPct),
+		WeightBizPct:   httputil.Round2(req.WeightBizPct),
+		WeightPricePct: httputil.Round2(req.WeightPricePct),
 		ApplicantName:  applicant,
 		BidStatus:      "evaluating",
 		AwardNote:      t50EamScmClip(req.AwardNote, 500),
@@ -2178,8 +2165,8 @@ func (h *H) t50EamScmBiddingAward(c *gin.Context) {
 				row.WinnerCode = evaluated[i].SupplierCode
 				row.WinnerName = evaluated[i].SupplierName
 				row.WinQuoteWan = evaluated[i].QuoteWan
-				row.SaveAmountWan = t50EamScmRound2(row.BudgetCapWan - row.WinQuoteWan)
-				row.SaveRatePct = t50EamScmRound2(row.SaveAmountWan / row.BudgetCapWan * 100.0)
+				row.SaveAmountWan = httputil.Round2(row.BudgetCapWan - row.WinQuoteWan)
+				row.SaveRatePct = httputil.Round2(row.SaveAmountWan / row.BudgetCapWan * 100.0)
 				for j := range evaluated {
 					evaluated[j].IsWinner = (j == i)
 				}
@@ -2301,12 +2288,12 @@ func (h *H) t50EamScmVmiCreate(c *gin.Context) {
 		SpecGrade:      t50EamScmClip(req.SpecGrade, 64),
 		SupplierCode:   supCode,
 		SupplierName:   supName,
-		CurrentStockT:  t50EamScmRound2(req.CurrentStockT),
-		AvgDailyUseT:   t50EamScmRound2(req.AvgDailyUseT),
-		LeadTimeDays:   t50EamScmRound2(req.LeadTimeDays),
-		SafetyDays:     t50EamScmRound2(req.SafetyDays),
-		MaxCapT:        t50EamScmRound2(req.MaxCapT),
-		UnitPriceYuanT: t50EamScmRound2(math.Max(0, req.UnitPriceYuanT)),
+		CurrentStockT:  httputil.Round2(req.CurrentStockT),
+		AvgDailyUseT:   httputil.Round2(req.AvgDailyUseT),
+		LeadTimeDays:   httputil.Round2(req.LeadTimeDays),
+		SafetyDays:     httputil.Round2(req.SafetyDays),
+		MaxCapT:        httputil.Round2(req.MaxCapT),
+		UnitPriceYuanT: httputil.Round2(math.Max(0, req.UnitPriceYuanT)),
 	}
 	t50EamScmCalcVmi(&row)
 	if err := h.DB.Create(&row).Error; err != nil {
@@ -2367,9 +2354,9 @@ func (h *H) t50EamScmVmiReplenish(c *gin.Context) {
 		return
 	}
 	if req.ReceiveNow {
-		row.CurrentStockT = t50EamScmRound2(row.CurrentStockT + req.OrderQtyT)
+		row.CurrentStockT = httputil.Round2(row.CurrentStockT + req.OrderQtyT)
 	} else {
-		row.PendingOrderT = t50EamScmRound2(row.PendingOrderT + req.OrderQtyT)
+		row.PendingOrderT = httputil.Round2(row.PendingOrderT + req.OrderQtyT)
 	}
 	row.LastReplenishDate = bizNow().Format("2006-01-02")
 	t50EamScmCalcVmi(&row)
@@ -2395,9 +2382,9 @@ func (h *H) t50EamScmVmiReplenish(c *gin.Context) {
 					purchaseCode = purchaseCode[:32]
 				}
 			}
-			qty := t50EamScmRound2(req.OrderQtyT)
-			price := t50EamScmRound2(row.UnitPriceYuanT)
-			amt := t50EamScmRound2(req.OrderQtyT * row.UnitPriceYuanT)
+			qty := httputil.Round2(req.OrderQtyT)
+			price := httputil.Round2(row.UnitPriceYuanT)
+			amt := httputil.Round2(req.OrderQtyT * row.UnitPriceYuanT)
 			pr := BizPurchaseReq{
 				Code:        purchaseCode,
 				Title:       t50EamScmClip(fmt.Sprintf("VMI智能补货：%s %.2f 吨", row.ChemName, qty), 255),
@@ -2435,8 +2422,8 @@ func (h *H) t50EamScmVmiReplenish(c *gin.Context) {
 	row.PlantName = t50EamScmPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
 	resp.OK(c, gin.H{
 		"stock":        row,
-		"orderQtyT":    t50EamScmRound2(req.OrderQtyT),
-		"estCostWan":   t50EamScmRound2(req.OrderQtyT * row.UnitPriceYuanT / 10000.0),
+		"orderQtyT":    httputil.Round2(req.OrderQtyT),
+		"estCostWan":   httputil.Round2(req.OrderQtyT * row.UnitPriceYuanT / 10000.0),
 		"receiveMode":  map[bool]string{true: "到罐入库", false: "在途补货"}[req.ReceiveNow],
 		"purchaseCode": purchaseCode,
 	})

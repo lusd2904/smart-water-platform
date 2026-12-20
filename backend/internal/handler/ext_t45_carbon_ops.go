@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"swplatform/internal/dataplatform"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -236,20 +237,6 @@ type t45CarbonInvSnapshot struct {
 }
 
 // ---------------------------------------------------------------- 通用工具函数
-
-func t45CarbonRound2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
-
-func t45CarbonRound4(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10000) / 10000
-}
 
 func t45CarbonClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
@@ -565,11 +552,11 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 			"status":           inv.Status,
 			"statusName":       t45CarbonInvStatusName[inv.Status],
 			"inflowWanM3":      inv.InflowWanM3,
-			"grossTco2e":       t45CarbonRound2(inv.GrossTco2e),
-			"greenOffsetTco2e": t45CarbonRound2(inv.GreenOffsetTco2e),
-			"netTco2e":         t45CarbonRound2(inv.NetTco2e),
-			"intensityKgPerM3": t45CarbonRound4(inv.IntensityKgPerM3),
-			"neutralityPct":    t45CarbonRound2(inv.NeutralityPct),
+			"grossTco2e":       httputil.Round2(inv.GrossTco2e),
+			"greenOffsetTco2e": httputil.Round2(inv.GreenOffsetTco2e),
+			"netTco2e":         httputil.Round2(inv.NetTco2e),
+			"intensityKgPerM3": httputil.Round4(inv.IntensityKgPerM3),
+			"neutralityPct":    httputil.Round2(inv.NeutralityPct),
 		})
 	}
 	sort.Slice(ranking, func(i, j int) bool {
@@ -580,7 +567,7 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 	h.DB.Where("plant_id IN ? AND month = ? AND status = ? AND verified = ?", scopePlantIDs, month, "verified", true).Find(&greenRows)
 	greenBySource := map[string]float64{"pv": 0, "biogas_chp": 0, "heat_pump": 0}
 	for _, g := range greenRows {
-		greenBySource[g.SourceType] = t45CarbonRound2(greenBySource[g.SourceType] + g.AvoidedTco2e)
+		greenBySource[g.SourceType] = httputil.Round2(greenBySource[g.SourceType] + g.AvoidedTco2e)
 	}
 
 	var projs []T45EnergySavingProject
@@ -623,13 +610,13 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 		ag := trendMap[m]
 		pct := 0.0
 		if ag.Gross > 0 {
-			pct = t45CarbonRound2(ag.Offset / ag.Gross * 100)
+			pct = httputil.Round2(ag.Offset / ag.Gross * 100)
 		}
 		trend = append(trend, gin.H{
 			"month":            m,
-			"grossTco2e":       t45CarbonRound2(ag.Gross),
-			"greenOffsetTco2e": t45CarbonRound2(ag.Offset),
-			"netTco2e":         t45CarbonRound2(ag.Net),
+			"grossTco2e":       httputil.Round2(ag.Gross),
+			"greenOffsetTco2e": httputil.Round2(ag.Offset),
+			"netTco2e":         httputil.Round2(ag.Net),
 			"neutralityPct":    pct,
 		})
 	}
@@ -642,14 +629,14 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 		intensityOut  any
 	)
 	if len(invs) > 0 {
-		grossOut = t45CarbonRound2(grossSum)
-		netOut = t45CarbonRound2(netSum)
-		offsetOut = t45CarbonRound2(offsetSum)
+		grossOut = httputil.Round2(grossSum)
+		netOut = httputil.Round2(netSum)
+		offsetOut = httputil.Round2(offsetSum)
 		if grossSum > 0 {
-			neutralityOut = t45CarbonRound2(offsetSum / grossSum * 100)
+			neutralityOut = httputil.Round2(offsetSum / grossSum * 100)
 		}
 		if inflowSum > 0 {
-			intensityOut = t45CarbonRound4(netSum * 0.1 / inflowSum)
+			intensityOut = httputil.Round4(netSum * 0.1 / inflowSum)
 		}
 	}
 
@@ -667,15 +654,15 @@ func (h *H) t45CarbonOverview(c *gin.Context) {
 			"certifiedCount":        certifiedCount,
 			"verifiedGreenCount":    len(greenRows),
 			"projectCount":          len(projs),
-			"verifiedReduceTco2eYr": t45CarbonRound2(verifiedReduce),
+			"verifiedReduceTco2eYr": httputil.Round2(verifiedReduce),
 			"lockedFactorCount":     lockedFactorCount,
 		},
 		"structure": gin.H{
-			"directCh4":     t45CarbonRound2(ch4Sum),
-			"directN2o":     t45CarbonRound2(n2oSum),
-			"indirectPower": t45CarbonRound2(powerSum),
-			"indirectChem":  t45CarbonRound2(chemSum),
-			"greenOffset":   t45CarbonRound2(offsetSum),
+			"directCh4":     httputil.Round2(ch4Sum),
+			"directN2o":     httputil.Round2(n2oSum),
+			"indirectPower": httputil.Round2(powerSum),
+			"indirectChem":  httputil.Round2(chemSum),
+			"greenOffset":   httputil.Round2(offsetSum),
 		},
 		"greenBySource": greenBySource,
 		"plantRanking":  ranking,
@@ -790,12 +777,12 @@ func (h *H) t45CarbonLoadAdsSummary(ctx context.Context, plantIDs []uint, target
 		"month":                  summaryMonth,
 		"statDay":                statDay,
 		"plantCount":             len(plantSet),
-		"monthlyCarbonEmissionT": t45CarbonRound2(monthlyCarbon),
-		"monthlyPowerMwh":        t45CarbonRound2(monthlyPowerMwh),
-		"dailyCarbonEmissionT":   t45CarbonRound2(dailyCarbon),
-		"dailyPowerKwh":          t45CarbonRound2(dailyPowerKwh),
-		"carbonIntensityKgPerT":  t45CarbonRound4(intensity),
-		"avgQualityScore":        t45CarbonRound2(avgQuality),
+		"monthlyCarbonEmissionT": httputil.Round2(monthlyCarbon),
+		"monthlyPowerMwh":        httputil.Round2(monthlyPowerMwh),
+		"dailyCarbonEmissionT":   httputil.Round2(dailyCarbon),
+		"dailyPowerKwh":          httputil.Round2(dailyPowerKwh),
+		"carbonIntensityKgPerT":  httputil.Round4(intensity),
+		"avgQualityScore":        httputil.Round2(avgQuality),
 	}
 }
 
@@ -881,7 +868,7 @@ func (h *H) t45CarbonFactorCreate(c *gin.Context) {
 		VersionTag: ver,
 		Category:   cat,
 		Name:       name,
-		Value:      t45CarbonRound4(in.Value),
+		Value:      httputil.Round4(in.Value),
 		Unit:       unit,
 		SourceDoc:  t45CarbonClip(in.SourceDoc, 128),
 		Status:     "draft",
@@ -934,7 +921,7 @@ func (h *H) t45CarbonFactorUpdate(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "排放因子数值须为非负有效数字")
 			return
 		}
-		updates["value"] = t45CarbonRound4(*in.Value)
+		updates["value"] = httputil.Round4(*in.Value)
 	}
 	if in.Unit != nil {
 		updates["unit"] = t45CarbonClip(*in.Unit, 32)
@@ -1063,7 +1050,7 @@ func (h *H) t45CarbonFactorFork(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "排放因子数值须为非负有效数字")
 			return
 		}
-		val = t45CarbonRound4(*in.Value)
+		val = httputil.Round4(*in.Value)
 	}
 	name := src.Name
 	if strings.TrimSpace(in.Name) != "" {
@@ -1144,9 +1131,9 @@ func (h *H) t45CarbonInvList(c *gin.Context) {
 		"list":  rows,
 		"total": total,
 		"summary": gin.H{
-			"pageGrossTco2e":       t45CarbonRound2(grossAll),
-			"pageGreenOffsetTco2e": t45CarbonRound2(offsetAll),
-			"pageNetTco2e":         t45CarbonRound2(netAll),
+			"pageGrossTco2e":       httputil.Round2(grossAll),
+			"pageGreenOffsetTco2e": httputil.Round2(offsetAll),
+			"pageNetTco2e":         httputil.Round2(netAll),
 		},
 	})
 }
@@ -1240,7 +1227,7 @@ func (h *H) t45CarbonInvCalculate(c *gin.Context) {
 		if err := h.DB.Where("plant_id = ? AND month = ?", in.PlantID, month).Limit(1).Find(&mr).Error; err == nil && mr.ID > 0 {
 			usedMR := false
 			if !hasInflow && mr.InflowTotal != nil {
-				inflowWanM3 = t45CarbonRound4(*mr.InflowTotal / 10000.0)
+				inflowWanM3 = httputil.Round4(*mr.InflowTotal / 10000.0)
 				hasInflow = true
 				usedMR = true
 			}
@@ -1327,15 +1314,15 @@ func (h *H) t45CarbonInvCalculate(c *gin.Context) {
 	}
 
 	// 按已锁定因子分项核算直接排放 + 间接排放
-	directCh4 := t45CarbonRound4(codRemovedT * factors["ch4_cod"].Value)
-	directN2o := t45CarbonRound4(tnRemovedT * factors["n2o_tn"].Value)
-	indirectPower := t45CarbonRound4(powerKwh * factors["grid_power"].Value / 1000.0)
-	pacTco2e := t45CarbonRound4(pacKg * factors["chem_pac"].Value / 1000.0)
-	pamTco2e := t45CarbonRound4(pamKg * factors["chem_pam"].Value / 1000.0)
-	carbonTco2e := t45CarbonRound4(carbonKg * factors["chem_carbon"].Value / 1000.0)
-	naoclTco2e := t45CarbonRound4(naoclKg * factors["chem_naocl"].Value / 1000.0)
-	indirectChem := t45CarbonRound4(pacTco2e + pamTco2e + carbonTco2e + naoclTco2e)
-	gross := t45CarbonRound4(directCh4 + directN2o + indirectPower + indirectChem)
+	directCh4 := httputil.Round4(codRemovedT * factors["ch4_cod"].Value)
+	directN2o := httputil.Round4(tnRemovedT * factors["n2o_tn"].Value)
+	indirectPower := httputil.Round4(powerKwh * factors["grid_power"].Value / 1000.0)
+	pacTco2e := httputil.Round4(pacKg * factors["chem_pac"].Value / 1000.0)
+	pamTco2e := httputil.Round4(pamKg * factors["chem_pam"].Value / 1000.0)
+	carbonTco2e := httputil.Round4(carbonKg * factors["chem_carbon"].Value / 1000.0)
+	naoclTco2e := httputil.Round4(naoclKg * factors["chem_naocl"].Value / 1000.0)
+	indirectChem := httputil.Round4(pacTco2e + pamTco2e + carbonTco2e + naoclTco2e)
+	gross := httputil.Round4(directCh4 + directN2o + indirectPower + indirectChem)
 
 	// 硬门禁：仅计入 status='verified' 且 verified=true 的绿电抵扣
 	var verifiedGreen []T45GreenEnergyLedger
@@ -1353,16 +1340,16 @@ func (h *H) t45CarbonInvCalculate(c *gin.Context) {
 			CertNo:       g.CertNo,
 		})
 	}
-	offset = t45CarbonRound4(offset)
-	net := t45CarbonRound4(gross - offset)
+	offset = httputil.Round4(offset)
+	net := httputil.Round4(gross - offset)
 
 	intensity := 0.0
 	if inflowWanM3 > 0 {
-		intensity = t45CarbonRound4(net * 0.1 / inflowWanM3)
+		intensity = httputil.Round4(net * 0.1 / inflowWanM3)
 	}
 	neutrality := 0.0
 	if gross > 0 {
-		neutrality = t45CarbonRound2(offset / gross * 100.0)
+		neutrality = httputil.Round2(offset / gross * 100.0)
 	}
 
 	factorSnaps := make(map[string]t45CarbonFactorSnap, len(factors))
@@ -1398,14 +1385,14 @@ func (h *H) t45CarbonInvCalculate(c *gin.Context) {
 			InvCode:            fmt.Sprintf("INV-T45-%d-%s", in.PlantID, strings.ReplaceAll(month, "-", "")),
 			PlantID:            in.PlantID,
 			Month:              month,
-			InflowWanM3:        t45CarbonRound4(inflowWanM3),
-			PowerKwh:           t45CarbonRound2(powerKwh),
-			CodRemovedT:        t45CarbonRound2(codRemovedT),
-			TnRemovedT:         t45CarbonRound2(tnRemovedT),
-			PacKg:              t45CarbonRound2(pacKg),
-			PamKg:              t45CarbonRound2(pamKg),
-			CarbonKg:           t45CarbonRound2(carbonKg),
-			NaoclKg:            t45CarbonRound2(naoclKg),
+			InflowWanM3:        httputil.Round4(inflowWanM3),
+			PowerKwh:           httputil.Round2(powerKwh),
+			CodRemovedT:        httputil.Round2(codRemovedT),
+			TnRemovedT:         httputil.Round2(tnRemovedT),
+			PacKg:              httputil.Round2(pacKg),
+			PamKg:              httputil.Round2(pamKg),
+			CarbonKg:           httputil.Round2(carbonKg),
+			NaoclKg:            httputil.Round2(naoclKg),
 			DirectCh4Tco2e:     directCh4,
 			DirectN2oTco2e:     directN2o,
 			IndirectPowerTco2e: indirectPower,
@@ -1424,14 +1411,14 @@ func (h *H) t45CarbonInvCalculate(c *gin.Context) {
 		}
 	} else {
 		updates := map[string]any{
-			"inflow_wan_m3":        t45CarbonRound4(inflowWanM3),
-			"power_kwh":            t45CarbonRound2(powerKwh),
-			"cod_removed_t":        t45CarbonRound2(codRemovedT),
-			"tn_removed_t":         t45CarbonRound2(tnRemovedT),
-			"pac_kg":               t45CarbonRound2(pacKg),
-			"pam_kg":               t45CarbonRound2(pamKg),
-			"carbon_kg":            t45CarbonRound2(carbonKg),
-			"naocl_kg":             t45CarbonRound2(naoclKg),
+			"inflow_wan_m3":        httputil.Round4(inflowWanM3),
+			"power_kwh":            httputil.Round2(powerKwh),
+			"cod_removed_t":        httputil.Round2(codRemovedT),
+			"tn_removed_t":         httputil.Round2(tnRemovedT),
+			"pac_kg":               httputil.Round2(pacKg),
+			"pam_kg":               httputil.Round2(pamKg),
+			"carbon_kg":            httputil.Round2(carbonKg),
+			"naocl_kg":             httputil.Round2(naoclKg),
 			"direct_ch4_tco2e":     directCh4,
 			"direct_n2o_tco2e":     directN2o,
 			"indirect_power_tco2e": indirectPower,
@@ -1613,7 +1600,7 @@ func (h *H) t45CarbonGreenCreate(c *gin.Context) {
 		return
 	}
 	// 硬门禁：物理发电上限校验
-	maxPossible := t45CarbonRound2(in.InstalledKw * t45CarbonHoursPerMonthMax)
+	maxPossible := httputil.Round2(in.InstalledKw * t45CarbonHoursPerMonthMax)
 	if in.GeneratedKwh <= 0 || math.IsNaN(in.GeneratedKwh) || math.IsInf(in.GeneratedKwh, 0) {
 		resp.Fail(c, http.StatusBadRequest, "月发电/等效供能电量须大于 0 kWh")
 		return
@@ -1629,10 +1616,10 @@ func (h *H) t45CarbonGreenCreate(c *gin.Context) {
 		PlantID:        in.PlantID,
 		Month:          month,
 		SourceType:     st,
-		InstalledKw:    t45CarbonRound2(in.InstalledKw),
-		GeneratedKwh:   t45CarbonRound2(in.GeneratedKwh),
+		InstalledKw:    httputil.Round2(in.InstalledKw),
+		GeneratedKwh:   httputil.Round2(in.GeneratedKwh),
 		MaxPossibleKwh: maxPossible,
-		AvoidedTco2e:   t45CarbonRound4(in.GeneratedKwh * gridFactor / 1000.0),
+		AvoidedTco2e:   httputil.Round4(in.GeneratedKwh * gridFactor / 1000.0),
 		CertNo:         t45CarbonClip(in.CertNo, 64),
 		Verified:       false,
 		Status:         "draft",
@@ -1675,7 +1662,7 @@ func (h *H) t45CarbonGreenVerify(c *gin.Context) {
 		certNo = strings.TrimSpace(row.CertNo)
 	}
 	// 硬门禁：物理上限二次复核 + 核证必须有非空绿证编号
-	maxPossible := t45CarbonRound2(row.InstalledKw * t45CarbonHoursPerMonthMax)
+	maxPossible := httputil.Round2(row.InstalledKw * t45CarbonHoursPerMonthMax)
 	if row.GeneratedKwh <= 0 || row.GeneratedKwh > maxPossible {
 		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("月发电量(%.2f kWh)超出装机物理上限(%.2f kWh)，拒绝核证", row.GeneratedKwh, maxPossible))
 		return
@@ -1691,7 +1678,7 @@ func (h *H) t45CarbonGreenVerify(c *gin.Context) {
 	if err := h.DB.Model(&row).Updates(map[string]any{
 		"cert_no":          certNo,
 		"max_possible_kwh": maxPossible,
-		"avoided_tco2e":    t45CarbonRound4(row.GeneratedKwh * gridFactor / 1000.0),
+		"avoided_tco2e":    httputil.Round4(row.GeneratedKwh * gridFactor / 1000.0),
 		"verified":         true,
 		"verified_by":      actor,
 		"verified_at":      &now,
@@ -1793,9 +1780,9 @@ func (h *H) t45CarbonProjCreate(c *gin.Context) {
 		PlantID:               in.PlantID,
 		ProjName:              name,
 		Category:              cat,
-		InvestWan:             t45CarbonRound2(in.InvestWan),
-		ExpectedSaveKwhYr:     t45CarbonRound2(in.ExpectedSaveKwhYr),
-		ExpectedReduceTco2eYr: t45CarbonRound2(in.ExpectedReduceTco2eYr),
+		InvestWan:             httputil.Round2(in.InvestWan),
+		ExpectedSaveKwhYr:     httputil.Round2(in.ExpectedSaveKwhYr),
+		ExpectedReduceTco2eYr: httputil.Round2(in.ExpectedReduceTco2eYr),
 		MrvBasis:              t45CarbonClip(in.MrvBasis, 512),
 		Status:                "planned",
 	}
@@ -1858,14 +1845,14 @@ func (h *H) t45CarbonProjAdvance(c *gin.Context) {
 			resp.Fail(c, http.StatusBadRequest, "实测年节电量不能为负数")
 			return
 		}
-		updates["actual_save_kwh_yr"] = t45CarbonRound2(*in.ActualSaveKwhYr)
+		updates["actual_save_kwh_yr"] = httputil.Round2(*in.ActualSaveKwhYr)
 	}
 	if in.ActualReduceTco2eYr != nil {
 		if *in.ActualReduceTco2eYr < 0 {
 			resp.Fail(c, http.StatusBadRequest, "实测年减排量不能为负数")
 			return
 		}
-		updates["actual_reduce_tco2e_yr"] = t45CarbonRound2(*in.ActualReduceTco2eYr)
+		updates["actual_reduce_tco2e_yr"] = httputil.Round2(*in.ActualReduceTco2eYr)
 	}
 	if in.MrvBasis != nil {
 		updates["mrv_basis"] = t45CarbonClip(*in.MrvBasis, 512)
@@ -1936,8 +1923,8 @@ func (h *H) t45CarbonProjMrvVerify(c *gin.Context) {
 	actor := t45CarbonActor(c)
 	now := bizNow()
 	if err := h.DB.Model(&row).Updates(map[string]any{
-		"actual_save_kwh_yr":     t45CarbonRound2(actualSave),
-		"actual_reduce_tco2e_yr": t45CarbonRound2(actualReduce),
+		"actual_save_kwh_yr":     httputil.Round2(actualSave),
+		"actual_reduce_tco2e_yr": httputil.Round2(actualReduce),
 		"mrv_basis":              basis,
 		"status":                 "verified",
 		"verified_by":            actor,
@@ -2119,8 +2106,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "pv",
 				InstalledKw:    2400,
 				GeneratedKwh:   216500,
-				MaxPossibleKwh: t45CarbonRound2(2400 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(216500 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(2400 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(216500 * gridVal / 1000.0),
 				CertNo:         "SZ-GEC-2026-0101",
 				Verified:       true,
 				VerifiedBy:     "苏州电力交易核证员",
@@ -2134,8 +2121,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "biogas_chp",
 				InstalledKw:    800,
 				GeneratedKwh:   295000,
-				MaxPossibleKwh: t45CarbonRound2(800 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(295000 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(800 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(295000 * gridVal / 1000.0),
 				CertNo:         "SZ-CHP-2026-0102",
 				Verified:       true,
 				VerifiedBy:     "苏州电力交易核证员",
@@ -2149,8 +2136,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "heat_pump",
 				InstalledKw:    600,
 				GeneratedKwh:   182000,
-				MaxPossibleKwh: t45CarbonRound2(600 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(182000 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(600 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(182000 * gridVal / 1000.0),
 				CertNo:         "SZ-HP-2026-0103",
 				Verified:       true,
 				VerifiedBy:     "能源审计师周敏",
@@ -2164,8 +2151,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "pv",
 				InstalledKw:    650,
 				GeneratedKwh:   58400,
-				MaxPossibleKwh: t45CarbonRound2(650 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(58400 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(650 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(58400 * gridVal / 1000.0),
 				CertNo:         "",
 				Verified:       false,
 				Status:         "draft",
@@ -2177,8 +2164,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "pv",
 				InstalledKw:    2400,
 				GeneratedKwh:   198200,
-				MaxPossibleKwh: t45CarbonRound2(2400 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(198200 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(2400 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(198200 * gridVal / 1000.0),
 				CertNo:         "SZ-GEC-2026-0091",
 				Verified:       true,
 				VerifiedBy:     "苏州电力交易核证员",
@@ -2192,8 +2179,8 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 				SourceType:     "biogas_chp",
 				InstalledKw:    600,
 				GeneratedKwh:   164000,
-				MaxPossibleKwh: t45CarbonRound2(600 * t45CarbonHoursPerMonthMax),
-				AvoidedTco2e:   t45CarbonRound4(164000 * gridVal / 1000.0),
+				MaxPossibleKwh: httputil.Round2(600 * t45CarbonHoursPerMonthMax),
+				AvoidedTco2e:   httputil.Round4(164000 * gridVal / 1000.0),
 				CertNo:         "SZ-CHP-2026-0092",
 				Verified:       true,
 				VerifiedBy:     "能源审计师周敏",
@@ -2241,15 +2228,15 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			if tx.Migrator().HasTable(&T29b4MonthlyReport{}) {
 				var mr T29b4MonthlyReport
 				if err := tx.Where("plant_id = ? AND month = ?", pl.ID, monthStr).Limit(1).Find(&mr).Error; err == nil && mr.ID != 0 && mr.InflowTotal != nil && *mr.InflowTotal > 0 {
-					inflowWan = t45CarbonRound2(*mr.InflowTotal / 10000.0)
+					inflowWan = httputil.Round2(*mr.InflowTotal / 10000.0)
 					if mr.PowerTotal != nil && *mr.PowerTotal > 0 {
-						powerKwh = t45CarbonRound2(*mr.PowerTotal)
+						powerKwh = httputil.Round2(*mr.PowerTotal)
 					}
 					if mr.PacTotal != nil && *mr.PacTotal > 0 {
-						pacKg = t45CarbonRound2(*mr.PacTotal)
+						pacKg = httputil.Round2(*mr.PacTotal)
 					}
 					if mr.CarbonTotal != nil && *mr.CarbonTotal > 0 {
-						carbonKg = t45CarbonRound2(*mr.CarbonTotal)
+						carbonKg = httputil.Round2(*mr.CarbonTotal)
 					}
 					sources = append(sources, "t29b4_monthly_reports")
 				}
@@ -2258,23 +2245,23 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 			if inflowWan <= 0 && tx.Migrator().HasTable(&T45EnvExecReport{}) {
 				var er T45EnvExecReport
 				if err := tx.Where("plant_id = ? AND period_type = ? AND period_label = ?", pl.ID, "monthly", monthStr).Limit(1).Find(&er).Error; err == nil && er.ID != 0 && er.InflowWanM3 > 0 {
-					inflowWan = t45CarbonRound2(er.InflowWanM3)
+					inflowWan = httputil.Round2(er.InflowWanM3)
 					sources = append(sources, "t45_env_exec_reports")
 				}
 			}
 			// 优先级 3：按真实产能 × 已过天数 × 负荷率估算（当月绝不超已过天数满负荷）
 			if inflowWan <= 0 {
-				inflowWan = t45CarbonRound2(cap * float64(t45CarbonElapsedDays(monthStr)) * loadFactor)
+				inflowWan = httputil.Round2(cap * float64(t45CarbonElapsedDays(monthStr)) * loadFactor)
 				sources = append(sources, "capacity_elapsed_est")
 			}
 			if powerKwh <= 0 {
-				powerKwh = t45CarbonRound2(inflowWan * 10000.0 * 0.295)
+				powerKwh = httputil.Round2(inflowWan * 10000.0 * 0.295)
 			}
 			if pacKg <= 0 {
-				pacKg = t45CarbonRound2(inflowWan * 10000.0 * 0.013)
+				pacKg = httputil.Round2(inflowWan * 10000.0 * 0.013)
 			}
 			if carbonKg <= 0 {
-				carbonKg = t45CarbonRound2(inflowWan * 10000.0 * 0.015)
+				carbonKg = httputil.Round2(inflowWan * 10000.0 * 0.015)
 			}
 			return
 		}
@@ -2293,20 +2280,20 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 		}
 		for _, sd := range invSeeds {
 			inflow, power, pac, carbon, srcs := t45CarbonResolveMonthData(sd.plant, sd.month, sd.loadFactor)
-			cod := t45CarbonRound2(inflow * 2.10)   // 按平均削减 ~210 mg/L 核算
-			tn := t45CarbonRound2(inflow * 0.28)    // 按平均削减 ~28 mg/L 核算
-			pam := t45CarbonRound2(inflow * 5.0)    // 0.5 mg/L
-			naocl := t45CarbonRound2(inflow * 40.0) // 4.0 mg/L
+			cod := httputil.Round2(inflow * 2.10)   // 按平均削减 ~210 mg/L 核算
+			tn := httputil.Round2(inflow * 0.28)    // 按平均削减 ~28 mg/L 核算
+			pam := httputil.Round2(inflow * 5.0)    // 0.5 mg/L
+			naocl := httputil.Round2(inflow * 40.0) // 4.0 mg/L
 
-			ch4 := t45CarbonRound4(cod * lockedMap["ch4_cod"].Value)
-			n2o := t45CarbonRound4(tn * lockedMap["n2o_tn"].Value)
-			pwr := t45CarbonRound4(power * lockedMap["grid_power"].Value / 1000.0)
-			p1c := t45CarbonRound4(pac * lockedMap["chem_pac"].Value / 1000.0)
-			p2c := t45CarbonRound4(pam * lockedMap["chem_pam"].Value / 1000.0)
-			cb := t45CarbonRound4(carbon * lockedMap["chem_carbon"].Value / 1000.0)
-			nc := t45CarbonRound4(naocl * lockedMap["chem_naocl"].Value / 1000.0)
-			chem := t45CarbonRound4(p1c + p2c + cb + nc)
-			gross := t45CarbonRound4(ch4 + n2o + pwr + chem)
+			ch4 := httputil.Round4(cod * lockedMap["ch4_cod"].Value)
+			n2o := httputil.Round4(tn * lockedMap["n2o_tn"].Value)
+			pwr := httputil.Round4(power * lockedMap["grid_power"].Value / 1000.0)
+			p1c := httputil.Round4(pac * lockedMap["chem_pac"].Value / 1000.0)
+			p2c := httputil.Round4(pam * lockedMap["chem_pam"].Value / 1000.0)
+			cb := httputil.Round4(carbon * lockedMap["chem_carbon"].Value / 1000.0)
+			nc := httputil.Round4(naocl * lockedMap["chem_naocl"].Value / 1000.0)
+			chem := httputil.Round4(p1c + p2c + cb + nc)
+			gross := httputil.Round4(ch4 + n2o + pwr + chem)
 
 			var vGreens []T45GreenEnergyLedger
 			tx.Where("plant_id = ? AND month = ? AND status = ? AND verified = ?", sd.plant.ID, sd.month, "verified", true).Find(&vGreens)
@@ -2322,15 +2309,15 @@ func PolishT45CarbonDemoData(db *gorm.DB) error {
 					CertNo:       g.CertNo,
 				})
 			}
-			offset = t45CarbonRound4(offset)
-			net := t45CarbonRound4(gross - offset)
+			offset = httputil.Round4(offset)
+			net := httputil.Round4(gross - offset)
 			intensity := 0.0
 			if inflow > 0 {
-				intensity = t45CarbonRound4(net * 0.1 / inflow)
+				intensity = httputil.Round4(net * 0.1 / inflow)
 			}
 			neutrality := 0.0
 			if gross > 0 {
-				neutrality = t45CarbonRound2(offset / gross * 100.0)
+				neutrality = httputil.Round2(offset / gross * 100.0)
 			}
 			fSnaps := map[string]t45CarbonFactorSnap{}
 			for cat, f := range lockedMap {

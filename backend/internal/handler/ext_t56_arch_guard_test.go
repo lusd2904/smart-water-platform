@@ -20,7 +20,8 @@ const (
 	// archGuardAutoMigrateCeiling 为 handler 生产文件 AutoMigrate(...) 调用总数的棘轮基线天花板（只许减不许增）。
 	archGuardAutoMigrateCeiling = 130
 	// archGuardRoundFuncCeiling 为 handler 生产文件内重复数值舍入函数定义的棘轮基线天花板（只许减不许增）。
-	archGuardRoundFuncCeiling = 52
+	// T57 轨道 3 由 52 压降至 12（彻底删除 40 个；保留 10 个被 *_test.go 引用的存量函数及 2 个被白名单外文件引用的薄转发 dataRound / ruralRound）。
+	archGuardRoundFuncCeiling = 12
 )
 
 var archGuardRoundFuncPattern = regexp.MustCompile(`^(r[0-9]+|round[0-9]*|[a-zA-Z0-9_]+Round[0-9]*)$`)

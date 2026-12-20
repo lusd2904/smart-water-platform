@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -47,9 +48,9 @@ func ruralPlantScope(c *gin.Context) func(*gorm.DB) *gorm.DB {
 	}
 }
 
+// ruralRound 为同包历史文件（ext_rural_quality.go）保留薄转发包装，统一委托 httputil.Round。
 func ruralRound(v float64, n int) float64 {
-	p := math.Pow(10, float64(n))
-	return math.Round(v*p) / p
+	return httputil.Round(v, n)
 }
 
 // ---------------- R01-R05 扩展数据表（5 张表） ----------------
@@ -193,11 +194,11 @@ func ruralT25Seed(db *gorm.DB) error {
 				}
 				hb := now.Add(-time.Duration(i%5) * time.Minute)
 				offH := 0.0
-				dailyKwh := ruralRound(math.Max(4.5, st.Capacity*0.72*(0.85+r.Float64()*0.3)), 1)
+				dailyKwh := httputil.Round(math.Max(4.5, st.Capacity*0.72*(0.85+r.Float64()*0.3)), 1)
 				zeroDays := 0
 				switch st.Status {
 				case "offline":
-					offH = ruralRound(4+float64(i%9)*7.5, 1)
+					offH = httputil.Round(4+float64(i%9)*7.5, 1)
 					hb = now.Add(-time.Duration(offH * float64(time.Hour)))
 					normDays = 20 + i%7
 					if offH > 24 {
@@ -314,7 +315,7 @@ func ruralT25Seed(db *gorm.DB) error {
 						evs = append(evs, RuralVideoEvent{
 							CameraID: cm.ID, StationID: cm.StationID, PlantID: cm.PlantID,
 							Kind: kinds[i%len(kinds)], Level: 1 + i%2,
-							Confidence: ruralRound(0.84+r.Float64()*0.13, 2),
+							Confidence: httputil.Round(0.84+r.Float64()*0.13, 2),
 							BBox:       "[0.24,0.32,0.36,0.42]",
 							Status:     st,
 							OccurredAt: now.Add(-time.Duration(2+i*5) * time.Hour),
@@ -365,15 +366,15 @@ func ruralSynthPoint(st model.RuralStation, codL, nh3L, tpL float64, t time.Time
 	hi := uint64(supHourIdx(t))
 	f := supCurve[t.Hour()]
 	baseFlow := math.Max(0.2, st.Capacity/24*(st.LoadRate/100))
-	flow = ruralRound(baseFlow*f*(1+0.08*supNoise(uint64(st.ID)*23+1, hi)), 2)
+	flow = httputil.Round(baseFlow*f*(1+0.08*supNoise(uint64(st.ID)*23+1, hi)), 2)
 	scale := 0.55
 	if !st.Compliant {
 		scale = 1.12
 	}
-	cod = ruralRound(math.Max(12, codL*scale*(1+0.12*supNoise(uint64(st.ID)*23+2, hi))), 1)
-	nh3 = ruralRound(math.Max(0.6, nh3L*scale*(1+0.15*supNoise(uint64(st.ID)*23+3, hi))), 2)
-	tp = ruralRound(math.Max(0.12, tpL*scale*(1+0.12*supNoise(uint64(st.ID)*23+4, hi))), 2)
-	kwh = ruralRound(math.Max(0.1, flow*0.95*(1+0.05*supNoise(uint64(st.ID)*23+5, hi))), 2)
+	cod = httputil.Round(math.Max(12, codL*scale*(1+0.12*supNoise(uint64(st.ID)*23+2, hi))), 1)
+	nh3 = httputil.Round(math.Max(0.6, nh3L*scale*(1+0.15*supNoise(uint64(st.ID)*23+3, hi))), 2)
+	tp = httputil.Round(math.Max(0.12, tpL*scale*(1+0.12*supNoise(uint64(st.ID)*23+4, hi))), 2)
+	kwh = httputil.Round(math.Max(0.1, flow*0.95*(1+0.05*supNoise(uint64(st.ID)*23+5, hi))), 2)
 	if st.Status == "fault" {
 		kwh = 0
 		q = 6
@@ -1267,7 +1268,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 			if !hbOnline {
 				offH := 0.0
 				if !hbAsOf.IsZero() {
-					offH = ruralRound(math.Max(0, now.Sub(hbAsOf).Hours()), 1)
+					offH = httputil.Round(math.Max(0, now.Sub(hbAsOf).Hours()), 1)
 				}
 				if offH > 24 {
 					off24N++
@@ -1354,13 +1355,13 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	for _, t := range townOrder {
 		ta := townMap[t]
 		if ta.ExpDays > 0 && ta.MissingStats == 0 {
-			ta.RunRate = ruralRound(float64(ta.NormDays)/float64(ta.ExpDays)*100, 1)
+			ta.RunRate = httputil.Round(float64(ta.NormDays)/float64(ta.ExpDays)*100, 1)
 		} else {
 			ta.RunRate = nil
 		}
 		var passMeta gin.H
 		if ta.Tested > 0 {
-			ta.PassRate = ruralRound(float64(ta.Compliant)/float64(ta.Tested)*100, 1)
+			ta.PassRate = httputil.Round(float64(ta.Compliant)/float64(ta.Tested)*100, 1)
 			staleWin := 180 * 24 * time.Hour
 			if ta.CompAllIoT {
 				staleWin = 15 * time.Minute
@@ -1371,7 +1372,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 			passMeta = t29rurMeta("missing", time.Time{}, 0)
 		}
 		if ta.FixCount > 0 {
-			ta.AvgFixH = ruralRound(ta.FixSumH/float64(ta.FixCount), 1)
+			ta.AvgFixH = httputil.Round(ta.FixSumH/float64(ta.FixCount), 1)
 		} else {
 			ta.AvgFixH = nil
 		}
@@ -1403,7 +1404,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 		sa := stdMap[lv]
 		var passMeta gin.H
 		if sa.Tested > 0 {
-			sa.PassRate = ruralRound(float64(sa.Compliant)/float64(sa.Tested)*100, 1)
+			sa.PassRate = httputil.Round(float64(sa.Compliant)/float64(sa.Tested)*100, 1)
 			staleWin := 180 * 24 * time.Hour
 			if sa.CompAllIoT {
 				staleWin = 15 * time.Minute
@@ -1434,33 +1435,33 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	nTot := float64(len(stations))
 	var normalRunRate any
 	if runComplete && totExp > 0 {
-		normalRunRate = ruralRound(float64(totNorm)/float64(totExp)*100, 1)
+		normalRunRate = httputil.Round(float64(totNorm)/float64(totExp)*100, 1)
 	}
 	var avgRespH, avgFixH, fix24Rate any
 	if fRespN > 0 {
-		avgRespH = ruralRound(sumRespH/float64(fRespN), 1)
+		avgRespH = httputil.Round(sumRespH/float64(fRespN), 1)
 	}
 	if fFixN > 0 {
-		avgFixH = ruralRound(sumFixH/float64(fFixN), 1)
-		fix24Rate = ruralRound(float64(fFix24N)/float64(fFixN)*100, 1)
+		avgFixH = httputil.Round(sumFixH/float64(fFixN), 1)
+		fix24Rate = httputil.Round(float64(fFix24N)/float64(fFixN)*100, 1)
 	}
 	var camRate any
 	if len(cams) > 0 {
-		camRate = ruralRound(float64(camOnline)/float64(len(cams))*100, 1)
+		camRate = httputil.Round(float64(camOnline)/float64(len(cams))*100, 1)
 	}
 	var avgLoad any
 	if nTot > 0 {
-		avgLoad = ruralRound(loadSum/nTot, 1)
+		avgLoad = httputil.Round(loadSum/nTot, 1)
 	}
 	instantRunRate := any(nil)
 	compliantRate := any(nil)
 	overallOnlineRate := any(nil)
 	if nTot > 0 {
-		instantRunRate = ruralRound(float64(runN)/nTot*100, 1)
-		overallOnlineRate = ruralRound(float64(onlineN)/nTot*100, 1)
+		instantRunRate = httputil.Round(float64(runN)/nTot*100, 1)
+		overallOnlineRate = httputil.Round(float64(onlineN)/nTot*100, 1)
 	}
 	if testedN > 0 {
-		compliantRate = ruralRound(float64(compN)/float64(testedN)*100, 1)
+		compliantRate = httputil.Round(float64(compN)/float64(testedN)*100, 1)
 	}
 
 	compStaleWin := 180 * 24 * time.Hour
@@ -1473,7 +1474,7 @@ func (h *H) ruralT25Overview(c *gin.Context) {
 	}
 
 	kpi := gin.H{
-		"total": len(stations), "capacity": ruralRound(capSum, 0), "households": hhSum, "avgLoad": avgLoad,
+		"total": len(stations), "capacity": httputil.Round(capSum, 0), "households": hhSum, "avgLoad": avgLoad,
 		"runningCount": runN, "instantRunRate": instantRunRate, "normalRunRate": normalRunRate,
 		"normalDays": totNorm, "expectedDays": totExp,
 		"compliantCount": compN, "compliantRate": compliantRate,
@@ -1644,7 +1645,7 @@ func (h *H) ruralT25Geo(c *gin.Context) {
 				} else {
 					effStatus = "offline"
 					if hb.AsOf != nil {
-						offlineHours = ruralRound(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
+						offlineHours = httputil.Round(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
 					}
 				}
 			}
@@ -1866,12 +1867,12 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		passRate := 0.0
 		if a.TestedStations > 0 {
 			passRate = float64(a.TestedPass) / float64(a.TestedStations) * 100
-			passValue = ruralRound(passRate, 1)
+			passValue = httputil.Round(passRate, 1)
 			compliantValue = a.TestedPass
 		}
 		var inspectRate any
 		if a.InspectPlan > 0 {
-			inspectRate = ruralRound(float64(a.InspectDone)/float64(a.InspectPlan)*100, 1)
+			inspectRate = httputil.Round(float64(a.InspectDone)/float64(a.InspectPlan)*100, 1)
 		}
 		var allMet any
 		if inspectRate != nil && passValue != nil && a.Contracts > 0 && a.Stations > 0 && a.ExpDays > 0 && a.MissingStats == 0 {
@@ -1879,18 +1880,18 @@ func (h *H) ruralT25Vendors(c *gin.Context) {
 		}
 		var respH, fixH any
 		if a.NResp > 0 {
-			respH = ruralRound(a.RespH/float64(a.NResp), 1)
+			respH = httputil.Round(a.RespH/float64(a.NResp), 1)
 		}
 		if a.NFix > 0 {
-			fixH = ruralRound(a.FixH/float64(a.NFix), 1)
+			fixH = httputil.Round(a.FixH/float64(a.NFix), 1)
 		}
 		var runValue any
 		if a.ExpDays > 0 && a.MissingStats == 0 {
-			runValue = ruralRound(runRate, 1)
+			runValue = httputil.Round(runRate, 1)
 		}
 		var onlineRate any
 		if a.Stations > 0 {
-			onlineRate = ruralRound(float64(a.Online)/float64(a.Stations)*100, 1)
+			onlineRate = httputil.Round(float64(a.Online)/float64(a.Stations)*100, 1)
 		}
 		row := gin.H{
 			"vendor":            a.Vendor,
@@ -2002,7 +2003,7 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 	var runPct any
 	runRateMeta := t29rurMeta("missing", time.Time{}, 0)
 	if hasRunStat && rs.ExpectedDays > 0 {
-		runPct = ruralRound(float64(rs.NormalDays)/float64(rs.ExpectedDays)*100, 1)
+		runPct = httputil.Round(float64(rs.NormalDays)/float64(rs.ExpectedDays)*100, 1)
 		runRateMeta = t29rurMeta("seed", rs.LastHeartbeat, 15*time.Minute)
 	}
 
@@ -2037,7 +2038,7 @@ func (h *H) ruralT25StationDetail(c *gin.Context) {
 			} else {
 				st.Status = "offline"
 				if hb.AsOf != nil {
-					runStat["offlineHours"] = ruralRound(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
+					runStat["offlineHours"] = httputil.Round(math.Max(0, now.Sub(*hb.AsOf).Hours()), 1)
 				}
 			}
 		}

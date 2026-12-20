@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
 
@@ -244,8 +245,6 @@ func (h *H) registerT41SludgeChem(a *gin.RouterGroup) {
 
 // ---------------------------------------------------------------- 工具函数
 
-func t41SludgeRound2(v float64) float64 { return math.Round(v*100) / 100 }
-
 func t41SludgeActorName(b *bizCtx) string {
 	if s := strings.TrimSpace(b.User.Name); s != "" {
 		return s
@@ -278,8 +277,8 @@ func t41CalcSludgeWeights(gross, tare, moisturePct float64) (netKg, dryKg float6
 	if moisturePct < 0 || moisturePct > 100 {
 		return 0, 0, errors.New("含水率必须在 0% 至 100% 之间")
 	}
-	netKg = t41SludgeRound2(gross - tare)
-	dryKg = t41SludgeRound2(netKg * (1.0 - moisturePct/100.0))
+	netKg = httputil.Round2(gross - tare)
+	dryKg = httputil.Round2(netKg * (1.0 - moisturePct/100.0))
 	return netKg, dryKg, nil
 }
 
@@ -290,7 +289,7 @@ func t41CalcSludgeDiffPct(outNet, receipt float64) (float64, error) {
 	if receipt <= 0 {
 		return 0, errors.New("签收回执净重必须大于 0")
 	}
-	return t41SludgeRound2(math.Abs(receipt-outNet) / outNet * 100.0), nil
+	return httputil.Round2(math.Abs(receipt-outNet) / outNet * 100.0), nil
 }
 
 func t41DecorateSludge(m *T41SludgeManifest, names map[uint]string) {
@@ -424,8 +423,8 @@ func (h *H) t41SludgeList(c *gin.Context) {
 			"pendingVerify": pendingVerifyCount,
 			"diffAlert":     diffAlertCount,
 			"archived":      archivedCount,
-			"totalNetKg":    t41SludgeRound2(sumAgg.TotalNetKg),
-			"totalDryKg":    t41SludgeRound2(sumAgg.TotalDryKg),
+			"totalNetKg":    httputil.Round2(sumAgg.TotalNetKg),
+			"totalDryKg":    httputil.Round2(sumAgg.TotalDryKg),
 			"diffThreshold": t41SludgeDiffThresholdPct,
 		},
 	})
@@ -480,10 +479,10 @@ func (h *H) t41SludgeCreate(c *gin.Context) {
 		ManifestNo:     t41GenNo("SL"),
 		PlantID:        in.PlantID,
 		SludgeType:     in.SludgeType,
-		GrossWeightKg:  t41SludgeRound2(in.GrossWeightKg),
-		TareWeightKg:   t41SludgeRound2(in.TareWeightKg),
+		GrossWeightKg:  httputil.Round2(in.GrossWeightKg),
+		TareWeightKg:   httputil.Round2(in.TareWeightKg),
 		OutNetWeightKg: netKg,
-		MoisturePct:    t41SludgeRound2(in.MoisturePct),
+		MoisturePct:    httputil.Round2(in.MoisturePct),
 		DrySolidsKg:    dryKg,
 		CarrierPlate:   strings.TrimSpace(in.CarrierPlate),
 		GpsTrackNo:     strings.TrimSpace(in.GpsTrackNo),
@@ -563,10 +562,10 @@ func (h *H) t41SludgeUpdate(c *gin.Context) {
 	}
 	m.GpsTrackNo = strings.TrimSpace(in.GpsTrackNo)
 	m.Remark = strings.TrimSpace(in.Remark)
-	m.GrossWeightKg = t41SludgeRound2(in.GrossWeightKg)
-	m.TareWeightKg = t41SludgeRound2(in.TareWeightKg)
+	m.GrossWeightKg = httputil.Round2(in.GrossWeightKg)
+	m.TareWeightKg = httputil.Round2(in.TareWeightKg)
 	m.OutNetWeightKg = netKg
-	m.MoisturePct = t41SludgeRound2(in.MoisturePct)
+	m.MoisturePct = httputil.Round2(in.MoisturePct)
 	m.DrySolidsKg = dryKg
 
 	// 若已录入回执，同步重算偏差率并在超出红线时重置旧复核
@@ -648,7 +647,7 @@ func (h *H) t41SludgeReceive(c *gin.Context) {
 		return
 	}
 	now := bizNow()
-	rcpt := t41SludgeRound2(in.ReceiptWeightKg)
+	rcpt := httputil.Round2(in.ReceiptWeightKg)
 	m.ReceiptWeightKg = &rcpt
 	m.DiffPct = &diffPct
 	m.InAt = &now
@@ -805,17 +804,17 @@ func t41ComputeReconcile(beginKg, inKg, endKg, purityPct float64, scadaKg *float
 	if purityPct <= 0 || purityPct > 100 {
 		return 0, 0, nil, errors.New("药剂有效成分含量必须在 0% 至 100% 之间")
 	}
-	bookUsed = t41SludgeRound2(beginKg + inKg - endKg)
+	bookUsed = httputil.Round2(beginKg + inKg - endKg)
 	if bookUsed < 0 {
 		return 0, 0, nil, errors.New("账面实耗（期初+入库-期末）不能为负数，请核对盘点数据")
 	}
-	pureUsed = t41SludgeRound2(bookUsed * purityPct / 100.0)
+	pureUsed = httputil.Round2(bookUsed * purityPct / 100.0)
 	if scadaKg != nil {
 		if *scadaKg < 0 {
 			return 0, 0, nil, errors.New("SCADA 计量消耗不能为负数")
 		}
 		if *scadaKg > 0 {
-			vp := t41SludgeRound2((bookUsed - *scadaKg) / *scadaKg * 100.0)
+			vp := httputil.Round2((bookUsed - *scadaKg) / *scadaKg * 100.0)
 			varPct = &vp
 		}
 	}
@@ -874,8 +873,8 @@ func (h *H) t41ChemReconcileList(c *gin.Context) {
 			"reconciled":   reconciledCount,
 			"draft":        draftCount,
 			"varianceWarn": varianceWarnCount,
-			"totalBookKg":  t41SludgeRound2(agg.TotalBookKg),
-			"totalPureKg":  t41SludgeRound2(agg.TotalPureKg),
+			"totalBookKg":  httputil.Round2(agg.TotalBookKg),
+			"totalPureKg":  httputil.Round2(agg.TotalPureKg),
 		},
 	})
 }
@@ -933,7 +932,7 @@ func (h *H) t41ChemReconcileCreate(c *gin.Context) {
 	}
 	var scadaVal *float64
 	if in.ScadaMeterKg != nil {
-		v := t41SludgeRound2(*in.ScadaMeterKg)
+		v := httputil.Round2(*in.ScadaMeterKg)
 		scadaVal = &v
 	}
 	rec := T41ChemReconcile{
@@ -941,10 +940,10 @@ func (h *H) t41ChemReconcileCreate(c *gin.Context) {
 		PeriodMonth:  pm,
 		ChemCode:     spec.Code,
 		ChemName:     chemName,
-		PurityPct:    t41SludgeRound2(purity),
-		BeginStockKg: t41SludgeRound2(in.BeginStockKg),
-		InStockKg:    t41SludgeRound2(in.InStockKg),
-		EndStockKg:   t41SludgeRound2(in.EndStockKg),
+		PurityPct:    httputil.Round2(purity),
+		BeginStockKg: httputil.Round2(in.BeginStockKg),
+		InStockKg:    httputil.Round2(in.InStockKg),
+		EndStockKg:   httputil.Round2(in.EndStockKg),
 		BookUsedKg:   bookUsed,
 		PureUsedKg:   pureUsed,
 		ScadaMeterKg: scadaVal,
@@ -1002,14 +1001,14 @@ func (h *H) t41ChemReconcileUpdate(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	rec.PurityPct = t41SludgeRound2(purity)
-	rec.BeginStockKg = t41SludgeRound2(in.BeginStockKg)
-	rec.InStockKg = t41SludgeRound2(in.InStockKg)
-	rec.EndStockKg = t41SludgeRound2(in.EndStockKg)
+	rec.PurityPct = httputil.Round2(purity)
+	rec.BeginStockKg = httputil.Round2(in.BeginStockKg)
+	rec.InStockKg = httputil.Round2(in.InStockKg)
+	rec.EndStockKg = httputil.Round2(in.EndStockKg)
 	rec.BookUsedKg = bookUsed
 	rec.PureUsedKg = pureUsed
 	if in.ScadaMeterKg != nil {
-		v := t41SludgeRound2(*in.ScadaMeterKg)
+		v := httputil.Round2(*in.ScadaMeterKg)
 		rec.ScadaMeterKg = &v
 	} else {
 		rec.ScadaMeterKg = nil
@@ -1113,7 +1112,7 @@ func (h *H) t41DualLockList(c *gin.Context) {
 			"pending":     pendingCount,
 			"issued":      issuedCount,
 			"rejected":    rejectedCount,
-			"issuedQtyKg": t41SludgeRound2(issuedQty),
+			"issuedQtyKg": httputil.Round2(issuedQty),
 		},
 	})
 }
@@ -1186,7 +1185,7 @@ func (h *H) t41DualLockCreate(c *gin.Context) {
 		MaterialID:   in.MaterialID,
 		MaterialName: matName,
 		ChemName:     chemName,
-		QuantityKg:   t41SludgeRound2(in.QuantityKg),
+		QuantityKg:   httputil.Round2(in.QuantityKg),
 		Purpose:      strings.TrimSpace(in.Purpose),
 		ApplicantID:  b.sc.UserID,
 		Applicant:    t41SludgeActorName(b),
@@ -1373,7 +1372,7 @@ func (h *H) t41WoPickCreate(c *gin.Context) {
 	}
 
 	actor := t41SludgeActorName(b)
-	qty := t41SludgeRound2(in.Qty)
+	qty := httputil.Round2(in.Qty)
 	var (
 		pick                T41WoMaterialPick
 		txn                 BizMaterialTxn
@@ -1434,7 +1433,7 @@ func (h *H) t41WoPickCreate(c *gin.Context) {
 		if err := tx.Select("id, stock").First(&updatedMat, mat.ID).Error; err != nil {
 			return err
 		}
-		stockAfter := t41SludgeRound2(updatedMat.Stock)
+		stockAfter := httputil.Round2(updatedMat.Stock)
 
 		// 写入真实 BizMaterialTxn 出库流水
 		purpose := fmt.Sprintf("工单领料 %s %s", wo.Code, wo.Title)
@@ -1452,7 +1451,7 @@ func (h *H) t41WoPickCreate(c *gin.Context) {
 			Kind:       "out",
 			Qty:        qty,
 			Price:      mat.Price,
-			Amount:     t41SludgeRound2(qty * mat.Price),
+			Amount:     httputil.Round2(qty * mat.Price),
 			After:      stockAfter,
 			Purpose:    purpose,
 			OperatorID: b.sc.UserID,
@@ -1484,7 +1483,7 @@ func (h *H) t41WoPickCreate(c *gin.Context) {
 				if replenishQty < 1 {
 					replenishQty = 1
 				}
-				amount := t41SludgeRound2(replenishQty * mat.Price)
+				amount := httputil.Round2(replenishQty * mat.Price)
 				orgPath := wo.OrgPath
 				if orgPath == "" {
 					var o model.Org

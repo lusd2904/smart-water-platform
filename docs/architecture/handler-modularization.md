@@ -12,7 +12,7 @@
 | 测试源文件 | **154** 个 | `internal/handler/*_test.go`，总计 **55,498** 行 |
 | 显式 `TableName()` 业务表 | **348** 张 | 分散在各 `ext_*.go` 文件中（另含 `internal/model` 下的核心表） |
 | `AutoMigrate(...)` 调用 | **130** 处 | 散落于 `init()` / 路由注册回调及业务方法内，导致启动期 DDL 与测试耦合 |
-| 重复数值舍入函数 | **52** 个 | 如 `r1` / `r2` / `round` / `t4x*Round*` 等跨文件复制粘贴定义 |
+| 重复数值舍入函数 | **12** 个 | T57 已从 **52** 个压降至 **12** 个（降幅 76.9%）：删除 40 个私有重复函数，保留 10 个被 `*_test.go` 直接引用的函数与 2 个被白名单外文件引用的薄转发包装（`dataRound` / `ruralRound`） |
 | `init()` 中 `log.Fatal`/`os.Exit` | **0** 处 | 已由静态守护测试永久锁定为 0 |
 
 主要痛点：
@@ -36,7 +36,8 @@
 | `internal/domain/ai` | 跨域智能问答、大模型协同、知识库 RAG、预警诊断代理 | 4 个文件 / ~2,971 行 |
 | `internal/domain/dataplatform` | 数据中台、指标语义层、ELT/ADS 汇算、政企报表与考核评价 | 10 个文件 / ~7,486 行 |
 | `internal/domain/iot` | IoT 网关、MQTT/Modbus 接入、测点与视频联动、时序与设备模型 | 17 个文件 / ~15,136 行 |
-| `internal/domain/biz` | 资产台账 EAM、供应链 SCM、预算合同 PPP、安全 HSE/ESG、外勤移动作业与公众服务 | 31 个文件 / ~40,208 行 |
+| `internal/domain/publicopen` | 免登录公众服务安全原语（滑动窗口限流、请求体限制、手机号后四位常量时间核验与脱敏） | **已于 T57 抽离首个领域子包**（`limiter.go` + `limiter_test.go`） |
+| `internal/domain/biz` | 资产台账 EAM、供应链 SCM、预算合同 PPP、安全 HSE/ESG、外勤移动作业与公众服务后台 | 31 个文件 / ~40,208 行 |
 
 > 说明：其余约 35 个公共基础文件（鉴权、组织树、导航、通用底座、未归类扩展）保留在 `internal/handler` 核心或逐步下沉至共享底座。
 
@@ -84,11 +85,11 @@
 
 1. **零容忍**：禁止任何 `handler` 生产文件的 `init()` 函数体内出现 `log.Fatal`、`log.Fatalf` 或 `os.Exit`。
 2. **`AutoMigrate` 棘轮**：基线天花板锁定为 **130** 处，只许减不许增。
-3. **重复舍入函数棘轮**：正则 `^(r[0-9]+|round[0-9]*|[a-zA-Z0-9_]+Round[0-9]*)$` 匹配的函数定义总数基线天花板锁定为 **52** 个，只许减不许增。
+3. **重复舍入函数棘轮**：正则 `^(r[0-9]+|round[0-9]*|[a-zA-Z0-9_]+Round[0-9]*)$` 匹配的函数定义总数基线天花板已于 T57 从 **52** 压降至 **12** 个（降幅 76.9%），只许减不许增。
 
 ### 分阶段推进节奏
 
 1. **阶段 A（已完成 / T56 轨道 2）**：落地 `httputil`、`testutil`、`common_helpers.go`、`ckValidRates` 30s 缓存与三项 AST 棘轮守护。
-2. **阶段 B（高频热路径治理）**：逐批将存量 52 个私有舍入函数改为调用 `httputil.Round*` 并同步下调 `archGuardRoundFuncCeiling`；为驾驶舱、综合总览等慢 SQL 补齐缓存与索引。
+2. **阶段 B（首轮已完成 / T57 轨道 3）**：已抽离首个领域子包 `internal/domain/publicopen`（并发安全滑动窗口限流器、双维度 429 限流中间件、413 请求体限制中间件、恒定时间手机号后四位核验与脱敏，并在 `ext_public_open.go` 仅保留同包历史文件所需的薄转发包装）；清理 35 个生产文件中的重复舍入函数（删除 40 个、将 `dataRound`/`ruralRound` 转为 `httputil.Round` 薄转发，替换 1,366 处调用点），将 `archGuardRoundFuncCeiling` 由 `52` 压降至 `12`（降幅 76.9%）。后续随白名单放开继续收口剩余 12 个函数与慢 SQL 治理。
 3. **阶段 C（迁移收口）**：建立 `backend/migrations/` 基线脚本，按业务域逐步迁出 130 处 `AutoMigrate()` 并下调 `archGuardAutoMigrateCeiling`。
-4. **阶段 D（域子包拆解）**：按独立性由高到低依次迁移 `ai` → `dataplatform` → `hydro` → `iot` → `wwtp` → `drainage` → `supply` → `cockpit` → `biz`，每次迁出一个域并在 `internal/handler` 保留薄路由注册胶水层，确保外部 API 契约零破坏。
+4. **阶段 D（域子包拆解）**：继首个子包 `publicopen` 落地后，按独立性由高到低依次迁移 `ai` → `dataplatform` → `hydro` → `iot` → `wwtp` → `drainage` → `supply` → `cockpit` → `biz`，每次迁出一个域并在 `internal/handler` 保留薄路由注册胶水层，确保外部 API 契约零破坏。

@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -271,14 +272,6 @@ var (
 
 // ---------------------------------------------------------------- 纯数学与通用辅助函数
 
-func t50WwtpDeepRound(v float64, dec int) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	p := math.Pow(10, float64(dec))
-	return math.Round(v*p) / p
-}
-
 func t50WwtpDeepClip(s string, maxRunes int) string {
 	r := []rune(strings.TrimSpace(s))
 	if len(r) <= maxRunes {
@@ -403,10 +396,10 @@ type t50WwtpDeepSurchargeResult struct {
 func t50WwtpDeepCalcSurcharge(vol, basePrice, stdCod, stdNh3, measCod, measNh3 float64, featureHit bool) t50WwtpDeepSurchargeResult {
 	var codR, nh3R float64
 	if stdCod > 0 {
-		codR = t50WwtpDeepRound(measCod/stdCod, 3)
+		codR = httputil.Round(measCod/stdCod, 3)
 	}
 	if stdNh3 > 0 {
-		nh3R = t50WwtpDeepRound(measNh3/stdNh3, 3)
+		nh3R = httputil.Round(measNh3/stdNh3, 3)
 	}
 	maxR := math.Max(codR, nh3R)
 
@@ -436,9 +429,9 @@ func t50WwtpDeepCalcSurcharge(vol, basePrice, stdCod, stdNh3, measCod, measNh3 f
 		tierLabel = "轻度超标 ≤1.5倍（1.30倍阶梯加价）"
 	}
 
-	baseFee := t50WwtpDeepRound(vol*basePrice, 2)
-	totalFee := t50WwtpDeepRound(baseFee*factor, 2)
-	penaltyFee := t50WwtpDeepRound(totalFee-baseFee, 2)
+	baseFee := httputil.Round(vol*basePrice, 2)
+	totalFee := httputil.Round(baseFee*factor, 2)
+	penaltyFee := httputil.Round(totalFee-baseFee, 2)
 
 	formula := fmt.Sprintf("基础费 = %.1f m³ × %.2f 元/m³ = %.2f 元；惩罚系数 = %.2f（COD比 %.2f，NH3-N比 %.2f，特征因子超标=%v）；加价罚金 = %.2f × (%.2f - 1) = %.2f 元；合计 = %.2f 元",
 		vol, basePrice, baseFee, factor, codR, nh3R, featureHit, baseFee, factor, penaltyFee, totalFee)
@@ -446,7 +439,7 @@ func t50WwtpDeepCalcSurcharge(vol, basePrice, stdCod, stdNh3, measCod, measNh3 f
 	return t50WwtpDeepSurchargeResult{
 		CodRatio:        codR,
 		Nh3Ratio:        nh3R,
-		MaxRatio:        t50WwtpDeepRound(maxR, 3),
+		MaxRatio:        httputil.Round(maxR, 3),
 		SurchargeFactor: factor,
 		TriggerCutoff:   cutoff,
 		TierLabel:       tierLabel,
@@ -481,7 +474,7 @@ func t50WwtpDeepCalcMembraneHealth(stage, installDate string, designLifeYears, b
 		if d > 100 {
 			d = 100
 		}
-		decayPct = t50WwtpDeepRound(d, 2)
+		decayPct = httputil.Round(d, 2)
 	}
 
 	designMonths := designLifeYears * 12.0
@@ -523,7 +516,7 @@ func t50WwtpDeepCalcMembraneHealth(stage, installDate string, designLifeYears, b
 			remMonths = 0
 		}
 	}
-	remMonths = t50WwtpDeepRound(remMonths, 1)
+	remMonths = httputil.Round(remMonths, 1)
 
 	warnTmp, critTmp := t50WwtpDeepTmpThresholds(stage)
 	switch {
@@ -551,19 +544,19 @@ func t50WwtpDeepCalcCipRecovery(basePerm, permBefore, permAfter float64) float64
 	if r > 120 {
 		r = 120
 	}
-	return t50WwtpDeepRound(r, 2)
+	return httputil.Round(r, 2)
 }
 
 func t50WwtpDeepCalcSludgeMetrics(route string, wetIn, moistIn, wetOut, moistOut, heatVal, unitPriceDry float64) (dryIn, dryOut, diffPct, settleWan, carbonTco2e, reductionPct float64) {
-	dryIn = t50WwtpDeepRound(wetIn*(100.0-moistIn)/100.0, 2)
-	dryOut = t50WwtpDeepRound(wetOut*(100.0-moistOut)/100.0, 2)
+	dryIn = httputil.Round(wetIn*(100.0-moistIn)/100.0, 2)
+	dryOut = httputil.Round(wetOut*(100.0-moistOut)/100.0, 2)
 	if dryIn > 0 {
-		diffPct = t50WwtpDeepRound(math.Abs(dryIn-dryOut)/dryIn*100.0, 2)
+		diffPct = httputil.Round(math.Abs(dryIn-dryOut)/dryIn*100.0, 2)
 	}
 	if wetIn > 0 {
-		reductionPct = t50WwtpDeepRound((wetIn-wetOut)/wetIn*100.0, 2)
+		reductionPct = httputil.Round((wetIn-wetOut)/wetIn*100.0, 2)
 	}
-	settleWan = t50WwtpDeepRound(dryOut*unitPriceDry/10000.0, 2)
+	settleWan = httputil.Round(dryOut*unitPriceDry/10000.0, 2)
 
 	coef := 0.30
 	switch route {
@@ -576,7 +569,7 @@ func t50WwtpDeepCalcSludgeMetrics(route string, wetIn, moistIn, wetOut, moistOut
 	case "compost_soil":
 		coef = 0.36
 	}
-	carbonTco2e = t50WwtpDeepRound(dryOut*coef, 2)
+	carbonTco2e = httputil.Round(dryOut*coef, 2)
 	return
 }
 
@@ -633,7 +626,7 @@ func t50WwtpDeepFillSludge(r *T50SludgeDisposal, pm map[uint]string) {
 	r.StatusName = t50WwtpDeepBatchStatusName[r.BatchStatus]
 	r.StandardRef = t50WwtpDeepRouteStd[r.DisposalRoute]
 	if r.WetWeightInT > 0 {
-		r.ReductionRatePct = t50WwtpDeepRound((r.WetWeightInT-r.WetWeightOutT)/r.WetWeightInT*100.0, 2)
+		r.ReductionRatePct = httputil.Round((r.WetWeightInT-r.WetWeightOutT)/r.WetWeightInT*100.0, 2)
 	}
 	r.MassWarn = r.DryMassDiffPct > 5.0
 	r.MassCritical = r.DryMassDiffPct > 8.0
@@ -782,8 +775,8 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 	for _, a := range entMap {
 		entSeries = append(entSeries, map[string]any{
 			"enterpriseName": a.Name,
-			"baseFeeYuan":    t50WwtpDeepRound(a.Base, 2),
-			"penaltyFeeYuan": t50WwtpDeepRound(a.Penalty, 2),
+			"baseFeeYuan":    httputil.Round(a.Base, 2),
+			"penaltyFeeYuan": httputil.Round(a.Penalty, 2),
 			"maxFactor":      a.MaxFac,
 		})
 	}
@@ -828,7 +821,7 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 	})
 	avgDecay := 0.0
 	if len(trains) > 0 {
-		avgDecay = t50WwtpDeepRound(decaySum/float64(len(trains)), 2)
+		avgDecay = httputil.Round(decaySum/float64(len(trains)), 2)
 	}
 	var cipRecSum float64
 	var lowRecoveryCipCount int
@@ -840,7 +833,7 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 	}
 	avgCipRecovery := 0.0
 	if len(cips) > 0 {
-		avgCipRecovery = t50WwtpDeepRound(cipRecSum/float64(len(cips)), 2)
+		avgCipRecovery = httputil.Round(cipRecSum/float64(len(cips)), 2)
 	}
 
 	// 污泥干基质量守恒 KPI & 图表序列
@@ -896,17 +889,17 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 	massComplianceRate := 0.0
 	heavyMetalRate := 0.0
 	if len(sludges) > 0 {
-		massComplianceRate = t50WwtpDeepRound(float64(massCompliantCount)/float64(len(sludges))*100.0, 1)
-		heavyMetalRate = t50WwtpDeepRound(float64(heavyMetalPassCount)/float64(len(sludges))*100.0, 1)
+		massComplianceRate = httputil.Round(float64(massCompliantCount)/float64(len(sludges))*100.0, 1)
+		heavyMetalRate = httputil.Round(float64(heavyMetalPassCount)/float64(len(sludges))*100.0, 1)
 	}
 	avgReductionRate := 0.0
 	if totalWetInT > 0 {
-		avgReductionRate = t50WwtpDeepRound((totalWetInT-totalWetOutT)/totalWetInT*100.0, 1)
+		avgReductionRate = httputil.Round((totalWetInT-totalWetOutT)/totalWetInT*100.0, 1)
 	}
 	routeOrder := []string{"incineration", "brick_building", "cement_kiln", "compost_soil"}
 	routeSeries := make([]map[string]any, 0, len(routeOrder))
 	for _, rk := range routeOrder {
-		v := t50WwtpDeepRound(routeMap[rk], 2)
+		v := httputil.Round(routeMap[rk], 2)
 		routeSeries = append(routeSeries, map[string]any{
 			"route":     rk,
 			"routeName": t50WwtpDeepRouteName[rk],
@@ -917,19 +910,19 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 	for _, pa := range psMap {
 		red := 0.0
 		if pa.WetIn > 0 {
-			red = t50WwtpDeepRound((pa.WetIn-pa.WetOut)/pa.WetIn*100.0, 1)
+			red = httputil.Round((pa.WetIn-pa.WetOut)/pa.WetIn*100.0, 1)
 		}
 		avgDiff := 0.0
 		if pa.Count > 0 {
-			avgDiff = t50WwtpDeepRound(pa.DiffSum/float64(pa.Count), 2)
+			avgDiff = httputil.Round(pa.DiffSum/float64(pa.Count), 2)
 		}
 		plantSludgeSeries = append(plantSludgeSeries, map[string]any{
 			"plantId":          pa.PlantID,
 			"plantName":        pa.Name,
 			"reductionRatePct": red,
 			"avgDiffPct":       avgDiff,
-			"maxDiffPct":       t50WwtpDeepRound(pa.MaxDiff, 2),
-			"dryOutT":          t50WwtpDeepRound(pa.DryOut, 2),
+			"maxDiffPct":       httputil.Round(pa.MaxDiff, 2),
+			"dryOutT":          httputil.Round(pa.DryOut, 2),
 		})
 	}
 	sort.Slice(plantSludgeSeries, func(i, j int) bool {
@@ -943,14 +936,14 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 			"valveClosedContracts": valveClosedContracts,
 			"restrictedContracts":  restrictedContracts,
 			"billCount":            len(bills),
-			"totalBaseFeeYuan":     t50WwtpDeepRound(totalBaseFee, 2),
-			"totalPenaltyFeeYuan":  t50WwtpDeepRound(totalPenaltyFee, 2),
-			"totalFeeYuan":         t50WwtpDeepRound(totalIndFee, 2),
+			"totalBaseFeeYuan":     httputil.Round(totalBaseFee, 2),
+			"totalPenaltyFeeYuan":  httputil.Round(totalPenaltyFee, 2),
+			"totalFeeYuan":         httputil.Round(totalIndFee, 2),
 			"cutoffCount":          cutoffCount,
 		},
 		"membrane": gin.H{
 			"trainCount":           len(trains),
-			"totalAreaM2":          t50WwtpDeepRound(totalAreaM2, 1),
+			"totalAreaM2":          httputil.Round(totalAreaM2, 1),
 			"replaceWarnCount":     replaceWarnCount,
 			"needCipCount":         needCipCount,
 			"needEfmCount":         needEfmCount,
@@ -958,23 +951,23 @@ func (h *H) t50WwtpDeepOverview(c *gin.Context) {
 			"avgCipRecoveryPct":    avgCipRecovery,
 			"cipLogCount":          len(cips),
 			"lowRecoveryCipCount":  lowRecoveryCipCount,
-			"replaceBudgetWan":     t50WwtpDeepRound(replaceBudgetWan, 2),
-			"replaceWarnBudgetWan": t50WwtpDeepRound(replaceWarnBudgetWan, 2),
+			"replaceBudgetWan":     httputil.Round(replaceBudgetWan, 2),
+			"replaceWarnBudgetWan": httputil.Round(replaceWarnBudgetWan, 2),
 		},
 		"sludge": gin.H{
 			"batchCount":         len(sludges),
-			"totalWetInT":        t50WwtpDeepRound(totalWetInT, 2),
-			"totalWetOutT":       t50WwtpDeepRound(totalWetOutT, 2),
-			"totalDryInT":        t50WwtpDeepRound(totalDryInT, 2),
-			"totalDryOutT":       t50WwtpDeepRound(totalDryOutT, 2),
+			"totalWetInT":        httputil.Round(totalWetInT, 2),
+			"totalWetOutT":       httputil.Round(totalWetOutT, 2),
+			"totalDryInT":        httputil.Round(totalDryInT, 2),
+			"totalDryOutT":       httputil.Round(totalDryOutT, 2),
 			"resourceRatePct":    100.0,
 			"avgReductionRate":   avgReductionRate,
 			"massComplianceRate": massComplianceRate,
 			"massWarnCount":      massWarnCount,
 			"massCriticalCount":  massCriticalCount,
 			"heavyMetalRate":     heavyMetalRate,
-			"totalSettlementWan": t50WwtpDeepRound(totalSettleWan, 2),
-			"totalCarbonTco2e":   t50WwtpDeepRound(totalCarbonTco2e, 2),
+			"totalSettlementWan": httputil.Round(totalSettleWan, 2),
+			"totalCarbonTco2e":   httputil.Round(totalCarbonTco2e, 2),
 		},
 		"indFeeSeries":       entSeries,
 		"membraneTmpSeries":  memSeries,
@@ -1027,7 +1020,7 @@ func (h *H) t50WwtpDeepContractList(c *gin.Context) {
 	for i := range list {
 		t50WwtpDeepFillContract(&list[i], pm)
 		list[i].BillCount = billCntMap[list[i].ID]
-		list[i].TotalPenaltyYuan = t50WwtpDeepRound(penMap[list[i].ID], 2)
+		list[i].TotalPenaltyYuan = httputil.Round(penMap[list[i].ID], 2)
 	}
 	resp.OK(c, gin.H{"list": list, "total": len(list)})
 }
@@ -1074,11 +1067,11 @@ func (h *H) t50WwtpDeepContractCreate(c *gin.Context) {
 		PlantID:           req.PlantID,
 		EnterpriseName:    ent,
 		IndustryType:      req.IndustryType,
-		AgreedDailyM3:     t50WwtpDeepRound(req.AgreedDailyM3, 1),
-		StdCodLimit:       t50WwtpDeepRound(req.StdCodLimit, 1),
-		StdNh3Limit:       t50WwtpDeepRound(req.StdNh3Limit, 1),
+		AgreedDailyM3:     httputil.Round(req.AgreedDailyM3, 1),
+		StdCodLimit:       httputil.Round(req.StdCodLimit, 1),
+		StdNh3Limit:       httputil.Round(req.StdNh3Limit, 1),
 		FeaturePollutants: t50WwtpDeepClip(req.FeaturePollutants, 255),
-		BaseFeeYuanM3:     t50WwtpDeepRound(req.BaseFeeYuanM3, 2),
+		BaseFeeYuanM3:     httputil.Round(req.BaseFeeYuanM3, 2),
 		ValveRemoteReady:  req.ValveRemoteReady,
 		StaggerSchedule:   t50WwtpDeepClip(req.StaggerSchedule, 160),
 		ContractStatus:    "active",
@@ -1263,9 +1256,9 @@ func (h *H) t50WwtpDeepBillCalculate(c *gin.Context) {
 		ContractID:        ct.ID,
 		EnterpriseName:    ct.EnterpriseName,
 		PeriodMonth:       period,
-		ActualVolM3:       t50WwtpDeepRound(req.ActualVolM3, 1),
-		MeasuredCodMgL:    t50WwtpDeepRound(req.MeasuredCodMgL, 1),
-		MeasuredNh3MgL:    t50WwtpDeepRound(req.MeasuredNh3MgL, 2),
+		ActualVolM3:       httputil.Round(req.ActualVolM3, 1),
+		MeasuredCodMgL:    httputil.Round(req.MeasuredCodMgL, 1),
+		MeasuredNh3MgL:    httputil.Round(req.MeasuredNh3MgL, 2),
 		FeatureFactorHit:  req.FeatureFactorHit,
 		FeatureFactorDesc: t50WwtpDeepClip(req.FeatureFactorDesc, 255),
 		BasePriceYuan:     ct.BaseFeeYuanM3,
@@ -1510,7 +1503,7 @@ func (h *H) t50WwtpDeepMembraneList(c *gin.Context) {
 			for _, cp := range cs {
 				s += cp.RecoveryRatePct
 			}
-			list[i].AvgRecoveryPct = t50WwtpDeepRound(s/float64(len(cs)), 1)
+			list[i].AvgRecoveryPct = httputil.Round(s/float64(len(cs)), 1)
 			list[i].LastRecoveryPct = cs[0].RecoveryRatePct
 		}
 	}
@@ -1570,7 +1563,7 @@ func (h *H) t50WwtpDeepMembraneDetail(c *gin.Context) {
 		"recoveryPct": nil,
 	})
 	if len(cips) > 0 {
-		tr.AvgRecoveryPct = t50WwtpDeepRound(sumRec/float64(len(cips)), 1)
+		tr.AvgRecoveryPct = httputil.Round(sumRec/float64(len(cips)), 1)
 		tr.LastRecoveryPct = cips[len(cips)-1].RecoveryRatePct
 	}
 
@@ -1585,7 +1578,7 @@ func (h *H) t50WwtpDeepMembraneDetail(c *gin.Context) {
 		"train":         tr,
 		"cipLogs":       cips,
 		"trendSeries":   trend,
-		"totalChemCost": t50WwtpDeepRound(totalChemCost, 2),
+		"totalChemCost": httputil.Round(totalChemCost, 2),
 		"lowRecCount":   lowRecCount,
 		"budgetAdvice":  budgetAdvice,
 	})
@@ -1608,8 +1601,8 @@ func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
 		return
 	}
 
-	tmpBefore := t50WwtpDeepRound(tr.CurrentTmpKpa, 2)
-	permBefore := t50WwtpDeepRound(tr.CurrentPermLmhBar, 2)
+	tmpBefore := httputil.Round(tr.CurrentTmpKpa, 2)
+	permBefore := httputil.Round(tr.CurrentPermLmhBar, 2)
 	tmpSrc, tmpCode, tmpNote := "default", "", "未匹配到膜组 TMP/压力实时测点，沿用膜组当前运行值"
 	permSrc, permCode, permNote := "default", "", "未匹配到比通量/膜通量实时测点，沿用膜组当前运行值"
 	recvTSMap := map[string]string{}
@@ -1632,7 +1625,7 @@ func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
 					tsStr = r.RecvTS.In(bizLoc).Format("2006-01-02 15:04:05")
 				}
 				if tmpSrc == "default" && strings.Contains(code, "tmp") {
-					tmpBefore = t50WwtpDeepRound(*r.Value, 2)
+					tmpBefore = httputil.Round(*r.Value, 2)
 					tmpSrc = "measured"
 					tmpCode = r.PointCode
 					tmpNote = fmt.Sprintf("来自 iot_point_latest.%s 实测 TMP", r.PointCode)
@@ -1640,12 +1633,12 @@ func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
 				} else if tmpSrc == "default" && (strings.Contains(code, "press") || strings.Contains(code, "kpa")) {
 					v := *r.Value
 					if v > 0 && v < 1.5 {
-						tmpBefore = t50WwtpDeepRound(v*100.0, 2)
+						tmpBefore = httputil.Round(v*100.0, 2)
 						tmpSrc = "derived"
 						tmpCode = r.PointCode
 						tmpNote = fmt.Sprintf("由 iot_point_latest.%s（%.3f bar）折算 kPa", r.PointCode, v)
 					} else {
-						tmpBefore = t50WwtpDeepRound(v, 2)
+						tmpBefore = httputil.Round(v, 2)
 						tmpSrc = "measured"
 						tmpCode = r.PointCode
 						tmpNote = fmt.Sprintf("来自 iot_point_latest.%s 实测压力", r.PointCode)
@@ -1653,7 +1646,7 @@ func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
 					recvTSMap["tmpBeforeKpa"] = tsStr
 				}
 				if permSrc == "default" && (strings.Contains(code, "perm") || strings.Contains(code, "flux")) {
-					permBefore = t50WwtpDeepRound(*r.Value, 2)
+					permBefore = httputil.Round(*r.Value, 2)
 					permSrc = "measured"
 					permCode = r.PointCode
 					permNote = fmt.Sprintf("来自 iot_point_latest.%s 实测比通量/膜通量", r.PointCode)
@@ -1662,7 +1655,7 @@ func (h *H) t50WwtpDeepMembranePrefillIot(c *gin.Context) {
 					// 流量(m³/h 或 m³/d)仅做参考说明，不盲目覆盖合理比通量；若膜组当前比通量<=0则折算
 					if permBefore <= 0 {
 						flux := (*r.Value * 1000.0 / 24.0) / tr.TotalAreaM2
-						permBefore = t50WwtpDeepRound(flux/(tmpBefore/100.0), 2)
+						permBefore = httputil.Round(flux/(tmpBefore/100.0), 2)
 						permSrc = "derived"
 						permCode = r.PointCode
 						permNote = fmt.Sprintf("由 iot_point_latest.%s 流量与膜面积 %.0f m² 折算", r.PointCode, tr.TotalAreaM2)
@@ -1748,14 +1741,14 @@ func (h *H) t50WwtpDeepMembraneCreate(c *gin.Context) {
 		ProcessStage:        req.ProcessStage,
 		MembraneBrand:       t50WwtpDeepClip(req.MembraneBrand, 128),
 		ModuleCount:         req.ModuleCount,
-		TotalAreaM2:         t50WwtpDeepRound(req.TotalAreaM2, 1),
+		TotalAreaM2:         httputil.Round(req.TotalAreaM2, 1),
 		InstallDate:         installDate,
 		DesignLifeYears:     lifeY,
-		ReplacementCostWan:  t50WwtpDeepRound(req.ReplacementCostWan, 2),
-		CurrentFluxLmh:      t50WwtpDeepRound(req.CurrentFluxLmh, 2),
-		CurrentTmpKpa:       t50WwtpDeepRound(req.CurrentTmpKpa, 1),
-		BasePermLmhBar:      t50WwtpDeepRound(req.BasePermLmhBar, 1),
-		CurrentPermLmhBar:   t50WwtpDeepRound(req.CurrentPermLmhBar, 1),
+		ReplacementCostWan:  httputil.Round(req.ReplacementCostWan, 2),
+		CurrentFluxLmh:      httputil.Round(req.CurrentFluxLmh, 2),
+		CurrentTmpKpa:       httputil.Round(req.CurrentTmpKpa, 1),
+		BasePermLmhBar:      httputil.Round(req.BasePermLmhBar, 1),
+		CurrentPermLmhBar:   httputil.Round(req.CurrentPermLmhBar, 1),
 		DecayRatePct:        decay,
 		RemainingLifeMonths: rem,
 		LastCipDate:         bizToday(),
@@ -1855,15 +1848,15 @@ func (h *H) t50WwtpDeepMembraneCipCreate(c *gin.Context) {
 		TrainCode:       tr.TrainCode,
 		CleanMode:       req.CleanMode,
 		CleanDate:       cleanDate,
-		NaoclConcMgL:    t50WwtpDeepRound(req.NaoclConcMgL, 1),
-		CitricConcMgL:   t50WwtpDeepRound(req.CitricConcMgL, 1),
-		SoakHours:       t50WwtpDeepRound(req.SoakHours, 1),
-		TmpBeforeKpa:    t50WwtpDeepRound(req.TmpBeforeKpa, 1),
-		TmpAfterKpa:     t50WwtpDeepRound(req.TmpAfterKpa, 1),
-		PermBefore:      t50WwtpDeepRound(req.PermBefore, 1),
-		PermAfter:       t50WwtpDeepRound(req.PermAfter, 1),
+		NaoclConcMgL:    httputil.Round(req.NaoclConcMgL, 1),
+		CitricConcMgL:   httputil.Round(req.CitricConcMgL, 1),
+		SoakHours:       httputil.Round(req.SoakHours, 1),
+		TmpBeforeKpa:    httputil.Round(req.TmpBeforeKpa, 1),
+		TmpAfterKpa:     httputil.Round(req.TmpAfterKpa, 1),
+		PermBefore:      httputil.Round(req.PermBefore, 1),
+		PermAfter:       httputil.Round(req.PermAfter, 1),
 		RecoveryRatePct: recoveryPct,
-		ChemCostYuan:    t50WwtpDeepRound(req.ChemCostYuan, 2),
+		ChemCostYuan:    httputil.Round(req.ChemCostYuan, 2),
 		OperatorName:    t50WwtpDeepActor(c),
 		Conclusion:      t50WwtpDeepClip(conclusion, 512),
 	}
@@ -1873,8 +1866,8 @@ func (h *H) t50WwtpDeepMembraneCipCreate(c *gin.Context) {
 			return err
 		}
 		return tx.Model(&tr).Updates(map[string]any{
-			"current_tmp_kpa":       t50WwtpDeepRound(req.TmpAfterKpa, 1),
-			"current_perm_lmh_bar":  t50WwtpDeepRound(req.PermAfter, 1),
+			"current_tmp_kpa":       httputil.Round(req.TmpAfterKpa, 1),
+			"current_perm_lmh_bar":  httputil.Round(req.PermAfter, 1),
 			"decay_rate_pct":        newDecay,
 			"remaining_life_months": newRem,
 			"last_cip_date":         cleanDate,
@@ -1951,8 +1944,8 @@ func (h *H) t50WwtpDeepSludgeDetail(c *gin.Context) {
 	pm := t50WwtpDeepPlantMap(h.DB, []uint{rec.PlantID})
 	t50WwtpDeepFillSludge(&rec, pm)
 
-	dryLossT := t50WwtpDeepRound(rec.DrySolidsInT-rec.DrySolidsOutT, 2)
-	waterRemovedT := t50WwtpDeepRound(rec.WetWeightInT-rec.WetWeightOutT, 2)
+	dryLossT := httputil.Round(rec.DrySolidsInT-rec.DrySolidsOutT, 2)
+	waterRemovedT := httputil.Round(rec.WetWeightInT-rec.WetWeightOutT, 2)
 	settleFormula := fmt.Sprintf("进泥绝干量 = %.2f t × (1 - %.1f%%) = %.2f t；外运绝干量 = %.2f t × (1 - %.1f%%) = %.2f t；干基偏差率 = |%.2f - %.2f| / %.2f × 100%% = %.2f%%；结算额 = %.2f t × %.2f 元/t ÷ 10000 = %.2f 万元",
 		rec.WetWeightInT, rec.MoistureInPct, rec.DrySolidsInT,
 		rec.WetWeightOutT, rec.MoistureOutPct, rec.DrySolidsOutT,
@@ -2107,17 +2100,17 @@ func (h *H) t50WwtpDeepSludgeSyncFromManifests(c *gin.Context) {
 		PeriodMonth:       period,
 		DisposalRoute:     route,
 		ReceiverOrg:       receiverOrg,
-		WetWeightInT:      t50WwtpDeepRound(wetInT, 2),
-		MoistureInPct:     t50WwtpDeepRound(moistIn, 2),
-		WetWeightOutT:     t50WwtpDeepRound(wetOutT, 2),
-		MoistureOutPct:    t50WwtpDeepRound(moistOut, 2),
+		WetWeightInT:      httputil.Round(wetInT, 2),
+		MoistureInPct:     httputil.Round(moistIn, 2),
+		WetWeightOutT:     httputil.Round(wetOutT, 2),
+		MoistureOutPct:    httputil.Round(moistOut, 2),
 		DrySolidsInT:      dryIn,
 		DrySolidsOutT:     dryOut,
 		DryMassDiffPct:    diffPct,
-		HeatValueKcalKg:   t50WwtpDeepRound(req.HeatValueKcalKg, 1),
+		HeatValueKcalKg:   httputil.Round(req.HeatValueKcalKg, 1),
 		HeavyMetalPass:    req.HeavyMetalPass,
 		LabCertNo:         t50WwtpDeepClip(req.LabCertNo, 64),
-		UnitPriceDryYuanT: t50WwtpDeepRound(unitPrice, 2),
+		UnitPriceDryYuanT: httputil.Round(unitPrice, 2),
 		SettlementWan:     settleWan,
 		CarbonOffsetTco2e: carbon,
 		BatchStatus:       status,
@@ -2206,17 +2199,17 @@ func (h *H) t50WwtpDeepSludgeCreate(c *gin.Context) {
 		PeriodMonth:       period,
 		DisposalRoute:     req.DisposalRoute,
 		ReceiverOrg:       recv,
-		WetWeightInT:      t50WwtpDeepRound(req.WetWeightInT, 2),
-		MoistureInPct:     t50WwtpDeepRound(req.MoistureInPct, 2),
-		WetWeightOutT:     t50WwtpDeepRound(req.WetWeightOutT, 2),
-		MoistureOutPct:    t50WwtpDeepRound(req.MoistureOutPct, 2),
+		WetWeightInT:      httputil.Round(req.WetWeightInT, 2),
+		MoistureInPct:     httputil.Round(req.MoistureInPct, 2),
+		WetWeightOutT:     httputil.Round(req.WetWeightOutT, 2),
+		MoistureOutPct:    httputil.Round(req.MoistureOutPct, 2),
 		DrySolidsInT:      dryIn,
 		DrySolidsOutT:     dryOut,
 		DryMassDiffPct:    diffPct,
-		HeatValueKcalKg:   t50WwtpDeepRound(req.HeatValueKcalKg, 1),
+		HeatValueKcalKg:   httputil.Round(req.HeatValueKcalKg, 1),
 		HeavyMetalPass:    req.HeavyMetalPass,
 		LabCertNo:         t50WwtpDeepClip(req.LabCertNo, 64),
-		UnitPriceDryYuanT: t50WwtpDeepRound(req.UnitPriceDryYuanT, 2),
+		UnitPriceDryYuanT: httputil.Round(req.UnitPriceDryYuanT, 2),
 		SettlementWan:     settleWan,
 		CarbonOffsetTco2e: carbon,
 		BatchStatus:       status,

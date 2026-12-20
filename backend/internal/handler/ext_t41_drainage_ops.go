@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
@@ -312,8 +313,6 @@ func t41DrainBind(c *gin.Context, dst any) bool {
 	return true
 }
 
-func t41DrainRound2(v float64) float64 { return math.Round(v*100) / 100 }
-
 func t41DrainParseTime(s string, dateOnly bool) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -596,9 +595,9 @@ func t41Estimate(diameterMm int, lengthM float64, structGrade, funcGrade string)
 	lining := t41LiningUnit(diameterMm) * lengthM * t41StructFactor(structGrade)
 	maint := (180 + 0.15*float64(diameterMm)) * lengthM * t41FuncFactor(funcGrade)
 	if maint > lining {
-		return t41DrainRound2(maint)
+		return httputil.Round2(maint)
 	}
-	return t41DrainRound2(lining)
+	return httputil.Round2(lining)
 }
 
 func t41Advice(ri, mi float64, structGrade, funcGrade, pipeGrade string) string {
@@ -625,8 +624,8 @@ func t41EvalCJJ(diameterMm int, lengthM float64, defs []T41CctvDefect) t41CjjRes
 	g := t41ClusterParam(hits, "functional")
 	kS, eS := t41Importance(f, diameterMm)
 	kF, eF := t41Importance(g, diameterMm)
-	ri := t41DrainRound2(0.7*f + 0.1*kS + 0.05*eS)
-	mi := t41DrainRound2(0.8*g + 0.15*kF + 0.05*eF)
+	ri := httputil.Round2(0.7*f + 0.1*kS + 0.05*eS)
+	mi := httputil.Round2(0.8*g + 0.15*kF + 0.05*eF)
 	sg, fg := t41IndexGrade(ri), t41IndexGrade(mi)
 	pg := t41WorseGrade(sg, fg)
 	return t41CjjResult{
