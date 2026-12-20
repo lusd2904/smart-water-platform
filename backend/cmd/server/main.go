@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +30,9 @@ func main() {
 	cfg := config.Load()
 	if err := cfg.ValidateSecurity(); err != nil {
 		log.Fatalf("安全配置错误: %v", err)
+	}
+	if err := handler.ValidateIotAuthConfig(); err != nil {
+		log.Fatalf("物联网认证配置错误: %v", err)
 	}
 	cacheStore, err := cache.Open(cfg)
 	if err != nil {
@@ -69,6 +73,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("数据库连接初始化失败: %v", err)
 	}
+	var demoPolishReady atomic.Bool
+	syncDemoPolish := strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SYNC_DEMO_POLISH")), "true")
+	if !cfg.SeedDemo {
+		demoPolishReady.Store(true)
+	}
 	r.GET("/api/healthz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
@@ -84,79 +93,49 @@ func main() {
 		}
 		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ok", "cache": cacheStore.Mode()}})
 	})
+	r.GET("/api/readyz", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := sqlDB.PingContext(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable", "ready": false}})
+			return
+		}
+		if cacheStore.Mode() == "redis" {
+			if err := cacheStore.Ping(ctx); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable", "ready": false, "cache": "redis", "redis": "unavailable"}})
+				return
+			}
+		}
+		ready := demoPolishReady.Load()
+		status := "warming"
+		if ready {
+			status = "ready"
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": status, "ready": ready, "cache": cacheStore.Mode()}})
+	})
 	h.Register(r)
 	if cfg.SeedDemo {
-		if err := handler.PolishDrainageDemoData(g); err != nil {
-			log.Printf("排水演示数据校准失败: %v", err)
-		} else {
-			handler.StartDrainageDemoHeartbeat(g)
-		}
-		if err := handler.PolishHydroDemoData(g); err != nil {
-			log.Printf("水利演示数据校准失败: %v", err)
-		} else {
-			handler.StartHydroDemoHeartbeat(g)
-		}
-		if err := handler.PolishIotOverviewDemoData(g); err != nil {
-			log.Printf("物联网演示统计保活失败: %v", err)
-		} else {
-			handler.StartIotDemoKeepalive(g)
-		}
-		if err := handler.PolishPublicBoardsDemoData(g); err != nil {
-			log.Printf("公众服务演示看板校准失败: %v", err)
-		}
-		if err := handler.PolishAIDemoData(g); err != nil {
-			log.Printf("AI演示专题页与研判档案校准失败: %v", err)
-		}
-		if err := handler.PolishBizWorkDemoData(g); err != nil {
-			log.Printf("业务工作台演示台账校准失败: %v", err)
-		}
+		// 同步校准演示角色账号，确保 HTTP 监听就绪瞬间即可正常登录
 		if err := handler.PolishDemoRoleAccounts(g); err != nil {
 			log.Printf("演示角色账号口令校准失败: %v", err)
 		}
-		for _, p := range []struct {
-			name string
-			fn   func(*gorm.DB) error
-		}{
-			{"LIMS实验室", handler.PolishT41LimsDemoData},
-			{"HSE与交接班", handler.PolishT41HseOpsDemoData},
-			{"污泥与药剂核销", handler.PolishT41SludgeChemDemoData},
-			{"排水质检与执法", handler.PolishT41DrainageOpsDemoData},
-			{"水利四预与矩阵", handler.PolishT41HydroOpsDemoData},
-			{"供水水平衡与表务", handler.PolishT41SupplyOpsDemoData},
-			{"集团工程业财与物联在线率", handler.PolishT41GroupCoreDemoData},
-			{"T42供水CIS营业与热线", handler.PolishT42CisDemoData},
-			{"T42EAM大中小修与特检锁票", handler.PolishT42EamDemoData},
-			{"T42外勤清疏与防汛复盘", handler.PolishT42FieldDemoData},
-			{"T42供水管网GIS画像校准", handler.PolishT42PipeGisDemoData},
-			{"T43物联多协议网关与风暴抑制", handler.PolishT43IotDemoData},
-			{"T43数据血缘质量调度与月报锁", handler.PolishT43DataGovDemoData},
-			{"T43AI知识RAG切片与审签闭环", handler.PolishT43AiCollabDemoData},
-			{"T44外委扣款与农水农污考核", handler.PolishT44AssessRuralDemoData},
-			{"T47全平台数据滚动保活与月报汇总", handler.PolishT47DataSync},
-			{"T45排污许可与执行报告", handler.PolishT45EnvPermitDemoData},
-			{"T45双碳核算与绿电核销", handler.PolishT45CarbonDemoData},
-			{"T45移动外勤打卡与快报", handler.PolishT45MobileDemoData},
-			{"T45安全培训消防SOS与数字化移交", handler.PolishT45SafetyDocDemoData},
-			{"T48存量业务硬伤纠偏与去DEMO清洗", handler.PolishT48BizCleanData},
-			{"T48营销营业阶梯账单与JJG162表务", handler.PolishT48CisMeterDemoData},
-			{"T48供水制水GB5749与农村供排运营", handler.PolishT48SupplyRuralDemoData},
-			{"T48污水计划工艺变更HJ355与再生水", handler.PolishT48WwtpReclaimedDemoData},
-			{"T48排水养护黑臭河道与水利生态基流", handler.PolishT48DrainHydroDemoData},
-			{"T48全面预算全成本与电气两票演练", handler.PolishT48BudgetSafetyDemoData},
-			{"T50供水极速报装二供洗消与爆管仿真", handler.PolishT50SupplyEngDemoData},
-			{"T50工业纳管加价膜系统CIP与污泥干基", handler.PolishT50WwtpDeepDemoData},
-			{"T50EAM资产折旧RCM油液与招采VMI", handler.PolishT50EamScmDemoData},
-			{"T50PPP特许经营保底调价与合同防超付", handler.PolishT50PppContractDemoData},
-			{"T50厂网泵闸河暴雨联调与大坝监测联控", handler.PolishT50JointDamDemoData},
-			{"T50三部委勾稽上报碳资产ESG与LEC预防", handler.PolishT50GovHseEsgDemoData},
-			{"T51主数据biz_type、4座非污水厂站与全库去DEMO清洗", handler.PolishT51MasterDataAndClean},
-			{"T51统一附件影像留证示范佐证初始化", handler.PolishT51AttachmentDemoData},
-		} {
-			if err := p.fn(g); err != nil {
-				log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)
-			}
+		if syncDemoPolish {
+			runPostRegisterDemoPolish(context.Background(), g, &demoPolishReady)
+		} else {
+			polishCtx, polishCancel := context.WithCancel(context.Background())
+			polishDone := make(chan struct{})
+			handler.RegisterShutdown(func() {
+				polishCancel()
+				select {
+				case <-polishDone:
+				case <-time.After(5 * time.Second):
+				}
+			})
+			go func() {
+				defer close(polishDone)
+				runPostRegisterDemoPolish(polishCtx, g, &demoPolishReady)
+			}()
 		}
-		handler.StartT47DataKeepalive(g)
 	}
 	// 生产部署时可由后端托管前端静态文件
 	if dir := os.Getenv("SW_WEB_DIR"); dir != "" {
@@ -185,4 +164,104 @@ func main() {
 	if sqlDB != nil {
 		_ = sqlDB.Close()
 	}
+}
+
+// runPostRegisterDemoPolish 串行执行路由注册后的演示数据校准与保活协程启动；
+// 默认在后台 goroutine 中运行，可通过 SW_SYNC_DEMO_POLISH=true 回退为同步执行。
+func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bool) {
+	started := time.Now()
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishDrainageDemoData(g); err != nil {
+		log.Printf("排水演示数据校准失败: %v", err)
+	} else {
+		handler.StartDrainageDemoHeartbeat(g)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishHydroDemoData(g); err != nil {
+		log.Printf("水利演示数据校准失败: %v", err)
+	} else {
+		handler.StartHydroDemoHeartbeat(g)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishIotOverviewDemoData(g); err != nil {
+		log.Printf("物联网演示统计保活失败: %v", err)
+	} else {
+		handler.StartIotDemoKeepalive(g)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishPublicBoardsDemoData(g); err != nil {
+		log.Printf("公众服务演示看板校准失败: %v", err)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishAIDemoData(g); err != nil {
+		log.Printf("AI演示专题页与研判档案校准失败: %v", err)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if err := handler.PolishBizWorkDemoData(g); err != nil {
+		log.Printf("业务工作台演示台账校准失败: %v", err)
+	}
+	for _, p := range []struct {
+		name string
+		fn   func(*gorm.DB) error
+	}{
+		{"LIMS实验室", handler.PolishT41LimsDemoData},
+		{"HSE与交接班", handler.PolishT41HseOpsDemoData},
+		{"污泥与药剂核销", handler.PolishT41SludgeChemDemoData},
+		{"排水质检与执法", handler.PolishT41DrainageOpsDemoData},
+		{"水利四预与矩阵", handler.PolishT41HydroOpsDemoData},
+		{"供水水平衡与表务", handler.PolishT41SupplyOpsDemoData},
+		{"集团工程业财与物联在线率", handler.PolishT41GroupCoreDemoData},
+		{"T42供水CIS营业与热线", handler.PolishT42CisDemoData},
+		{"T42EAM大中小修与特检锁票", handler.PolishT42EamDemoData},
+		{"T42外勤清疏与防汛复盘", handler.PolishT42FieldDemoData},
+		{"T42供水管网GIS画像校准", handler.PolishT42PipeGisDemoData},
+		{"T43物联多协议网关与风暴抑制", handler.PolishT43IotDemoData},
+		{"T43数据血缘质量调度与月报锁", handler.PolishT43DataGovDemoData},
+		{"T43AI知识RAG切片与审签闭环", handler.PolishT43AiCollabDemoData},
+		{"T44外委扣款与农水农污考核", handler.PolishT44AssessRuralDemoData},
+		{"T47全平台数据滚动保活与月报汇总", handler.PolishT47DataSync},
+		{"T45排污许可与执行报告", handler.PolishT45EnvPermitDemoData},
+		{"T45双碳核算与绿电核销", handler.PolishT45CarbonDemoData},
+		{"T45移动外勤打卡与快报", handler.PolishT45MobileDemoData},
+		{"T45安全培训消防SOS与数字化移交", handler.PolishT45SafetyDocDemoData},
+		{"T48存量业务硬伤纠偏与去DEMO清洗", handler.PolishT48BizCleanData},
+		{"T48营销营业阶梯账单与JJG162表务", handler.PolishT48CisMeterDemoData},
+		{"T48供水制水GB5749与农村供排运营", handler.PolishT48SupplyRuralDemoData},
+		{"T48污水计划工艺变更HJ355与再生水", handler.PolishT48WwtpReclaimedDemoData},
+		{"T48排水养护黑臭河道与水利生态基流", handler.PolishT48DrainHydroDemoData},
+		{"T48全面预算全成本与电气两票演练", handler.PolishT48BudgetSafetyDemoData},
+		{"T50供水极速报装二供洗消与爆管仿真", handler.PolishT50SupplyEngDemoData},
+		{"T50工业纳管加价膜系统CIP与污泥干基", handler.PolishT50WwtpDeepDemoData},
+		{"T50EAM资产折旧RCM油液与招采VMI", handler.PolishT50EamScmDemoData},
+		{"T50PPP特许经营保底调价与合同防超付", handler.PolishT50PppContractDemoData},
+		{"T50厂网泵闸河暴雨联调与大坝监测联控", handler.PolishT50JointDamDemoData},
+		{"T50三部委勾稽上报碳资产ESG与LEC预防", handler.PolishT50GovHseEsgDemoData},
+		{"T51主数据biz_type、4座非污水厂站与全库去DEMO清洗", handler.PolishT51MasterDataAndClean},
+		{"T51统一附件影像留证示范佐证初始化", handler.PolishT51AttachmentDemoData},
+	} {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := p.fn(g); err != nil {
+			log.Printf("业务模块[%s]演示校准失败: %v", p.name, err)
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	handler.StartT47DataKeepalive(g)
+	ready.Store(true)
+	log.Printf("[startup] 演示校准完成 elapsed=%s", time.Since(started).Round(time.Millisecond))
 }

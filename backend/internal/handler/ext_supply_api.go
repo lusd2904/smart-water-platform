@@ -1036,16 +1036,31 @@ func (h *H) supDispatchOverview(c *gin.Context) {
 }
 
 func (h *H) supDispatchOrders(c *gin.Context) {
-	q := h.DB.Model(&SupDispatchOrder{}).Scopes(supIn(c))
-	if s := c.Query("status"); s != "" {
-		q = q.Where("status = ?", s)
+	page, size := supPage(c, 6)
+	data, err := h.supDispatchOrdersData(mw.Get(c), c.Query("status"), page, size)
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) supDispatchOrdersData(sc *mw.Scope, status string, page, size int) (map[string]any, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 6
+	}
+	q := h.DB.Model(&SupDispatchOrder{}).Scopes(supScopeByIDs(sc.PlantIDs))
+	if status != "" {
+		q = q.Where("status = ?", status)
 	}
 	var total int64
 	q.Count(&total)
-	page, size := supPage(c, 6)
 	var rows []SupDispatchOrder
 	q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&rows)
-	resp.OK(c, gin.H{"list": rows, "total": total})
+	return crossDomainToMap(gin.H{"list": rows, "total": total})
 }
 
 func (h *H) supDispatchCreate(c *gin.Context) {

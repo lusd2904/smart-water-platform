@@ -2,9 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,75 +23,103 @@ func init() {
 	})
 }
 
-// crossDomainCall invokes an existing read-only dashboard handler with the current
-// authenticated scope, so this aggregation reuses their query and data-source logic.
-func crossDomainCall(parent *gin.Context, fn gin.HandlerFunc) (map[string]any, error) {
-	recorder := httptest.NewRecorder()
-	child, _ := gin.CreateTestContext(recorder)
-	child.Request = parent.Request.Clone(parent.Request.Context())
-	child.Keys = make(map[string]any, len(parent.Keys))
-	for key, value := range parent.Keys {
-		child.Keys[key] = value
+const crossDomainCacheTTL = 15 * time.Second
+
+// crossDomainHTTPError 供抽取出的内部只读数据方法携带精确 HTTP 状态码与中文错误信息，
+// 保证原 HTTP 路由的状态码与响应消息不变。
+type crossDomainHTTPError struct {
+	status int
+	msg    string
+}
+
+func (e *crossDomainHTTPError) Error() string { return e.msg }
+
+func crossDomainRespondErr(c *gin.Context, err error) {
+	var httpErr *crossDomainHTTPError
+	if errors.As(err, &httpErr) {
+		resp.Fail(c, httpErr.status, httpErr.msg)
+		return
 	}
-	fn(child)
-	if recorder.Code < http.StatusOK || recorder.Code >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("dashboard handler returned %d", recorder.Code)
-	}
-	var envelope struct {
-		Code int            `json:"code"`
-		Msg  string         `json:"msg"`
-		Data map[string]any `json:"data"`
-	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
-		return nil, err
-	}
-	if envelope.Code != 0 {
-		return nil, fmt.Errorf("dashboard handler failed: %s", envelope.Msg)
-	}
-	if envelope.Data == nil {
+	resp.Fail(c, http.StatusInternalServerError, "查询失败")
+}
+
+// crossDomainToMap 将内部数据载荷转换为与 JSON 解码等价的 map[string]any。
+func crossDomainToMap(v any) (map[string]any, error) {
+	if v == nil {
 		return map[string]any{}, nil
 	}
-	return envelope.Data, nil
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return map[string]any{}, nil
+	}
+	return out, nil
+}
+
+func crossDomainCacheKey(plantIDs []uint) string {
+	ids := append([]uint(nil), plantIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	return "dash:crossdomain:" + strings.Join(parts, ",")
 }
 
 func (h *H) crossDomainOverview(c *gin.Context) {
-	if len(mw.Get(c).PlantIDs) == 0 {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
 		resp.OK(c, crossDomainAggregate(map[string]map[string]any{}, time.Now()))
+		return
+	}
+	cacheKey := crossDomainCacheKey(sc.PlantIDs)
+	var cached map[string]any
+	if ok, err := h.cacheStore().GetJSON(c.Request.Context(), cacheKey, &cached); err == nil && ok {
+		resp.OK(c, cached)
 		return
 	}
 	reads := []struct {
 		name string
-		fn   gin.HandlerFunc
+		fn   func() (map[string]any, error)
 	}{
-		{"supplyRawWater", h.supT25RawWater},
-		{"supplyNetwork", h.supT25Network},
-		{"supplyLeak", h.supT25LeakCjj92},
-		{"supplyTanks", h.supT25SecondaryTanks},
-		{"supplyOrders", h.supDispatchOrders},
-		{"drainageTopology", h.drDispatchTopology},
-		{"drainageOverview", h.drDispatchOverview},
-		{"drainageBalance", h.drDispatchBalance},
-		{"drainageOrders", h.drDispatchOrders},
+		{"supplyRawWater", func() (map[string]any, error) { return h.supT25RawWaterData(sc) }},
+		{"supplyNetwork", func() (map[string]any, error) { return h.supT25NetworkData(sc, "", "", "", "") }},
+		{"supplyLeak", func() (map[string]any, error) { return h.supT25LeakCjj92Data(sc) }},
+		{"supplyTanks", func() (map[string]any, error) { return h.supT25SecondaryTanksData(sc) }},
+		{"supplyOrders", func() (map[string]any, error) { return h.supDispatchOrdersData(sc, "", 1, 6) }},
+		{"drainageTopology", func() (map[string]any, error) { return h.drDispatchTopologyData(sc, "") }},
+		{"drainageOverview", func() (map[string]any, error) { return h.drDispatchOverviewData(sc) }},
+		{"drainageBalance", func() (map[string]any, error) { return h.drDispatchBalanceData(sc) }},
+		{"drainageOrders", func() (map[string]any, error) { return h.drDispatchOrdersData(sc, "", 1, 20) }},
 	}
 	data := make(map[string]map[string]any, len(reads))
 	for _, read := range reads {
-		value, err := crossDomainCall(c, read.fn)
+		value, err := read.fn()
 		if err != nil {
 			resp.Fail(c, http.StatusBadGateway, "跨域态势数据暂不可用")
 			return
 		}
 		data[read.name] = value
 		if read.name == "supplyOrders" {
-			crossDomainFilterPlantOrders(value, mw.Get(c).PlantIDs)
+			crossDomainFilterPlantOrders(value, sc.PlantIDs)
 		}
 	}
-	data["realtimeFlows"] = crossDomainLoadRealtimeFlows(h.DB, mw.Get(c).PlantIDs, time.Now())
+	now := time.Now()
+	data["realtimeFlows"] = crossDomainLoadRealtimeFlows(h.DB, sc.PlantIDs, now)
 	levels := make(map[string]any)
-	for id, point := range h.dispLevelPoints(mw.Get(c).PlantIDs) {
+	for id, point := range h.dispLevelPoints(sc.PlantIDs) {
 		levels[fmt.Sprint(id)] = gin.H{"online": point.Online, "source": "monitor_points", "dataTs": nil}
 	}
 	data["drainageLevels"] = levels
-	resp.OK(c, crossDomainAggregate(data, time.Now()))
+	out := crossDomainAggregate(data, now)
+	_ = h.cacheStore().SetJSON(c.Request.Context(), cacheKey, out, crossDomainCacheTTL)
+	resp.OK(c, out)
 }
 
 // crossDomainLoadRealtimeFlows supplements the dashboard handlers with the

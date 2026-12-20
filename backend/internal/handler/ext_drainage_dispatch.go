@@ -387,7 +387,16 @@ var dispModeDefs = []struct{ Key, Name string }{
 
 // drDispatchOverview GET /drainage/dispatch/overview（D01 约束总览）
 func (h *H) drDispatchOverview(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
+	data, err := h.drDispatchOverviewData(mw.Get(c))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) drDispatchOverviewData(sc *mw.Scope) (map[string]any, error) {
+	ids := sc.PlantIDs
 	now := time.Now()
 	hourNow := now.Truncate(time.Hour)
 
@@ -590,7 +599,7 @@ func (h *H) drDispatchOverview(c *gin.Context) {
 
 	checks := h.dispD01Checks(plOut, stations, lvPts, rain, curves, now)
 	links := h.drPlantLedgerEdges(ids)
-	resp.OK(c, dispOverviewResp{
+	return crossDomainToMap(dispOverviewResp{
 		Note:   "D01 调度建议采用四项合取：厂负荷≥85%、污水/一体化泵站最高前池液位≥3.2m、调蓄可用容积率≤20%、近6h实测+未来6h降雨≥5mm；任何一项缺测/过期都不生成调度建议。负荷来自 metric_points，泵站液位优先用 monitor_readings，否则标推算；调蓄通过 drCurveVolume 读取同一水位—库容曲线，未来降雨标推算。曲线来源和站点关联覆盖见 storage；运行模式优先读取上报点位，无上报时标推算；河道测站关联覆盖见 riverCoverage。所有演示/推算值仅供研判，不作考核。",
 		Source: "metric_points+monitor_readings+dr_storage_curves+hyd_levees", Quality: "mixed", AsOf: now, Plants: plOut, LevelTop: levelRows, Storage: storage, Rain: rain, CSO: cso, Modes: modes,
 		RiverLevel: h.drJointRiverLevel(ids, now), RiverCoverage: h.dispRiverAssociationCoverage(ids, now),
@@ -928,12 +937,20 @@ type dispHost struct {
 
 // drDispatchTopology GET /drainage/dispatch/topology[?plantId=]
 func (h *H) drDispatchTopology(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
-	if q := c.Query("plantId"); q != "" {
-		pid, err := strconv.ParseUint(q, 10, 64)
+	data, err := h.drDispatchTopologyData(mw.Get(c), c.Query("plantId"))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) drDispatchTopologyData(sc *mw.Scope, plantIDRaw string) (map[string]any, error) {
+	ids := sc.PlantIDs
+	if plantIDRaw != "" {
+		pid, err := strconv.ParseUint(plantIDRaw, 10, 64)
 		if err != nil {
-			resp.Fail(c, 400, "plantId 无效")
-			return
+			return nil, &crossDomainHTTPError{status: 400, msg: "plantId 无效"}
 		}
 		ids = dispFilterIDs(ids, uint(pid))
 	}
@@ -1159,7 +1176,7 @@ func (h *H) drDispatchTopology(c *gin.Context) {
 			verified++
 		}
 	}
-	resp.OK(c, dispTopoResp{
+	return crossDomainToMap(dispTopoResp{
 		Note: "连通关系口径：①管线边（pipe）：自泵站/调蓄池所在检查井沿管段 up_id→down_id 向下游广度优先追溯，遇到的首批泵站/调蓄池/排口所在井即为下游设施" +
 			"（最多 3 个、400 跳，命中后不再穿过）；②同井位边（colocated）：泵站与排口 manhole_id 相同；③catchment/plant_outfall 为库内归属字段（zone_id、plant_id），verified=false；" +
 			"④关联不到的进 unlinked，不造边；⑤雨水排口仅在有真实上游时入图，其余只计入 stats.rainOutfallNoEdge；厂间边只由跨厂管段及两端检查井厂属关系产生；" +

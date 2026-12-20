@@ -148,7 +148,16 @@ func (h *H) dispMeasuredOverflow(ids []uint, from, to time.Time) (map[uint]map[i
 // fluxes use only hours where concentration and flow match; unmonitored stages
 // stay missing instead of inheriting an upstream concentration.
 func (h *H) drDispatchBalance(c *gin.Context) {
-	ids := mw.Get(c).PlantIDs
+	data, err := h.drDispatchBalanceData(mw.Get(c))
+	if err != nil {
+		crossDomainRespondErr(c, err)
+		return
+	}
+	resp.OK(c, data)
+}
+
+func (h *H) drDispatchBalanceData(sc *mw.Scope) (map[string]any, error) {
+	ids := sc.PlantIDs
 	now := time.Now()
 	from := now.Add(-dispBalHours * time.Hour)
 	var plants []model.Plant
@@ -464,7 +473,7 @@ func (h *H) drDispatchBalance(c *gin.Context) {
 	}
 	closure := dispClosure{In: dispR2(sumIn), Out: dispR2(sumOut), Diff: dispR2(diff), DiffRate: dispR2(rate), Caliber: dispCaliber, Source: "metric_points:inflow+rain+station_capacity+dr_storage_curves+balance_model", Quality: "estimated", Coverage: closureCoverage, Note: "闭合差使用片区入流估算与进厂、调蓄、溢流项混合计算；逐项来源与时间覆盖率见 plants[].measures，COD/氨氮缺测断面保留为缺测。"}
 	inflow72 := h.dispInflow72(ids, plants, now)
-	resp.OK(c, gin.H{
+	return crossDomainToMap(gin.H{
 		"note":   fmt.Sprintf("近 %d h（万m³）：进厂量和有 outflow 点位时的出厂量取 metric_points 实测，有溢流流量点位时取监测读数；片区入流用 inflow P25 与雨量站降雨径流估算；泵站提升按运行站点额定能力估算；调蓄采用 drCurveVolume 共用曲线与水位读数，未测溢流按余额估算。逐项来源和时间覆盖率见 plants[].measures；COD/氨氮通量只累计浓度与流量同一小时匹配的片段，未监测断面显示缺测。", dispBalHours),
 		"source": "metric_points+monitor_readings+dr_storage_curves+balance_model", "quality": "mixed", "asOf": now,
 		"window": gin.H{"hours": dispBalHours, "from": from, "to": now, "unit": "万m³"},

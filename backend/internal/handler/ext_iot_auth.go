@@ -37,11 +37,12 @@ var iotAuthReplay = struct {
 var iotAuthRejected atomic.Uint64
 var iotAuthLegacy atomic.Uint64
 
-// Fail before starting an enabled subscriber with empty broker credentials.
-func init() {
+// ValidateIotAuthConfig 校验已启用 MQTT 时的 Broker 凭据配置，由服务启动阶段显式调用。
+func ValidateIotAuthConfig() error {
 	if iotEnabled() && !iotAuthBrokerConfigured() {
-		log.Fatal("[iot-auth] enabled MQTT requires a non-empty username and password")
+		return errors.New("已启用 MQTT 接入，必须配置非空的 SW_IOT_MQTT_USER 和 SW_IOT_MQTT_PASSWORD（或 SW_IOT_MQTT_PASS）")
 	}
+	return nil
 }
 
 func iotAuthBrokerConfigured() bool {

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -8,27 +10,65 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"swplatform/internal/cache"
 	mw "swplatform/internal/middleware"
-	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
 )
 
-func TestCrossDomainCallPreservesScopeAndQuery(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	parent, _ := gin.CreateTestContext(httptest.NewRecorder())
-	parent.Request = httptest.NewRequest("GET", "/api/orders?status=draft", nil)
-	parent.Set("sw.scope", &mw.Scope{PlantIDs: []uint{7, 11}})
+func TestCrossDomainCacheKeySortsPlantIDs(t *testing.T) {
+	k1 := crossDomainCacheKey([]uint{11, 3, 7})
+	k2 := crossDomainCacheKey([]uint{7, 11, 3})
+	if k1 != "dash:crossdomain:3,7,11" || k1 != k2 {
+		t.Fatalf("缓存键应按 plantID 升序规范化，got k1=%q k2=%q", k1, k2)
+	}
+}
 
-	data, err := crossDomainCall(parent, func(c *gin.Context) {
-		resp.OK(c, gin.H{"plantIds": mw.Get(c).PlantIDs, "status": c.Query("status")})
-	})
-	if err != nil {
+func TestCrossDomainOverviewUsesCacheAndEmptyScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := cache.NewMemory()
+	h := &H{Cache: store}
+
+	// 预置缓存验证命中路径无需访问 DB 或伪造 Gin 上下文
+	cachedPayload := map[string]any{
+		"asOf":           "2026-12-20T10:00:00+08:00",
+		"nodes":          []any{map[string]any{"id": "cached-node"}},
+		"lines":          []any{},
+		"edges":          []any{},
+		"alerts":         []any{},
+		"dispatchOrders": []any{},
+	}
+	if err := store.SetJSON(t.Context(), crossDomainCacheKey([]uint{11, 7}), cachedPayload, crossDomainCacheTTL); err != nil {
 		t.Fatal(err)
 	}
-	ids := crossDomainList(data["plantIds"])
-	if len(ids) != 2 || crossDomainNumber(ids[0]) != 7 || crossDomainString(data["status"]) != "draft" {
-		t.Fatalf("scope/query not preserved: %#v", data)
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/crossdomain/overview", nil)
+	ctx.Set("sw.scope", &mw.Scope{PlantIDs: []uint{7, 11}})
+	h.crossDomainOverview(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("预期 HTTP 200，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Code int            `json:"code"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	nodes := crossDomainList(env.Data["nodes"])
+	if env.Code != 0 || len(nodes) != 1 || crossDomainString(crossDomainObject(nodes[0])["id"]) != "cached-node" {
+		t.Fatalf("未命中跨域总览缓存: %#v", env)
+	}
+
+	// 空 PlantIDs 直接返回空聚合
+	recEmpty := httptest.NewRecorder()
+	ctxEmpty, _ := gin.CreateTestContext(recEmpty)
+	ctxEmpty.Request = httptest.NewRequest(http.MethodGet, "/api/crossdomain/overview", nil)
+	ctxEmpty.Set("sw.scope", &mw.Scope{PlantIDs: []uint{}})
+	h.crossDomainOverview(ctxEmpty)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("空范围预期 HTTP 200，实际 %d", recEmpty.Code)
 	}
 }
 

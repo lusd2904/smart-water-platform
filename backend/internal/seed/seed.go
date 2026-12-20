@@ -101,104 +101,38 @@ var units = map[string][]string{
 
 func Run(db *gorm.DB) error {
 	var n int64
-	db.Model(&model.Org{}).Count(&n)
+	if err := db.Model(&model.Org{}).Count(&n).Error; err != nil {
+		return fmt.Errorf("检查组织数据失败: %w", err)
+	}
 	if n > 0 {
 		return nil
 	}
 	r := rand.New(rand.NewSource(2026))
 	db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Error)}) // 批量造数时关闭慢 SQL 日志
-	return db.Transaction(func(tx *gorm.DB) error {
-		grp := model.Org{Code: "G-SZ", Name: "苏水环境集团（演示）", Type: "group", Lng: 120.62, Lat: 31.30}
-		tx.Create(&grp)
-		tx.Model(&grp).Update("path", fmt.Sprintf("/%d/", grp.ID))
-		grp.Path = fmt.Sprintf("/%d/", grp.ID)
-		rg := map[string]model.Org{}
-		for i, x := range regions {
-			o := model.Org{ParentID: grp.ID, Code: x.code, Name: x.name, Type: "region", Sort: i}
-			tx.Create(&o)
-			o.Path = fmt.Sprintf("%s%d/", grp.Path, o.ID)
-			tx.Model(&o).Update("path", o.Path)
-			rg[x.code] = o
-		}
-		var plantList []model.Plant
-		for i, p := range plants {
-			par := rg[p.region]
-			o := model.Org{ParentID: par.ID, Code: p.code, Name: p.name, Type: "plant", Lng: p.lng, Lat: p.lat, Sort: i}
-			tx.Create(&o)
-			o.Path = fmt.Sprintf("%s%d/", par.Path, o.ID)
-			tx.Model(&o).Update("path", o.Path)
-			pl := model.Plant{OrgID: o.ID, Name: p.name, ShortName: p.short, Capacity: p.cap, Process: p.process, Standard: p.standard,
-				District: "苏州市" + p.district, BuiltYear: p.year, Status: "running", SludgeRoute: p.sludge}
-			tx.Create(&pl)
-			plantList = append(plantList, pl)
-		}
-		// 角色与用户
-		roles := []model.Role{
-			{Code: "admin", Name: "系统管理员", Perms: "*"},
-			{Code: "group_mgr", Name: "集团管理", Perms: "nav.*,workorder.create,workorder.approve,ai.use,report.save"},
-			{Code: "plant_mgr", Name: "厂长", Perms: "nav.*,workorder.create,workorder.approve,control.issue,ai.use,report.save"},
-			{Code: "operator", Name: "运行班组", Perms: "nav.wwtp,workorder.create,workorder.handle,ai.use"},
-		}
-		if err := tx.Create(&roles).Error; err != nil {
-			return err
-		}
-		var jh, ph model.Org
-		tx.Where("code = ?", "P-JH").First(&jh)
-		tx.Where("code = ?", "R-YQ").First(&ph)
-		users := []model.User{
-			{Username: "admin", Password: auth.Hash("Sw@2026"), Name: "系统管理员", RoleID: roles[0].ID, OrgID: grp.ID},
-			{Username: "jituan", Password: auth.Hash("Sw@2026"), Name: "集团调度中心", RoleID: roles[1].ID, OrgID: grp.ID},
-			{Username: "quyu", Password: auth.Hash("Sw@2026"), Name: "园区-吴中区域经理", RoleID: roles[1].ID, OrgID: ph.ID},
-			{Username: "jinhu", Password: auth.Hash("Sw@2026"), Name: "金湖厂厂长", RoleID: roles[2].ID, OrgID: jh.ID},
-		}
-		if err := tx.Create(&users).Error; err != nil {
-			return err
-		}
-		// 导航
-		for i, nv := range navs {
-			p := model.NavItem{Code: nv.code, Name: nv.name, NameEn: nv.en, Icon: nv.icon, Status: nv.status, Desc: nv.desc, AIModels: nv.ai, Level: 1, Sort: i, Path: "/nav/" + nv.code}
-			tx.Create(&p)
-			for j, c := range nv.children {
-				cnt := 0
-				for _, m := range aiModels {
-					if m[0] == nv.name && m[1] == c[1] {
-						cnt++
-					}
-				}
-				tx.Create(&model.NavItem{ParentID: p.ID, Code: nv.code + "." + c[0], Name: c[1], Icon: c[2], Desc: c[3], Level: 2, Sort: j,
-					Status: "enabled", AIModels: cnt, Path: "/" + nv.code + "/" + c[0]})
-			}
-		}
-		for _, m := range metrics {
-			tx.Create(&model.MetricDef{Code: m.code, Name: m.name, Unit: m.unit, Category: m.cat, Agg: m.agg, Synonyms: m.syn, Limit: m.limit})
-		}
-		for i, m := range aiModels {
-			st := map[string]string{"Demo一期": "online", "Demo二期": "training"}[m[8]]
-			if st == "" {
-				st = "planned"
-			}
-			acc := 0.0
-			if st == "online" {
-				acc = round2(0.86 + r.Float64()*0.1)
-			}
-			if err := tx.Create(&model.AIModel{Code: fmt.Sprintf("M%03d", i+1), Nav1: m[0], Nav2: m[1], Name: m[2], Type: m[3], Algorithm: m[4],
-				Inputs: m[5], Outputs: m[6], Scene: m[7], Phase: m[8], Status: st, Accuracy: acc}).Error; err != nil {
-				return err
-			}
-		}
-		// 工艺单元与设备
-		var allDev []model.Device
+
+	// 阶段 1：基础主数据与认证模型（原子事务提交）
+	plantList, created, err := seedBaseWithRand(db, r)
+	if err != nil {
+		return fmt.Errorf("阶段1基础主数据初始化失败: %w", err)
+	}
+	if !created {
+		return nil
+	}
+
+	// 阶段 2：工艺单元、设备、排水管网与农污拓扑（独立事务）
+	var allDev []model.Device
+	if err := db.Transaction(func(tx *gorm.DB) error {
 		for _, pl := range plantList {
 			var us []model.ProcessUnit
 			for k, u := range units[pl.Process] {
 				us = append(us, model.ProcessUnit{PlantID: pl.ID, Code: fmt.Sprintf("U%02d", k+1), Name: u, Stage: stage(u), ModelRef: fmt.Sprintf("unit_%02d", k+1), Sort: k})
 			}
 			if err := tx.Create(&us).Error; err != nil {
-				return err
+				return fmt.Errorf("创建工艺单元失败(%s): %w", pl.Name, err)
 			}
 			ds, err := genDevices(tx, pl, us, r)
 			if err != nil {
-				return err
+				return fmt.Errorf("创建设备失败(%s): %w", pl.Name, err)
 			}
 			allDev = append(allDev, ds...)
 		}
@@ -220,20 +154,162 @@ func Run(db *gorm.DB) error {
 		}
 		var pumpDev []model.Device
 		if err := tx.Where("station_type = ?", "pump").Find(&pumpDev).Error; err != nil {
-			return err
+			return fmt.Errorf("查询泵站设备失败: %w", err)
 		}
 		allDev = append(allDev, pumpDev...)
-		if err := genDeviceReadings(tx, allDev, r); err != nil {
-			return fmt.Errorf("设备时序: %w", err)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("阶段2工艺设备与管网拓扑初始化失败: %w", err)
+	}
+
+	// 阶段 3：分步独立事务（设备读数 → 维护记录 → 厂级指标时序点 → 告警/工单事件）
+	steps := []struct {
+		name string
+		fn   func(*gorm.DB) error
+	}{
+		{"设备读数", func(tx *gorm.DB) error { return genDeviceReadings(tx, allDev, r) }},
+		{"维护记录", func(tx *gorm.DB) error { return genMaint(tx, allDev, r) }},
+		{"厂级指标时序点", func(tx *gorm.DB) error { return genPoints(tx, plantList, r) }},
+		{"告警与工单事件", func(tx *gorm.DB) error { return genEvents(tx, plantList, r) }},
+	}
+	for _, s := range steps {
+		if err := db.Transaction(s.fn); err != nil {
+			return fmt.Errorf("阶段3[%s]初始化失败: %w", s.name, err)
 		}
-		if err := genMaint(tx, allDev, r); err != nil {
-			return err
+	}
+	return nil
+}
+
+// seedBase 初始化阶段 1 基础主数据（组织树、厂站、角色、用户、导航、指标定义、AI 模型），
+// 供单元测试独立验证事务原子性与幂等性。
+func seedBase(db *gorm.DB) ([]model.Plant, error) {
+	r := rand.New(rand.NewSource(2026))
+	db = db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Error)})
+	plantList, _, err := seedBaseWithRand(db, r)
+	return plantList, err
+}
+
+func seedBaseWithRand(db *gorm.DB, r *rand.Rand) ([]model.Plant, bool, error) {
+	var n int64
+	if err := db.Model(&model.Org{}).Count(&n).Error; err != nil {
+		return nil, false, fmt.Errorf("检查组织数据失败: %w", err)
+	}
+	if n > 0 {
+		var existing []model.Plant
+		if err := db.Order("id").Find(&existing).Error; err != nil {
+			return nil, false, fmt.Errorf("读取既有厂站数据失败: %w", err)
 		}
-		if err := genPoints(tx, plantList, r); err != nil {
-			return err
+		return existing, false, nil
+	}
+	var plantList []model.Plant
+	err := db.Transaction(func(tx *gorm.DB) error {
+		grp := model.Org{Code: "G-SZ", Name: "苏水环境集团（演示）", Type: "group", Lng: 120.62, Lat: 31.30}
+		if err := tx.Create(&grp).Error; err != nil {
+			return fmt.Errorf("创建集团组织失败: %w", err)
 		}
-		return genEvents(tx, plantList, r)
+		grp.Path = fmt.Sprintf("/%d/", grp.ID)
+		if err := tx.Model(&grp).Update("path", grp.Path).Error; err != nil {
+			return fmt.Errorf("更新集团组织路径失败: %w", err)
+		}
+		rg := map[string]model.Org{}
+		for i, x := range regions {
+			o := model.Org{ParentID: grp.ID, Code: x.code, Name: x.name, Type: "region", Sort: i}
+			if err := tx.Create(&o).Error; err != nil {
+				return fmt.Errorf("创建区域组织失败(%s): %w", x.code, err)
+			}
+			o.Path = fmt.Sprintf("%s%d/", grp.Path, o.ID)
+			if err := tx.Model(&o).Update("path", o.Path).Error; err != nil {
+				return fmt.Errorf("更新区域组织路径失败(%s): %w", x.code, err)
+			}
+			rg[x.code] = o
+		}
+		for i, p := range plants {
+			par := rg[p.region]
+			o := model.Org{ParentID: par.ID, Code: p.code, Name: p.name, Type: "plant", Lng: p.lng, Lat: p.lat, Sort: i}
+			if err := tx.Create(&o).Error; err != nil {
+				return fmt.Errorf("创建厂站组织失败(%s): %w", p.code, err)
+			}
+			o.Path = fmt.Sprintf("%s%d/", par.Path, o.ID)
+			if err := tx.Model(&o).Update("path", o.Path).Error; err != nil {
+				return fmt.Errorf("更新厂站组织路径失败(%s): %w", p.code, err)
+			}
+			pl := model.Plant{OrgID: o.ID, Name: p.name, ShortName: p.short, Capacity: p.cap, Process: p.process, Standard: p.standard,
+				District: "苏州市" + p.district, BuiltYear: p.year, Status: "running", SludgeRoute: p.sludge}
+			if err := tx.Create(&pl).Error; err != nil {
+				return fmt.Errorf("创建厂站记录失败(%s): %w", p.code, err)
+			}
+			plantList = append(plantList, pl)
+		}
+		// 角色与用户
+		roles := []model.Role{
+			{Code: "admin", Name: "系统管理员", Perms: "*"},
+			{Code: "group_mgr", Name: "集团管理", Perms: "nav.*,workorder.create,workorder.approve,ai.use,report.save"},
+			{Code: "plant_mgr", Name: "厂长", Perms: "nav.*,workorder.create,workorder.approve,control.issue,ai.use,report.save"},
+			{Code: "operator", Name: "运行班组", Perms: "nav.wwtp,workorder.create,workorder.handle,ai.use"},
+		}
+		if err := tx.Create(&roles).Error; err != nil {
+			return fmt.Errorf("创建角色失败: %w", err)
+		}
+		var jh, ph model.Org
+		if err := tx.Where("code = ?", "P-JH").First(&jh).Error; err != nil {
+			return fmt.Errorf("查询金湖厂组织失败: %w", err)
+		}
+		if err := tx.Where("code = ?", "R-YQ").First(&ph).Error; err != nil {
+			return fmt.Errorf("查询园区-吴中区域组织失败: %w", err)
+		}
+		users := []model.User{
+			{Username: "admin", Password: auth.Hash("Sw@2026"), Name: "系统管理员", RoleID: roles[0].ID, OrgID: grp.ID},
+			{Username: "jituan", Password: auth.Hash("Sw@2026"), Name: "集团调度中心", RoleID: roles[1].ID, OrgID: grp.ID},
+			{Username: "quyu", Password: auth.Hash("Sw@2026"), Name: "园区-吴中区域经理", RoleID: roles[1].ID, OrgID: ph.ID},
+			{Username: "jinhu", Password: auth.Hash("Sw@2026"), Name: "金湖厂厂长", RoleID: roles[2].ID, OrgID: jh.ID},
+		}
+		if err := tx.Create(&users).Error; err != nil {
+			return fmt.Errorf("创建用户失败: %w", err)
+		}
+		// 导航
+		for i, nv := range navs {
+			p := model.NavItem{Code: nv.code, Name: nv.name, NameEn: nv.en, Icon: nv.icon, Status: nv.status, Desc: nv.desc, AIModels: nv.ai, Level: 1, Sort: i, Path: "/nav/" + nv.code}
+			if err := tx.Create(&p).Error; err != nil {
+				return fmt.Errorf("创建一级导航失败(%s): %w", nv.code, err)
+			}
+			for j, c := range nv.children {
+				cnt := 0
+				for _, m := range aiModels {
+					if m[0] == nv.name && m[1] == c[1] {
+						cnt++
+					}
+				}
+				if err := tx.Create(&model.NavItem{ParentID: p.ID, Code: nv.code + "." + c[0], Name: c[1], Icon: c[2], Desc: c[3], Level: 2, Sort: j,
+					Status: "enabled", AIModels: cnt, Path: "/" + nv.code + "/" + c[0]}).Error; err != nil {
+					return fmt.Errorf("创建二级导航失败(%s.%s): %w", nv.code, c[0], err)
+				}
+			}
+		}
+		for _, m := range metrics {
+			if err := tx.Create(&model.MetricDef{Code: m.code, Name: m.name, Unit: m.unit, Category: m.cat, Agg: m.agg, Synonyms: m.syn, Limit: m.limit}).Error; err != nil {
+				return fmt.Errorf("创建指标定义失败(%s): %w", m.code, err)
+			}
+		}
+		for i, m := range aiModels {
+			st := map[string]string{"Demo一期": "online", "Demo二期": "training"}[m[8]]
+			if st == "" {
+				st = "planned"
+			}
+			acc := 0.0
+			if st == "online" {
+				acc = round2(0.86 + r.Float64()*0.1)
+			}
+			if err := tx.Create(&model.AIModel{Code: fmt.Sprintf("M%03d", i+1), Nav1: m[0], Nav2: m[1], Name: m[2], Type: m[3], Algorithm: m[4],
+				Inputs: m[5], Outputs: m[6], Scene: m[7], Phase: m[8], Status: st, Accuracy: acc}).Error; err != nil {
+				return fmt.Errorf("创建 AI 模型失败(M%03d): %w", i+1, err)
+			}
+		}
+		return nil
 	})
+	if err != nil {
+		return nil, false, err
+	}
+	return plantList, true, nil
 }
 
 func stage(u string) string {
@@ -295,6 +371,9 @@ func genPoints(tx *gorm.DB, pls []model.Plant, r *rand.Rand) error {
 				batch = batch[:0]
 			}
 		}
+	}
+	if len(batch) == 0 {
+		return nil
 	}
 	return tx.CreateInBatches(batch, 500).Error
 }
