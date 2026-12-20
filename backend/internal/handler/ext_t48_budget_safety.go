@@ -163,12 +163,76 @@ type T48EmergencyDrill struct {
 
 func (T48EmergencyDrill) TableName() string { return "t48_emergency_drills" }
 
+// T49BudgetTxn 全面预算逐笔执行明细、合同承诺与预算追加/调剂审批子表
+type T49BudgetTxn struct {
+	model.Base
+	TxnCode       string  `gorm:"size:48;uniqueIndex" json:"txnCode"`
+	PlantID       uint    `gorm:"index" json:"plantId"`
+	BudgetID      uint    `gorm:"index" json:"budgetId"`
+	BudgetCode    string  `gorm:"size:48;index" json:"budgetCode"`
+	TxnType       string  `gorm:"size:24;index" json:"txnType"` // expense|commit|adjust_add|adjust_cut
+	AmountWan     float64 `json:"amountWan"`
+	RefDocNo      string  `gorm:"size:64" json:"refDocNo"`
+	Summary       string  `gorm:"size:512" json:"summary"`
+	ApplicantName string  `gorm:"size:64" json:"applicantName"`
+	ApproverName  string  `gorm:"size:64" json:"approverName"`
+	TxnStatus     string  `gorm:"size:16;index" json:"txnStatus"` // submitted|approved|rejected
+	TxnDate       string  `gorm:"size:10" json:"txnDate"`         // YYYY-MM-DD
+	ReviewNote    string  `gorm:"size:512" json:"reviewNote"`
+	PlantName     string  `gorm:"-" json:"plantName,omitempty"`
+}
+
+func (T49BudgetTxn) TableName() string { return "t49_budget_txns" }
+
+// T49ArDunningLog 应收账款历史催收跟进与分期回款流水子表
+type T49ArDunningLog struct {
+	model.Base
+	LogCode       string  `gorm:"size:48;uniqueIndex" json:"logCode"`
+	PlantID       uint    `gorm:"index" json:"plantId"`
+	LedgerID      uint    `gorm:"index" json:"ledgerId"`
+	LedgerCode    string  `gorm:"size:48;index" json:"ledgerCode"`
+	ActionType    string  `gorm:"size:24;index" json:"actionType"` // phone|letter|onsite|lawyer|collect
+	ActionDate    string  `gorm:"size:10" json:"actionDate"`       // YYYY-MM-DD
+	ContactPerson string  `gorm:"size:64" json:"contactPerson"`
+	PromisedDate  string  `gorm:"size:10" json:"promisedDate"`
+	AmountWan     float64 `json:"amountWan"`
+	VoucherNo     string  `gorm:"size:64" json:"voucherNo"`
+	OperatorName  string  `gorm:"size:64" json:"operatorName"`
+	ResultNote    string  `gorm:"size:512" json:"resultNote"`
+	PlantName     string  `gorm:"-" json:"plantName,omitempty"`
+}
+
+func (T49ArDunningLog) TableName() string { return "t49_ar_dunning_logs" }
+
+// T49DrillIssue 应急演练暴露问题整改与复核闭环跟踪子表
+type T49DrillIssue struct {
+	model.Base
+	IssueCode     string `gorm:"size:48;uniqueIndex" json:"issueCode"`
+	PlantID       uint   `gorm:"index" json:"plantId"`
+	DrillID       uint   `gorm:"index" json:"drillId"`
+	DrillCode     string `gorm:"size:48;index" json:"drillCode"`
+	IssueDesc     string `gorm:"size:512" json:"issueDesc"`
+	Severity      string `gorm:"size:16;index" json:"severity"` // high|medium|low
+	OwnerDept     string `gorm:"size:64" json:"ownerDept"`
+	OwnerName     string `gorm:"size:64" json:"ownerName"`
+	DueDate       string `gorm:"size:10" json:"dueDate"` // YYYY-MM-DD
+	RectifyAction string `gorm:"size:512" json:"rectifyAction"`
+	VerifyNote    string `gorm:"size:512" json:"verifyNote"`
+	VerifierName  string `gorm:"size:64" json:"verifierName"`
+	IssueStatus   string `gorm:"size:16;index" json:"issueStatus"` // open|rectified|verified
+	PlantName     string `gorm:"-" json:"plantName,omitempty"`
+}
+
+func (T49DrillIssue) TableName() string { return "t49_drill_issues" }
+
 // ---------------------------------------------------------------- 常量、字典与计算结构
 
 type t48BudSafSwitchStep struct {
-	Seq  int    `json:"seq"`
-	Step string `json:"step"`
-	Done bool   `json:"done"`
+	Seq       int    `json:"seq"`
+	Step      string `json:"step"`
+	Done      bool   `json:"done"`
+	CheckedAt string `json:"checkedAt,omitempty"`
+	CheckedBy string `json:"checkedBy,omitempty"`
 }
 
 var (
@@ -251,6 +315,39 @@ var (
 	}
 
 	t48BudSafAgingOrder = []string{"0-30", "31-90", "91-180", "181-365", "365+"}
+
+	t49BudSafTxnTypes = map[string]bool{
+		"expense":    true,
+		"commit":     true,
+		"adjust_add": true,
+		"adjust_cut": true,
+	}
+
+	t49BudSafTxnStatuses = map[string]bool{
+		"submitted": true,
+		"approved":  true,
+		"rejected":  true,
+	}
+
+	t49BudSafActionTypes = map[string]bool{
+		"phone":   true,
+		"letter":  true,
+		"onsite":  true,
+		"lawyer":  true,
+		"collect": true,
+	}
+
+	t49BudSafSeverities = map[string]bool{
+		"high":   true,
+		"medium": true,
+		"low":    true,
+	}
+
+	t49BudSafIssueStatuses = map[string]bool{
+		"open":      true,
+		"rectified": true,
+		"verified":  true,
+	}
 )
 
 // ---------------------------------------------------------------- 工具函数
@@ -480,9 +577,11 @@ func t48BudSafParseSteps(raw string) ([]t48BudSafSwitchStep, error) {
 			seq = i + 1
 		}
 		valid = append(valid, t48BudSafSwitchStep{
-			Seq:  seq,
-			Step: text,
-			Done: st.Done,
+			Seq:       seq,
+			Step:      text,
+			Done:      st.Done,
+			CheckedAt: t48BudSafClip(st.CheckedAt, 32),
+			CheckedBy: t48BudSafClip(st.CheckedBy, 64),
 		})
 	}
 	return valid, nil
@@ -524,6 +623,9 @@ func (h *H) registerT48BudgetSafety(a *gin.RouterGroup) {
 			&T48ArAgingLedger{},
 			&T48ElectricTwoTicket{},
 			&T48EmergencyDrill{},
+			&T49BudgetTxn{},
+			&T49ArDunningLog{},
+			&T49DrillIssue{},
 		); err != nil {
 			fmt.Println("t48budsaf automigrate:", err)
 		}
@@ -540,41 +642,55 @@ func (h *H) registerT48BudgetSafety(a *gin.RouterGroup) {
 	needFinWrite := bizNeedAny("finance.edit", "finance.approve")
 	needFinApprove := bizNeedAny("finance.approve")
 
-	// 1. 全面预算与红黄灯控费
+	// 1. 全面预算与红黄灯控费 + T49 逐笔明细/调剂审批
 	bizR(gf, "GET", "/budgets", "查询厂站全面预算台账", h.t48BudSafBudgetList)
+	bizR(gf, "GET", "/budgets/:id/detail", "查询全面预算详情与逐笔调剂流水", h.t49BudSafBudgetDetail)
 	bizR(gf, "POST", "/budgets", "新建全面预算条目", needFinWrite, h.t48BudSafBudgetCreate)
 	bizR(gf, "PUT", "/budgets/:id", "更新全面预算条目", needFinWrite, h.t48BudSafBudgetUpdate)
 	bizR(gf, "POST", "/budgets/:id/expense", "登记预算执行发生额或承诺额", needFinWrite, h.t48BudSafBudgetExpense)
+	bizR(gf, "GET", "/budget-txns", "查询预算逐笔明细与调剂审批列表", h.t49BudSafBudgetTxnList)
+	bizR(gf, "POST", "/budget-txns", "发起预算支出承诺或追加核减申请", needFinWrite, h.t49BudSafBudgetTxnCreate)
+	bizR(gf, "POST", "/budget-txns/:id/approve", "审批通过预算明细或追加调剂", needFinApprove, h.t49BudSafBudgetTxnApprove)
+	bizR(gf, "POST", "/budget-txns/:id/reject", "驳回预算明细或追加调剂", needFinApprove, h.t49BudSafBudgetTxnReject)
 
-	// 2. 吨水六维全成本核算
+	// 2. 吨水六维全成本核算 + 多期趋势对标
 	bizR(gf, "GET", "/unit-costs", "查询吨水六维全成本台账", h.t48BudSafUnitCostList)
+	bizR(gf, "GET", "/unit-costs/:id/detail", "查询吨水六维全成本趋势与对标详情", h.t49BudSafUnitCostDetail)
 	bizR(gf, "POST", "/unit-costs", "新建吨水六维全成本核算单", needFinWrite, h.t48BudSafUnitCostCreate)
 	bizR(gf, "PUT", "/unit-costs/:id", "更新吨水六维全成本草稿", needFinWrite, h.t48BudSafUnitCostUpdate)
 	bizR(gf, "POST", "/unit-costs/:id/confirm", "核定确认吨水六维全成本", needFinApprove, h.t48BudSafUnitCostConfirm)
 
-	// 3. 应收账龄与坏账催收
+	// 3. 应收账龄与坏账催收 + 催收流水
 	bizR(gf, "GET", "/ar-ledgers", "查询应收账龄与坏账台账", h.t48BudSafArList)
+	bizR(gf, "GET", "/ar-ledgers/:id/detail", "查询应收账龄详情与历史催收回款流水", h.t49BudSafArDetail)
 	bizR(gf, "POST", "/ar-ledgers", "新建应收账龄台账", needFinWrite, h.t48BudSafArCreate)
 	bizR(gf, "POST", "/ar-ledgers/:id/collect", "登记应收账款回款", needFinWrite, h.t48BudSafArCollect)
 	bizR(gf, "POST", "/ar-ledgers/:id/dunning", "登记催收记录并升级状态", needFinWrite, h.t48BudSafArDunning)
+	bizR(gf, "GET", "/ar-dunning-logs", "查询应收催收与分期回款流水", h.t49BudSafArDunningLogList)
 
 	// 安全子组（safety 菜单）
 	gs := g.Group("", bizMenuGuard("safety"))
 	needSafWrite := bizNeedAny("safety.hazard.handle", "safety.hazard.accept", "safety.permit.approve")
 	needSafApprove := bizNeedAny("safety.permit.approve", "safety.hazard.accept")
 
-	// 4. 变配电电气两票（工作票 + 倒闸操作票）
+	// 4. 变配电电气两票（工作票 + 倒闸操作票）+ 逐项唱票打钩与票面详情
 	bizR(gs, "GET", "/two-tickets", "查询变配电电气两票台账", h.t48BudSafTicketList)
+	bizR(gs, "GET", "/two-tickets/:id/detail", "查询GB26860标准电气两票票面详情", h.t49BudSafTicketDetail)
 	bizR(gs, "POST", "/two-tickets", "新建电气两票草稿", needSafWrite, h.t48BudSafTicketCreate)
 	bizR(gs, "POST", "/two-tickets/:id/issue", "签发电气两票", needSafApprove, h.t48BudSafTicketIssue)
 	bizR(gs, "POST", "/two-tickets/:id/permit", "许可电气两票开工", needSafApprove, h.t48BudSafTicketPermit)
+	bizR(gs, "POST", "/two-tickets/:id/toggle-step", "逐项勾选确认倒闸操作步骤", needSafWrite, h.t49BudSafTicketToggleStep)
 	bizR(gs, "POST", "/two-tickets/:id/close", "终结关闭电气两票", needSafApprove, h.t48BudSafTicketClose)
 	bizR(gs, "POST", "/two-tickets/:id/create-wo", "电气两票联动生成检修工单", needSafWrite, h.t48BudSafTicketCreateWO)
 
-	// 5. 应急预案演练五步闭环评估
+	// 5. 应急预案演练五步闭环评估 + 暴露问题整改子表
 	bizR(gs, "GET", "/drills", "查询应急预案演练台账", h.t48BudSafDrillList)
+	bizR(gs, "GET", "/drills/:id/detail", "查询应急演练详情与暴露问题整改子表", h.t49BudSafDrillDetail)
 	bizR(gs, "POST", "/drills", "新建应急演练计划", needSafWrite, h.t48BudSafDrillCreate)
 	bizR(gs, "POST", "/drills/:id/advance", "推进应急演练闭环阶段", needSafWrite, h.t48BudSafDrillAdvance)
+	bizR(gs, "GET", "/drill-issues", "查询应急演练暴露问题列表", h.t49BudSafDrillIssueList)
+	bizR(gs, "POST", "/drill-issues", "新建应急演练暴露问题", needSafWrite, h.t49BudSafDrillIssueCreate)
+	bizR(gs, "POST", "/drill-issues/:id/verify", "登记演练问题整改或异人复核关闭", needSafApprove, h.t49BudSafDrillIssueVerify)
 }
 
 // ---------------------------------------------------------------- 综合总览
@@ -601,6 +717,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 	if canFinance {
 		var budgetTotal, executedTotal, committedTotal float64
 		var greenCnt, yellowCnt, redCnt int
+		var pendingBudgetTxns int64
 		var latestPeriod string
 		var avgUnitCost any
 		var unitCostCount int
@@ -619,6 +736,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		}
 		budgetChart := []gin.H{}
 		unitCostChart := []gin.H{}
+		unitCostTrend := []gin.H{}
 		agingChart := []gin.H{}
 
 		if len(plantIDs) > 0 {
@@ -639,6 +757,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 				}
 				if len(budgetChart) < 12 {
 					budgetChart = append(budgetChart, gin.H{
+						"id":          r.ID,
 						"budgetCode":  r.BudgetCode,
 						"label":       pnames[r.PlantID] + "·" + r.Category,
 						"execRatePct": r.ExecRatePct,
@@ -647,6 +766,9 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 						"usedWan":     t48BudSafRound2(r.ExecutedWan + r.CommittedWan),
 					})
 				}
+			}
+			if h.DB.Migrator().HasTable(&T49BudgetTxn{}) {
+				h.DB.Model(&T49BudgetTxn{}).Where("plant_id IN ? AND txn_status = ?", plantIDs, "submitted").Count(&pendingBudgetTxns)
 			}
 
 			var costs []T48UnitWaterCost
@@ -657,7 +779,31 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 				var volSum, costSum float64
 				var powSum, chemSum, labSum, mntSum, sluSum, depSum float64
 				seenPlant := map[uint]bool{}
+				periodAgg := map[string]*struct {
+					vol, total, pow, chem, lab, mnt, slu, dep, bmSum float64
+					count                                            int
+				}{}
 				for _, r := range costs {
+					pa, ok := periodAgg[r.Period]
+					if !ok {
+						pa = &struct {
+							vol, total, pow, chem, lab, mnt, slu, dep, bmSum float64
+							count                                            int
+						}{}
+						periodAgg[r.Period] = pa
+					}
+					pa.vol += r.VolumeWanM3
+					pa.total += r.TotalCostWan
+					pa.pow += r.PowerCostWan
+					pa.chem += r.ChemCostWan
+					pa.lab += r.LaborCostWan
+					pa.mnt += r.MaintCostWan
+					pa.slu += r.SludgeOrRawCostWan
+					pa.dep += r.DeprecAdminCostWan
+					if r.BenchmarkYuan > 0 {
+						pa.bmSum += r.BenchmarkYuan
+						pa.count++
+					}
 					if r.Period != latestPeriod {
 						continue
 					}
@@ -672,6 +818,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 					if !seenPlant[r.PlantID] {
 						seenPlant[r.PlantID] = true
 						unitCostChart = append(unitCostChart, gin.H{
+							"id":            r.ID,
 							"plantId":       r.PlantID,
 							"plantName":     pnames[r.PlantID],
 							"plantType":     r.PlantType,
@@ -689,6 +836,34 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 				}
 				if volSum > 0 {
 					avgUnitCost = t48BudSafRound4(costSum / volSum)
+				}
+				pKeys := make([]string, 0, len(periodAgg))
+				for k := range periodAgg {
+					pKeys = append(pKeys, k)
+				}
+				sort.Strings(pKeys)
+				if len(pKeys) > 3 {
+					pKeys = pKeys[len(pKeys)-3:]
+				}
+				for _, pk := range pKeys {
+					pa := periodAgg[pk]
+					var bmAvg float64
+					if pa.count > 0 {
+						bmAvg = t48BudSafRound4(pa.bmSum / float64(pa.count))
+					}
+					unitCostTrend = append(unitCostTrend, gin.H{
+						"period":        pk,
+						"volumeWanM3":   t48BudSafRound2(pa.vol),
+						"totalCostWan":  t48BudSafRound2(pa.total),
+						"unitCostYuan":  t48BudSafRound4(pa.total / math.Max(pa.vol, 1e-6)),
+						"benchmarkYuan": bmAvg,
+						"power":         t48BudSafRound4(pa.pow / math.Max(pa.vol, 1e-6)),
+						"chem":          t48BudSafRound4(pa.chem / math.Max(pa.vol, 1e-6)),
+						"labor":         t48BudSafRound4(pa.lab / math.Max(pa.vol, 1e-6)),
+						"maint":         t48BudSafRound4(pa.mnt / math.Max(pa.vol, 1e-6)),
+						"sludgeOrRaw":   t48BudSafRound4(pa.slu / math.Max(pa.vol, 1e-6)),
+						"deprecAdmin":   t48BudSafRound4(pa.dep / math.Max(pa.vol, 1e-6)),
+					})
 				}
 				out["unitCostBreakdown"] = gin.H{
 					"period":      latestPeriod,
@@ -745,12 +920,15 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			"yellowCount":  yellowCnt,
 			"redCount":     redCnt,
 			"count":        greenCnt + yellowCnt + redCnt,
+			"pendingTxns":  pendingBudgetTxns,
 		}
+		out["pendingBudgetTxns"] = pendingBudgetTxns
 		out["unitCost"] = gin.H{
 			"latestPeriod": latestPeriod,
 			"avgUnitYuan":  avgUnitCost,
 			"count":        unitCostCount,
 		}
+		out["unitCostTrend"] = unitCostTrend
 		out["ar"] = gin.H{
 			"receivableWan":       t48BudSafRound2(arTotal),
 			"collectedWan":        t48BudSafRound2(arCollected),
@@ -760,6 +938,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		}
 		charts["budgetExec"] = budgetChart
 		charts["unitCostBench"] = unitCostChart
+		charts["unitCostTrend"] = unitCostTrend
 		charts["arAging"] = agingChart
 	}
 
@@ -768,6 +947,7 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 		typeCount := map[string]int{"work_first": 0, "work_second": 0, "switch_op": 0}
 		statusCount := map[string]int{"draft": 0, "issued": 0, "permitted": 0, "executing": 0, "closed": 0, "cancelled": 0}
 		var drillTotal, drillImproved, scoredCnt int
+		var openDrillIssues, issueTotal, issueVerified int64
 		var scoreSum float64
 		scenarioStats := map[string]*struct {
 			count    int
@@ -824,12 +1004,20 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			}
 		}
 
-		var avgDrillScore, drillCloseRate any
+		if len(plantIDs) > 0 && h.DB.Migrator().HasTable(&T49DrillIssue{}) {
+			h.DB.Model(&T49DrillIssue{}).Where("plant_id IN ?", plantIDs).Count(&issueTotal)
+			h.DB.Model(&T49DrillIssue{}).Where("plant_id IN ? AND issue_status = ?", plantIDs, "verified").Count(&issueVerified)
+			openDrillIssues = issueTotal - issueVerified
+		}
+		var avgDrillScore, drillCloseRate, issueCloseRate any
 		if scoredCnt > 0 {
 			avgDrillScore = t48BudSafRound2(scoreSum / float64(scoredCnt))
 		}
 		if drillTotal > 0 {
 			drillCloseRate = t48BudSafRound2(float64(drillImproved) / float64(drillTotal) * 100.0)
+		}
+		if issueTotal > 0 {
+			issueCloseRate = t48BudSafRound2(float64(issueVerified) / float64(issueTotal) * 100.0)
 		}
 
 		scenarios := make([]gin.H, 0, len(scenarioStats))
@@ -864,11 +1052,16 @@ func (h *H) t48BudSafOverview(c *gin.Context) {
 			"byStatus":       statusCount,
 		}
 		out["drills"] = gin.H{
-			"total":        drillTotal,
-			"improved":     drillImproved,
-			"closeRatePct": drillCloseRate,
-			"avgScore":     avgDrillScore,
+			"total":           drillTotal,
+			"improved":        drillImproved,
+			"closeRatePct":    drillCloseRate,
+			"avgScore":        avgDrillScore,
+			"openIssues":      openDrillIssues,
+			"issueTotal":      issueTotal,
+			"issueVerified":   issueVerified,
+			"issueCloseRate":  issueCloseRate,
 		}
+		out["openDrillIssues"] = openDrillIssues
 		charts["ticketDistribution"] = []gin.H{
 			{"name": "第一种工作票", "type": "work_first", "count": typeCount["work_first"]},
 			{"name": "第二种工作票", "type": "work_second", "count": typeCount["work_second"]},
@@ -1568,8 +1761,11 @@ func (h *H) t48BudSafArCollect(c *gin.Context) {
 		return
 	}
 	var in struct {
-		AmountWan float64 `json:"amountWan"`
-		Note      string  `json:"note"`
+		AmountWan     float64 `json:"amountWan"`
+		ActionDate    string  `json:"actionDate"`
+		ContactPerson string  `json:"contactPerson"`
+		VoucherNo     string  `json:"voucherNo"`
+		Note          string  `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		resp.Fail(c, http.StatusBadRequest, "回款参数格式不正确")
@@ -1583,14 +1779,42 @@ func (h *H) t48BudSafArCollect(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("回款金额 %.2f 万元超出未收余额 %.2f 万元", in.AmountWan, row.OutstandingWan))
 		return
 	}
+	actDate := strings.TrimSpace(in.ActionDate)
+	if actDate == "" {
+		actDate = bizNow().Format("2006-01-02")
+	} else if !t48BudSafValidDate(actDate) {
+		resp.Fail(c, http.StatusBadRequest, "回款日期格式须为 YYYY-MM-DD")
+		return
+	}
+	note := t48BudSafClip(in.Note, 255)
+	if note == "" {
+		note = fmt.Sprintf("登记回款 %.2f 万元", in.AmountWan)
+	}
 	row.CollectedWan = t48BudSafRound2(row.CollectedWan + in.AmountWan)
 	t48BudSafCalcAr(&row)
-	if note := t48BudSafClip(in.Note, 255); note != "" {
-		now := bizNow()
-		row.LastDunningAt = &now
-		row.LastDunningNote = "回款登记：" + note
+	now := bizNow()
+	row.LastDunningAt = &now
+	row.LastDunningNote = "回款登记：" + note
+	logRow := T49ArDunningLog{
+		LogCode:       t48BudSafNextCode("DL"),
+		PlantID:       row.PlantID,
+		LedgerID:      row.ID,
+		LedgerCode:    row.LedgerCode,
+		ActionType:    "collect",
+		ActionDate:    actDate,
+		ContactPerson: t48BudSafClip(in.ContactPerson, 64),
+		AmountWan:     t48BudSafRound2(in.AmountWan),
+		VoucherNo:     t48BudSafClip(in.VoucherNo, 64),
+		OperatorName:  t48BudSafActor(c),
+		ResultNote:    note,
 	}
-	if err := h.DB.Save(&row).Error; err != nil {
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		return tx.Create(&logRow).Error
+	})
+	if err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "登记回款失败："+err.Error())
 		return
 	}
@@ -1619,6 +1843,11 @@ func (h *H) t48BudSafArDunning(c *gin.Context) {
 	}
 	var in struct {
 		DunningStatus string `json:"dunningStatus"`
+		ActionType    string `json:"actionType"`
+		ActionDate    string `json:"actionDate"`
+		ContactPerson string `json:"contactPerson"`
+		PromisedDate  string `json:"promisedDate"`
+		VoucherNo     string `json:"voucherNo"`
 		Note          string `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
@@ -1645,11 +1874,58 @@ func (h *H) t48BudSafArDunning(c *gin.Context) {
 		resp.Fail(c, http.StatusBadRequest, "催收状态仅支持 reminded（提醒）、escalated（升级催收）、legal（法务介入）")
 		return
 	}
+	actType := strings.TrimSpace(in.ActionType)
+	if actType == "" {
+		switch st {
+		case "reminded":
+			actType = "letter"
+		case "escalated":
+			actType = "onsite"
+		default:
+			actType = "lawyer"
+		}
+	}
+	if !t49BudSafActionTypes[actType] || actType == "collect" {
+		resp.Fail(c, http.StatusBadRequest, "催收方式仅支持 phone、letter、onsite、lawyer")
+		return
+	}
+	actDate := strings.TrimSpace(in.ActionDate)
+	if actDate == "" {
+		actDate = bizNow().Format("2006-01-02")
+	} else if !t48BudSafValidDate(actDate) {
+		resp.Fail(c, http.StatusBadRequest, "催收日期格式须为 YYYY-MM-DD")
+		return
+	}
+	promDate := strings.TrimSpace(in.PromisedDate)
+	if promDate != "" && !t48BudSafValidDate(promDate) {
+		resp.Fail(c, http.StatusBadRequest, "承诺回款日格式须为 YYYY-MM-DD")
+		return
+	}
 	now := bizNow()
 	row.DunningStatus = st
 	row.LastDunningAt = &now
 	row.LastDunningNote = note
-	if err := h.DB.Save(&row).Error; err != nil {
+	logRow := T49ArDunningLog{
+		LogCode:       t48BudSafNextCode("DL"),
+		PlantID:       row.PlantID,
+		LedgerID:      row.ID,
+		LedgerCode:    row.LedgerCode,
+		ActionType:    actType,
+		ActionDate:    actDate,
+		ContactPerson: t48BudSafClip(in.ContactPerson, 64),
+		PromisedDate:  promDate,
+		AmountWan:     0,
+		VoucherNo:     t48BudSafClip(in.VoucherNo, 64),
+		OperatorName:  t48BudSafActor(c),
+		ResultNote:    note,
+	}
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		return tx.Create(&logRow).Error
+	})
+	if err != nil {
 		resp.Fail(c, http.StatusInternalServerError, "更新催收状态失败："+err.Error())
 		return
 	}
@@ -2287,7 +2563,902 @@ func (h *H) t48BudSafDrillAdvance(c *gin.Context) {
 	resp.OK(c, row)
 }
 
-// ---------------------------------------------------------------- 幂等演示初始化（含严格空库守卫）
+// ---------------------------------------------------------------- T49 深度子表与详情接口
+
+// 1) 全面预算详情与逐笔明细/调剂审批
+func (h *H) t49BudSafBudgetDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48AnnualBudget
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "全面预算条目不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站全面预算详情")
+		return
+	}
+	names := t48BudSafPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = names[row.PlantID]
+
+	var txns []T49BudgetTxn
+	h.DB.Where("budget_id = ?", row.ID).Order("txn_date DESC, id DESC").Find(&txns)
+	var pendingCnt int
+	var approvedExp, approvedCom, approvedAdd, approvedCut float64
+	for i := range txns {
+		txns[i].PlantName = names[txns[i].PlantID]
+		if txns[i].TxnStatus == "submitted" {
+			pendingCnt++
+		}
+		if txns[i].TxnStatus == "approved" {
+			switch txns[i].TxnType {
+			case "expense":
+				approvedExp += txns[i].AmountWan
+			case "commit":
+				approvedCom += txns[i].AmountWan
+			case "adjust_add":
+				approvedAdd += txns[i].AmountWan
+			case "adjust_cut":
+				approvedCut += txns[i].AmountWan
+			}
+		}
+	}
+	remaining := t48BudSafRound2(row.AnnualBudgetWan - row.ExecutedWan - row.CommittedWan)
+	resp.OK(c, gin.H{
+		"budget":       row,
+		"txns":         txns,
+		"remainingWan": remaining,
+		"summary": gin.H{
+			"totalTxns":       len(txns),
+			"pendingCount":    pendingCnt,
+			"approvedExpense": t48BudSafRound2(approvedExp),
+			"approvedCommit":  t48BudSafRound2(approvedCom),
+			"approvedAdd":     t48BudSafRound2(approvedAdd),
+			"approvedCut":     t48BudSafRound2(approvedCut),
+		},
+	})
+}
+
+func (h *H) t49BudSafBudgetTxnList(c *gin.Context) {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
+		resp.OK(c, gin.H{"list": []T49BudgetTxn{}, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T49BudgetTxn{}).Where("plant_id IN ?", sc.PlantIDs)
+	q, ok := t48BudSafCheckPlantQuery(c, sc, q, "预算明细")
+	if !ok {
+		return
+	}
+	if bid := strings.TrimSpace(c.Query("budgetId")); bid != "" {
+		if v, err := strconv.ParseUint(bid, 10, 32); err == nil && v > 0 {
+			q = q.Where("budget_id = ?", v)
+		}
+	}
+	if tt := strings.TrimSpace(c.Query("txnType")); tt != "" {
+		q = q.Where("txn_type = ?", tt)
+	}
+	if ts := strings.TrimSpace(c.Query("txnStatus")); ts != "" {
+		q = q.Where("txn_status = ?", ts)
+	}
+	if kw := strings.TrimSpace(c.Query("kw")); kw != "" {
+		lk := "%" + kw + "%"
+		q = q.Where("(txn_code LIKE ? OR budget_code LIKE ? OR ref_doc_no LIKE ? OR summary LIKE ? OR applicant_name LIKE ?)", lk, lk, lk, lk, lk)
+	}
+	var all []T49BudgetTxn
+	q.Order("txn_date DESC, id DESC").Find(&all)
+	page, size := bizPageArgs(c)
+	rows := t48BudSafPageSlice(all, page, size)
+	names := t48BudSafPlantMap(h.DB, sc.PlantIDs)
+	for i := range rows {
+		rows[i].PlantName = names[rows[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(all)})
+}
+
+func (h *H) t49BudSafBudgetTxnCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		TxnCode       string  `json:"txnCode"`
+		BudgetID      uint    `json:"budgetId"`
+		TxnType       string  `json:"txnType"`
+		AmountWan     float64 `json:"amountWan"`
+		RefDocNo      string  `json:"refDocNo"`
+		Summary       string  `json:"summary"`
+		ApplicantName string  `json:"applicantName"`
+		TxnDate       string  `json:"txnDate"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "预算明细参数格式不正确")
+		return
+	}
+	if in.BudgetID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "必须指定关联预算条目 budgetId")
+		return
+	}
+	var budget T48AnnualBudget
+	if h.DB.Limit(1).Find(&budget, in.BudgetID); budget.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "关联全面预算条目不存在")
+		return
+	}
+	if !bizHasPlant(sc, budget.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权在该厂站发起预算明细或调剂申请")
+		return
+	}
+	if budget.Status == "locked" {
+		resp.Fail(c, http.StatusBadRequest, "该预算条目已锁定，禁止发起支出或调剂申请")
+		return
+	}
+	tt := strings.TrimSpace(in.TxnType)
+	if !t49BudSafTxnTypes[tt] {
+		resp.Fail(c, http.StatusBadRequest, "单据类型须为 expense、commit、adjust_add 或 adjust_cut")
+		return
+	}
+	if !t48BudSafFinite(in.AmountWan) || in.AmountWan <= 0 {
+		resp.Fail(c, http.StatusBadRequest, "金额须大于 0（万元）")
+		return
+	}
+	summary := t48BudSafClip(in.Summary, 512)
+	if summary == "" {
+		resp.Fail(c, http.StatusBadRequest, "业务摘要 summary 为必填项")
+		return
+	}
+	if tt == "adjust_cut" && budget.AnnualBudgetWan-in.AmountWan <= 0 {
+		resp.Fail(c, http.StatusBadRequest, fmt.Sprintf("核减金额 %.2f 万元将导致年度预算 %.2f 万元降至 0 或负数", in.AmountWan, budget.AnnualBudgetWan))
+		return
+	}
+	txnDate := strings.TrimSpace(in.TxnDate)
+	if txnDate == "" {
+		txnDate = bizNow().Format("2006-01-02")
+	} else if !t48BudSafValidDate(txnDate) {
+		resp.Fail(c, http.StatusBadRequest, "单据日期格式须为 YYYY-MM-DD")
+		return
+	}
+	applicant := t48BudSafClip(in.ApplicantName, 64)
+	if applicant == "" {
+		applicant = t48BudSafActor(c)
+	}
+	code := t48BudSafClip(in.TxnCode, 48)
+	if code == "" {
+		code = t48BudSafNextCode("BGT")
+	}
+	var dup int64
+	h.DB.Model(&T49BudgetTxn{}).Where("txn_code = ?", code).Count(&dup)
+	if dup > 0 {
+		resp.Fail(c, http.StatusBadRequest, "预算明细单号已存在")
+		return
+	}
+	row := T49BudgetTxn{
+		TxnCode:       code,
+		PlantID:       budget.PlantID,
+		BudgetID:      budget.ID,
+		BudgetCode:    budget.BudgetCode,
+		TxnType:       tt,
+		AmountWan:     t48BudSafRound2(in.AmountWan),
+		RefDocNo:      t48BudSafClip(in.RefDocNo, 64),
+		Summary:       summary,
+		ApplicantName: applicant,
+		TxnStatus:     "submitted",
+		TxnDate:       txnDate,
+	}
+	if err := h.DB.Create(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "创建预算明细申请失败："+err.Error())
+		return
+	}
+	row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+	resp.OK(c, row)
+}
+
+func (h *H) t49BudSafBudgetTxnApprove(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var txn T49BudgetTxn
+	if h.DB.Limit(1).Find(&txn, id); txn.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "预算明细申请单不存在")
+		return
+	}
+	if !bizHasPlant(sc, txn.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权审批该厂站预算明细")
+		return
+	}
+	if txn.TxnStatus != "submitted" {
+		resp.Fail(c, http.StatusBadRequest, "仅待审批（submitted）状态的单据允许批准")
+		return
+	}
+	var in struct {
+		ApproverName string `json:"approverName"`
+		ReviewNote   string `json:"reviewNote"`
+	}
+	_ = c.ShouldBindJSON(&in)
+	approver := t48BudSafClip(in.ApproverName, 64)
+	if approver == "" {
+		approver = t48BudSafActor(c)
+	}
+	// 硬门禁：同人禁自审
+	if strings.TrimSpace(approver) == strings.TrimSpace(txn.ApplicantName) {
+		resp.Fail(c, http.StatusBadRequest, "违反内控红线：申请人与审批人严禁为同一人")
+		return
+	}
+	reviewNote := t48BudSafClip(in.ReviewNote, 512)
+	if reviewNote == "" {
+		reviewNote = "审核通过并已同步更新年度预算台账"
+	}
+
+	var budget T48AnnualBudget
+	var bizErr string
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Limit(1).Find(&budget, txn.BudgetID); budget.ID == 0 {
+			bizErr = "关联全面预算条目不存在"
+			return gorm.ErrRecordNotFound
+		}
+		if budget.Status == "locked" {
+			bizErr = "关联预算条目已锁定，禁止审批入账"
+			return fmt.Errorf("budget locked")
+		}
+		switch txn.TxnType {
+		case "expense":
+			budget.ExecutedWan = t48BudSafRound2(budget.ExecutedWan + txn.AmountWan)
+		case "commit":
+			budget.CommittedWan = t48BudSafRound2(budget.CommittedWan + txn.AmountWan)
+		case "adjust_add":
+			budget.AnnualBudgetWan = t48BudSafRound2(budget.AnnualBudgetWan + txn.AmountWan)
+		case "adjust_cut":
+			next := t48BudSafRound2(budget.AnnualBudgetWan - txn.AmountWan)
+			if next <= 0 {
+				bizErr = fmt.Sprintf("核减金额 %.2f 万元将导致年度预算降至 %.2f 万元（须大于 0）", txn.AmountWan, next)
+				return fmt.Errorf("budget cut invalid")
+			}
+			budget.AnnualBudgetWan = next
+		default:
+			bizErr = "未知的预算明细单据类型"
+			return fmt.Errorf("invalid txn type")
+		}
+		t48BudSafCalcBudget(&budget)
+		if err := tx.Save(&budget).Error; err != nil {
+			return err
+		}
+		txn.TxnStatus = "approved"
+		txn.ApproverName = approver
+		txn.ReviewNote = reviewNote
+		return tx.Save(&txn).Error
+	})
+	if err != nil {
+		if bizErr != "" {
+			resp.Fail(c, http.StatusBadRequest, bizErr)
+			return
+		}
+		resp.Fail(c, http.StatusInternalServerError, "审批预算明细失败："+err.Error())
+		return
+	}
+	pnames := t48BudSafPlantMap(h.DB, []uint{txn.PlantID})
+	txn.PlantName = pnames[txn.PlantID]
+	budget.PlantName = pnames[budget.PlantID]
+	resp.OK(c, gin.H{"txn": txn, "budget": budget})
+}
+
+func (h *H) t49BudSafBudgetTxnReject(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var txn T49BudgetTxn
+	if h.DB.Limit(1).Find(&txn, id); txn.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "预算明细申请单不存在")
+		return
+	}
+	if !bizHasPlant(sc, txn.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权驳回该厂站预算明细")
+		return
+	}
+	if txn.TxnStatus != "submitted" {
+		resp.Fail(c, http.StatusBadRequest, "仅待审批（submitted）状态的单据允许驳回")
+		return
+	}
+	var in struct {
+		ApproverName string `json:"approverName"`
+		ReviewNote   string `json:"reviewNote"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "驳回参数格式不正确")
+		return
+	}
+	approver := t48BudSafClip(in.ApproverName, 64)
+	if approver == "" {
+		approver = t48BudSafActor(c)
+	}
+	if strings.TrimSpace(approver) == strings.TrimSpace(txn.ApplicantName) {
+		resp.Fail(c, http.StatusBadRequest, "违反内控红线：申请人与审批人严禁为同一人")
+		return
+	}
+	note := t48BudSafClip(in.ReviewNote, 512)
+	if note == "" {
+		resp.Fail(c, http.StatusBadRequest, "驳回意见 reviewNote 为必填项")
+		return
+	}
+	txn.TxnStatus = "rejected"
+	txn.ApproverName = approver
+	txn.ReviewNote = note
+	if err := h.DB.Save(&txn).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "驳回预算明细失败："+err.Error())
+		return
+	}
+	txn.PlantName = t48BudSafPlantMap(h.DB, []uint{txn.PlantID})[txn.PlantID]
+	resp.OK(c, txn)
+}
+
+// 2) 吨水六维全成本详情与多期趋势
+func (h *H) t49BudSafUnitCostDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48UnitWaterCost
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "吨水成本核算单不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站吨水成本详情")
+		return
+	}
+	names := t48BudSafPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = names[row.PlantID]
+
+	var history []T48UnitWaterCost
+	h.DB.Where("plant_id = ?", row.PlantID).Order("period ASC, id ASC").Find(&history)
+	trend := make([]gin.H, 0, len(history))
+	for _, r := range history {
+		v := math.Max(r.VolumeWanM3, 1e-6)
+		trend = append(trend, gin.H{
+			"id":            r.ID,
+			"period":        r.Period,
+			"volumeWanM3":   r.VolumeWanM3,
+			"totalCostWan":  r.TotalCostWan,
+			"unitCostYuan":  r.UnitCostYuan,
+			"benchmarkYuan": r.BenchmarkYuan,
+			"variancePct":   r.VariancePct,
+			"power":         t48BudSafRound4(r.PowerCostWan / v),
+			"chem":          t48BudSafRound4(r.ChemCostWan / v),
+			"labor":         t48BudSafRound4(r.LaborCostWan / v),
+			"maint":         t48BudSafRound4(r.MaintCostWan / v),
+			"sludgeOrRaw":   t48BudSafRound4(r.SludgeOrRawCostWan / v),
+			"deprecAdmin":   t48BudSafRound4(r.DeprecAdminCostWan / v),
+		})
+	}
+
+	// 同类型厂站当期集团均值对标
+	var peers []T48UnitWaterCost
+	h.DB.Where("plant_id IN ? AND plant_type = ? AND period = ?", sc.PlantIDs, row.PlantType, row.Period).Find(&peers)
+	var peerVol, peerCost float64
+	for _, p := range peers {
+		peerVol += p.VolumeWanM3
+		peerCost += p.TotalCostWan
+	}
+	peerAvg := row.UnitCostYuan
+	if peerVol > 0 {
+		peerAvg = t48BudSafRound4(peerCost / peerVol)
+	}
+	vol := math.Max(row.VolumeWanM3, 1e-6)
+	tot := math.Max(row.TotalCostWan, 1e-6)
+	dimItem := func(key, label string, amt float64) gin.H {
+		return gin.H{
+			"key":       key,
+			"label":     label,
+			"amountWan": amt,
+			"unitYuan":  t48BudSafRound4(amt / vol),
+			"sharePct":  t48BudSafRound2(amt / tot * 100.0),
+		}
+	}
+	sludgeLabel := "污泥处置费"
+	if row.PlantType == "water_supply" {
+		sludgeLabel = "原水费/水资源税"
+	}
+	composition := []gin.H{
+		dimItem("power", "电费", row.PowerCostWan),
+		dimItem("chem", "药剂费", row.ChemCostWan),
+		dimItem("labor", "人工成本", row.LaborCostWan),
+		dimItem("maint", "维修大修", row.MaintCostWan),
+		dimItem("sludgeOrRaw", sludgeLabel, row.SludgeOrRawCostWan),
+		dimItem("deprecAdmin", "折旧及管理费", row.DeprecAdminCostWan),
+	}
+	unitDiffBench := t48BudSafRound4(row.UnitCostYuan - row.BenchmarkYuan)
+	annualizedImpact := t48BudSafRound2((row.BenchmarkYuan - row.UnitCostYuan) * row.VolumeWanM3 * 12.0)
+
+	resp.OK(c, gin.H{
+		"unitCost":    row,
+		"trend":       trend,
+		"composition": composition,
+		"benchmarks": gin.H{
+			"benchmarkYuan":       row.BenchmarkYuan,
+			"unitVsBenchmarkYuan": unitDiffBench,
+			"peerAvgUnitYuan":     peerAvg,
+			"unitVsPeerYuan":      t48BudSafRound4(row.UnitCostYuan - peerAvg),
+			"annualizedImpactWan": annualizedImpact,
+		},
+	})
+}
+
+// 3) 应收账龄详情与催收/回款流水
+func (h *H) t49BudSafArDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48ArAgingLedger
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "应收账龄台账不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站应收账龄详情")
+		return
+	}
+	names := t48BudSafPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = names[row.PlantID]
+
+	var logs []T49ArDunningLog
+	h.DB.Where("ledger_id = ?", row.ID).Order("action_date DESC, id DESC").Find(&logs)
+	var collectSum float64
+	var dunningCount, collectCount int
+	for i := range logs {
+		logs[i].PlantName = names[logs[i].PlantID]
+		if logs[i].ActionType == "collect" {
+			collectSum += logs[i].AmountWan
+			collectCount++
+		} else {
+			dunningCount++
+		}
+	}
+	resp.OK(c, gin.H{
+		"ledger": row,
+		"logs":   logs,
+		"summary": gin.H{
+			"totalLogs":    len(logs),
+			"dunningCount": dunningCount,
+			"collectCount": collectCount,
+			"collectedSum": t48BudSafRound2(collectSum),
+		},
+		"badDebtFormula": fmt.Sprintf("未收余额 %.2f 万 × 账龄档 %s 天对应计提率 %.0f%% = 坏账准备 %.2f 万",
+			row.OutstandingWan, row.AgingBucket, row.BadDebtRatePct, row.BadDebtProvisionWan),
+	})
+}
+
+func (h *H) t49BudSafArDunningLogList(c *gin.Context) {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
+		resp.OK(c, gin.H{"list": []T49ArDunningLog{}, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T49ArDunningLog{}).Where("plant_id IN ?", sc.PlantIDs)
+	q, ok := t48BudSafCheckPlantQuery(c, sc, q, "催收流水")
+	if !ok {
+		return
+	}
+	if lid := strings.TrimSpace(c.Query("ledgerId")); lid != "" {
+		if v, err := strconv.ParseUint(lid, 10, 32); err == nil && v > 0 {
+			q = q.Where("ledger_id = ?", v)
+		}
+	}
+	if at := strings.TrimSpace(c.Query("actionType")); at != "" {
+		q = q.Where("action_type = ?", at)
+	}
+	if kw := strings.TrimSpace(c.Query("kw")); kw != "" {
+		lk := "%" + kw + "%"
+		q = q.Where("(log_code LIKE ? OR ledger_code LIKE ? OR contact_person LIKE ? OR voucher_no LIKE ? OR result_note LIKE ?)", lk, lk, lk, lk, lk)
+	}
+	var all []T49ArDunningLog
+	q.Order("action_date DESC, id DESC").Find(&all)
+	page, size := bizPageArgs(c)
+	rows := t48BudSafPageSlice(all, page, size)
+	names := t48BudSafPlantMap(h.DB, sc.PlantIDs)
+	for i := range rows {
+		rows[i].PlantName = names[rows[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(all)})
+}
+
+// 4) 变配电电气两票 GB 26860 票面详情与倒闸票逐项唱票打钩
+func (h *H) t49BudSafTicketDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48ElectricTwoTicket
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "电气两票不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站电气两票详情")
+		return
+	}
+	row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+	steps, err := t48BudSafParseSteps(row.SwitchStepsJson)
+	if err != nil {
+		steps = []t48BudSafSwitchStep{}
+	}
+	doneCnt := 0
+	for _, st := range steps {
+		if st.Done {
+			doneCnt++
+		}
+	}
+	var wo any
+	if row.WorkOrderID > 0 && h.DB.Migrator().HasTable(&model.WorkOrder{}) {
+		var w model.WorkOrder
+		if h.DB.Limit(1).Find(&w, row.WorkOrderID); w.ID > 0 {
+			wo = w
+		}
+	}
+	timeline := []gin.H{
+		{"stage": "draft", "label": "编制草稿", "time": row.CreatedAt.Format("2006-01-02 15:04"), "actor": row.LeaderName, "done": true},
+		{"stage": "issued", "label": "审查签发", "time": "", "actor": row.IssuerName, "done": row.IssuedAt != nil},
+		{"stage": "permitted", "label": "开工许可", "time": "", "actor": row.PermitterName, "done": row.PermittedAt != nil},
+		{"stage": "executing", "label": "现场执行", "time": "", "actor": row.GuardianName, "done": row.Status == "executing" || row.Status == "closed"},
+		{"stage": "closed", "label": "终结归档", "time": "", "actor": row.PermitterName, "done": row.ClosedAt != nil},
+	}
+	if row.IssuedAt != nil {
+		timeline[1]["time"] = row.IssuedAt.Format("2006-01-02 15:04")
+	}
+	if row.PermittedAt != nil {
+		timeline[2]["time"] = row.PermittedAt.Format("2006-01-02 15:04")
+	}
+	if row.ClosedAt != nil {
+		timeline[4]["time"] = row.ClosedAt.Format("2006-01-02 15:04")
+	}
+	resp.OK(c, gin.H{
+		"ticket":          row,
+		"switchSteps":     steps,
+		"doneSteps":       doneCnt,
+		"totalSteps":      len(steps),
+		"groundConfirmed": row.GroundConfirmed,
+		"workOrder":       wo,
+		"timeline":        timeline,
+	})
+}
+
+func (h *H) t49BudSafTicketToggleStep(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48ElectricTwoTicket
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "电气两票不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权操作该厂站电气两票")
+		return
+	}
+	if row.TicketType != "switch_op" {
+		resp.Fail(c, http.StatusBadRequest, "仅倒闸操作票支持逐项唱票打钩确认")
+		return
+	}
+	if row.Status != "permitted" && row.Status != "executing" {
+		resp.Fail(c, http.StatusBadRequest, "仅已许可或执行中的倒闸操作票允许逐项确认步骤")
+		return
+	}
+	var in struct {
+		Seq       int    `json:"seq"`
+		Done      *bool  `json:"done"`
+		CheckedBy string `json:"checkedBy"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || in.Seq <= 0 {
+		resp.Fail(c, http.StatusBadRequest, "请提供有效的操作步骤序号 seq")
+		return
+	}
+	steps, err := t48BudSafParseSteps(row.SwitchStepsJson)
+	if err != nil || len(steps) == 0 {
+		resp.Fail(c, http.StatusBadRequest, "倒闸操作步骤数据异常")
+		return
+	}
+	actor := t48BudSafClip(in.CheckedBy, 64)
+	if actor == "" {
+		actor = t48BudSafActor(c)
+		if row.GuardianName != "" && !strings.Contains(actor, row.GuardianName) {
+			actor = fmt.Sprintf("%s（监护:%s）", actor, row.GuardianName)
+		}
+	}
+	found := false
+	nowStr := bizNow().Format("2006-01-02 15:04:05")
+	doneCnt := 0
+	for i := range steps {
+		if steps[i].Seq == in.Seq {
+			found = true
+			nextDone := !steps[i].Done
+			if in.Done != nil {
+				nextDone = *in.Done
+			}
+			steps[i].Done = nextDone
+			if nextDone {
+				steps[i].CheckedAt = nowStr
+				steps[i].CheckedBy = t48BudSafClip(actor, 64)
+			} else {
+				steps[i].CheckedAt = ""
+				steps[i].CheckedBy = ""
+			}
+		}
+		if steps[i].Done {
+			doneCnt++
+		}
+	}
+	if !found {
+		resp.Fail(c, http.StatusNotFound, fmt.Sprintf("未找到第 %d 步倒闸操作项", in.Seq))
+		return
+	}
+	row.SwitchStepsJson = t48BudSafMarshalSteps(steps)
+	if row.Status == "permitted" && doneCnt > 0 {
+		row.Status = "executing"
+	}
+	if err := h.DB.Save(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "更新倒闸操作步骤失败："+err.Error())
+		return
+	}
+	row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+	resp.OK(c, gin.H{
+		"ticket":      row,
+		"switchSteps": steps,
+		"doneSteps":   doneCnt,
+		"totalSteps":  len(steps),
+	})
+}
+
+// 5) 应急演练详情与暴露问题整改跟踪子表
+func (h *H) t49BudSafDrillDetail(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T48EmergencyDrill
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "应急演练记录不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权查看该厂站应急演练详情")
+		return
+	}
+	names := t48BudSafPlantMap(h.DB, []uint{row.PlantID})
+	row.PlantName = names[row.PlantID]
+
+	var issues []T49DrillIssue
+	h.DB.Where("drill_id = ?", row.ID).Order("id DESC").Find(&issues)
+	var openCnt, rectCnt, verCnt int
+	for i := range issues {
+		issues[i].PlantName = names[issues[i].PlantID]
+		switch issues[i].IssueStatus {
+		case "verified":
+			verCnt++
+		case "rectified":
+			rectCnt++
+		default:
+			openCnt++
+		}
+	}
+	var closeRate any
+	if len(issues) > 0 {
+		closeRate = t48BudSafRound2(float64(verCnt) / float64(len(issues)) * 100.0)
+	}
+	resp.OK(c, gin.H{
+		"drill":  row,
+		"issues": issues,
+		"issueStats": gin.H{
+			"total":        len(issues),
+			"open":         openCnt,
+			"rectified":    rectCnt,
+			"verified":     verCnt,
+			"closeRatePct": closeRate,
+		},
+	})
+}
+
+func (h *H) t49BudSafDrillIssueList(c *gin.Context) {
+	sc := mw.Get(c)
+	if len(sc.PlantIDs) == 0 {
+		resp.OK(c, gin.H{"list": []T49DrillIssue{}, "total": 0})
+		return
+	}
+	q := h.DB.Model(&T49DrillIssue{}).Where("plant_id IN ?", sc.PlantIDs)
+	q, ok := t48BudSafCheckPlantQuery(c, sc, q, "演练问题")
+	if !ok {
+		return
+	}
+	if did := strings.TrimSpace(c.Query("drillId")); did != "" {
+		if v, err := strconv.ParseUint(did, 10, 32); err == nil && v > 0 {
+			q = q.Where("drill_id = ?", v)
+		}
+	}
+	if st := strings.TrimSpace(c.Query("issueStatus")); st != "" && t49BudSafIssueStatuses[st] {
+		q = q.Where("issue_status = ?", st)
+	}
+	if sev := strings.TrimSpace(c.Query("severity")); sev != "" && t49BudSafSeverities[sev] {
+		q = q.Where("severity = ?", sev)
+	}
+	if kw := strings.TrimSpace(c.Query("kw")); kw != "" {
+		lk := "%" + kw + "%"
+		q = q.Where("(issue_code LIKE ? OR drill_code LIKE ? OR issue_desc LIKE ? OR owner_name LIKE ? OR owner_dept LIKE ?)", lk, lk, lk, lk, lk)
+	}
+	var all []T49DrillIssue
+	q.Order("due_date ASC, id DESC").Find(&all)
+	page, size := bizPageArgs(c)
+	rows := t48BudSafPageSlice(all, page, size)
+	names := t48BudSafPlantMap(h.DB, sc.PlantIDs)
+	for i := range rows {
+		rows[i].PlantName = names[rows[i].PlantID]
+	}
+	resp.OK(c, gin.H{"list": rows, "total": len(all)})
+}
+
+func (h *H) t49BudSafDrillIssueCreate(c *gin.Context) {
+	sc := mw.Get(c)
+	var in struct {
+		IssueCode     string `json:"issueCode"`
+		DrillID       uint   `json:"drillId"`
+		IssueDesc     string `json:"issueDesc"`
+		Severity      string `json:"severity"`
+		OwnerDept     string `json:"ownerDept"`
+		OwnerName     string `json:"ownerName"`
+		DueDate       string `json:"dueDate"`
+		RectifyAction string `json:"rectifyAction"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "演练问题参数格式不正确")
+		return
+	}
+	if in.DrillID == 0 {
+		resp.Fail(c, http.StatusBadRequest, "必须指定关联演练记录 drillId")
+		return
+	}
+	var drill T48EmergencyDrill
+	if h.DB.Limit(1).Find(&drill, in.DrillID); drill.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "关联应急演练记录不存在")
+		return
+	}
+	if !bizHasPlant(sc, drill.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权在该厂站新增演练暴露问题")
+		return
+	}
+	desc := t48BudSafClip(in.IssueDesc, 512)
+	owner := t48BudSafClip(in.OwnerName, 64)
+	if desc == "" || owner == "" {
+		resp.Fail(c, http.StatusBadRequest, "问题描述与整改责任人不能为空")
+		return
+	}
+	sev := strings.TrimSpace(in.Severity)
+	if sev == "" {
+		sev = "medium"
+	}
+	if !t49BudSafSeverities[sev] {
+		resp.Fail(c, http.StatusBadRequest, "严重等级须为 high、medium 或 low")
+		return
+	}
+	due := strings.TrimSpace(in.DueDate)
+	if due == "" {
+		due = bizNow().AddDate(0, 0, 14).Format("2006-01-02")
+	} else if !t48BudSafValidDate(due) {
+		resp.Fail(c, http.StatusBadRequest, "整改期限格式须为 YYYY-MM-DD")
+		return
+	}
+	code := t48BudSafClip(in.IssueCode, 48)
+	if code == "" {
+		code = t48BudSafNextCode("DI")
+	}
+	var dup int64
+	h.DB.Model(&T49DrillIssue{}).Where("issue_code = ?", code).Count(&dup)
+	if dup > 0 {
+		resp.Fail(c, http.StatusBadRequest, "演练问题编码已存在")
+		return
+	}
+	rectify := t48BudSafClip(in.RectifyAction, 512)
+	status := "open"
+	if rectify != "" {
+		status = "rectified"
+	}
+	row := T49DrillIssue{
+		IssueCode:     code,
+		PlantID:       drill.PlantID,
+		DrillID:       drill.ID,
+		DrillCode:     drill.DrillCode,
+		IssueDesc:     desc,
+		Severity:      sev,
+		OwnerDept:     t48BudSafClip(in.OwnerDept, 64),
+		OwnerName:     owner,
+		DueDate:       due,
+		RectifyAction: rectify,
+		IssueStatus:   status,
+	}
+	if err := h.DB.Create(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "创建演练暴露问题失败："+err.Error())
+		return
+	}
+	row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+	resp.OK(c, row)
+}
+
+func (h *H) t49BudSafDrillIssueVerify(c *gin.Context) {
+	sc := mw.Get(c)
+	id, ok := t48BudSafID(c)
+	if !ok {
+		return
+	}
+	var row T49DrillIssue
+	if h.DB.Limit(1).Find(&row, id); row.ID == 0 {
+		resp.Fail(c, http.StatusNotFound, "演练暴露问题不存在")
+		return
+	}
+	if !bizHasPlant(sc, row.PlantID) {
+		resp.Fail(c, http.StatusForbidden, "无权复核该厂站演练暴露问题")
+		return
+	}
+	if row.IssueStatus == "verified" {
+		resp.Fail(c, http.StatusBadRequest, "该问题已完成异人复核闭环，无需重复操作")
+		return
+	}
+	var in struct {
+		Action        string `json:"action"` // rectify|verify（默认 verify）
+		RectifyAction string `json:"rectifyAction"`
+		VerifyNote    string `json:"verifyNote"`
+		VerifierName  string `json:"verifierName"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		resp.Fail(c, http.StatusBadRequest, "整改复核参数格式不正确")
+		return
+	}
+	if s := t48BudSafClip(in.RectifyAction, 512); s != "" {
+		row.RectifyAction = s
+	}
+	if strings.TrimSpace(row.RectifyAction) == "" {
+		resp.Fail(c, http.StatusBadRequest, "整改措施 rectifyAction 不能为空")
+		return
+	}
+	if strings.TrimSpace(in.Action) == "rectify" {
+		row.IssueStatus = "rectified"
+		if err := h.DB.Save(&row).Error; err != nil {
+			resp.Fail(c, http.StatusInternalServerError, "登记问题整改失败："+err.Error())
+			return
+		}
+		row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+		resp.OK(c, row)
+		return
+	}
+	verifier := t48BudSafClip(in.VerifierName, 64)
+	if verifier == "" {
+		verifier = t48BudSafActor(c)
+	}
+	if strings.TrimSpace(verifier) == strings.TrimSpace(row.OwnerName) {
+		resp.Fail(c, http.StatusBadRequest, "违反安全闭环红线：整改责任人与复核人严禁为同一人")
+		return
+	}
+	vNote := t48BudSafClip(in.VerifyNote, 512)
+	if vNote == "" {
+		resp.Fail(c, http.StatusBadRequest, "复核验证结论 verifyNote 为必填项")
+		return
+	}
+	row.VerifierName = verifier
+	row.VerifyNote = vNote
+	row.IssueStatus = "verified"
+	if err := h.DB.Save(&row).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "复核关闭演练问题失败："+err.Error())
+		return
+	}
+	row.PlantName = t48BudSafPlantMap(h.DB, []uint{row.PlantID})[row.PlantID]
+	resp.OK(c, row)
+}
+
+// ---------------------------------------------------------------- 幂等初始化（含严格空库守卫）
 
 // PolishT48BudgetSafetyDemoData 在存在厂站数据时按唯一编码幂等写入逼真水务业财与电气两票演练数据。
 // 空库守卫：db == nil、无 plants 表或 plants 为 0 行时直接返回 nil，绝不建表或写入任何记录。
@@ -2312,6 +3483,9 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 		&T48ArAgingLedger{},
 		&T48ElectricTwoTicket{},
 		&T48EmergencyDrill{},
+		&T49BudgetTxn{},
+		&T49ArDunningLog{},
+		&T49DrillIssue{},
 	); err != nil {
 		return err
 	}
@@ -2328,20 +3502,25 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 	}
 
 	now := bizNow()
-	curPeriod := now.Format("2006-01")
-	prevPeriod := now.AddDate(0, -1, 0).Format("2006-01")
+	firstOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, bizLoc)
+	curPeriod := firstOfMonth.Format("2006-01")
+	prevPeriod := firstOfMonth.AddDate(0, -1, 0).Format("2006-01")
+	prev2Period := firstOfMonth.AddDate(0, -2, 0).Format("2006-01")
 	tIss1 := now.Add(-18 * time.Hour)
 	tIss2 := now.Add(-12 * time.Hour)
 	tPerm2 := now.Add(-10 * time.Hour)
 	tIss3 := now.Add(-36 * time.Hour)
 	tPerm3 := now.Add(-34 * time.Hour)
 	tClose3 := now.Add(-30 * time.Hour)
+	tIss4 := now.Add(-8 * time.Hour)
+	tPerm4 := now.Add(-6 * time.Hour)
 	tDun1 := now.Add(-72 * time.Hour)
 	tDun2 := now.Add(-24 * time.Hour)
 	tConf1 := now.Add(-5 * 24 * time.Hour)
+	tConf2 := now.Add(-35 * 24 * time.Hour)
 
 	return db.Transaction(func(tx *gorm.DB) error {
-		// 1. 全面预算（覆盖绿灯/黄灯/红灯超支）
+		// 1. 全面预算 12 条（红灯 2 项 / 黄灯 4 项 / 绿灯 6 项）
 		budgetSeeds := []T48AnnualBudget{
 			{
 				BudgetCode: "BG-2026-CN-01", PlantID: pAt(0).ID, BudgetYear: 2026,
@@ -2356,6 +3535,12 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				Status: "active", Note: "汛期进水总氮负荷波动加大，乙酸钠投加量上升导致超支 4.31%。",
 			},
 			{
+				BudgetCode: "BG-2026-CN-03", PlantID: pAt(0).ID, BudgetYear: 2026,
+				CostCenter: "污水运营", Category: "污泥处置", AnnualBudgetWan: 460.00,
+				ExecutedWan: 318.00, CommittedWan: 46.00, OwnerName: "陈志远",
+				Status: "active", Note: "板框压滤含水率降至 58%，外运处置单价稳定受控。",
+			},
+			{
 				BudgetCode: "BG-2026-CB-01", PlantID: pAt(1).ID, BudgetYear: 2026,
 				CostCenter: "制水生产", Category: "维修大修", AnnualBudgetWan: 480.00,
 				ExecutedWan: 292.00, CommittedWan: 64.00, OwnerName: "周明辉",
@@ -2368,10 +3553,28 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				Status: "active", Note: "第四季度抢修值班补贴已纳入承诺金额管控。",
 			},
 			{
+				BudgetCode: "BG-2026-CB-03", PlantID: pAt(1).ID, BudgetYear: 2026,
+				CostCenter: "制水生产", Category: "电费", AnnualBudgetWan: 920.00,
+				ExecutedWan: 650.00, CommittedWan: 78.00, OwnerName: "周明辉",
+				Status: "active", Note: "送水泵房变频改造节电成效显著，保持绿灯受控。",
+			},
+			{
 				BudgetCode: "BG-2026-PJ-01", PlantID: pAt(2).ID, BudgetYear: 2026,
 				CostCenter: "泵站运行", Category: "污泥处置", AnnualBudgetWan: 390.00,
 				ExecutedWan: 268.50, CommittedWan: 41.20, OwnerName: "沈建国",
 				Status: "active", Note: "与城东建材处置协议稳定履行，费用可控。",
+			},
+			{
+				BudgetCode: "BG-2026-PJ-02", PlantID: pAt(2).ID, BudgetYear: 2026,
+				CostCenter: "管网养护", Category: "维修大修", AnnualBudgetWan: 310.00,
+				ExecutedWan: 288.40, CommittedWan: 42.60, OwnerName: "沈建国",
+				Status: "active", Note: "老旧主干管冬季两次抢修及顶管置换导致超支 6.77%，已发起追加审批。",
+			},
+			{
+				BudgetCode: "BG-2026-PJ-03", PlantID: pAt(2).ID, BudgetYear: 2026,
+				CostCenter: "泵站运行", Category: "电费", AnnualBudgetWan: 540.00,
+				ExecutedWan: 420.00, CommittedWan: 62.00, OwnerName: "孙家豪",
+				Status: "active", Note: "冬季枯水期进水提升扬程升高，处于黄灯预警区间。",
 			},
 			{
 				BudgetCode: "BG-2026-GX-01", PlantID: pAt(3).ID, BudgetYear: 2026,
@@ -2379,22 +3582,99 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				ExecutedWan: 148.60, CommittedWan: 18.40, OwnerName: "顾文静",
 				Status: "locked", Note: "年度管理费预算已通过集团预算委锁定审批。",
 			},
+			{
+				BudgetCode: "BG-2026-GX-02", PlantID: pAt(3).ID, BudgetYear: 2026,
+				CostCenter: "制水生产", Category: "药剂费", AnnualBudgetWan: 420.00,
+				ExecutedWan: 336.00, CommittedWan: 40.00, OwnerName: "顾文静",
+				Status: "active", Note: "次氯酸钠及 PAC 冬季低温投加量略升，进入黄灯管控。",
+			},
+			{
+				BudgetCode: "BG-2026-GX-03", PlantID: pAt(3).ID, BudgetYear: 2026,
+				CostCenter: "机关管理", Category: "折旧摊销", AnnualBudgetWan: 880.00,
+				ExecutedWan: 640.00, CommittedWan: 20.00, OwnerName: "顾文静",
+				Status: "active", Note: "年度固定资产折旧与无形资产摊销按月均匀计提。",
+			},
 		}
+		budgetByCode := map[string]T48AnnualBudget{}
 		for _, r := range budgetSeeds {
 			t48BudSafCalcBudget(&r)
+			var existing T48AnnualBudget
+			if err := tx.Where("budget_code = ?", r.BudgetCode).Limit(1).Find(&existing).Error; err != nil {
+				return err
+			}
+			if existing.ID == 0 {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+				existing = r
+			}
+			budgetByCode[existing.BudgetCode] = existing
+		}
+
+		// 1b. 全面预算逐笔明细与调剂审批 16 条（含 2 笔待审批预算追加单）
+		txnSeeds := []struct {
+			code, bCode, tType, ref, summary, app, apr, status, date, rNote string
+			amt                                                             float64
+		}{
+			{"BGT-202612-001", "BG-2026-CN-01", "expense", "FP-DL-202610", "10 月份主厂区工业电费结算付款", "陈志远", "顾文静", "approved", prev2Period + "-28", "核对国网电费账单无误", 182.40},
+			{"BGT-202612-002", "BG-2026-CN-01", "expense", "FP-DL-202611", "11 月份鼓风机与提升泵房电费结算", "陈志远", "顾文静", "approved", prevPeriod + "-27", "峰谷电价执行核验通过", 174.80},
+			{"BGT-202612-003", "BG-2026-CN-01", "commit", "HT-DL-202612", "12 月份迎峰度冬暂估电费合同承诺", "陈志远", "顾文静", "approved", curPeriod + "-05", "已纳入月度资金计划", 142.60},
+			{"BGT-202612-004", "BG-2026-CN-02", "expense", "FK-YJ-202611", "乙酸钠碳源应急采购结算单", "赵雪梅", "顾文静", "approved", prevPeriod + "-20", "水质总氮波动应急保供", 96.50},
+			{"BGT-202612-005", "BG-2026-CN-02", "commit", "HT-YJ-202612", "Q4 复合碳源框架补充协议承诺额", "赵雪梅", "顾文静", "approved", curPeriod + "-02", "按招标框架价执行", 98.50},
+			{"BGT-202612-006", "BG-2026-CN-02", "adjust_add", "SQ-TJ-2026-01", "因进水总氮超标申请追加药剂费预算 85 万元", "赵雪梅", "", "submitted", curPeriod + "-16", "", 85.00},
+			{"BGT-202612-007", "BG-2026-CN-03", "expense", "JS-WN-202611", "11 月污泥压滤外运与焚烧处置结算", "陈志远", "顾文静", "approved", prevPeriod + "-25", "凭电子联单及过磅单核销", 62.40},
+			{"BGT-202612-008", "BG-2026-CB-01", "expense", "WX-2026-088", "2# 澄清池刮泥机减速箱大修结算", "周明辉", "顾文静", "approved", prevPeriod + "-18", "验收合格转固/核销", 48.00},
+			{"BGT-202612-009", "BG-2026-CB-02", "commit", "HT-RG-202612", "第四季度管网抢修班组加班及津贴预提", "林晓峰", "顾文静", "approved", curPeriod + "-03", "人资部门核定口径", 52.00},
+			{"BGT-202612-010", "BG-2026-CB-03", "expense", "FP-CB-202611", "城北厂 11 月送水泵房电费结算", "周明辉", "顾文静", "approved", prevPeriod + "-26", "变频改造后同比降耗 6.2%", 108.50},
+			{"BGT-202612-011", "BG-2026-PJ-01", "expense", "JS-PJ-202611", "泵站栅渣及沉砂外运处置费用", "沈建国", "顾文静", "approved", prevPeriod + "-24", "处置单位发票已入账", 38.20},
+			{"BGT-202612-012", "BG-2026-PJ-02", "expense", "QX-PJ-202612", "DN800 污水压力主干管爆管抢修结算", "沈建国", "顾文静", "approved", curPeriod + "-08", "含顶管应急施工与降水费用", 74.60},
+			{"BGT-202612-013", "BG-2026-PJ-02", "adjust_add", "SQ-TJ-2026-02", "主干管冬季应急抢修申请追加维修大修预算 60 万元", "沈建国", "", "submitted", curPeriod + "-18", "", 60.00},
+			{"BGT-202612-014", "BG-2026-PJ-03", "commit", "HT-PJ-DL12", "冬季提升泵站谷峰电费合同承诺", "孙家豪", "顾文静", "approved", curPeriod + "-04", "按调度曲线估算", 62.00},
+			{"BGT-202612-015", "BG-2026-GX-02", "adjust_cut", "SQ-HJ-2026-01", "PAC 集中采购降价拟核减部分富余药剂预算", "顾文静", "陈志远", "rejected", prevPeriod + "-15", "冬季低温期仍需保留应急余量，暂不核减", 30.00},
+			{"BGT-202612-016", "BG-2026-GX-03", "expense", "JT-ZJ-202611", "11 月份厂站固定资产与管网折旧摊销", "顾文静", "陈志远", "approved", prevPeriod + "-30", "ERP 总账自动凭证核对一致", 73.50},
+		}
+		for _, s := range txnSeeds {
+			bg, ok := budgetByCode[s.bCode]
+			if !ok {
+				continue
+			}
 			var cnt int64
-			if err := tx.Model(&T48AnnualBudget{}).Where("budget_code = ?", r.BudgetCode).Count(&cnt).Error; err != nil {
+			if err := tx.Model(&T49BudgetTxn{}).Where("txn_code = ?", s.code).Count(&cnt).Error; err != nil {
 				return err
 			}
 			if cnt == 0 {
-				if err := tx.Create(&r).Error; err != nil {
+				row := T49BudgetTxn{
+					TxnCode:       s.code,
+					PlantID:       bg.PlantID,
+					BudgetID:      bg.ID,
+					BudgetCode:    bg.BudgetCode,
+					TxnType:       s.tType,
+					AmountWan:     s.amt,
+					RefDocNo:      s.ref,
+					Summary:       s.summary,
+					ApplicantName: s.app,
+					ApproverName:  s.apr,
+					TxnStatus:     s.status,
+					TxnDate:       s.date,
+					ReviewNote:    s.rNote,
+				}
+				if err := tx.Create(&row).Error; err != nil {
 					return err
 				}
 			}
 		}
 
-		// 2. 吨水六维全成本核算（污水与供水双口径）
+		// 2. 吨水六维全成本核算 12 条（4 厂连续 3 个月 2026-10 / 2026-11 / 2026-12，供水与污水双口径）
 		costSeeds := []T48UnitWaterCost{
+			// 厂0（污水厂）
+			{
+				CostCode: "UC-202610-CN", PlantID: pAt(0).ID, Period: prev2Period,
+				PlantType: "wwtp", VolumeWanM3: 532.00,
+				PowerCostWan: 114.40, ChemCostWan: 72.10, LaborCostWan: 96.00,
+				MaintCostWan: 50.20, SludgeOrRawCostWan: 78.50, DeprecAdminCostWan: 134.00,
+				BenchmarkYuan: 1.08, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf2, Note: "秋季水量平稳，吨水全成本优于集团标杆。",
+			},
 			{
 				CostCode: "UC-202611-CN", PlantID: pAt(0).ID, Period: prevPeriod,
 				PlantType: "wwtp", VolumeWanM3: 540.00,
@@ -2411,6 +3691,23 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				BenchmarkYuan: 1.08, Status: "draft",
 				Note: "当月暂估核算，碳源药耗较上月略有抬头。",
 			},
+			// 厂1（供水厂 - 原水费口径）
+			{
+				CostCode: "UC-202610-CB", PlantID: pAt(1).ID, Period: prev2Period,
+				PlantType: "water_supply", VolumeWanM3: 605.00,
+				PowerCostWan: 95.80, ChemCostWan: 41.20, LaborCostWan: 103.50,
+				MaintCostWan: 47.00, SludgeOrRawCostWan: 145.20, DeprecAdminCostWan: 154.00,
+				BenchmarkYuan: 0.99, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf2, Note: "原水费按实测取水量计提，制水综合单耗受控。",
+			},
+			{
+				CostCode: "UC-202611-CB", PlantID: pAt(1).ID, Period: prevPeriod,
+				PlantType: "water_supply", VolumeWanM3: 612.00,
+				PowerCostWan: 97.40, ChemCostWan: 42.10, LaborCostWan: 104.20,
+				MaintCostWan: 48.20, SludgeOrRawCostWan: 146.90, DeprecAdminCostWan: 154.50,
+				BenchmarkYuan: 0.99, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf1, Note: "送水泵组变频优化后千吨水电耗环比下降 1.8%。",
+			},
 			{
 				CostCode: "UC-202612-CB", PlantID: pAt(1).ID, Period: curPeriod,
 				PlantType: "water_supply", VolumeWanM3: 620.00,
@@ -2419,6 +3716,23 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				BenchmarkYuan: 0.99, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
 				ConfirmedAt: &tConf1, Note: "供水原水费及水资源税计入原水维度，单位成本优于标杆。",
 			},
+			// 厂2（污水厂）
+			{
+				CostCode: "UC-202610-PJ", PlantID: pAt(2).ID, Period: prev2Period,
+				PlantType: "wwtp", VolumeWanM3: 312.00,
+				PowerCostWan: 74.20, ChemCostWan: 48.60, LaborCostWan: 66.00,
+				MaintCostWan: 35.40, SludgeOrRawCostWan: 49.00, DeprecAdminCostWan: 82.00,
+				BenchmarkYuan: 1.12, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf2, Note: "进水浓度平稳，单位运行成本略高于标杆。",
+			},
+			{
+				CostCode: "UC-202611-PJ", PlantID: pAt(2).ID, Period: prevPeriod,
+				PlantType: "wwtp", VolumeWanM3: 316.00,
+				PowerCostWan: 76.10, ChemCostWan: 50.40, LaborCostWan: 66.50,
+				MaintCostWan: 36.80, SludgeOrRawCostWan: 50.10, DeprecAdminCostWan: 82.60,
+				BenchmarkYuan: 1.12, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf1, Note: "除磷药剂单耗小幅上行，需关注絮凝沉淀效率。",
+			},
 			{
 				CostCode: "UC-202612-PJ", PlantID: pAt(2).ID, Period: curPeriod,
 				PlantType: "wwtp", VolumeWanM3: 320.00,
@@ -2426,6 +3740,31 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				MaintCostWan: 38.40, SludgeOrRawCostWan: 51.20, DeprecAdminCostWan: 83.20,
 				BenchmarkYuan: 1.12, Status: "draft",
 				Note: "待污泥过磅单结算完成后转正式核定。",
+			},
+			// 厂3（供水厂 - 原水费口径）
+			{
+				CostCode: "UC-202610-GX", PlantID: pAt(3).ID, Period: prev2Period,
+				PlantType: "water_supply", VolumeWanM3: 410.00,
+				PowerCostWan: 64.50, ChemCostWan: 29.80, LaborCostWan: 71.00,
+				MaintCostWan: 31.20, SludgeOrRawCostWan: 96.40, DeprecAdminCostWan: 102.00,
+				BenchmarkYuan: 0.98, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf2, Note: "管网漏损治理后供水单耗保持行业前列。",
+			},
+			{
+				CostCode: "UC-202611-GX", PlantID: pAt(3).ID, Period: prevPeriod,
+				PlantType: "water_supply", VolumeWanM3: 418.00,
+				PowerCostWan: 66.00, ChemCostWan: 31.40, LaborCostWan: 71.80,
+				MaintCostWan: 32.00, SludgeOrRawCostWan: 98.20, DeprecAdminCostWan: 102.50,
+				BenchmarkYuan: 0.98, Status: "confirmed", ConfirmedBy: "财务资产部-顾文静",
+				ConfirmedAt: &tConf1, Note: "原水浊度平稳，PAC 投加比维持低位。",
+			},
+			{
+				CostCode: "UC-202612-GX", PlantID: pAt(3).ID, Period: curPeriod,
+				PlantType: "water_supply", VolumeWanM3: 425.00,
+				PowerCostWan: 68.10, ChemCostWan: 33.20, LaborCostWan: 72.50,
+				MaintCostWan: 33.60, SludgeOrRawCostWan: 99.80, DeprecAdminCostWan: 103.00,
+				BenchmarkYuan: 0.98, Status: "draft",
+				Note: "低温低浊期助凝剂微增，待月末复核原水资源税回单。",
 			},
 		}
 		for _, r := range costSeeds {
@@ -2441,7 +3780,7 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 			}
 		}
 
-		// 3. 应收账龄与坏账准备（覆盖 5 档账龄与 settled）
+		// 3. 应收账龄与坏账准备 10 条（覆盖全部 5 个账龄桶与 5 类客户）
 		arSeeds := []T48ArAgingLedger{
 			{
 				LedgerCode: "AR-2026-KH-01", PlantID: pAt(0).ID,
@@ -2489,31 +3828,126 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				ReceivableWan: 58.60, CollectedWan: 58.60, OverdueDays: 0,
 				DunningStatus: "settled", OwnerName: "吴建华",
 			},
+			{
+				LedgerCode: "AR-2026-KH-07", PlantID: pAt(2).ID,
+				CustomerName: "高新区水务发展财政专户（管网运维费）", CustomerType: "gov_fiscal",
+				ContractNo: "HT-GX-2026-033", Period: prevPeriod,
+				ReceivableWan: 420.00, CollectedWan: 280.00, OverdueDays: 48,
+				DunningStatus: "reminded", LastDunningAt: &tDun1,
+				LastDunningNote: "已完成财政局绩效考核材料报送，预计本月拨付。", OwnerName: "吴建华",
+			},
+			{
+				LedgerCode: "AR-2026-GY-08", PlantID: pAt(3).ID,
+				CustomerName: "苏州华鑫精密镀膜科技有限公司", CustomerType: "industrial",
+				ContractNo: "HT-GY-2026-119", Period: "2026-09",
+				ReceivableWan: 84.00, CollectedWan: 24.00, OverdueDays: 105,
+				DunningStatus: "reminded", LastDunningAt: &tDun2,
+				LastDunningNote: "已电话联系对方财务主管，承诺分两期清偿。", OwnerName: "徐丽华",
+			},
+			{
+				LedgerCode: "AR-2026-SY-09", PlantID: pAt(0).ID,
+				CustomerName: "运河汇国际酒店管理有限公司", CustomerType: "commercial",
+				ContractNo: "HT-SY-2026-071", Period: curPeriod,
+				ReceivableWan: 46.50, CollectedWan: 20.00, OverdueDays: 14,
+				DunningStatus: "normal", OwnerName: "徐丽华",
+			},
+			{
+				LedgerCode: "AR-2026-JM-10", PlantID: pAt(1).ID,
+				CustomerName: "城北安置小区总表代扣专户", CustomerType: "resident_pool",
+				ContractNo: "HT-JM-2025-044", Period: "2025-11",
+				ReceivableWan: 76.00, CollectedWan: 30.00, OverdueDays: 382,
+				DunningStatus: "legal", LastDunningAt: &tDun2,
+				LastDunningNote: "属地街道与法务正在协同推动历史欠费清缴。", OwnerName: "顾文静",
+			},
 		}
+		arByCode := map[string]T48ArAgingLedger{}
 		for _, r := range arSeeds {
 			t48BudSafCalcAr(&r)
+			var existing T48ArAgingLedger
+			if err := tx.Where("ledger_code = ?", r.LedgerCode).Limit(1).Find(&existing).Error; err != nil {
+				return err
+			}
+			if existing.ID == 0 {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+				existing = r
+			}
+			arByCode[existing.LedgerCode] = existing
+		}
+
+		// 3b. 应收催收跟进与回款流水 14 条
+		dunLogSeeds := []struct {
+			code, lCode, aType, aDate, contact, pDate, voucher, op, note string
+			amt                                                          float64
+		}{
+			{"DL-202612-001", "AR-2026-KH-01", "collect", curPeriod + "-03", "王处长", "", "YH-20261203-01", "吴建华", "财政专户第一批污水处理服务费到账", 620.00},
+			{"DL-202612-002", "AR-2026-GY-02", "collect", prevPeriod + "-12", "刘财务", "", "YH-20261112-09", "徐丽华", "首期对公转账回款入账", 60.00},
+			{"DL-202612-003", "AR-2026-GY-02", "phone", curPeriod + "-02", "刘财务", curPeriod + "-28", "", "徐丽华", "电话催收确认发票已收妥，对方申请内部付款审批中", 0},
+			{"DL-202612-004", "AR-2026-GY-02", "letter", curPeriod + "-15", "刘财务", curPeriod + "-30", "CH-2026-041", "徐丽华", "已发送书面缴款提示函，对方承诺月底前付清首笔 45 万元", 0},
+			{"DL-202612-005", "AR-2026-SY-03", "phone", prev2Period + "-20", "张经理", prevPeriod + "-15", "", "徐丽华", "电话核对水表读数与水量清单", 0},
+			{"DL-202612-006", "AR-2026-SY-03", "collect", prevPeriod + "-16", "张经理", "", "YH-20261116-03", "徐丽华", "物业中心部分回款入账", 32.40},
+			{"DL-202612-007", "AR-2026-SY-03", "onsite", curPeriod + "-14", "张经理", curPeriod + "-31", "DY-2026-019", "徐丽华", "财务负责人完成现场对账约谈，拟升级至总经办督办", 0},
+			{"DL-202612-008", "AR-2026-JM-04", "onsite", curPeriod + "-10", "社区李主任", "2027-01-15", "DY-2026-016", "吴建华", "老旧小区表具复核完成，启动分户催缴联动", 0},
+			{"DL-202612-009", "AR-2026-ZS-05", "letter", "2026-09-10", "赵总", "2026-10-10", "CH-2026-022", "顾文静", "寄发正式催款函件并留存签收回执", 0},
+			{"DL-202612-010", "AR-2026-ZS-05", "lawyer", curPeriod + "-12", "法务对接人", "", "LSH-2026-008", "顾文静", "移交法务部发送律师函并准备诉讼保全材料", 0},
+			{"DL-202612-011", "AR-2026-ZS-06", "collect", prevPeriod + "-28", "周会计", "", "YH-20261128-11", "吴建华", "市政绿化补水费用全额结清入账", 58.60},
+			{"DL-202612-012", "AR-2026-KH-07", "collect", curPeriod + "-01", "陈科长", "", "YH-20261201-05", "吴建华", "财政进度款部分到账", 280.00},
+			{"DL-202612-013", "AR-2026-GY-08", "phone", curPeriod + "-11", "孙主管", curPeriod + "-29", "", "徐丽华", "电话催收达成两期还款意向", 0},
+			{"DL-202612-014", "AR-2026-JM-10", "lawyer", curPeriod + "-16", "街道办法律顾问", "", "LSH-2026-011", "顾文静", "联合属地街道推动历史欠费专项清缴函告", 0},
+		}
+		for _, s := range dunLogSeeds {
+			lg, ok := arByCode[s.lCode]
+			if !ok {
+				continue
+			}
 			var cnt int64
-			if err := tx.Model(&T48ArAgingLedger{}).Where("ledger_code = ?", r.LedgerCode).Count(&cnt).Error; err != nil {
+			if err := tx.Model(&T49ArDunningLog{}).Where("log_code = ?", s.code).Count(&cnt).Error; err != nil {
 				return err
 			}
 			if cnt == 0 {
-				if err := tx.Create(&r).Error; err != nil {
+				row := T49ArDunningLog{
+					LogCode:       s.code,
+					PlantID:       lg.PlantID,
+					LedgerID:      lg.ID,
+					LedgerCode:    lg.LedgerCode,
+					ActionType:    s.aType,
+					ActionDate:    s.aDate,
+					ContactPerson: s.contact,
+					PromisedDate:  s.pDate,
+					AmountWan:     s.amt,
+					VoucherNo:     s.voucher,
+					OperatorName:  s.op,
+					ResultNote:    s.note,
+				}
+				if err := tx.Create(&row).Error; err != nil {
 					return err
 				}
 			}
 		}
 
-		// 4. 变配电电气两票（工作票第一种/第二种 + 倒闸操作票）
+		// 4. 变配电电气两票 8 张（覆盖 35kV/10kV/0.4kV、3种票型、draft/issued/permitted/executing/closed 全态）
 		stepsPending := t48BudSafMarshalSteps([]t48BudSafSwitchStep{
-			{Seq: 1, Step: "核对 1# 鼓风机高压开关柜运行方式及保护定值", Done: true},
-			{Seq: 2, Step: "断开 10kV 进线 102 断路器并确认分闸指示灯亮", Done: false},
-			{Seq: 3, Step: "将 102 断路器小车摇至试验位置并验电确认无电压", Done: false},
-			{Seq: 4, Step: "合上 102 接地刀闸并悬挂“禁止合闸，有人工作”标示牌", Done: false},
+			{Seq: 1, Step: "核对 1# 鼓风机高压开关柜运行方式、保护定值及模拟图板", Done: true, CheckedAt: now.Add(-9 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "王海涛（监护:沈建国）"},
+			{Seq: 2, Step: "检查 1# 鼓风机已停机且进出口阀门处于安全隔离状态", Done: true, CheckedAt: now.Add(-9 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "王海涛（监护:沈建国）"},
+			{Seq: 3, Step: "断开 10kV 进线 102 断路器并确认分闸红绿指示灯准确", Done: false},
+			{Seq: 4, Step: "将 102 断路器小车摇至试验位置并核对机械闭锁到位", Done: false},
+			{Seq: 5, Step: "使用 10kV 合格验电器在出线侧逐相验电确认无电压", Done: false},
+			{Seq: 6, Step: "合上 102 接地刀闸并悬挂“禁止合闸，有人工作”标示牌", Done: false},
+		})
+		stepsExecuting := t48BudSafMarshalSteps([]t48BudSafSwitchStep{
+			{Seq: 1, Step: "核实 II 段母线负荷已全部转移至 I 段母线运行", Done: true, CheckedAt: now.Add(-5 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "陆晨阳（监护:周明辉）"},
+			{Seq: 2, Step: "拉开 10kV 母联 100 断路器并检查三相电流指示归零", Done: true, CheckedAt: now.Add(-5 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "陆晨阳（监护:周明辉）"},
+			{Seq: 3, Step: "将 100 断路器手车由运行位置摇至检修位置", Done: true, CheckedAt: now.Add(-4 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "陆晨阳（监护:周明辉）"},
+			{Seq: 4, Step: "在 II 段母线 PT 柜三相验电确认无残余电压", Done: false},
+			{Seq: 5, Step: "装设 #3 临时接地线并记录接地线编号与装设位置", Done: false},
 		})
 		stepsDone := t48BudSafMarshalSteps([]t48BudSafSwitchStep{
-			{Seq: 1, Step: "确认 2# 主变低负荷切换条件满足", Done: true},
-			{Seq: 2, Step: "断开 10kV 联络开关 100 并复核电流为零", Done: true},
-			{Seq: 3, Step: "完成 2# 主变冷备用转检修状态确认", Done: true},
+			{Seq: 1, Step: "确认 2# 主变低负荷倒闸切换条件满足并获调度许可", Done: true, CheckedAt: now.Add(-33 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "孙家豪（监护:陈志远）"},
+			{Seq: 2, Step: "断开 35kV 202 断路器并确认机械分闸指示正确", Done: true, CheckedAt: now.Add(-33 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "孙家豪（监护:陈志远）"},
+			{Seq: 3, Step: "断开 10kV 联络开关 100 并复核电流指示为零", Done: true, CheckedAt: now.Add(-32 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "孙家豪（监护:陈志远）"},
+			{Seq: 4, Step: "逐相验电确认 2# 主变高低压侧均无电压", Done: true, CheckedAt: now.Add(-32 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "孙家豪（监护:陈志远）"},
+			{Seq: 5, Step: "合上 2# 主变接地刀闸并挂设“禁止合闸，线路有人工作”牌", Done: true, CheckedAt: now.Add(-31 * time.Hour).Format("2006-01-02 15:04:05"), CheckedBy: "孙家豪（监护:陈志远）"},
 		})
 		ticketSeeds := []T48ElectricTwoTicket{
 			{
@@ -2557,22 +3991,66 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				PermitterName: "林晓峰",
 				PlannedStart: now.AddDate(0, 0, -2).Format("2006-01-02") + " 08:00", PlannedEnd: now.AddDate(0, 0, -2).Format("2006-01-02") + " 10:00",
 				Status: "closed", IssuedAt: &tIss3, PermittedAt: &tPerm3, ClosedAt: &tClose3,
-				CloseNote: "全部 3 步倒闸操作已逐项复诵完成，接地线编号与标示牌悬挂核对无误。",
+				CloseNote: "全部 5 步倒闸操作已逐项复诵完成，接地线编号与标示牌悬挂核对无误。",
+			},
+			{
+				TicketCode: "ET-202612-005", PlantID: pAt(1).ID,
+				TicketType: "switch_op", SubstationName: "送水泵房 10kV 配电室", VoltageLevel: "10kV",
+				WorkContent: "10kV II 段母线倒闸停电转检修操作",
+				SafetyMeasures: "双人复核负荷转移曲线，穿戴全套 10kV 绝缘防护用具，逐项唱票打钩执行。",
+				SwitchStepsJson: stepsExecuting, GroundConfirmed: true,
+				IssuerName: "陈志远", LeaderName: "陆晨阳", GuardianName: "周明辉",
+				PermitterName: "林晓峰",
+				PlannedStart: now.Format("2006-01-02") + " 13:00", PlannedEnd: now.Format("2006-01-02") + " 15:30",
+				Status: "executing", IssuedAt: &tIss4, PermittedAt: &tPerm4,
+			},
+			{
+				TicketCode: "ET-202612-006", PlantID: pAt(3).ID,
+				TicketType: "work_first", SubstationName: "35kV 总降压变电所", VoltageLevel: "35kV",
+				WorkContent: "1# 主变套管清扫、介损预防性试验与避雷器校验",
+				SafetyMeasures: "全停 1# 主变高低压侧，装设 #4、#5 接地线，设专责监护人与围栏。",
+				SwitchStepsJson: "[]", GroundConfirmed: true,
+				IssuerName: "陈志远", LeaderName: "王海涛", GuardianName: "沈建国",
+				PermitterName: "周明辉",
+				PlannedStart: now.Format("2006-01-02") + " 08:00", PlannedEnd: now.Format("2006-01-02") + " 17:00",
+				Status: "permitted", IssuedAt: &tIss2, PermittedAt: &tPerm2,
+			},
+			{
+				TicketCode: "ET-202612-007", PlantID: pAt(2).ID,
+				TicketType: "work_second", SubstationName: "污泥脱水间 0.4kV 配电柜", VoltageLevel: "0.4kV",
+				WorkContent: "在线谐波检测及电容器柜指示灯更换（邻近带电体作业）",
+				SafetyMeasures: "使用绝缘包裹工具，严守低压安全距离并安排两人协同作业。",
+				SwitchStepsJson: "[]", GroundConfirmed: false,
+				IssuerName: "林晓峰", LeaderName: "孙家豪", GuardianName: "陆晨阳",
+				PermitterName: "周明辉",
+				PlannedStart: now.AddDate(0, 0, -1).Format("2006-01-02") + " 09:00", PlannedEnd: now.AddDate(0, 0, -1).Format("2006-01-02") + " 11:30",
+				Status: "closed", IssuedAt: &tIss3, PermittedAt: &tPerm3, ClosedAt: &tClose3,
+				CloseNote: "谐波数据采样完成，指示灯恢复正常，现场工器具清点无遗留。",
+			},
+			{
+				TicketCode: "ET-202612-008", PlantID: pAt(3).ID,
+				TicketType: "work_first", SubstationName: "加压站 10kV 开关室", VoltageLevel: "10kV",
+				WorkContent: "备自投装置逻辑定检及继保插件升级",
+				SafetyMeasures: "停电隔离备自投相关回路，核对压板状态并挂设警示牌。",
+				SwitchStepsJson: "[]", GroundConfirmed: false,
+				IssuerName: "周明辉", LeaderName: "陈志远", GuardianName: "沈建国",
+				PlannedStart: now.AddDate(0, 0, 2).Format("2006-01-02") + " 08:30", PlannedEnd: now.AddDate(0, 0, 2).Format("2006-01-02") + " 15:00",
+				Status: "draft",
 			},
 		}
 		for _, r := range ticketSeeds {
-			var cnt int64
-			if err := tx.Model(&T48ElectricTwoTicket{}).Where("ticket_code = ?", r.TicketCode).Count(&cnt).Error; err != nil {
+			var existing T48ElectricTwoTicket
+			if err := tx.Where("ticket_code = ?", r.TicketCode).Limit(1).Find(&existing).Error; err != nil {
 				return err
 			}
-			if cnt == 0 {
+			if existing.ID == 0 {
 				if err := tx.Create(&r).Error; err != nil {
 					return err
 				}
 			}
 		}
 
-		// 5. 应急演练全流程（覆盖五态各个阶段）
+		// 5. 应急演练全流程 7 场（覆盖全 6 场景与五态）
 		drillSeeds := []T48EmergencyDrill{
 			{
 				DrillCode: "ED-2026-01", PlantID: pAt(0).ID,
@@ -2617,14 +4095,86 @@ func PolishT48BudgetSafetyDemoData(db *gorm.DB) error {
 				CommanderName: "王海涛", ParticipantCount: 12, Stage: "planned",
 				StatusLabel: t48BudSafDrillLabels["planned"],
 			},
+			{
+				DrillCode: "ED-2026-06", PlantID: pAt(1).ID,
+				PlanTitle: "DN1000 供水主干管突发爆管关阀保压与应急供水演练", Scenario: "pipe_burst", DrillMode: "practical",
+				PlannedDate: "2026-08-22", ActualDate: "2026-08-22",
+				CommanderName: "陆晨阳", ParticipantCount: 24, Stage: "improved",
+				ResponseMinutes: 12.8, Score: 89,
+				IssuesFound: "部分老旧阀门井井盖启闭耗时偏长，夜间临时送水车引导牌反光效果一般。",
+				ImproveActions: "配发液压启井器和便携电动开阀扳手各 2 套，增配高反光 LED 导向标识 6 面。",
+				EvaluatorName: "安全生产部-黄芳", VerifyNote: "已随管网月度巡检完成器材实战抽测，全部达标闭环。",
+				StatusLabel: t48BudSafDrillLabels["improved"],
+			},
+			{
+				DrillCode: "ED-2026-07", PlantID: pAt(2).ID,
+				PlanTitle: "冬季低温寒潮冰冻及次氯酸钠管路爆裂盲演", Scenario: "chemical_leak", DrillMode: "blind",
+				PlannedDate: "2026-12-05", ActualDate: "2026-12-05",
+				CommanderName: "孙家豪", ParticipantCount: 18, Stage: "evaluated",
+				ResponseMinutes: 10.6, Score: 84,
+				IssuesFound: "应急洗眼器冬季伴热温度巡检频次不足，现场警戒带拉设范围偏小。",
+				EvaluatorName: "安全生产部-黄芳",
+				StatusLabel: t48BudSafDrillLabels["evaluated"],
+			},
 		}
+		drillByCode := map[string]T48EmergencyDrill{}
 		for _, r := range drillSeeds {
+			var existing T48EmergencyDrill
+			if err := tx.Where("drill_code = ?", r.DrillCode).Limit(1).Find(&existing).Error; err != nil {
+				return err
+			}
+			if existing.ID == 0 {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
+				existing = r
+			}
+			drillByCode[existing.DrillCode] = existing
+		}
+
+		// 5b. 应急演练暴露问题整改跟踪子表 12 条（覆盖 open/rectified/verified 与 high/medium/low）
+		issueSeeds := []struct {
+			code, dCode, desc, sev, dept, owner, due, rectify, vNote, verifier, status string
+		}{
+			{"DI-2026-001", "ED-2026-01", "西侧雨水闸门沙袋搬运通道夜间照明照度低于 30lx", "high", "设备运行部", "王海涛", "2026-06-30", "购置并固定防爆移动 LED 投光灯 4 盏至防汛柜", "夜间实测照度达到 85lx，符合应急作业要求", "黄芳", "verified"},
+			{"DI-2026-002", "ED-2026-01", "备用潜水排水泵启动电缆长度不足 25m", "medium", "物资保障部", "沈建国", "2026-07-05", "配备 50m 防水加长电缆盘 2 组并完成绝缘耐压检测", "绝缘测试合格且标识清晰，已入库定置管理", "黄芳", "verified"},
+			{"DI-2026-003", "ED-2026-02", "中控室值班员对 UPS 后备续航余量口头汇报滞后 3 分钟", "high", "调度运行部", "陈志远", "2026-12-28", "在中控大屏新增 UPS 续航倒计时弹窗并更新口头汇报卡", "", "", "rectified"},
+			{"DI-2026-004", "ED-2026-02", "柴油发电机 ATS 联动切换未第一时间对讲通知加药间", "high", "电气维修班", "周明辉", "2026-12-30", "", "", "", "open"},
+			{"DI-2026-005", "ED-2026-02", "双电源应急切换操作卡字号偏小且未塑封防潮", "low", "安全生产部", "林晓峰", "2027-01-05", "重新排版放大关键节点字号并塑封张贴于配电柜门内", "现场核查已张贴到位", "黄芳", "verified"},
+			{"DI-2026-006", "ED-2026-03", "防化服快速穿戴区储物柜门锁略紧影响响应速度", "medium", "设备运行部", "沈建国", "2026-12-25", "更换推拉式磁吸柜门并每月开展一次穿戴计时抽查", "", "", "rectified"},
+			{"DI-2026-007", "ED-2026-03", "酸碱中和沙桶旁缺清晰用量估算对照牌", "low", "安全生产部", "陆晨阳", "2027-01-10", "", "", "", "open"},
+			{"DI-2026-008", "ED-2026-06", "老旧阀门井井盖锈蚀启闭耗时超过 8 分钟", "high", "管网养护部", "陆晨阳", "2026-09-10", "配发液压启井器 2 套并完成重点 16 座阀门井润滑除锈", "抽测启闭耗时均降至 2 分钟以内", "黄芳", "verified"},
+			{"DI-2026-009", "ED-2026-06", "夜间临时送水车引导牌反光膜老化", "low", "管网养护部", "孙家豪", "2026-09-15", "增配高反光 LED 导向标识 6 面", "夜间 100m 可视距离核验达标", "黄芳", "verified"},
+			{"DI-2026-010", "ED-2026-07", "室外应急洗眼器冬季伴热温度巡检频次不足", "high", "设备运行部", "孙家豪", "2026-12-24", "加密至每 4 小时点检并增设伴热温控低限报警", "", "", "rectified"},
+			{"DI-2026-011", "ED-2026-07", "现场警戒带拉设范围未覆盖下风向 15m 扩散区", "medium", "安全生产部", "周明辉", "2026-12-29", "", "", "", "open"},
+			{"DI-2026-012", "ED-2026-07", "应急物资台账中备用耐酸手套尺码分布不均", "low", "物资保障部", "顾文静", "2027-01-08", "", "", "", "open"},
+		}
+		for _, s := range issueSeeds {
+			dr, ok := drillByCode[s.dCode]
+			if !ok {
+				continue
+			}
 			var cnt int64
-			if err := tx.Model(&T48EmergencyDrill{}).Where("drill_code = ?", r.DrillCode).Count(&cnt).Error; err != nil {
+			if err := tx.Model(&T49DrillIssue{}).Where("issue_code = ?", s.code).Count(&cnt).Error; err != nil {
 				return err
 			}
 			if cnt == 0 {
-				if err := tx.Create(&r).Error; err != nil {
+				row := T49DrillIssue{
+					IssueCode:     s.code,
+					PlantID:       dr.PlantID,
+					DrillID:       dr.ID,
+					DrillCode:     dr.DrillCode,
+					IssueDesc:     s.desc,
+					Severity:      s.sev,
+					OwnerDept:     s.dept,
+					OwnerName:     s.owner,
+					DueDate:       s.due,
+					RectifyAction: s.rectify,
+					VerifyNote:    s.vNote,
+					VerifierName:  s.verifier,
+					IssueStatus:   s.status,
+				}
+				if err := tx.Create(&row).Error; err != nil {
 					return err
 				}
 			}

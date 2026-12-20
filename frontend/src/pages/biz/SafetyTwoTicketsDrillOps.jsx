@@ -1,11 +1,11 @@
-// T48-06：变配电电气两票（工作票 + 倒闸操作票，GB 26860）/ 应急演练五步闭环评估
+// T48/T49：变配电电气两票（GB 26860 标准票面打印与倒闸唱票实操台）/ 应急演练五步闭环与暴露问题整改跟踪
 import React, { useMemo, useState } from 'react'
 import { exportCsv } from './ReportMonthly'
 import {
-  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon,
-  Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Check,
+  biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, askText,
+  Card, Stat, Tag, Btn, Tabs, Table, Pager, Modal, Drawer, Check,
   Field, Input, Area, Select, PlantSelect, Search, FilterBar, Steps,
-  BizChart, fmtN, fmtT, today,
+  BizChart, fmtN, today,
 } from './kit'
 
 const PAGE_SIZE = 10
@@ -21,6 +21,11 @@ const TICKET_TYPE_META = {
   work_second: ['blue', '第二种工作票'],
   switch_op: ['purple', '倒闸操作票'],
 }
+const TICKET_STD_TITLE = {
+  work_first: '变配电第一种工作票（GB 26860）',
+  work_second: '变配电第二种工作票（GB 26860）',
+  switch_op: '变配电倒闸操作票（GB 26860）',
+}
 
 const TICKET_STATUS_META = {
   draft: ['gray', '草稿'],
@@ -29,6 +34,24 @@ const TICKET_STATUS_META = {
   executing: ['purple', '执行中'],
   closed: ['green', '已终结闭环'],
   cancelled: ['gray', '已作废'],
+}
+
+const TICKET_STEP_ITEMS = [
+  { n: '草稿签发' },
+  { n: '许可验证' },
+  { n: '现场执行' },
+  { n: '终结归档' },
+]
+
+function ticketStepProgress(status) {
+  switch (status) {
+    case 'draft': return { cur: 0, finished: false }
+    case 'issued': return { cur: 1, finished: false }
+    case 'permitted':
+    case 'executing': return { cur: 2, finished: false }
+    case 'closed': return { cur: 4, finished: true }
+    default: return { cur: 0, finished: false }
+  }
 }
 
 const VOLTAGES = ['10kV', '35kV', '0.4kV']
@@ -65,6 +88,43 @@ const DRILL_STEP_ITEMS = [
   { n: '评估' },
   { n: '改进' },
 ]
+
+const SEV_OPTS = [
+  { v: 'high', n: '高风险' },
+  { v: 'medium', n: '中风险' },
+  { v: 'low', n: '一般问题' },
+]
+const SEV_META = {
+  high: ['red', '高风险'],
+  medium: ['orange', '中风险'],
+  low: ['gray', '一般'],
+}
+const ISSUE_STATUS_META = {
+  open: ['orange', '待整改'],
+  rectified: ['blue', '待异人复核'],
+  verified: ['green', '已闭环'],
+}
+
+const PRINT_CSS = `
+@media print {
+  body * { visibility: hidden !important; }
+  .t49-print-sheet, .t49-print-sheet * { visibility: visible !important; }
+  .t49-print-sheet {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 18px !important;
+    border: 2px solid #000 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #000 !important;
+    z-index: 99999 !important;
+  }
+  .t49-no-print { display: none !important; }
+}
+`
 
 function fmtVal(v, dec = 1) {
   if (v == null || v === '' || Number.isNaN(Number(v))) return '--'
@@ -116,7 +176,8 @@ export default function SafetyTwoTicketsDrillOps() {
     if (!dist.length) return null
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      grid: { left: 45, right: 18, top: 24, bottom: 28 },
+      legend: { top: 0, left: 'center', show: false },
+      grid: { left: 48, right: 20, top: 28, bottom: 28 },
       xAxis: { type: 'category', data: dist.map(x => x.name) },
       yAxis: { type: 'value', name: '张', minInterval: 1 },
       series: [{
@@ -140,7 +201,7 @@ export default function SafetyTwoTicketsDrillOps() {
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, left: 'center' },
-      grid: { left: 48, right: 48, top: 50, bottom: 36 },
+      grid: { left: 48, right: 48, top: 50, bottom: 38 },
       xAxis: { type: 'category', data: items.map(x => SCENARIO_NAME[x.scenario] || x.scenario), axisLabel: { interval: 0, fontSize: 11 } },
       yAxis: [
         { type: 'value', name: '场次', minInterval: 1 },
@@ -159,6 +220,7 @@ export default function SafetyTwoTicketsDrillOps() {
   const avgScoreText = dr?.avgScore == null ? '--' : fmtN(dr.avgScore, 1)
 
   return <>
+    <style>{PRINT_CSS}</style>
     {focusId != null && (
       <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -172,18 +234,18 @@ export default function SafetyTwoTicketsDrillOps() {
     <FilterBar style={{ marginBottom: 12 }} right={<Btn sm icon="refresh" onClick={ov.reload}>刷新总览</Btn>}>
       <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
       <span className="biz-muted" style={{ fontSize: 12 }}>
-        GB 26860 强制红线：工作票签发人与负责人严禁同人 · 倒闸操作票须设专责监护人且 ≥2 步 · 演练五步禁跳步
+        GB 26860 强制红线：工作票签发人与负责人严禁同人 · 倒闸操作票须设专责监护人且 ≥2 步 · 演练问题须异人复核关闭
       </span>
     </FilterBar>
 
     <div className="biz-stats" style={{ marginBottom: 14, gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
       <Stat
         k="在执 / 待许可两票"
-        v={tk ? `${tk.activeCount ?? 0} / ${tk.issuedCount ?? 0}` : '--'}
+        v={tk ? `${tk.activeCount ?? '--'} / ${tk.issuedCount ?? '--'}` : '--'}
         unit="张"
         icon="zap"
         tone={tk?.issuedCount > 0 ? 'orange' : 'blue'}
-        sub={tk ? `累计两票 ${tk.total ?? 0} 张 · 已终结 ${tk.closedCount ?? 0}` : '--'}
+        sub={tk ? `累计两票 ${tk.total ?? '--'} 张 · 已终结 ${tk.closedCount ?? '--'}` : '--'}
       />
       <Stat
         k="倒闸操作票数量"
@@ -191,15 +253,15 @@ export default function SafetyTwoTicketsDrillOps() {
         unit="张"
         icon="shield"
         tone="purple"
-        sub="须唱票复诵并逐项勾选闭环"
+        sub="点击任意行进入唱票复诵打钩台"
       />
       <Stat
-        k="应急演练改进闭环率"
+        k="演练闭环 / 待整改问题"
         v={closeRateText}
         unit={closeRateText === '--' ? '' : '%'}
         icon="checkSq"
-        tone="green"
-        sub={dr ? `已改进 ${dr.improved ?? 0} / 总计 ${dr.total ?? 0} 场` : '--'}
+        tone={dr?.openIssues > 0 ? 'orange' : 'green'}
+        sub={dr ? `已改进 ${dr.improved ?? '--'}/${dr.total ?? '--'} 场 · 未闭环问题 ${dr.openIssues ?? '--'} 项` : '--'}
       />
       <Stat
         k="演练评估平均得分"
@@ -207,7 +269,7 @@ export default function SafetyTwoTicketsDrillOps() {
         unit={avgScoreText === '--' ? '' : '分'}
         icon="target"
         tone="aqua"
-        sub="按实战/盲演/桌面推演综合评估"
+        sub={dr ? `问题闭环率 ${dr.issueCloseRate == null ? '--' : fmtN(dr.issueCloseRate, 1) + '%'}` : '--'}
       />
     </div>
 
@@ -224,18 +286,20 @@ export default function SafetyTwoTicketsDrillOps() {
       value={tab}
       onChange={t => setQs({ tab: t })}
       items={[
-        { k: 'two-tickets', n: '变配电电气两票管理', icon: 'zap', c: tk?.issuedCount > 0 ? tk.issuedCount : null },
-        { k: 'drills', n: '应急演练五步闭环', icon: 'shield' },
+        { k: 'two-tickets', n: '变配电电气两票与唱票台', icon: 'zap', c: tk?.issuedCount > 0 ? tk.issuedCount : null },
+        { k: 'drills', n: '应急演练与问题整改闭环', icon: 'shield', c: dr?.openIssues > 0 ? dr.openIssues : null },
       ]}
     />
 
     {tab === 'two-tickets' ? (
       <TwoTicketsTab plants={plants} plantId={plantId} canWrite={canWrite} canApprove={canApprove} focusId={focusId} onChanged={ov.reload} />
     ) : (
-      <DrillsTab plants={plants} plantId={plantId} canWrite={canWrite} focusId={focusId} onChanged={ov.reload} />
+      <DrillsTab plants={plants} plantId={plantId} canWrite={canWrite} canApprove={canApprove} focusId={focusId} onChanged={ov.reload} />
     )}
   </>
 }
+
+// ========================================================================= 1. 变配电电气两票 & GB 26860 票面打印与唱票实操台
 
 function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChanged }) {
   const [ticketType, setTicketType] = useState('')
@@ -246,6 +310,8 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
   const [issueRow, setIssueRow] = useState(null)
   const [permitRow, setPermitRow] = useState(null)
   const [closeRow, setCloseRow] = useState(null)
+  const [detailId, setDetailId] = useState(null)
+  const [detailTick, setDetailTick] = useState(0)
   const [run, busy] = useAct()
 
   const st = useLoad(
@@ -257,7 +323,7 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
   const createWo = r => {
     if (!window.confirm(`确定为电气两票 ${r.ticketCode} 联动生成安全/电气检修工单？`)) return
     run(() => biz.post(`/t48-budget-safety/two-tickets/${r.id}/create-wo`, {}), '已联动创建检修工单').then(x => {
-      if (x) { st.reload(); onChanged() }
+      if (x) { st.reload(); setDetailTick(t => t + 1); onChanged() }
     })
   }
 
@@ -278,6 +344,7 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
     <Card
       flush
       title="变配电电气“两票”台账"
+      sub="点击任意行打开 GB 26860 标准票面预览、打印与倒闸操作票逐项唱票打钩实操台"
       ext={<>
         <Btn sm icon="file" onClick={exportRows} disabled={!rows.length}>导出 CSV</Btn>
         {canWrite && <Btn sm kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建两票</Btn>}
@@ -295,6 +362,7 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
       <Table
         loading={st.loading}
         rows={rows}
+        onRow={r => setDetailId(r.id)}
         empty="暂无电气两票记录"
         columns={[
           { k: 'ticketCode', t: '票号 / 票种', w: 170, r: r => <div><div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><b style={NUM_STYLE}>{r.ticketCode}</b><FocusBadge id={r.id} focusId={focusId} /></div><div style={{ marginTop: 3 }}>{tagOf(TICKET_TYPE_META, r.ticketType)}</div></div> },
@@ -315,8 +383,9 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
           },
           { k: 'status', t: '状态 / 工单', w: 125, r: r => <div>{tagOf(TICKET_STATUS_META, r.status)}{r.workOrderCode && <div className="biz-muted" style={{ fontSize: 11, marginTop: 2, ...NUM_STYLE }}>{r.workOrderCode}</div>}</div> },
           {
-            k: 'op', t: '操作', w: 175, fixed: 'right', r: r => (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            k: 'op', t: '操作', w: 215, fixed: 'right', r: r => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
+                <Btn sm icon="clipboard" onClick={() => setDetailId(r.id)}>{r.ticketType === 'switch_op' ? '票面/唱票' : '票面/打印'}</Btn>
                 {canApprove && r.status === 'draft' && <Btn sm kind="pri" onClick={() => setIssueRow(r)}>签发</Btn>}
                 {canApprove && r.status === 'issued' && <Btn sm kind="pri" onClick={() => setPermitRow(r)}>许可</Btn>}
                 {canApprove && (r.status === 'permitted' || r.status === 'executing') && <Btn sm kind="ok" onClick={() => setCloseRow(r)}>终结</Btn>}
@@ -346,7 +415,7 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
         busy={busy}
         onClose={() => setIssueRow(null)}
         onSubmit={body => run(() => biz.post(`/t48-budget-safety/two-tickets/${issueRow.id}/issue`, body), '电气两票已签发').then(x => {
-          if (x) { setIssueRow(null); st.reload(); onChanged() }
+          if (x) { setIssueRow(null); st.reload(); setDetailTick(t => t + 1); onChanged() }
         })}
       />
     )}
@@ -357,7 +426,7 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
         busy={busy}
         onClose={() => setPermitRow(null)}
         onSubmit={body => run(() => biz.post(`/t48-budget-safety/two-tickets/${permitRow.id}/permit`, body), '已办理开工许可').then(x => {
-          if (x) { setPermitRow(null); st.reload(); onChanged() }
+          if (x) { setPermitRow(null); st.reload(); setDetailTick(t => t + 1); onChanged() }
         })}
       />
     )}
@@ -368,11 +437,269 @@ function TwoTicketsTab({ plants, plantId, canWrite, canApprove, focusId, onChang
         busy={busy}
         onClose={() => setCloseRow(null)}
         onSubmit={body => run(() => biz.post(`/t48-budget-safety/two-tickets/${closeRow.id}/close`, body), '电气两票已终结闭环').then(x => {
-          if (x) { setCloseRow(null); st.reload(); onChanged() }
+          if (x) { setCloseRow(null); st.reload(); setDetailTick(t => t + 1); onChanged() }
         })}
       />
     )}
+
+    {detailId != null && (
+      <TicketDetailDrawer
+        ticketId={detailId}
+        reloadTick={detailTick}
+        canWrite={canWrite}
+        canApprove={canApprove}
+        onClose={() => setDetailId(null)}
+        onAction={(type, row) => {
+          if (type === 'issue') setIssueRow(row)
+          if (type === 'permit') setPermitRow(row)
+          if (type === 'close') setCloseRow(row)
+          if (type === 'wo') createWo(row)
+        }}
+        onChanged={() => { st.reload(); onChanged() }}
+      />
+    )}
   </>
+}
+
+function TicketDetailDrawer({ ticketId, reloadTick, canWrite, canApprove, onClose, onAction, onChanged }) {
+  const det = useLoad(() => biz.get(`/t48-budget-safety/two-tickets/${ticketId}/detail`), [ticketId, reloadTick])
+  const [run, busy] = useAct()
+
+  const tk = det.data?.ticket
+  const steps = det.data?.switchSteps || []
+  const doneSteps = det.data?.doneSteps ?? 0
+  const totalSteps = det.data?.totalSteps ?? 0
+  const timeline = det.data?.timeline || []
+  const wo = det.data?.workOrder
+  const isSwitch = tk?.ticketType === 'switch_op'
+  const canToggle = isSwitch && canWrite && (tk?.status === 'permitted' || tk?.status === 'executing')
+  const prog = ticketStepProgress(tk?.status)
+  const stepPct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0
+
+  const toggleStep = step => {
+    run(
+      () => biz.post(`/t48-budget-safety/two-tickets/${ticketId}/toggle-step`, {
+        seq: step.seq,
+        done: !step.done,
+      }),
+      !step.done ? `第 ${step.seq} 步已完成唱票复诵确认` : `已取消第 ${step.seq} 步确认`
+    ).then(x => {
+      if (x) { det.reload(); onChanged() }
+    })
+  }
+
+  return (
+    <Drawer
+      width={820}
+      title={tk ? `GB 26860 标准票面 & 唱票实操台 · ${tk.ticketCode}` : '电气两票详情加载中…'}
+      sub={tk ? `${tk.plantName || '--'} · ${tk.substationName} · ${tk.voltageLevel}` : ''}
+      onClose={onClose}
+      ext={tk && (
+        <div className="t49-no-print" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <Btn sm icon="file" onClick={() => window.print()}>打印标准票面</Btn>
+          {canApprove && tk.status === 'draft' && <Btn sm kind="pri" onClick={() => onAction('issue', tk)}>签发</Btn>}
+          {canApprove && tk.status === 'issued' && <Btn sm kind="pri" onClick={() => onAction('permit', tk)}>许可</Btn>}
+          {canApprove && (tk.status === 'permitted' || tk.status === 'executing') && <Btn sm kind="ok" onClick={() => onAction('close', tk)}>终结</Btn>}
+          {canWrite && !tk.workOrderCode && tk.status !== 'cancelled' && <Btn sm onClick={() => onAction('wo', tk)}>派工单</Btn>}
+        </div>
+      )}
+    >
+      {det.loading && !tk ? (
+        <div className="biz-loading">正在读取 GB 26860 票面与操作步骤…</div>
+      ) : tk ? <>
+        <div className="t49-no-print" style={{ marginBottom: 14, background: '#f8fafc', padding: '12px 16px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <b style={{ fontSize: 13 }}>安全红线四步闭环进度</b>
+            {tagOf(TICKET_STATUS_META, tk.status)}
+          </div>
+          <Steps items={TICKET_STEP_ITEMS} cur={prog.cur} finished={prog.finished} />
+        </div>
+
+        {/* GB 26860 可打印标准票面 */}
+        <div className="t49-print-sheet" style={{ background: '#fff', border: '1.5px solid #1e293b', borderRadius: 6, padding: 16, marginBottom: 14 }}>
+          <div style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: 10, marginBottom: 12 }}>
+            <div style={{ fontSize: 18, fontWeight: 700, letterSpacing: 1 }}>
+              {TICKET_STD_TITLE[tk.ticketType] || '变配电电气工作/操作票'}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 6, color: '#334155', ...NUM_STYLE }}>
+              <span>使用单位：{tk.plantName || '--'}</span>
+              <span>编号：<b>{tk.ticketCode}</b></span>
+              <span>电压等级：<b>{tk.voltageLevel}</b></span>
+            </div>
+          </div>
+
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginBottom: 12 }}>
+            <tbody>
+              <tr>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', width: '18%', background: '#f8fafc', fontWeight: 600 }}>变配电站</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', width: '32%' }}>{tk.substationName}</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', width: '18%', background: '#f8fafc', fontWeight: 600 }}>关联检修工单</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', width: '32%', ...NUM_STYLE }}>{tk.workOrderCode || '未联动生成'}</td>
+              </tr>
+              <tr>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', background: '#f8fafc', fontWeight: 600 }}>计划开工时间</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', ...NUM_STYLE }}>{tk.plannedStart || '--'}</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', background: '#f8fafc', fontWeight: 600 }}>计划终结时间</td>
+                <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', ...NUM_STYLE }}>{tk.plannedEnd || '--'}</td>
+              </tr>
+              <tr>
+                <td style={{ border: '1px solid #94a3b8', padding: '8px 10px', background: '#f8fafc', fontWeight: 600 }}>
+                  {isSwitch ? '操作任务' : '工作任务'}
+                </td>
+                <td colSpan={3} style={{ border: '1px solid #94a3b8', padding: '8px 10px', lineHeight: 1.6 }}>{tk.workContent}</td>
+              </tr>
+              <tr>
+                <td style={{ border: '1px solid #94a3b8', padding: '8px 10px', background: '#f8fafc', fontWeight: 600 }}>安全措施与接地</td>
+                <td colSpan={3} style={{ border: '1px solid #94a3b8', padding: '8px 10px', lineHeight: 1.6 }}>
+                  <div>{tk.safetyMeasures || '--'}</div>
+                  <div style={{ marginTop: 6, fontSize: 12, display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+                    <span>[ {tk.groundConfirmed ? '✓' : ' '} ] 停电范围核实</span>
+                    <span>[ {tk.groundConfirmed ? '✓' : ' '} ] 验电无电压</span>
+                    <span>[ {tk.groundConfirmed ? '✓' : ' '} ] 装设接地线编号核对</span>
+                    <span>[ {tk.groundConfirmed ? '✓' : ' '} ] 悬挂“禁止合闸”标示牌</span>
+                  </div>
+                </td>
+              </tr>
+              {isSwitch && (
+                <tr>
+                  <td style={{ border: '1px solid #94a3b8', padding: '8px 10px', background: '#f8fafc', fontWeight: 600, verticalAlign: 'top' }}>
+                    操作项目<br /><span className="biz-muted" style={{ fontSize: 11, fontWeight: 400 }}>({doneSteps}/{totalSteps})</span>
+                  </td>
+                  <td colSpan={3} style={{ border: '1px solid #94a3b8', padding: 0 }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ background: '#f1f5f9' }}>
+                          <th style={{ borderBottom: '1px solid #cbd5e1', padding: '5px 8px', width: 46, textAlign: 'center' }}>序号</th>
+                          <th style={{ borderBottom: '1px solid #cbd5e1', padding: '5px 8px', textAlign: 'left' }}>操作步骤（唱票复诵内容）</th>
+                          <th style={{ borderBottom: '1px solid #cbd5e1', padding: '5px 8px', width: 64, textAlign: 'center' }}>执行✓</th>
+                          <th style={{ borderBottom: '1px solid #cbd5e1', padding: '5px 8px', width: 165, textAlign: 'left' }}>确认时间/人员</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {steps.map(s => (
+                          <tr key={s.seq}>
+                            <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px 8px', textAlign: 'center', ...NUM_STYLE }}>{s.seq}</td>
+                            <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px 8px' }}>{s.step}</td>
+                            <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px 8px', textAlign: 'center', fontWeight: 700, color: s.done ? '#059669' : '#94a3b8' }}>
+                              {s.done ? '✓' : '□'}
+                            </td>
+                            <td style={{ borderBottom: '1px solid #e2e8f0', padding: '6px 8px', fontSize: 11, color: '#475569', ...NUM_STYLE }}>
+                              {s.done ? `${s.checkedAt || ''} ${s.checkedBy || ''}` : '待唱票确认'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+              )}
+              {tk.closeNote && (
+                <tr>
+                  <td style={{ border: '1px solid #94a3b8', padding: '7px 10px', background: '#f8fafc', fontWeight: 600 }}>终结说明</td>
+                  <td colSpan={3} style={{ border: '1px solid #94a3b8', padding: '7px 10px' }}>{tk.closeNote}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+
+          {/* 四栏签字区 */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, borderTop: '1.5px solid #334155', paddingTop: 10, fontSize: 12 }}>
+            <div>
+              <div className="biz-muted">工作票签发人</div>
+              <div style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>{tk.issuerName || '________'}</div>
+              <div className="biz-muted" style={{ fontSize: 10, ...NUM_STYLE }}>{timeline[1]?.time || '待签发'}</div>
+            </div>
+            <div>
+              <div className="biz-muted">{isSwitch ? '操作人' : '工作负责人'}</div>
+              <div style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>{tk.leaderName || '________'}</div>
+              <div className="biz-muted" style={{ fontSize: 10 }}>（严禁与签发人同人）</div>
+            </div>
+            <div>
+              <div className="biz-muted">专责监护人</div>
+              <div style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>{tk.guardianName || '________'}</div>
+              <div className="biz-muted" style={{ fontSize: 10 }}>{isSwitch ? '（倒闸票必填）' : '现场安全监护'}</div>
+            </div>
+            <div>
+              <div className="biz-muted">工作许可人</div>
+              <div style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>{tk.permitterName || '________'}</div>
+              <div className="biz-muted" style={{ fontSize: 10, ...NUM_STYLE }}>{timeline[2]?.time || '待许可'}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* 倒闸操作票专属交互式唱票打钩实操台 */}
+        {isSwitch && (
+          <Card
+            className="t49-no-print"
+            icon="checkSq"
+            title="倒闸操作票逐项唱票复诵打钩实操台"
+            sub={canToggle ? '勾选即实时落库并记录确认时间与人员；首步勾选后自动推进至「执行中」' : '当前状态为只读（仅已许可或执行中允许现场勾选）'}
+            ext={<Tag c={doneSteps === totalSteps && totalSteps >= 2 ? 'green' : 'purple'}>进度 {doneSteps}/{totalSteps} ({stepPct}%)</Tag>}
+            style={{ marginBottom: 14 }}
+          >
+            <div style={{ height: 8, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden', marginBottom: 12 }}>
+              <div style={{ width: `${stepPct}%`, height: '100%', background: stepPct === 100 ? '#10b981' : '#7c3aed', transition: 'width .2s ease' }} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {steps.map(s => (
+                <div key={s.seq} style={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                  padding: '10px 12px', borderRadius: 8,
+                  background: s.done ? '#ecfdf5' : '#f8fafc',
+                  border: `1px solid ${s.done ? '#a7f3d0' : '#e2e8f0'}`,
+                }}>
+                  <Check checked={s.done} disabled={!canToggle || busy} onChange={() => toggleStep(s)}>
+                    <span style={{ fontWeight: 600, ...NUM_STYLE }}>第 {s.seq} 步：</span>
+                    <span style={{ color: s.done ? '#065f46' : '#0f172a' }}>{s.step}</span>
+                  </Check>
+                  <div style={{ fontSize: 11, textAlign: 'right', flexShrink: 0, ...NUM_STYLE }}>
+                    {s.done ? (
+                      <>
+                        <div style={{ color: '#059669', fontWeight: 600 }}>已复诵确认</div>
+                        <div className="biz-muted">{s.checkedAt || '--'}</div>
+                        <div className="biz-muted">{s.checkedBy || '--'}</div>
+                      </>
+                    ) : (
+                      <Tag c="gray">待唱票执行</Tag>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        <div className="t49-no-print biz-grid2">
+          <Card icon="clock" title="票证流转时间线">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {timeline.map((item, idx) => (
+                <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, padding: '5px 8px', borderRadius: 6, background: item.done ? '#f0fdf4' : '#f8fafc' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <BizIcon n={item.done ? 'checkCircle' : 'clock'} s={14} c={item.done ? '#059669' : '#94a3b8'} />
+                    <b>{item.label}</b>
+                    <span className="biz-muted">{item.actor || '--'}</span>
+                  </span>
+                  <span className="biz-muted" style={NUM_STYLE}>{item.time || (item.done ? '已推进' : '待流转')}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+          <Card icon="wrench" title="联动检修工单信息">
+            {wo ? (
+              <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div>工单编号：<b style={NUM_STYLE}>{wo.code}</b></div>
+                <div>工单标题：<b>{wo.title}</b></div>
+                <div>类型/状态：<Tag c="blue">{wo.type}</Tag> <Tag c="gray">{wo.status}</Tag></div>
+                <div className="biz-muted">发起人：{wo.creator || '--'}</div>
+              </div>
+            ) : (
+              <div className="biz-muted" style={{ fontSize: 12 }}>暂未关联维修工单，可在操作栏点击「派工单」一键联动创建。</div>
+            )}
+          </Card>
+        </div>
+      </> : <div className="biz-alert biz-err">{det.error || '未能加载电气两票详情'}</div>}
+    </Drawer>
+  )
 }
 
 function TicketCreateModal({ plants, busy, onClose, onSubmit }) {
@@ -389,7 +716,7 @@ function TicketCreateModal({ plants, busy, onClose, onSubmit }) {
     plannedStart: today() + ' 08:30',
     plannedEnd: today() + ' 16:30',
   })
-  const [stepsText, setStepsText] = useState('核对开关柜运行方式及保护定值\n断开断路器并确认分闸位置\n验电无电压后装设接地线并挂牌')
+  const [stepsText, setStepsText] = useState('核对开关柜运行方式及保护定值\n断开断路器并确认分闸位置\n将断路器小车摇至试验位置\n验电无电压后装设接地线并挂牌')
   const samePerson = f.issuerName.trim() !== '' && f.issuerName.trim() === f.leaderName.trim()
   const sameGuard = f.ticketType === 'switch_op' && f.guardianName.trim() !== '' && f.guardianName.trim() === f.leaderName.trim()
 
@@ -537,13 +864,17 @@ function TicketCloseModal({ row, busy, onClose, onSubmit }) {
   </Modal>
 }
 
-function DrillsTab({ plants, plantId, canWrite, focusId, onChanged }) {
+// ========================================================================= 2. 应急演练五步闭环与暴露问题整改跟踪
+
+function DrillsTab({ plants, plantId, canWrite, canApprove, focusId, onChanged }) {
   const [scenario, setScenario] = useState('')
   const [stage, setStage] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [createOpen, setCreateOpen] = useState(false)
   const [advRow, setAdvRow] = useState(null)
+  const [detailId, setDetailId] = useState(null)
+  const [detailTick, setDetailTick] = useState(0)
   const [run, busy] = useAct()
 
   const st = useLoad(
@@ -570,7 +901,7 @@ function DrillsTab({ plants, plantId, canWrite, focusId, onChanged }) {
     <Card
       flush
       title="应急预案演练五步闭环台账"
-      sub="计划 → 宣贯 → 实战 → 评估 → 改进（严格禁止跳步）"
+      sub="计划 → 宣贯 → 实战 → 评估 → 改进 · 点击任意行打开暴露问题整改子表与评估报告打印抽屉"
       ext={<>
         <Btn sm icon="file" onClick={exportRows} disabled={!rows.length}>导出 CSV</Btn>
         {canWrite && <Btn sm kind="pri" icon="plus" onClick={() => setCreateOpen(true)}>新建演练计划</Btn>}
@@ -587,6 +918,7 @@ function DrillsTab({ plants, plantId, canWrite, focusId, onChanged }) {
       <Table
         loading={st.loading}
         rows={rows}
+        onRow={r => setDetailId(r.id)}
         empty="暂无应急演练记录"
         columns={[
           { k: 'drillCode', t: '演练编号', w: 130, r: r => <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><b style={NUM_STYLE}>{r.drillCode}</b><FocusBadge id={r.id} focusId={focusId} /></div> },
@@ -604,11 +936,14 @@ function DrillsTab({ plants, plantId, canWrite, focusId, onChanged }) {
             ),
           },
           { k: 'score', t: '评估分', w: 78, num: true, r: r => r.score > 0 ? <b style={{ color: r.score >= 85 ? '#059669' : r.score >= 70 ? '#d97706' : '#dc2626' }}>{fmtVal(r.score, 0)}</b> : '--' },
-          { k: 'issuesFound', t: '问题 / 整改措施', w: 200, r: r => <span className="biz-muted" style={{ fontSize: 12 }}>{r.improveActions || r.issuesFound || '--'}</span> },
+          { k: 'issuesFound', t: '问题 / 整改措施', w: 195, r: r => <span className="biz-muted" style={{ fontSize: 12 }}>{r.improveActions || r.issuesFound || '--'}</span> },
           {
-            k: 'op', t: '操作', w: 110, fixed: 'right', r: r => canWrite && r.stage !== 'improved'
-              ? <Btn sm kind="pri" onClick={() => setAdvRow(r)}>推进阶段</Btn>
-              : <span className="biz-muted">{r.stage === 'improved' ? '已闭环' : '只读'}</span>,
+            k: 'op', t: '操作', w: 190, fixed: 'right', r: r => (
+              <div style={{ display: 'flex', gap: 6 }} onClick={e => e.stopPropagation()}>
+                <Btn sm icon="clipboard" onClick={() => setDetailId(r.id)}>整改/报告</Btn>
+                {canWrite && r.stage !== 'improved' && <Btn sm kind="pri" onClick={() => setAdvRow(r)}>推进阶段</Btn>}
+              </div>
+            ),
           },
         ]}
       />
@@ -632,11 +967,220 @@ function DrillsTab({ plants, plantId, canWrite, focusId, onChanged }) {
         busy={busy}
         onClose={() => setAdvRow(null)}
         onSubmit={body => run(() => biz.post(`/t48-budget-safety/drills/${advRow.id}/advance`, body), '演练阶段已推进').then(x => {
-          if (x) { setAdvRow(null); st.reload(); onChanged() }
+          if (x) { setAdvRow(null); st.reload(); setDetailTick(t => t + 1); onChanged() }
         })}
       />
     )}
+
+    {detailId != null && (
+      <DrillDetailDrawer
+        drillId={detailId}
+        reloadTick={detailTick}
+        canWrite={canWrite}
+        canApprove={canApprove}
+        onClose={() => setDetailId(null)}
+        onAdvance={dr => setAdvRow(dr)}
+        onChanged={() => { st.reload(); onChanged() }}
+      />
+    )}
   </>
+}
+
+function DrillDetailDrawer({ drillId, reloadTick, canWrite, canApprove, onClose, onAdvance, onChanged }) {
+  const det = useLoad(() => biz.get(`/t48-budget-safety/drills/${drillId}/detail`), [drillId, reloadTick])
+  const [run, busy] = useAct()
+  const [showAdd, setShowAdd] = useState(false)
+  const [form, setForm] = useState({
+    issueDesc: '',
+    severity: 'medium',
+    ownerDept: '设备运行部',
+    ownerName: '',
+    dueDate: today(),
+    rectifyAction: '',
+  })
+
+  const dr = det.data?.drill
+  const issues = det.data?.issues || []
+  const ist = det.data?.issueStats
+  const curIdx = dr ? DRILL_STAGES.indexOf(dr.stage) : 0
+
+  const submitIssue = () => {
+    if (!form.issueDesc.trim() || !form.ownerName.trim()) return window.alert('请填写暴露问题描述与整改责任人')
+    run(
+      () => biz.post('/t48-budget-safety/drill-issues', {
+        drillId,
+        issueDesc: form.issueDesc.trim(),
+        severity: form.severity,
+        ownerDept: form.ownerDept.trim(),
+        ownerName: form.ownerName.trim(),
+        dueDate: form.dueDate,
+        rectifyAction: form.rectifyAction.trim(),
+      }),
+      '演练暴露问题已登记入跟踪台账'
+    ).then(x => {
+      if (x) {
+        setShowAdd(false)
+        setForm({ issueDesc: '', severity: 'medium', ownerDept: '设备运行部', ownerName: '', dueDate: today(), rectifyAction: '' })
+        det.reload()
+        onChanged()
+      }
+    })
+  }
+
+  const doRectify = async item => {
+    const action = await askText(`登记问题整改措施 · ${item.issueCode}`, {
+      required: true,
+      placeholder: '必填：请填写已完成的具体整改措施',
+      okText: '提交整改待复核',
+    })
+    if (!action) return
+    run(
+      () => biz.post(`/t48-budget-safety/drill-issues/${item.id}/verify`, {
+        action: 'rectify',
+        rectifyAction: action,
+      }),
+      '已登记整改措施，等待异人复核闭环'
+    ).then(x => {
+      if (x) { det.reload(); onChanged() }
+    })
+  }
+
+  const doVerify = async item => {
+    const vNote = await askText(`异人复核关闭 · ${item.issueCode}（责任人：${item.ownerName}）`, {
+      required: true,
+      placeholder: '必填：现场复核验证结论（严禁责任人自核）',
+      okText: '确认复核闭环',
+    })
+    if (!vNote) return
+    run(
+      () => biz.post(`/t48-budget-safety/drill-issues/${item.id}/verify`, {
+        action: 'verify',
+        rectifyAction: item.rectifyAction,
+        verifyNote: vNote,
+      }),
+      '已完成异人复核并闭环关闭'
+    ).then(x => {
+      if (x) { det.reload(); onChanged() }
+    })
+  }
+
+  return (
+    <Drawer
+      width={800}
+      title={dr ? `应急演练评估报告 & 问题整改闭环 · ${dr.drillCode}` : '演练详情加载中…'}
+      sub={dr ? `${dr.plantName || '--'} · ${SCENARIO_NAME[dr.scenario] || dr.scenario} · ${DRILL_MODE_NAME[dr.drillMode] || dr.drillMode}` : ''}
+      onClose={onClose}
+      ext={dr && (
+        <div className="t49-no-print" style={{ display: 'flex', gap: 6 }}>
+          <Btn sm icon="file" onClick={() => window.print()}>打印评估报告</Btn>
+          {canWrite && dr.stage !== 'improved' && <Btn sm kind="pri" onClick={() => onAdvance(dr)}>推进阶段</Btn>}
+        </div>
+      )}
+    >
+      {det.loading && !dr ? (
+        <div className="biz-loading">正在加载演练评估报告与暴露问题整改子表…</div>
+      ) : dr ? <>
+        <div className="t49-no-print" style={{ marginBottom: 14, background: '#f8fafc', padding: '12px 16px', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+          <Steps items={DRILL_STEP_ITEMS} cur={curIdx} finished={dr.stage === 'improved'} />
+        </div>
+
+        {/* 可打印应急演练评估报告 */}
+        <div className="t49-print-sheet" style={{ background: '#fff', border: '1.5px solid #334155', borderRadius: 8, padding: 16, marginBottom: 14 }}>
+          <div style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: 10, marginBottom: 12 }}>
+            <div style={{ fontSize: 17, fontWeight: 700 }}>应急预案演练综合评估报告</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginTop: 6, color: '#334155', ...NUM_STYLE }}>
+              <span>厂站：{dr.plantName || '--'}</span>
+              <span>编号：<b>{dr.drillCode}</b></span>
+              <span>阶段：<b>{DRILL_STAGE_META[dr.stage]?.[1] || dr.stage}</b></span>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, marginBottom: 12 }}>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px' }}>
+              <div className="biz-muted" style={{ fontSize: 11 }}>参演人数</div>
+              <div style={{ ...NUM_STYLE, fontSize: 18, fontWeight: 700 }}>{dr.participantCount} 人</div>
+            </div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px' }}>
+              <div className="biz-muted" style={{ fontSize: 11 }}>应急响应耗时</div>
+              <div style={{ ...NUM_STYLE, fontSize: 18, fontWeight: 700, color: '#0ea5e9' }}>{dr.responseMinutes > 0 ? `${fmtVal(dr.responseMinutes)} 分钟` : '--'}</div>
+            </div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px' }}>
+              <div className="biz-muted" style={{ fontSize: 11 }}>演练评估得分</div>
+              <div style={{ ...NUM_STYLE, fontSize: 18, fontWeight: 700, color: dr.score >= 85 ? '#059669' : dr.score > 0 ? '#d97706' : '#64748b' }}>{dr.score > 0 ? `${fmtVal(dr.score, 0)} 分` : '--'}</div>
+            </div>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: '8px 10px' }}>
+              <div className="biz-muted" style={{ fontSize: 11 }}>问题闭环率</div>
+              <div style={{ ...NUM_STYLE, fontSize: 18, fontWeight: 700, color: ist?.closeRatePct === 100 ? '#059669' : '#d97706' }}>
+                {ist?.closeRatePct == null ? '--' : `${fmtVal(ist.closeRatePct, 1)}%`}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+            <div><b>演练方案：</b>{dr.planTitle}</div>
+            <div><b>总指挥 / 评估人：</b>{dr.commanderName || '--'} / {dr.evaluatorName || '--'}</div>
+            <div><b>计划日期：</b><span style={NUM_STYLE}>{dr.plannedDate || '--'}</span></div>
+            <div><b>实际日期：</b><span style={NUM_STYLE}>{dr.actualDate || '待执行'}</span></div>
+          </div>
+          <div style={{ fontSize: 12, borderTop: '1px solid #e2e8f0', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div><b>暴露问题汇总：</b>{dr.issuesFound || '暂未录入'}</div>
+            <div><b>总体改进措施：</b>{dr.improveActions || '暂未录入'}</div>
+            <div><b>复核验收结论：</b>{dr.verifyNote || '待复核归档'}</div>
+          </div>
+        </div>
+
+        <Card
+          flush
+          icon="alert"
+          title={`暴露问题整改跟踪子表 (${issues.length} 项)`}
+          sub={ist ? `待整改 ${ist.open} · 待复核 ${ist.rectified} · 已闭环 ${ist.verified}` : ''}
+          ext={canWrite && (
+            <Btn sm kind="pri" icon="plus" onClick={() => setShowAdd(s => !s)}>
+              {showAdd ? '收起表单' : '新增暴露问题'}
+            </Btn>
+          )}
+        >
+          {showAdd && (
+            <div style={{ padding: 14, borderBottom: '1px solid #e2e8f0', background: '#f8fafc' }}>
+              <div className="biz-form biz-two">
+                <Field label="问题描述" req full><Area rows={2} value={form.issueDesc} onChange={v => setForm(x => ({ ...x, issueDesc: v }))} placeholder="必填：具体描述现场暴露的短板或隐患" /></Field>
+                <Field label="风险等级" req><Select value={form.severity} onChange={v => setForm(x => ({ ...x, severity: v }))} options={SEV_OPTS} /></Field>
+                <Field label="整改期限" req><Input type="date" value={form.dueDate} onChange={v => setForm(x => ({ ...x, dueDate: v }))} /></Field>
+                <Field label="责任部门"><Input value={form.ownerDept} onChange={v => setForm(x => ({ ...x, ownerDept: v }))} /></Field>
+                <Field label="整改责任人" req><Input value={form.ownerName} onChange={v => setForm(x => ({ ...x, ownerName: v }))} placeholder="复核人严禁与责任人同人" /></Field>
+                <Field label="初始整改措施（选填）" full><Input value={form.rectifyAction} onChange={v => setForm(x => ({ ...x, rectifyAction: v }))} /></Field>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                <Btn onClick={() => setShowAdd(false)}>取消</Btn>
+                <Btn kind="pri" loading={busy} onClick={submitIssue}>确认新增</Btn>
+              </div>
+            </div>
+          )}
+
+          <Table
+            rows={issues}
+            empty="暂无演练暴露问题，可点击右上角「新增暴露问题」"
+            columns={[
+              { k: 'issueCode', t: '问题编号', w: 120, r: it => <div><b style={NUM_STYLE}>{it.issueCode}</b><div style={{ marginTop: 2 }}>{tagOf(SEV_META, it.severity)}</div></div> },
+              { k: 'issueDesc', t: '问题描述 / 整改措施', w: 230, r: it => <div><div style={{ fontSize: 12 }}>{it.issueDesc}</div>{it.rectifyAction && <div className="biz-muted" style={{ fontSize: 11, marginTop: 2 }}>整改：{it.rectifyAction}</div>}</div> },
+              { k: 'ownerName', t: '责任 / 期限', w: 115, r: it => <div style={{ fontSize: 12 }}><div>{it.ownerName}</div><div className="biz-muted" style={{ fontSize: 11 }}>{it.ownerDept || '--'} · {it.dueDate}</div></div> },
+              { k: 'issueStatus', t: '状态 / 复核', w: 130, r: it => <div>{tagOf(ISSUE_STATUS_META, it.issueStatus)}{it.verifyNote && <div className="biz-muted" style={{ fontSize: 11, marginTop: 2 }}>{it.verifierName}：{it.verifyNote}</div>}</div> },
+              {
+                k: 'op', t: '操作', w: 135, fixed: 'right', r: it => it.issueStatus === 'verified' ? (
+                  <span className="biz-muted" style={{ fontSize: 12 }}>已闭环</span>
+                ) : (
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {canWrite && <Btn sm onClick={() => doRectify(it)}>整改</Btn>}
+                    {canApprove && it.rectifyAction && <Btn sm kind="ok" onClick={() => doVerify(it)}>复核关闭</Btn>}
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </Card>
+      </> : <div className="biz-alert biz-err">{det.error || '未能加载应急演练详情'}</div>}
+    </Drawer>
+  )
 }
 
 function DrillCreateModal({ plants, busy, onClose, onSubmit }) {
