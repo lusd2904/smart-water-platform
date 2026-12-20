@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,4 +169,156 @@ func TestMemoryConcurrency(t *testing.T) {
 	if val != fmt.Sprintf("%d", workers*loops) {
 		t.Fatalf("并发计数不一致: got=%s want=%d", val, workers*loops)
 	}
+}
+
+func TestMemoryPubSubBroadcastAndCleanup(t *testing.T) {
+	s := NewMemory()
+	// nil / 空频道 / nil 回调安全返回
+	var nilStore *Store
+	if err := nilStore.Publish(context.Background(), "ch", []byte("x")); err != nil {
+		t.Fatalf("nil Store Publish 不应报错: %v", err)
+	}
+	if err := nilStore.Subscribe(context.Background(), "ch", func([]byte) {}); err != nil {
+		t.Fatalf("nil Store Subscribe 不应报错: %v", err)
+	}
+	if err := s.Publish(context.Background(), "", []byte("x")); err != nil {
+		t.Fatalf("空频道 Publish 不应报错: %v", err)
+	}
+	if err := s.Subscribe(context.Background(), "", func([]byte) {}); err != nil {
+		t.Fatalf("空频道 Subscribe 不应报错: %v", err)
+	}
+	if err := s.Subscribe(context.Background(), "ch", nil); err != nil {
+		t.Fatalf("nil onMsg Subscribe 不应报错: %v", err)
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel1()
+	defer cancel2()
+
+	got1 := make(chan string, 4)
+	got2 := make(chan string, 4)
+	var done1, done2 sync.WaitGroup
+	done1.Add(1)
+	done2.Add(1)
+
+	go func() {
+		defer done1.Done()
+		_ = s.Subscribe(ctx1, "sw:test:events", func(b []byte) {
+			got1 <- string(b)
+		})
+	}()
+	go func() {
+		defer done2.Done()
+		_ = s.Subscribe(ctx2, "sw:test:events", func(b []byte) {
+			got2 <- string(b)
+		})
+	}()
+
+	waitSubs := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			s.mu.RLock()
+			n := len(s.subs["sw:test:events"])
+			s.mu.RUnlock()
+			if n == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		s.mu.RLock()
+		n := len(s.subs["sw:test:events"])
+		s.mu.RUnlock()
+		t.Fatalf("期望订阅数 %d，实际 %d", want, n)
+	}
+	waitSubs(2)
+
+	payload := []byte("hello-pubsub")
+	if err := s.Publish(context.Background(), "sw:test:events", payload); err != nil {
+		t.Fatalf("Publish 失败: %v", err)
+	}
+	// 发布后立刻修改原切片，验证订阅方收到的为独立副本
+	payload[0] = 'X'
+
+	for i, ch := range []chan string{got1, got2} {
+		select {
+		case msg := <-ch:
+			if msg != "hello-pubsub" {
+				t.Fatalf("订阅者 %d 收到异常内容: got=%q want=%q", i+1, msg, "hello-pubsub")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("订阅者 %d 未收到广播消息", i+1)
+		}
+	}
+
+	// 取消订阅者 1 后应不再收到新消息且订阅表收缩为 1
+	cancel1()
+	done1.Wait()
+	waitSubs(1)
+
+	if err := s.Publish(context.Background(), "sw:test:events", []byte("after-cancel")); err != nil {
+		t.Fatalf("二次 Publish 失败: %v", err)
+	}
+	select {
+	case msg := <-got2:
+		if msg != "after-cancel" {
+			t.Fatalf("订阅者 2 收到异常内容: %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("订阅者 2 未收到二次消息")
+	}
+	select {
+	case msg := <-got1:
+		t.Fatalf("已取消的订阅者 1 不应再收到消息: %q", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// 取消订阅者 2 后频道 map 应被彻底清理
+	cancel2()
+	done2.Wait()
+	s.mu.RLock()
+	_, exists := s.subs["sw:test:events"]
+	s.mu.RUnlock()
+	if exists {
+		t.Fatal("全部取消订阅后 subs 中不应残留频道键")
+	}
+}
+
+func TestMemoryPubSubNonBlockingOnFullBuffer(t *testing.T) {
+	s := NewMemory()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	block := make(chan struct{})
+	var entered atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = s.Subscribe(ctx, "sw:test:full", func([]byte) {
+			entered.Store(true)
+			<-block
+		})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.RLock()
+		n := len(s.subs["sw:test:full"])
+		s.mu.RUnlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for i := 0; i < 64; i++ {
+		if err := s.Publish(context.Background(), "sw:test:full", []byte("burst")); err != nil {
+			t.Fatalf("队列满时 Publish 应非阻塞返回 nil: %v", err)
+		}
+	}
+	if !entered.Load() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	close(block)
+	wg.Wait()
 }

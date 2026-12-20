@@ -8,15 +8,22 @@ package handler
 // - 支持 ?once=1 参数用于探活与单测；客户端断开时自动注销订阅通道，无 goroutine/内存泄漏。
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"swplatform/internal/cache"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
+	"swplatform/pkg/resp"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,33 +32,98 @@ func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) { h.registerT46SsePush(a) })
 }
 
+const (
+	t46SseChanCap       = 32
+	t46SsePubSubChannel = "sw:sse:events"
+	t46SseWarnInterval  = 60 // 秒
+)
+
+var (
+	// 单用户与全局最大 SSE 并发连接数（包级可变，便于单测覆写）
+	t46MaxConnsPerUser = 5
+	t46MaxConnsTotal   = 500
+
+	// 队列满丢弃推送计数与节流日志时间戳（Unix 秒）
+	t46SseDropped       atomic.Uint64
+	t46SseDropLogLast   atomic.Int64
+	t46SsePubErrLogLast atomic.Int64
+
+	// Redis Pub/Sub 跨实例广播状态
+	t46PubSubMu     sync.RWMutex
+	t46PubSubStore  *cache.Store
+	t46PubSubOrigin string
+	t46PubSubCancel context.CancelFunc
+)
+
 type t46SseEvent map[string]any
 
+type t46SseWireMsg struct {
+	Origin  string         `json:"origin"`
+	UserIDs []uint         `json:"userIDs"`
+	Event   map[string]any `json:"event"`
+}
+
 type t46SseHubState struct {
-	mu   sync.RWMutex
-	subs map[uint]map[chan t46SseEvent]struct{}
+	mu    sync.RWMutex
+	subs  map[uint]map[chan t46SseEvent]struct{}
+	total int
 }
 
 var t46SseHub = &t46SseHubState{
 	subs: map[uint]map[chan t46SseEvent]struct{}{},
 }
 
-func (s *t46SseHubState) subscribe(userID uint) (chan t46SseEvent, func()) {
-	ch := make(chan t46SseEvent, 8)
-	s.mu.Lock()
+func t46NewOrigin() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("inst-%d", time.Now().UnixNano())
+}
+
+func t46LogDropThrottled(dropped uint64) {
+	now := time.Now().Unix()
+	last := t46SseDropLogLast.Load()
+	if now-last < t46SseWarnInterval {
+		return
+	}
+	if t46SseDropLogLast.CompareAndSwap(last, now) {
+		log.Printf("[sse] 队列已满丢弃推送计数=%d", dropped)
+	}
+}
+
+func t46LogPubErrThrottled(err error) {
+	now := time.Now().Unix()
+	last := t46SsePubErrLogLast.Load()
+	if now-last < t46SseWarnInterval {
+		return
+	}
+	if t46SsePubErrLogLast.CompareAndSwap(last, now) {
+		log.Printf("[sse] 跨实例发布推送失败: %v", err)
+	}
+}
+
+func (s *t46SseHubState) addLocked(userID uint) (chan t46SseEvent, func()) {
+	ch := make(chan t46SseEvent, t46SseChanCap)
 	set := s.subs[userID]
 	if set == nil {
 		set = map[chan t46SseEvent]struct{}{}
 		s.subs[userID] = set
 	}
 	set[ch] = struct{}{}
-	s.mu.Unlock()
+	s.total++
 	var once sync.Once
 	return ch, func() {
 		once.Do(func() {
 			s.mu.Lock()
 			if cur := s.subs[userID]; cur != nil {
-				delete(cur, ch)
+				if _, ok := cur[ch]; ok {
+					delete(cur, ch)
+					s.total--
+					if s.total < 0 {
+						s.total = 0
+					}
+				}
 				if len(cur) == 0 {
 					delete(s.subs, userID)
 				}
@@ -61,13 +133,32 @@ func (s *t46SseHubState) subscribe(userID uint) (chan t46SseEvent, func()) {
 	}
 }
 
+func (s *t46SseHubState) subscribe(userID uint) (chan t46SseEvent, func()) {
+	s.mu.Lock()
+	ch, unsub := s.addLocked(userID)
+	s.mu.Unlock()
+	return ch, unsub
+}
+
+func (s *t46SseHubState) trySubscribe(userID uint) (chan t46SseEvent, func(), bool) {
+	s.mu.Lock()
+	if (t46MaxConnsPerUser > 0 && len(s.subs[userID]) >= t46MaxConnsPerUser) ||
+		(t46MaxConnsTotal > 0 && s.total >= t46MaxConnsTotal) {
+		s.mu.Unlock()
+		return nil, nil, false
+	}
+	ch, unsub := s.addLocked(userID)
+	s.mu.Unlock()
+	return ch, unsub, true
+}
+
 func (s *t46SseHubState) count(userID uint) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.subs[userID])
 }
 
-func t46SsePublish(userIDs []uint, event map[string]any) {
+func t46DeliverLocal(userIDs []uint, event map[string]any) {
 	if len(userIDs) == 0 || event == nil {
 		return
 	}
@@ -90,12 +181,109 @@ func t46SsePublish(userIDs []uint, event map[string]any) {
 			select {
 			case ch <- ev:
 			default:
+				dropped := t46SseDropped.Add(1)
+				t46LogDropThrottled(dropped)
 			}
 		}
 	}
 }
 
+func t46HandlePubSubMessage(raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	var msg t46SseWireMsg
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return
+	}
+	t46PubSubMu.RLock()
+	origin := t46PubSubOrigin
+	t46PubSubMu.RUnlock()
+	if msg.Origin == "" || msg.Origin == origin {
+		return
+	}
+	t46DeliverLocal(msg.UserIDs, msg.Event)
+}
+
+func t46InitPubSub(store *cache.Store) {
+	t46PubSubMu.Lock()
+	if store == nil {
+		if t46PubSubCancel != nil {
+			t46PubSubCancel()
+			t46PubSubCancel = nil
+		}
+		t46PubSubStore = nil
+		t46PubSubMu.Unlock()
+		return
+	}
+	if t46PubSubOrigin == "" {
+		t46PubSubOrigin = t46NewOrigin()
+	}
+	if t46PubSubStore == store {
+		t46PubSubMu.Unlock()
+		return
+	}
+	if t46PubSubCancel != nil {
+		t46PubSubCancel()
+		t46PubSubCancel = nil
+	}
+	t46PubSubStore = store
+	if store.Mode() != "redis" {
+		t46PubSubMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t46PubSubCancel = cancel
+	t46PubSubMu.Unlock()
+
+	RegisterShutdown(cancel)
+	go func() {
+		if err := store.Subscribe(ctx, t46SsePubSubChannel, t46HandlePubSubMessage); err != nil {
+			log.Printf("[sse] 订阅跨实例推送频道失败: %v", err)
+		}
+	}()
+}
+
+func t46SsePublish(userIDs []uint, event map[string]any) {
+	if len(userIDs) == 0 || event == nil {
+		return
+	}
+	ev := make(map[string]any, len(event)+1)
+	for k, v := range event {
+		ev[k] = v
+	}
+	if _, ok := ev["ts"]; !ok {
+		ev["ts"] = time.Now().Format(time.RFC3339)
+	}
+	// 先立即投递本机订阅者
+	t46DeliverLocal(userIDs, ev)
+
+	// Redis 模式下再跨实例广播，失败不影响本机直投
+	t46PubSubMu.RLock()
+	store := t46PubSubStore
+	origin := t46PubSubOrigin
+	t46PubSubMu.RUnlock()
+	if store == nil || store.Mode() != "redis" {
+		return
+	}
+	raw, err := json.Marshal(t46SseWireMsg{
+		Origin:  origin,
+		UserIDs: userIDs,
+		Event:   ev,
+	})
+	if err != nil {
+		t46LogPubErrThrottled(err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := store.Publish(ctx, t46SsePubSubChannel, raw); err != nil {
+		t46LogPubErrThrottled(err)
+	}
+}
+
 func (h *H) registerT46SsePush(a *gin.RouterGroup) {
+	t46InitPubSub(h.cacheStore())
 	g := a.Group("/biz/work", h.bizLoad(), bizMenuGuard("work"))
 	g.GET("/stream", h.t46SseStream)
 }
@@ -206,6 +394,14 @@ func (h *H) t46SseStream(c *gin.Context) {
 		return
 	}
 
+	// 建连前原子校验单用户与全局并发上限，超限直接返回 HTTP 429
+	ch, unsub, ok := t46SseHub.trySubscribe(b.User.ID)
+	if !ok {
+		resp.Fail(c, http.StatusTooManyRequests, "实时推送连接数已达上限，请关闭多余标签页")
+		return
+	}
+	defer unsub()
+
 	rc := http.NewResponseController(c.Writer)
 	_ = rc.SetWriteDeadline(time.Time{})
 
@@ -222,9 +418,6 @@ func (h *H) t46SseStream(c *gin.Context) {
 	if c.Query("once") == "1" {
 		return
 	}
-
-	ch, unsub := t46SseHub.subscribe(b.User.ID)
-	defer unsub()
 
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()

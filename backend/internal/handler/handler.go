@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -63,6 +64,12 @@ func (h *H) DemoSeedEnabled() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SEED_DEMO")), "false")
 }
 
+const (
+	dashboardCacheTTL  = 15 * time.Second
+	metricDefsCacheTTL = 60 * time.Second
+	metricDefsCacheKey = "meta:metric_defs"
+)
+
 func (h *H) cacheStore() *cache.Store {
 	if h != nil && h.Cache != nil {
 		return h.Cache
@@ -71,6 +78,35 @@ func (h *H) cacheStore() *cache.Store {
 		fallbackCache = cache.NewMemory()
 	})
 	return fallbackCache
+}
+
+// dataCacheStore 返回显式绑定的缓存实例，用于热数据与驾驶舱缓存。
+// 当未注入 h.Cache（例如使用独立内存库且不传 Cache 的存量单测）时返回 nil，避免跨实例串缓存。
+func (h *H) dataCacheStore() *cache.Store {
+	if h != nil && h.Cache != nil {
+		return h.Cache
+	}
+	return nil
+}
+
+// invalidateDashboardCache 清理驾驶舱相关热缓存（dash: 前缀）。
+func (h *H) invalidateDashboardCache() {
+	store := h.dataCacheStore()
+	if store == nil {
+		return
+	}
+	_ = store.DelPrefix(context.Background(), "dash:")
+}
+
+func groupDashboardCacheKey(orgID uint, plantIDs []uint) string {
+	cp := make([]uint, len(plantIDs))
+	copy(cp, plantIDs)
+	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
+	parts := make([]string, len(cp))
+	for i, id := range cp {
+		parts[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	return fmt.Sprintf("dash:group:%d:%s", orgID, strings.Join(parts, ","))
 }
 
 func (h *H) Register(r *gin.Engine) {
@@ -374,9 +410,32 @@ func (h *H) plantNames(ids []uint) map[uint]string {
 	return out
 }
 
-func (h *H) metricMap() map[string]dsl.MetricInfo {
+func (h *H) loadMetricDefs(ctx context.Context) ([]model.MetricDef, error) {
+	store := h.dataCacheStore()
+	if store != nil {
+		var cached []model.MetricDef
+		if ok, err := store.GetJSON(ctx, metricDefsCacheKey, &cached); err == nil && ok {
+			if cached == nil {
+				cached = []model.MetricDef{}
+			}
+			return cached, nil
+		}
+	}
 	var defs []model.MetricDef
-	h.DB.Find(&defs)
+	if err := h.DB.Find(&defs).Error; err != nil {
+		return nil, err
+	}
+	if defs == nil {
+		defs = []model.MetricDef{}
+	}
+	if store != nil {
+		_ = store.SetJSON(ctx, metricDefsCacheKey, defs, metricDefsCacheTTL)
+	}
+	return defs, nil
+}
+
+func (h *H) metricMap() map[string]dsl.MetricInfo {
+	defs, _ := h.loadMetricDefs(context.Background())
 	m := map[string]dsl.MetricInfo{}
 	for _, d := range defs {
 		m[d.Code] = dsl.MetricInfo{Code: d.Code, Name: d.Name, Unit: d.Unit, Agg: d.Agg}
@@ -417,6 +476,15 @@ func derive(r *dsl.Result) {
 
 func (h *H) groupDashboard(c *gin.Context) {
 	sc := mw.Get(c)
+	store := h.dataCacheStore()
+	cacheKey := groupDashboardCacheKey(sc.Org.ID, sc.PlantIDs)
+	if store != nil {
+		var cached map[string]any
+		if ok, err := store.GetJSON(c.Request.Context(), cacheKey, &cached); err == nil && ok {
+			resp.OK(c, cached)
+			return
+		}
+	}
 	ids := sc.PlantIDs
 	var plants []model.Plant
 	wwtpIDs := make([]uint, 0, len(ids))
@@ -619,8 +687,12 @@ func (h *H) groupDashboard(c *gin.Context) {
 	} else {
 		orgs = []model.Org{}
 	}
-	resp.OK(c, gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend, "live": t29i13Live,
-		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs})
+	payload := gin.H{"org": sc.Org, "plantCount": len(plants), "capacity": cap, "yesterday": yd, "byPlant": byPlant, "trend": trend, "live": t29i13Live,
+		"openAlarms": openAlarms, "aiAlarms": aiAlarms, "pendingWorkOrders": woPending, "plants": plants, "plantOrgs": orgs}
+	if store != nil {
+		_ = store.SetJSON(c.Request.Context(), cacheKey, payload, dashboardCacheTTL)
+	}
+	resp.OK(c, payload)
 }
 
 // ---------- 厂站 ----------
@@ -665,14 +737,22 @@ func (h *H) plantOverview(c *gin.Context) {
 	if !ok {
 		return
 	}
+	store := h.dataCacheStore()
+	cacheKey := fmt.Sprintf("dash:plant:%d", id)
+	if store != nil {
+		var cached map[string]any
+		if ok, err := store.GetJSON(c.Request.Context(), cacheKey, &cached); err == nil && ok {
+			resp.OK(c, cached)
+			return
+		}
+	}
 	var p model.Plant
 	h.DB.First(&p, id)
 	p.Process = seed.ProcessName[p.Process]
 	codes := []string{"inflow", "cod_in", "nh3_in", "tn_in", "tp_in", "cod_out", "nh3_out", "tn_out", "tp_out", "do_avg", "mlss"}
 	latest, _ := h.TS.Latest(id, codes)
 	today, _ := h.run(dsl.Query{Metrics: []string{"inflow", "power", "pac", "carbon"}, PlantIDs: []uint{id}, TimeRange: dsl.TimeRange{Preset: "today"}}, []uint{id})
-	var defs []model.MetricDef
-	h.DB.Find(&defs)
+	defs, _ := h.loadMetricDefs(c.Request.Context())
 	var dc []struct {
 		Status string
 		N      int64
@@ -680,7 +760,11 @@ func (h *H) plantOverview(c *gin.Context) {
 	h.DB.Model(&model.Device{}).Select("status, count(*) as n").Where("plant_id = ?", id).Group("status").Scan(&dc)
 	var alarms []model.Alarm
 	h.DB.Where("plant_id = ? AND status <> 'closed'", id).Order("level, created_at desc").Limit(8).Find(&alarms)
-	resp.OK(c, gin.H{"plant": p, "latest": latest, "today": today, "metricDefs": defs, "deviceStat": dc, "alarms": alarms})
+	payload := gin.H{"plant": p, "latest": latest, "today": today, "metricDefs": defs, "deviceStat": dc, "alarms": alarms}
+	if store != nil {
+		_ = store.SetJSON(c.Request.Context(), cacheKey, payload, dashboardCacheTTL)
+	}
+	resp.OK(c, payload)
 }
 
 func (h *H) plantUnits(c *gin.Context) {
@@ -717,25 +801,54 @@ func (h *H) series(c *gin.Context) {
 		hours = 24
 	}
 	end := time.Now()
-	out := gin.H{}
-	for _, code := range strings.Split(c.Query("codes"), ",") {
-		if code == "" {
+	start := end.Add(-time.Duration(hours) * time.Hour)
+	rawCodes := strings.Split(c.Query("codes"), ",")
+	seen := make(map[string]bool, len(rawCodes))
+	codes := make([]string, 0, len(rawCodes))
+	for _, code := range rawCodes {
+		code = strings.TrimSpace(code)
+		if code == "" || seen[code] {
 			continue
 		}
-		pts, _ := h.TS.Series(id, code, end.Add(-time.Duration(hours)*time.Hour), end)
-		arr := make([][2]any, 0, len(pts))
-		for _, p := range pts {
-			arr = append(arr, [2]any{p.TS.Format("01-02 15:04"), p.Value})
+		seen[code] = true
+		codes = append(codes, code)
+	}
+	type multiSeriesStore interface {
+		SeriesMulti(plantID uint, codes []string, start, end time.Time) (map[string][]model.MetricPoint, error)
+	}
+	out := gin.H{}
+	if len(codes) > 0 {
+		if ms, ok := h.TS.(multiSeriesStore); ok {
+			multi, _ := ms.SeriesMulti(id, codes, start, end)
+			for _, code := range codes {
+				pts := multi[code]
+				arr := make([][2]any, 0, len(pts))
+				for _, p := range pts {
+					arr = append(arr, [2]any{p.TS.Format("01-02 15:04"), p.Value})
+				}
+				out[code] = arr
+			}
+		} else {
+			for _, code := range codes {
+				pts, _ := h.TS.Series(id, code, start, end)
+				arr := make([][2]any, 0, len(pts))
+				for _, p := range pts {
+					arr = append(arr, [2]any{p.TS.Format("01-02 15:04"), p.Value})
+				}
+				out[code] = arr
+			}
 		}
-		out[code] = arr
 	}
 	resp.OK(c, out)
 }
 
 // ---------- 指标 ----------
 func (h *H) metricDefs(c *gin.Context) {
-	var defs []model.MetricDef
-	h.DB.Find(&defs)
+	defs, err := h.loadMetricDefs(c.Request.Context())
+	if err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "查询指标定义失败")
+		return
+	}
 	resp.OK(c, defs)
 }
 
@@ -806,6 +919,7 @@ func (h *H) alarmUpdate(c *gin.Context) {
 		resp.Fail(c, http.StatusNotFound, "预警不存在或无权操作")
 		return
 	}
+	h.invalidateDashboardCache()
 	h.recordAudit(c, "cockpit.alarm.update", c.Request.URL.Path, fmt.Sprintf("预警 #%s 状态更新为 %s", c.Param("id"), in.Status), http.StatusOK)
 	resp.OK(c, nil)
 }
@@ -856,6 +970,7 @@ func (h *H) workorderCreate(c *gin.Context) {
 		resp.Fail(c, http.StatusInternalServerError, "创建工单失败")
 		return
 	}
+	h.invalidateDashboardCache()
 	h.recordAudit(c, "cockpit.workorder.create", c.Request.URL.Path, fmt.Sprintf("创建工单 %s（厂站 #%d）", w.Code, w.PlantID), http.StatusOK)
 	resp.OK(c, w)
 }
@@ -900,6 +1015,7 @@ func (h *H) workorderUpdate(c *gin.Context) {
 		resp.Fail(c, http.StatusInternalServerError, "更新工单失败")
 		return
 	}
+	h.invalidateDashboardCache()
 	h.recordAudit(c, "cockpit.workorder.update", c.Request.URL.Path, fmt.Sprintf("工单 #%d 更新（状态=%s）", w.ID, w.Status), http.StatusOK)
 	resp.OK(c, w)
 }

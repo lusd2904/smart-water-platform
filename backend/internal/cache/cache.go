@@ -50,6 +50,7 @@ type Store struct {
 	mu     sync.RWMutex
 	items  map[string]memEntry
 	writes uint64
+	subs   map[string]map[chan []byte]struct{}
 }
 
 // Open 根据配置创建缓存实例：
@@ -321,6 +322,97 @@ func (s *Store) SetJSON(ctx context.Context, key string, src any, ttl time.Durat
 		return fmt.Errorf("缓存键 %q JSON 序列化失败: %w", key, err)
 	}
 	return s.Set(ctx, key, string(b), ttl)
+}
+
+// Publish 向指定频道发布消息。
+// Redis 模式使用 PUBLISH；内存模式向已订阅通道非阻塞投递复制后的 payload。
+func (s *Store) Publish(ctx context.Context, channel string, payload []byte) error {
+	if s == nil || channel == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.mode == modeRedis {
+		if s.rdb == nil {
+			return nil
+		}
+		return s.rdb.Publish(ctx, channel, payload).Err()
+	}
+	cp := make([]byte, len(payload))
+	copy(cp, payload)
+	s.mu.RLock()
+	set := s.subs[channel]
+	for ch := range set {
+		select {
+		case ch <- cp:
+		default:
+		}
+	}
+	s.mu.RUnlock()
+	return nil
+}
+
+// Subscribe 订阅指定频道并阻塞消费消息，直到 ctx 取消后优雅退出。
+// Redis 模式关闭底层 PubSub 连接；内存模式自动注销订阅通道防止泄漏。
+func (s *Store) Subscribe(ctx context.Context, channel string, onMsg func([]byte)) error {
+	if s == nil || channel == "" || onMsg == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.mode == modeRedis {
+		if s.rdb == nil {
+			return nil
+		}
+		ps := s.rdb.Subscribe(ctx, channel)
+		defer func() { _ = ps.Close() }()
+		ch := ps.Channel()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case msg, ok := <-ch:
+				if !ok {
+					return nil
+				}
+				if msg != nil {
+					onMsg([]byte(msg.Payload))
+				}
+			}
+		}
+	}
+	ch := make(chan []byte, 32)
+	s.mu.Lock()
+	if s.subs == nil {
+		s.subs = make(map[string]map[chan []byte]struct{})
+	}
+	set := s.subs[channel]
+	if set == nil {
+		set = make(map[chan []byte]struct{})
+		s.subs[channel] = set
+	}
+	set[ch] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if cur := s.subs[channel]; cur != nil {
+			delete(cur, ch)
+			if len(cur) == 0 {
+				delete(s.subs, channel)
+			}
+		}
+		s.mu.Unlock()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case msg := <-ch:
+			onMsg(msg)
+		}
+	}
 }
 
 func (s *Store) sweepLocked(now time.Time) {
