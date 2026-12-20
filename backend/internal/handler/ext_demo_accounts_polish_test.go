@@ -128,13 +128,13 @@ func TestPolishDemoRoleAccountsHealAlignProtectAndIdempotent(t *testing.T) {
 		return row.Disabled
 	}
 
-	// 验证 jinhu 密码、启用状态、角色与金湖厂组织全部自愈
+	// 验证默认场景下 jinhu 启用状态、角色与金湖厂组织自愈，但既有非空口令不被覆盖
 	var gotJinhu model.User
 	if err := db.Where("username = ?", "jinhu").First(&gotJinhu).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !auth.Check(gotJinhu.Password, "Sw@2026") {
-		t.Fatal("jinhu password was not healed to Sw@2026")
+	if gotJinhu.Password != jinhuOldHash || !auth.Check(gotJinhu.Password, "OldPwd@2025") || auth.Check(gotJinhu.Password, "Sw@2026") {
+		t.Fatal("jinhu existing password should be preserved by default")
 	}
 	if readDisabled("jinhu") {
 		t.Fatal("jinhu should be re-enabled (disabled=false)")
@@ -216,6 +216,27 @@ func TestPolishDemoRoleAccountsHealAlignProtectAndIdempotent(t *testing.T) {
 			t.Fatalf("rerun modified user %s unexpectedly", beforeUsers[i].Username)
 		}
 	}
+
+	// 显式开启 SW_DEMO_RESET_PASSWORDS=true 时，重置演示账号口令，非演示账号依然不受影响
+	t.Setenv("SW_DEMO_RESET_PASSWORDS", "true")
+	if err := PolishDemoRoleAccounts(db); err != nil {
+		t.Fatalf("PolishDemoRoleAccounts with reset flag failed: %v", err)
+	}
+	if err := db.Where("username = ?", "jinhu").First(&gotJinhu).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !auth.Check(gotJinhu.Password, "Sw@2026") || auth.Check(gotJinhu.Password, "OldPwd@2025") {
+		t.Fatal("jinhu password should be reset to Sw@2026 when SW_DEMO_RESET_PASSWORDS=true")
+	}
+	if err := db.Where("username = ?", "custom_user").First(&gotCustom).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotCustom.Password != customHash || !auth.Check(gotCustom.Password, "CustomSecret@99") || auth.Check(gotCustom.Password, "Sw@2026") {
+		t.Fatal("custom_user password must never be modified even when SW_DEMO_RESET_PASSWORDS=true")
+	}
+	if !readDisabled("custom_user") {
+		t.Fatal("custom_user disabled flag must never be modified even when SW_DEMO_RESET_PASSWORDS=true")
+	}
 }
 
 func TestPolishDemoRoleAccountsStandardSchemaAndLogin(t *testing.T) {
@@ -252,6 +273,19 @@ func TestPolishDemoRoleAccountsStandardSchemaAndLogin(t *testing.T) {
 
 	if err := PolishDemoRoleAccounts(db); err != nil {
 		t.Fatalf("PolishDemoRoleAccounts on standard schema failed: %v", err)
+	}
+	// 默认不覆盖已存在的非空口令
+	var keptJinhu model.User
+	if err := db.Where("username = ?", "jinhu").First(&keptJinhu).Error; err != nil {
+		t.Fatal(err)
+	}
+	if keptJinhu.Password != "broken-hash" {
+		t.Fatalf("expected existing non-empty password to be kept by default, got %q", keptJinhu.Password)
+	}
+	// 显式开启重置开关后恢复默认口令并验证 5 个演示账号均可登录
+	t.Setenv("SW_DEMO_RESET_PASSWORDS", "true")
+	if err := PolishDemoRoleAccounts(db); err != nil {
+		t.Fatalf("PolishDemoRoleAccounts with reset flag on standard schema failed: %v", err)
 	}
 
 	gin.SetMode(gin.TestMode)

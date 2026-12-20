@@ -155,6 +155,9 @@ func ruralT25Migrate(h *H) {
 		log.Printf("[rural-t25] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var stN int64
 	h.DB.Model(&model.RuralStation{}).Count(&stN)
 	if stN == 0 {

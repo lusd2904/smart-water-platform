@@ -18,8 +18,15 @@ import (
 func init() { AddRoutes(p5aRoutes) }
 
 func p5aRoutes(h *H, a *gin.RouterGroup) {
-	if err := h.p5aMigrate(); err != nil {
-		log.Printf("P5A 检定台账初始化失败: %v", err)
+	// 关闭演示数据开关时仅保留建表迁移，不调用 p5aMigrate 以免写入检定台账演示行与 sw_migrations 键。
+	if h.DemoSeedEnabled() {
+		if err := h.p5aMigrate(); err != nil {
+			log.Printf("P5A 检定台账初始化失败: %v", err)
+		}
+	} else {
+		if err := h.DB.AutoMigrate(&p5aInspection{}); err != nil {
+			log.Printf("P5A 检定台账建表失败: %v", err)
+		}
 	}
 	h.t29p5wMigrate()
 	g := a.Group("/p5")

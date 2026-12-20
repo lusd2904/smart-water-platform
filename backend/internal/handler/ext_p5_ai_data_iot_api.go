@@ -16,8 +16,15 @@ import (
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
-		if err := h.p5cInstall(); err != nil {
-			log.Printf("[p5c] migration: %v", err)
+		// 关闭演示数据开关时仅保留建表迁移，不调用 p5cInstall 以免写入演示种子与 sw_migrations 键。
+		if h.DemoSeedEnabled() {
+			if err := h.p5cInstall(); err != nil {
+				log.Printf("[p5c] migration: %v", err)
+			}
+		} else {
+			if err := h.DB.AutoMigrate(&P5CModel{}, &P5CCase{}, &P5CVision{}, &P5CReport{}, &SwMigration{}); err != nil {
+				log.Printf("[p5c] automigrate: %v", err)
+			}
 		}
 		ai := a.Group("/p5/ai")
 		ai.GET("/models", h.p5cModels)

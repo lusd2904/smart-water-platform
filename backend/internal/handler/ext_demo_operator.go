@@ -11,13 +11,20 @@ import (
 
 func init() {
 	AddRoutes(func(h *H, _ *gin.RouterGroup) {
-		if _, err := h.migrateOnce("t25_opt_operator_user", ensureDemoOperator); err != nil {
-			log.Printf("演示班组账号初始化失败: %v", err)
-		}
-		if _, err := h.migrateOnce("t25_opt_operator_bind", bindDemoOperatorRecords); err != nil {
-			log.Printf("演示班组记录绑定失败: %v", err)
-		}
+		h.registerDemoOperator()
 	})
+}
+
+func (h *H) registerDemoOperator() {
+	if !h.DemoSeedEnabled() {
+		return
+	}
+	if _, err := h.migrateOnce("t25_opt_operator_user", ensureDemoOperator); err != nil {
+		log.Printf("演示班组账号初始化失败: %v", err)
+	}
+	if _, err := h.migrateOnce("t25_opt_operator_bind", bindDemoOperatorRecords); err != nil {
+		log.Printf("演示班组记录绑定失败: %v", err)
+	}
 }
 
 func ensureDemoOperator(tx *gorm.DB) error {

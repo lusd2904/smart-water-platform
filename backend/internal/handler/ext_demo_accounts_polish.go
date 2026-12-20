@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,10 @@ type demoRoleAccountSpec struct {
 	orgTarget   demoOrgTarget
 }
 
-// PolishDemoRoleAccounts idempotently aligns the 5 built-in demo role accounts
-// (admin, jituan, quyu, jinhu, banzu) so they stay enabled with the default
-// demo password ("Sw@2026") and valid role/org bindings, without touching any
-// non-demo users or fabricating data in an empty database.
+// PolishDemoRoleAccounts 幂等对齐 5 个内置演示角色账号（admin, jituan, quyu, jinhu, banzu），
+// 保持启用状态及有效的角色/组织绑定，不触碰任何非演示用户，也不在空库中造数。
+// 安全策略：尚不存在的演示账号正常写入默认演示口令 "Sw@2026"；
+// 已存在账号默认保留其非空口令，仅当口令为空或显式设置 SW_DEMO_RESET_PASSWORDS=true 时才重置。
 func PolishDemoRoleAccounts(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -230,7 +231,8 @@ func polishSingleDemoRoleAccount(
 	}
 
 	updates := map[string]any{}
-	if !auth.Check(user.Password, demoRoleDefaultPassword) {
+	resetDemoPwd := strings.EqualFold(strings.TrimSpace(os.Getenv("SW_DEMO_RESET_PASSWORDS")), "true")
+	if strings.TrimSpace(user.Password) == "" || (resetDemoPwd && !auth.Check(user.Password, demoRoleDefaultPassword)) {
 		updates["password"] = auth.Hash(demoRoleDefaultPassword)
 	}
 	if targetRole.ID != 0 && user.RoleID != targetRole.ID {

@@ -145,7 +145,9 @@ func (h *H) bizRegOrder(g *gin.RouterGroup) {
 	bizR(g, "PUT", "/templates/:id", "修改任务模板", bizNeed("task.template.edit"), h.bizTemplateSave)
 	bizR(g, "POST", "/alarms/:id/ack", "确认预警", h.bizAlarmAck) // 函数内校验 order.handle 或 order.supervise
 	bizR(g, "POST", "/alarms/:id/towo", "预警转工单", bizNeed("order.create"), h.bizAlarmToWo)
-	h.bizSeedOrder()
+	if h.DemoSeedEnabled() {
+		h.bizSeedOrder()
+	}
 }
 
 // ---------------------------------------------------------------- 工单

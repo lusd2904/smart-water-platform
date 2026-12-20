@@ -35,6 +35,10 @@ func hydT25FixMigrate(h *H) {
 		log.Printf("[hydro-fix] migration table: %v", err)
 		return
 	}
+	// 关闭演示数据开关时跳过演示校准迁移，且不写入 sw_migrations 键。
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	if h.DB.Migrator().HasTable(&HydLevee{}) && h.DB.Migrator().HasTable(&HydStation{}) && h.DB.Migrator().HasTable(&model.Plant{}) {
 		if _, err := h.migrateOnce(drJointFillMigKey, drJointFillLeveeStations); err != nil {
 			log.Printf("[hydro-fix] levee stations: %v", err)

@@ -750,7 +750,9 @@ func (h *H) eqRegister(a *gin.RouterGroup) {
 	if err := h.DB.AutoMigrate(&EqSparePart{}, &EqSpareTxn{}, &EqBomItem{}, &EqInspectPlan{}, &EqInspectRecord{}); err != nil {
 		fmt.Println("eq automigrate:", err)
 	}
-	h.eqSeed()
+	if h.DemoSeedEnabled() {
+		h.eqSeed()
+	}
 	a.GET("/equipment/spares", h.eqSpares)
 	a.GET("/equipment/spares/stats", h.eqSpareStats)
 	a.GET("/equipment/spares/:id/txns", h.eqSpareTxns)

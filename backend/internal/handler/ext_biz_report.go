@@ -194,7 +194,9 @@ func (h *H) bizRegReport(g *gin.RouterGroup) {
 	bizR(g, "POST", "/inspections", "巡检登记", bizNeed("report.inspect.edit"), h.bizInspCreate)
 	bizR(g, "POST", "/inspections/items/:id/towo", "巡检异常转工单", bizNeed("report.inspect.towo"), h.bizInspToWo)
 	h.bizRegReportT223(g) // T22-3：农污抽检、故障登记
-	h.bizSeedReport()
+	if h.DemoSeedEnabled() {
+		h.bizSeedReport()
+	}
 }
 
 // ---------------------------------------------------------------- 化验录入

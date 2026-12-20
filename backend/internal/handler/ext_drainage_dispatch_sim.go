@@ -149,6 +149,9 @@ func drDispatchSimMigrate(h *H) {
 		log.Printf("[drainage] dispatch sim migrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	drSeedOverflowPriority(h)
 	drSeedPlantLinks(h)
 	drSeedStorageCurves(h)

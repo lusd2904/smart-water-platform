@@ -106,6 +106,9 @@ func drNetExtMigrate(h *H) {
 		log.Printf("[drainage-net] automigrate: %v", err)
 		return
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	drSeedFingerprintsIfEmpty(h)
 	drSeedCrossConnectIfEmpty(h)
 	drSeedPipeSensorsIfEmpty(h)

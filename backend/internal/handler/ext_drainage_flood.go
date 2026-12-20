@@ -628,6 +628,9 @@ func drFloodExtMigrate(h *H) {
 			return
 		}
 	}
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	drSeedFloodLaunchesIfEmpty(h)
 	drSeedWaterlogExtIfEmpty(h)
 	drSeedFloodDeployIfEmpty(h)

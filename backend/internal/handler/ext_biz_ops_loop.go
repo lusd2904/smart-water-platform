@@ -144,7 +144,9 @@ func (h *H) t29b4Register(a *gin.RouterGroup) {
 	); err != nil {
 		fmt.Println("t29b4 automigrate:", err)
 	}
-	h.t29b4SeedMaintPlans()
+	if h.DemoSeedEnabled() {
+		h.t29b4SeedMaintPlans()
+	}
 
 	b := a.Group("/biz", h.bizAudit(), h.bizLoad())
 	rg := b.Group("/report/ops", bizMenuGuard("report"))

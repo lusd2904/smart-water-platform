@@ -212,6 +212,9 @@ func (h *H) ckPlantRegionMap(plants []model.Plant) map[uint]model.Org {
 
 // ckEnsureT25Seeds 幂等生成集团驾驶舱扩展表种子（仅在对应表为空且存在 plants 时写入）。
 func (h *H) ckEnsureT25Seeds() {
+	if !h.DemoSeedEnabled() {
+		return
+	}
 	var plants []model.Plant
 	h.DB.Order("id").Find(&plants)
 	if len(plants) == 0 {
@@ -1627,8 +1630,10 @@ func (h *H) ckTwinEvents(c *gin.Context) {
 
 // ckBenchmarkExt 对标考核扩展接口：按规模/工艺分组对标（G06）、同环比与累计（G07）、正式考核排名（biz_assess_*）。
 func (h *H) ckBenchmarkExt(c *gin.Context) {
-	h.ckEnsureT25Seeds()
-	h.bizSeedAssess()
+	if h.DemoSeedEnabled() {
+		h.ckEnsureT25Seeds()
+		h.bizSeedAssess()
+	}
 	sc := mw.Get(c)
 	ids := sc.PlantIDs
 	preset := c.DefaultQuery("preset", "last_30d")
@@ -1945,8 +1950,10 @@ func (h *H) ckBenchmarkExt(c *gin.Context) {
 
 // ckBusinessDetail 经营管理扩展：G09 按效结算差额、biz_contracts 履约提醒、X30 成本与设备故障率统一口径。
 func (h *H) ckBusinessDetail(c *gin.Context) {
-	h.ckEnsureT25Seeds()
-	h.bizSeedAssess()
+	if h.DemoSeedEnabled() {
+		h.ckEnsureT25Seeds()
+		h.bizSeedAssess()
+	}
 	sc := mw.Get(c)
 	ids := sc.PlantIDs
 	preset := c.DefaultQuery("preset", "this_month")
@@ -2253,10 +2260,12 @@ func (h *H) ckBusinessDetail(c *gin.Context) {
 
 // ckSafetyMap 重大危险源一张图数据（G11）。
 func (h *H) ckSafetyMap(c *gin.Context) {
-	h.ckEnsureT25Seeds()
-	var hzCnt int64
-	if h.DB.Model(&SafetyHazard{}).Count(&hzCnt); hzCnt == 0 {
-		h.genSafety()
+	if h.DemoSeedEnabled() {
+		h.ckEnsureT25Seeds()
+		var hzCnt int64
+		if h.DB.Model(&SafetyHazard{}).Count(&hzCnt); hzCnt == 0 {
+			h.genSafety()
+		}
 	}
 	sc := mw.Get(c)
 	ids := sc.PlantIDs
