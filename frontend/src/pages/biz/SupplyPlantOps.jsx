@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs,
   Table, Pager, Drawer, Modal, Field, Input, Area, Select, Check, PlantSelect, Search,
-  FilterBar, BizChart, Steps, toast, askText, fmtN, fmtT, today,
+  FilterBar, BizChart, Steps, AttachPanel, toast, askText, fmtN, fmtT, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -199,7 +199,7 @@ export default function SupplyPlantOps() {
     </div>
 
     <FilterBar right={<Btn sm icon="refresh" onClick={ov.reload}>刷新总览</Btn>}>
-      <PlantSelect value={topPlantId} onChange={v => setQs({ plantId: v, id: '' })} />
+      <PlantSelect bizType="water_supply" value={topPlantId} onChange={v => setQs({ plantId: v, id: '' })} />
     </FilterBar>
 
     <div className="biz-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 12 }}>
@@ -401,7 +401,7 @@ function PlantLogsTab({ topPlantId, focusId, canEdit, canApprove, onChanged }) {
       <Modal title="录入制水厂生产运行日志" onClose={() => setOpenCreate(false)} width={640}
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>保存草稿</Btn></>}>
         <div className="biz-grid2">
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="water_supply" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="制水厂名称" req><Input value={form.waterworksName} onChange={v => setForm(f => ({ ...f, waterworksName: v }))} placeholder="如：白洋湾水厂" /></Field>
           <Field label="运行日期" req><Input type="date" value={form.logDate} onChange={v => setForm(f => ({ ...f, logDate: v }))} /></Field>
           <Field label="设计规模 (万m³/d)"><Input type="number" value={form.designCapWanM3D} onChange={v => setForm(f => ({ ...f, designCapWanM3D: v }))} /></Field>
@@ -686,7 +686,7 @@ function FilterDisinfectTab({ topPlantId, focusId, canEdit, canApprove, onChange
           </div>
         )}
         <div className="biz-grid2">
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="water_supply" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="制水厂名称" req><Input value={form.waterworksName} onChange={v => setForm(f => ({ ...f, waterworksName: v }))} placeholder="如：白洋湾水厂" /></Field>
           <Field label="记录日期" req><Input type="date" value={form.recordDate} onChange={v => setForm(f => ({ ...f, recordDate: v }))} /></Field>
           <Field label="滤池/膜组" req><Select value={form.filterGroup} onChange={v => setForm(f => ({ ...f, filterGroup: v }))} options={FILTER_GROUP_OPTS} /></Field>
@@ -839,7 +839,7 @@ function IntakePermitsTab({ topPlantId, focusId, canEdit, onChanged }) {
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>提交保存</Btn></>}>
         <div className="biz-grid2">
           <Field label="许可证编号" req><Input value={form.permitCode} onChange={v => setForm(f => ({ ...f, permitCode: v }))} placeholder="如：WL-SZ-2026-007" /></Field>
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="water_supply" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="制水厂名称" req><Input value={form.waterworksName} onChange={v => setForm(f => ({ ...f, waterworksName: v }))} /></Field>
           <Field label="水源地名称" req><Input value={form.sourceName} onChange={v => setForm(f => ({ ...f, sourceName: v }))} /></Field>
           <Field label="水源类型"><Select value={form.sourceType} onChange={v => setForm(f => ({ ...f, sourceType: v }))} options={SOURCE_TYPE_OPTS} /></Field>
@@ -1036,7 +1036,7 @@ function Gb5749Tab({ topPlantId, focusId, canLabEdit, canApprove, onChanged }) {
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>提交报告</Btn></>}>
         <div className="biz-grid2">
           <Field label="报告编号" hint="留空自动生成"><Input value={form.reportCode} onChange={v => setForm(f => ({ ...f, reportCode: v }))} /></Field>
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="water_supply" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="制水厂名称" req><Input value={form.waterworksName} onChange={v => setForm(f => ({ ...f, waterworksName: v }))} /></Field>
           <Field label="采样点" req><Select value={form.samplePoint} onChange={v => setForm(f => ({ ...f, samplePoint: v }))} options={SAMPLE_POINT_OPTS} /></Field>
           <Field label="报告类型" req><Select value={form.reportType} onChange={onTypeChange} options={REPORT_TYPE_OPTS} /></Field>
@@ -1185,6 +1185,11 @@ function Gb5749Tab({ topPlantId, focusId, canLabEdit, canApprove, onChanged }) {
             </Card>
           </div>
         ) : null}
+        {detail && (
+          <div className="t49-no-print" style={{ marginTop: 12 }}>
+            <AttachPanel bizType="gb5749" bizId={detail.id} plantId={detail.plantId} canEdit={canLabEdit} title="佐证附件与影像留档" />
+          </div>
+        )}
       </Drawer>
     )}
   </Card>

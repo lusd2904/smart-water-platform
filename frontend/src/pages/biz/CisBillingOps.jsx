@@ -8,7 +8,7 @@ import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager,
   Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check, Steps, Loading, Empty,
-  BizChart, fmtN, fmtT, today, thisMonth,
+  BizChart, AttachPanel, toast, fmtN, fmtT, today, thisMonth,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -227,7 +227,7 @@ export default function CisBillingOps() {
         <h2 className="biz-page-t">营销营业 CIS：阶梯扩容、批量出账、冲红退补与停复水闭环</h2>
         <div className="biz-page-s">居民三阶梯（1:1.5:3 仅基本水价累进）· 5口及以上每增1人月增5m³扩容 · 退补调账双人审批原子入账 · 居民逾期满60天停水红线</div>
       </div>
-      <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
+      <PlantSelect bizType="water_supply" plants={plants} value={plantId} onChange={setPlantId} />
     </div>
 
     {focusId > 0 && (
@@ -457,7 +457,7 @@ function BillBatchModal({ plants, defaultPlantId, onClose, onDone }) {
     </div>
     <div className="biz-grid2">
       <Field label="出账账期" req><Input type="month" value={period} onChange={setPeriod} /></Field>
-      <Field label="营业片区 / 厂站（留空全部可见片区）"><PlantSelect plants={plants} value={plantId} onChange={setPlantId} /></Field>
+      <Field label="营业片区 / 厂站（留空全部可见片区）"><PlantSelect bizType="water_supply" plants={plants} value={plantId} onChange={setPlantId} /></Field>
       <Field label="缴费截止日（留空默认+20天）" full><Input type="date" value={dueDate} onChange={setDueDate} /></Field>
     </div>
     {result && (
@@ -631,6 +631,10 @@ function BillDetailDrawer({ billId, onClose, onPay, canEdit }) {
               ))}
             </Card>
           </div>
+
+          <div className="no-print">
+            <AttachPanel bizType="cis_bill" bizId={bill.id} plantId={bill.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
+          </div>
         </div>
       )}
     </Drawer>
@@ -639,7 +643,10 @@ function BillDetailDrawer({ billId, onClose, onPay, canEdit }) {
 
 function BillCalcModal({ plants, defaultPlantId, onClose, onDone }) {
   const tarSt = useLoad(() => biz.get('/t48-cis/tariffs', { status: 'active' }), [])
+  const accSt = useLoad(() => biz.get('/t48-cis/cis-accounts', { keyword: '' }), [])
   const tariffs = tarSt.data?.list || []
+  const accounts = accSt.data?.list || []
+  const [selectedAccId, setSelectedAccId] = useState('')
   const [f, setF] = useState({
     plantId: defaultPlantId || (plants[0] ? String(plants[0].id) : ''),
     accountNo: '',
@@ -656,6 +663,23 @@ function BillCalcModal({ plants, defaultPlantId, onClose, onDone }) {
   const [run, busy] = useAct()
 
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+
+  const pickAccount = accId => {
+    setSelectedAccId(accId)
+    if (!accId) return
+    const acc = accounts.find(a => String(a.id) === String(accId))
+    if (!acc) return
+    setF(x => ({
+      ...x,
+      plantId: acc.plantId != null ? String(acc.plantId) : x.plantId,
+      accountNo: acc.accountCode || x.accountNo,
+      customerName: acc.customerName || x.customerName,
+      meterNo: acc.meterCode || x.meterNo,
+      prevReading: acc.lastReading != null ? String(acc.lastReading) : x.prevReading,
+    }))
+    setPreview(null)
+    toast.ok(`已自动回填营业户档：${acc.accountCode || ''} ${acc.customerName || ''}`)
+  }
 
   const doPreview = () => {
     const prev = Number(f.prevReading)
@@ -696,7 +720,18 @@ function BillCalcModal({ plants, defaultPlantId, onClose, onDone }) {
     <Btn kind="pri" loading={busy} onClick={submit}>生成正式账单</Btn>
   </>}>
     <div className="biz-grid2">
-      <Field label="营业片区 / 厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
+      <Field label="从营业户档选择客户" full hint="选中后自动回填户号、户名、绑定水表号与上次抄见读数">
+        <Select
+          value={selectedAccId}
+          onChange={pickAccount}
+          all="手动输入或从现有营业户档快捷选择…"
+          options={accounts.map(a => ({
+            v: String(a.id),
+            n: `${a.accountCode} · ${a.customerName}${a.meterCode ? `（表号 ${a.meterCode}${a.meterDnMm ? ` / DN${a.meterDnMm}` : ''}）` : ''}`,
+          }))}
+        />
+      </Field>
+      <Field label="营业片区 / 厂站" req><PlantSelect bizType="water_supply" plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
       <Field label="水价方案" req>
         <Select value={f.planCode} onChange={v => { set('planCode', v); setPreview(null) }}
           options={tariffs.map(t => ({ v: t.planCode, n: `${t.planCode} · ${CAT_NAME[t.userCategory] || t.userCategory}` }))} />
@@ -948,7 +983,7 @@ function PopAddModal({ plants, defaultPlantId, onClose, onDone }) {
     <Btn kind="pri" loading={busy} onClick={submit}>提交核定申请</Btn>
   </>}>
     <div className="biz-grid2">
-      <Field label="营业片区 / 厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
+      <Field label="营业片区 / 厂站" req><PlantSelect bizType="water_supply" plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
       <Field label="供水户号" req><Input value={f.accountNo} onChange={v => set('accountNo', v)} placeholder="如 KH-GS-126508" /></Field>
       <Field label="客户名称" req full><Input value={f.customerName} onChange={v => set('customerName', v)} /></Field>
       <Field label="核定常住人口 (须 ≥ 5)" req hint={extraM3 > 0 ? `自动计算：一二阶梯各月增 +${extraM3} m³` : '少于 5 人不可扩容'}>

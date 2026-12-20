@@ -1,11 +1,13 @@
 // T50-02：污泥干基绝干质量守恒与干化焚烧/建材/水泥窑/堆肥资源化全链结算系统
-import React, { useMemo, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
   Modal, Drawer, Steps, Field, Input, Area, Select, Check, PlantSelect, Search, FilterBar, BizChart, BizIcon, Loading,
-  fmtN, thisMonth, today, toast,
+  AttachPanel, fmtN, thisMonth, today, toast,
 } from './kit'
 import { exportCsv, NUM_STYLE } from './ReportMonthly'
+
+const SludgeManifest = lazy(() => import('./SludgeManifest'))
 
 const ROUTE_META = {
   incineration: {
@@ -298,7 +300,11 @@ export default function SludgeResourceOps() {
   const [qs, setQs] = useQS()
   const [run, busy] = useAct()
 
-  const tab = qs('tab') === 'standards' ? 'standards' : 'batches'
+  const rawTab = qs('tab')
+  const tab = ['batches', 'standards', 'manifests'].includes(rawTab) ? rawTab : 'batches'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const openedRef = useRef('')
 
   const [plantId, setPlantId] = useState(qs('plantId'))
   const [period, setPeriod] = useState(qs('period') || '')
@@ -309,6 +315,7 @@ export default function SludgeResourceOps() {
 
   const [drawerId, setDrawerId] = useState(null)
   const [createDlg, setCreateDlg] = useState(null)
+  const [syncDlg, setSyncDlg] = useState(null)
   const [settleDlg, setSettleDlg] = useState(null)
 
   // 顶部「湿泥→绝干泥质量守恒与资源化效益实时核算台」状态
@@ -341,6 +348,14 @@ export default function SludgeResourceOps() {
   const ov = ovSt.data
   const rawRows = listSt.data?.list ?? []
   const rows = useMemo(() => (onlyWarn ? rawRows.filter(r => safeNum(r.dryMassDiffPct) > 5) : rawRows), [rawRows, onlyWarn])
+
+  useEffect(() => {
+    if (!focusId || tab !== 'batches' || listSt.loading) return
+    const key = `batches:${focusId}`
+    if (openedRef.current === key) return
+    openedRef.current = key
+    setDrawerId(focusId)
+  }, [focusId, tab, listSt.loading])
 
   const wbCalc = useMemo(() => computeSludgeBalance(wbForm), [wbForm])
   const createCalc = useMemo(() => (createDlg ? computeSludgeBalance(createDlg) : null), [createDlg])
@@ -583,6 +598,45 @@ export default function SludgeResourceOps() {
     }
   }
 
+  const openSyncFromManifests = () => {
+    setSyncDlg({
+      plantId: plantId || (plants[0] ? String(plants[0].id) : ''),
+      periodMonth: period || thisMonth(),
+      disposalRoute: wbForm.disposalRoute || 'incineration',
+      moistureInPct: wbForm.moistureInPct || '80.0',
+      moistureOutPct: wbForm.moistureOutPct || '54.5',
+      unitPriceDryYuanT: wbForm.unitPriceDryYuanT || String(ROUTE_META[wbForm.disposalRoute]?.priceRef ?? 1120),
+      heatValueKcalKg: wbForm.heatValueKcalKg || '2350',
+      heavyMetalPass: true,
+      labCertNo: `SZLAB-${(period || thisMonth()).replace('-', '')}-01`,
+    })
+  }
+
+  const submitSyncFromManifests = async () => {
+    if (!syncDlg) return
+    if (!syncDlg.plantId) {
+      toast.err('请选择产泥厂站')
+      return
+    }
+    const res = await run(() => biz.post('/t50-wwtp-deep/sludge-disposals/sync-from-manifests', {
+      plantId: Number(syncDlg.plantId),
+      periodMonth: syncDlg.periodMonth || thisMonth(),
+      disposalRoute: syncDlg.disposalRoute,
+      moistureInPct: safeNum(syncDlg.moistureInPct, NaN),
+      moistureOutPct: safeNum(syncDlg.moistureOutPct, NaN),
+      unitPriceDryYuanT: safeNum(syncDlg.unitPriceDryYuanT, NaN),
+      heatValueKcalKg: safeNum(syncDlg.heatValueKcalKg, 0),
+      heavyMetalPass: !!syncDlg.heavyMetalPass,
+      labCertNo: syncDlg.labCertNo.trim(),
+    }), '已从污泥五联单汇总生成干基结算批次')
+    if (res) {
+      setSyncDlg(null)
+      reloadAll()
+      const newId = res.id ?? res.batch?.id
+      if (newId) setDrawerId(newId)
+    }
+  }
+
   const submitSettle = async () => {
     if (!settleDlg) return
     const res = await run(() => biz.post(`/t50-wwtp-deep/sludge-disposals/${settleDlg.id}/settle`, {
@@ -646,9 +700,10 @@ export default function SludgeResourceOps() {
     <FilterBar right={<>
       <Btn sm icon="refresh" onClick={reloadAll}>刷新数据</Btn>
       <Btn sm icon="file" onClick={exportSludgeCsv}>导出 CSV</Btn>
+      {canOperate && <Btn sm kind="soft" icon="layers" onClick={openSyncFromManifests}>从五联单汇总生成批次</Btn>}
       {canOperate && <Btn sm kind="pri" icon="plus" onClick={openCreateFromWorkbench}>登记资源化批次</Btn>}
     </>}>
-      <PlantSelect value={plantId} onChange={setPlantId} plants={plants} />
+      <PlantSelect bizType="wwtp" value={plantId} onChange={setPlantId} plants={plants} />
       <Select value={period} onChange={setPeriod} all="全部月份" style={{ width: 132 }} options={[thisMonth(), '2026-11', '2026-10']} />
       <Select value={routeFilter} onChange={setRouteFilter} all="全部处置路线" style={{ width: 152 }} options={ROUTE_OPTIONS} />
       <Select value={statusFilter} onChange={setStatusFilter} all="全部状态" style={{ width: 132 }}
@@ -733,18 +788,31 @@ export default function SludgeResourceOps() {
     </div>
 
     {/* 双 ECharts 图表 */}
-    <div className="biz-grid2" style={{ marginBottom: 14 }}>
-      <Card title="四种资源化处置路线绝干泥量占比" sub="按绝干吨 tDS 口径统计" icon="chart">
-        <BizChart option={routePieOption} height={270} />
-      </Card>
-      <Card title="各厂干化减量率与干基守恒偏差监测" sub="虚线：5%预警 / 8%禁结红线" icon="activity">
-        <BizChart option={plantBalanceOption} height={270} />
-      </Card>
-    </div>
+    {tab !== 'manifests' && (
+      <div className="biz-grid2" style={{ marginBottom: 14 }}>
+        <Card title="四种资源化处置路线绝干泥量占比" sub="按绝干吨 tDS 口径统计" icon="chart">
+          <BizChart option={routePieOption} height={270} />
+        </Card>
+        <Card title="各厂干化减量率与干基守恒偏差监测" sub="虚线：5%预警 / 8%禁结红线" icon="activity">
+          <BizChart option={plantBalanceOption} height={270} />
+        </Card>
+      </div>
+    )}
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          正在定位待办单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs value={tab} onChange={k => setQs({ tab: k })} items={[
       { k: 'batches', n: '污泥干基质量守恒与资源化结算台账', c: rawRows.filter(x => x.dryMassDiffPct > 8).length, icon: 'clipboard' },
       { k: 'standards', n: '处置路线国标泥质红线与效益对标', c: 4, icon: 'book' },
+      { k: 'manifests', n: '污泥五联单溯源', icon: 'route' },
     ]} />
 
     {tab === 'batches' && <Card title="污泥干化减量与干基结算批次台账" sub={`共 ${rows.length} 批 · 偏差 >8% 严禁直接结算`} flush icon="file"
@@ -756,8 +824,12 @@ export default function SludgeResourceOps() {
         <Btn sm kind={statusFilter === 'disputed' ? 'danger' : undefined} onClick={() => setStatusFilter('disputed')}>争议 {statusCounts.disputed}</Btn>
         {statusCounts.crit8 > 0 && <Tag c="red" dot>红线超8%: {statusCounts.crit8}</Tag>}
       </div>}>
-      <Table columns={columns} rows={rows} loading={listSt.loading} onRow={r => setDrawerId(r.id)} empty="暂无符合条件的污泥资源化批次" />
+      <Table columns={columns} rows={rows} loading={listSt.loading} selected={focusId > 0 ? focusId : null} onRow={r => setDrawerId(r.id)} empty="暂无符合条件的污泥资源化批次" />
     </Card>}
+
+    {tab === 'manifests' && (
+      <Suspense fallback={<Loading />}><SludgeManifest /></Suspense>
+    )}
 
     {tab === 'standards' && <>
       <div className="biz-grid2" style={{ marginBottom: 14 }}>
@@ -863,7 +935,7 @@ export default function SludgeResourceOps() {
           </Card>
         </div>
 
-        <Card title="干基质量守恒与结算精算推导公式" icon="file">
+        <Card title="干基质量守恒与结算精算推导公式" icon="file" style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 12.5, lineHeight: 1.7, background: '#f8fafc', padding: '10px 12px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
             {detail.balance?.settleFormula}
           </div>
@@ -871,14 +943,53 @@ export default function SludgeResourceOps() {
             <strong>备注与核查记录：</strong>{detail.batch.note}
           </div>}
         </Card>
+
+        <Card title={`溯源污泥五联单清单（${(detail.linkedManifests || []).length} 单）`} icon="route" flush style={{ marginBottom: 12 }}>
+          <Table
+            rows={detail.linkedManifests || []}
+            empty="本批次暂无关联五联单，可通过顶部「从五联单汇总生成批次」自动溯源归集"
+            columns={[
+              { k: 'manifestNo', t: '联单编号', w: 150, r: m => <b style={NUM_STYLE}>{m.manifestNo || m.code || `#${m.id}`}</b> },
+              { k: 'shipDate', t: '转运日期', w: 104, r: m => <span style={NUM_STYLE}>{m.shipDate || m.transportDate || '--'}</span> },
+              { k: 'truckPlate', t: '运输车辆', w: 102, r: m => m.truckPlate || m.vehicleNo || '--' },
+              { k: 'receiverName', t: '接收处置单位', r: m => m.receiverName || m.receiverOrg || m.destination || '--' },
+              { k: 'wetTon', t: '过磅湿重(t)', num: true, w: 104, r: m => <span style={NUM_STYLE}>{fmtVal(m.wetTon ?? m.weightTon ?? m.netWeightT, 2)}</span> },
+              { k: 'moisturePct', t: '含水率', num: true, w: 80, r: m => <span style={NUM_STYLE}>{m.moisturePct != null ? `${fmtVal(m.moisturePct, 1)}%` : '--'}</span> },
+              { k: 'status', t: '联单状态', w: 92, r: m => <Tag c="blue">{m.statusName || m.status || '已签收'}</Tag> },
+            ]}
+          />
+        </Card>
+
+        <AttachPanel bizType="sludge" bizId={detail.batch.id} plantId={detail.batch.plantId} canEdit={canOperate} title="佐证附件与影像留档" />
       </>}
     </Drawer>}
+
+    {/* 从五联单汇总生成批次 Modal */}
+    {syncDlg && <Modal width={640} title="从污泥五联单汇总生成干基结算批次" onClose={() => setSyncDlg(null)}
+      footer={<><Btn onClick={() => setSyncDlg(null)}>取消</Btn><Btn kind="pri" loading={busy} icon="layers" onClick={submitSyncFromManifests}>汇总五联单并生成批次</Btn></>}>
+      <div className="biz-alert biz-ok" style={{ marginBottom: 12 }}>
+        系统将按选定产泥厂站与核算月份自动汇总已签收的 <b>污泥五联单</b> 过磅湿重，结合含水率与热值参数生成干基结算批次并建立溯源关联。
+      </div>
+      <div className="biz-form">
+        <Field label="产泥厂站" req><PlantSelect bizType="wwtp" all={false} value={syncDlg.plantId} onChange={v => setSyncDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
+        <Field label="核算月份" req><Input type="month" value={syncDlg.periodMonth} onChange={v => setSyncDlg(f => ({ ...f, periodMonth: v }))} /></Field>
+        <Field label="资源化处置路线" req><Select value={syncDlg.disposalRoute} onChange={v => setSyncDlg(f => ({ ...f, disposalRoute: v, unitPriceDryYuanT: String(ROUTE_META[v]?.priceRef ?? f.unitPriceDryYuanT) }))} options={ROUTE_OPTIONS} /></Field>
+        <Field label="绝干泥吨单价 (元/tDS)" req><Input type="number" value={syncDlg.unitPriceDryYuanT} onChange={v => setSyncDlg(f => ({ ...f, unitPriceDryYuanT: v }))} /></Field>
+        <Field label="进泥含水率 (%)" req><Input type="number" step="0.1" value={syncDlg.moistureInPct} onChange={v => setSyncDlg(f => ({ ...f, moistureInPct: v }))} /></Field>
+        <Field label="出厂含水率 (%)" req><Input type="number" step="0.1" value={syncDlg.moistureOutPct} onChange={v => setSyncDlg(f => ({ ...f, moistureOutPct: v }))} /></Field>
+        <Field label="干基低位热值 (kcal/kg)"><Input type="number" value={syncDlg.heatValueKcalKg} onChange={v => setSyncDlg(f => ({ ...f, heatValueKcalKg: v }))} /></Field>
+        <Field label="第三方质检报告编号"><Input value={syncDlg.labCertNo} onChange={v => setSyncDlg(f => ({ ...f, labCertNo: v }))} /></Field>
+        <Field label="重金属检验结论" full>
+          <Check checked={syncDlg.heavyMetalPass} onChange={v => setSyncDlg(f => ({ ...f, heavyMetalPass: v }))}>GB 4284 / CJ/T 309 重金属及浸出指标合格</Check>
+        </Field>
+      </div>
+    </Modal>}
 
     {/* 新增污泥资源化批次 Modal */}
     {createDlg && <Modal width={680} title="登记污泥干化减量与资源化处置批次" onClose={() => setCreateDlg(null)}
       footer={<><Btn onClick={() => setCreateDlg(null)}>取消</Btn><Btn kind="pri" loading={busy} disabled={createCalc && !createCalc.valid} onClick={submitCreate}>保存批次台账</Btn></>}>
       <div className="biz-form">
-        <Field label="产泥厂站" req><PlantSelect all={false} value={createDlg.plantId} onChange={v => setCreateDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
+        <Field label="产泥厂站" req><PlantSelect bizType="wwtp" all={false} value={createDlg.plantId} onChange={v => setCreateDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
         <Field label="核算月份" req><Input value={createDlg.periodMonth} onChange={v => setCreateDlg(f => ({ ...f, periodMonth: v }))} placeholder="YYYY-MM" /></Field>
         <Field label="资源化处置路线" req><Select value={createDlg.disposalRoute} onChange={v => setCreateDlg(f => ({ ...f, disposalRoute: v }))} options={ROUTE_OPTIONS} /></Field>
         <Field label="接收处置单位" req><Input value={createDlg.receiverOrg} onChange={v => setCreateDlg(f => ({ ...f, receiverOrg: v }))} placeholder="如：苏州工业园区蓝天热电有限公司" /></Field>

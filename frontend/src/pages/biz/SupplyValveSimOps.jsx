@@ -1,11 +1,13 @@
 // T50-01：供水管网阀门全生命周期管理与爆管关阀停水影响推演仿真引擎
-import React, { useMemo, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs,
   Table, Pager, Drawer, Modal, Field, Input, Area, Select, Check, PlantSelect, Search,
-  FilterBar, BizChart, Steps, toast, fmtN, fmtT, today,
+  FilterBar, BizChart, Steps, AttachPanel, Loading, toast, fmtN, fmtT, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
+
+const SupplyDmaOps = lazy(() => import('./SupplyDmaOps'))
 
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
 const PAGE_SIZE = 15
@@ -71,7 +73,9 @@ function simStepIdx(status) {
 export default function SupplyValveSimOps() {
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
-  const tab = ['simulations', 'valves'].includes(rawTab) ? rawTab : 'simulations'
+  const tab = ['simulations', 'valves', 'dma'].includes(rawTab) ? rawTab : 'simulations'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
   const topPlantId = qs('plantId')
   const { can } = useBiz() || { can: () => true }
   const canEdit = can('order.dispatch.edit') || can('report.daily.edit')
@@ -233,14 +237,26 @@ export default function SupplyValveSimOps() {
         sub="按110L/人·d保供标准测算" onClick={() => setQs({ tab: 'simulations' })} />
     </div>
 
-    <div className="t50v-chart-2">
-      <Card title="管网阀门井室健康状态分布" icon="sliders" sub="完好 / 淤积 / 积水 / 锈死卡涩实时占比">
-        <BizChart option={valveCondOpt} height={250} />
-      </Card>
-      <Card title="爆管仿真漏损水量与停水户数评估" icon="chart" sub="红色柱体表示命中锈死阀并触发二次扩大关阀方案">
-        <BizChart option={simLossOpt} height={250} />
-      </Card>
-    </div>
+    {tab !== 'dma' && (
+      <div className="t50v-chart-2">
+        <Card title="管网阀门井室健康状态分布" icon="sliders" sub="完好 / 淤积 / 积水 / 锈死卡涩实时占比">
+          <BizChart option={valveCondOpt} height={250} />
+        </Card>
+        <Card title="爆管仿真漏损水量与停水户数评估" icon="chart" sub="红色柱体表示命中锈死阀并触发二次扩大关阀方案">
+          <BizChart option={simLossOpt} height={250} />
+        </Card>
+      </div>
+    )}
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          正在定位待办单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -248,27 +264,32 @@ export default function SupplyValveSimOps() {
       items={[
         { k: 'simulations', n: '爆管关阀仿真与应急处置单', icon: 'zap', c: d?.simTotal },
         { k: 'valves', n: '管网关键阀门与周期保养台账', icon: 'wrench', c: d?.valveStuckCount },
+        { k: 'dma', n: 'DMA 水平衡分析', icon: 'activity' },
       ]}
     />
 
     {tab === 'simulations' && (
-      <SimulationsTab topPlantId={topPlantId} zoneOptions={zoneOptions} canEdit={canEdit} onChanged={ov.reload} />
+      <SimulationsTab topPlantId={topPlantId} focusId={focusId} zoneOptions={zoneOptions} canEdit={canEdit} onChanged={ov.reload} />
     )}
     {tab === 'valves' && (
-      <ValvesTab topPlantId={topPlantId} zoneOptions={zoneOptions} canEdit={canEdit} onChanged={ov.reload} />
+      <ValvesTab topPlantId={topPlantId} focusId={focusId} zoneOptions={zoneOptions} canEdit={canEdit} onChanged={ov.reload} />
+    )}
+    {tab === 'dma' && (
+      <Suspense fallback={<Loading />}><SupplyDmaOps /></Suspense>
     )}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：可交互爆管仿真沙盘 + 应急处置单
 
-function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
+function SimulationsTab({ topPlantId, focusId, zoneOptions, canEdit, onChanged }) {
   const plants = usePlants()
   const [zoneFilter, setZoneFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [detailId, setDetailId] = useState(null)
+  const openedRef = useRef('')
   const [lastSim, setLastSim] = useState(null) // 沙盘实时返回结果
   const [dispatchModal, setDispatchModal] = useState(null)
   const [restoreModal, setRestoreModal] = useState(null)
@@ -290,6 +311,14 @@ function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
     [topPlantId, zoneFilter, statusFilter, kw, page],
   )
   const rows = st.data?.list || []
+
+  useEffect(() => {
+    if (!focusId || st.loading) return
+    const key = `simulations:${focusId}`
+    if (openedRef.current === key) return
+    openedRef.current = key
+    setDetailId(focusId)
+  }, [focusId, st.loading])
 
   const detailSt = useLoad(
     () => detailId ? biz.get(`/t50-supply-eng/burst-sims/${detailId}/detail`) : Promise.resolve(null),
@@ -408,7 +437,7 @@ function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
 
       <div className="t50v-sandbox-form">
         <Field label="所属厂站">
-          <PlantSelect plants={plants} value={sandbox.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setSandbox(s => ({ ...s, plantId: v }))} all={false} />
+          <PlantSelect bizType="water_supply" plants={plants} value={sandbox.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setSandbox(s => ({ ...s, plantId: v }))} all={false} />
         </Field>
         <Field label="压力分区 (DMA)">
           <Select value={sandbox.zoneCode} onChange={v => setSandbox(s => ({ ...s, zoneCode: v }))} options={zoneOptions} />
@@ -510,7 +539,7 @@ function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
         <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编号/路段/分区" />
       </FilterBar>
 
-      <Table columns={cols} rows={rows} loading={st.loading} onRow={r => setDetailId(r.id)} empty="暂无爆管仿真推演记录" />
+      <Table columns={cols} rows={rows} loading={st.loading} selected={focusId > 0 ? focusId : null} onRow={r => setDetailId(r.id)} empty="暂无爆管仿真推演记录" />
       <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
     </Card>
 
@@ -638,6 +667,10 @@ function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
             </div>
           </Card>
 
+          <div style={{ marginTop: 14 }}>
+            <AttachPanel bizType="burst_sim" bizId={dt.id} plantId={dt.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
+          </div>
+
           {/* 专用打印区：《紧急停水通知公告》 */}
           <div id="t50-burst-notice-print" className="t50v-print-sheet">
             <div style={{ border: '2px solid #b91c1c', padding: 24, borderRadius: 4 }}>
@@ -661,7 +694,7 @@ function SimulationsTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 2：管网关键阀门全生命周期与周期保养台账
 
-function ValvesTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
+function ValvesTab({ topPlantId, focusId, zoneOptions, canEdit, onChanged }) {
   const plants = usePlants()
   const [zoneCode, setZoneCode] = useState('')
   const [wellCondition, setWellCondition] = useState('')
@@ -832,7 +865,7 @@ function ValvesTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
       <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编号/路段/分区" />
     </FilterBar>
 
-    <Table columns={cols} rows={rows} loading={st.loading} empty="暂无阀门档案数据" />
+    <Table columns={cols} rows={rows} loading={st.loading} selected={focusId > 0 ? focusId : null} empty="暂无阀门档案数据" />
     <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
 
     {openCreate && (
@@ -840,7 +873,7 @@ function ValvesTab({ topPlantId, zoneOptions, canEdit, onChanged }) {
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>确认新建</Btn></>}
       >
         <div className="biz-form">
-          <Field label="所属厂站" req><PlantSelect plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="water_supply" plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="阀门编码" hint="留空由系统自动编号"><Input value={createForm.valveCode} onChange={v => setCreateForm(f => ({ ...f, valveCode: v }))} placeholder="如：V-DN500-020" /></Field>
           <Field label="所在路段" req><Input value={createForm.roadSection} onChange={v => setCreateForm(f => ({ ...f, roadSection: v }))} placeholder="如：十全街人民路口" /></Field>
           <Field label="所属 DMA 分区" req><Select value={createForm.zoneCode} onChange={v => setCreateForm(f => ({ ...f, zoneCode: v }))} options={zoneOptions} /></Field>

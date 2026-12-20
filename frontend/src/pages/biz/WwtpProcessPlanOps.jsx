@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
   Modal, Drawer, Steps, Field, Input, Area, Select, PlantSelect, Search, FilterBar, BizChart, Loading,
-  askText, fmtN, fmtT, thisMonth, today, toast,
+  AttachPanel, askText, fmtN, fmtT, thisMonth, today, toast,
 } from './kit'
 import { exportCsv, NUM_STYLE } from './ReportMonthly'
 
@@ -130,6 +130,7 @@ export default function WwtpProcessPlanOps() {
   const [planDlg, setPlanDlg] = useState(null)
   const [actualDlg, setActualDlg] = useState(null)
   const [bioDlg, setBioDlg] = useState(null)
+  const [bioPrefillLoading, setBioPrefillLoading] = useState(false)
   const [changeDlg, setChangeDlg] = useState(null)
   const [calDlg, setCalDlg] = useState(null)
   const [rectDlg, setRectDlg] = useState(null)
@@ -515,6 +516,36 @@ export default function WwtpProcessPlanOps() {
     if (ok) { setActualDlg(null); reloadAll() }
   }
 
+  const handlePrefillBioIot = async () => {
+    if (!bioDlg?.plantId || bioPrefillLoading) return
+    setBioPrefillLoading(true)
+    try {
+      const res = await biz.get('/t48-wwtp/bio-diagnostics/prefill', { plantId: bioDlg.plantId })
+      if (res) {
+        setBioDlg(x => x ? ({
+          ...x,
+          inflowM3d: res.inflowM3d != null ? String(res.inflowM3d) : x.inflowM3d,
+          inCodMgL: res.codInMgL != null ? String(res.codInMgL) : x.inCodMgL,
+          inTnMgL: res.tnInMgL != null ? String(res.tnInMgL) : x.inTnMgL,
+          inTpMgL: res.tpInMgL != null ? String(res.tpInMgL) : x.inTpMgL,
+          mlssMgL: res.mlssMgL != null ? String(res.mlssMgL) : x.mlssMgL,
+          sv30Pct: res.sv30Pct != null ? String(res.sv30Pct) : x.sv30Pct,
+        }) : x)
+        const srcText = Array.isArray(res.sources)
+          ? res.sources.join('、')
+          : (typeof res.sources === 'string' ? res.sources : 'IoT/LIMS')
+        const extra = []
+        if (res.nh3InMgL != null) extra.push(`氨氮 ${res.nh3InMgL} mg/L`)
+        if (res.doMgL != null) extra.push(`DO ${res.doMgL} mg/L`)
+        toast.ok(`已从 ${srcText || 'IoT/LIMS'} 自动带入运行参数${extra.length ? `（参考：${extra.join('，')}）` : ''}`)
+      }
+    } catch (e) {
+      toast.err(e?.message || '自动带入 IoT/LIMS 数据失败')
+    } finally {
+      setBioPrefillLoading(false)
+    }
+  }
+
   const submitNewBio = async () => {
     if (!bioDlg.plantId) return toast.err('请选择厂站')
     const res = await run(() => biz.post('/t48-wwtp/bio-diagnostics', {
@@ -683,7 +714,7 @@ export default function WwtpProcessPlanOps() {
             <Btn sm kind="pri" icon="plus" onClick={() => setCalDlg({ plantId: plantId || (plants[0] ? String(plants[0].id) : ''), monitorPoint: '总排口在线监测站 DW001', factorCode: 'COD', instrumentModel: '', calType: 'standard_check', stdOrLabVal: '', analyzerVal: '', calDate: today() })}>登记校准比对</Btn>
           </>}
         </>}>
-          <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
+          <PlantSelect bizType="wwtp" plants={plants} value={plantId} onChange={setPlantId} />
           {tab === 'plans' && <Input type="month" value={period} onChange={v => v && setPeriod(v)} style={{ width: 145 }} />}
           {tab === 'changes' && <Select value={riskFilter} onChange={setRiskFilter} all="全部风险等级" options={[{ v: 'normal', n: '一般变更' }, { v: 'high', n: '高风险变更' }]} style={{ width: 130 }} />}
           {tab === 'hj355' && <Select value={factorFilter} onChange={setFactorFilter} all="全部因子" options={FACTOR_OPTIONS} style={{ width: 120 }} />}
@@ -834,6 +865,8 @@ export default function WwtpProcessPlanOps() {
                 <div className="biz-muted" style={{ fontSize: 12, marginTop: 8 }}>{chgDet.latestBioDiag.diagAdvice}</div>
               </Card>
             )}
+
+            <AttachPanel bizType="wwtp_change" bizId={chgDet.change.id} plantId={chgDet.change.plantId} canEdit={canPlanEdit} title="佐证附件与影像留档" />
           </div>
         )}
       </Drawer>
@@ -901,7 +934,7 @@ export default function WwtpProcessPlanOps() {
       <Btn kind="pri" loading={busy} onClick={submitNewPlan}>提交保存</Btn>
     </>}>
       <div className="biz-grid2">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={planDlg.plantId} onChange={v => setPlanDlg(x => ({ ...x, plantId: v }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" plants={plants} all={false} value={planDlg.plantId} onChange={v => setPlanDlg(x => ({ ...x, plantId: v }))} /></Field>
         <Field label="计划月份" req><Input type="month" value={planDlg.period} onChange={v => setPlanDlg(x => ({ ...x, period: v }))} /></Field>
         <Field label="设计规模 (万m³/d)" req><Input type="number" step="0.1" value={planDlg.designCapWanM3d} onChange={v => setPlanDlg(x => ({ ...x, designCapWanM3d: v }))} /></Field>
         <Field label="计划月处理量 (万m³)" req><Input type="number" step="0.1" value={planDlg.planVolumeWanM3} onChange={v => setPlanDlg(x => ({ ...x, planVolumeWanM3: v }))} /></Field>
@@ -918,8 +951,12 @@ export default function WwtpProcessPlanOps() {
       <Btn onClick={() => setBioDlg(null)}>取消</Btn>
       <Btn kind="pri" loading={busy} onClick={submitNewBio}>服务端精算并生成报告</Btn>
     </>}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: '#f0f9ff', border: '1px solid #bae6fd' }}>
+        <span style={{ fontSize: 12.5, color: '#0c4a6e' }}>选定厂站后，可一键从在线 IoT 仪表与 LIMS 化验室自动带入当日水质水量参数</span>
+        <Btn sm kind="soft" icon="activity" loading={bioPrefillLoading} onClick={handlePrefillBioIot}>从 IoT/LIMS 自动带入</Btn>
+      </div>
       <div className="biz-grid2">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={bioDlg.plantId} onChange={v => setBioDlg(x => ({ ...x, plantId: v }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" plants={plants} all={false} value={bioDlg.plantId} onChange={v => setBioDlg(x => ({ ...x, plantId: v }))} /></Field>
         <Field label="诊断日期" req><Input type="date" value={bioDlg.diagDate} onChange={v => setBioDlg(x => ({ ...x, diagDate: v }))} /></Field>
         <Field label="当日进水量 (m³/d)" req><Input type="number" step="100" value={bioDlg.inflowM3d} onChange={v => setBioDlg(x => ({ ...x, inflowM3d: v }))} /></Field>
         <Field label="水温 (℃)"><Input type="number" step="0.1" value={bioDlg.waterTempC} onChange={v => setBioDlg(x => ({ ...x, waterTempC: v }))} /></Field>
@@ -978,7 +1015,7 @@ export default function WwtpProcessPlanOps() {
       <Btn kind="pri" loading={busy} onClick={submitNewChange}>提交审批</Btn>
     </>}>
       <div className="biz-grid2">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={changeDlg.plantId} onChange={v => setChangeDlg(x => ({ ...x, plantId: v }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" plants={plants} all={false} value={changeDlg.plantId} onChange={v => setChangeDlg(x => ({ ...x, plantId: v }))} /></Field>
         <Field label="工艺单元" req><Select value={changeDlg.processUnit} onChange={v => setChangeDlg(x => ({ ...x, processUnit: v }))} options={PROCESS_UNITS} /></Field>
         <Field label="参数名称" req><Input value={changeDlg.paramName} onChange={v => setChangeDlg(x => ({ ...x, paramName: v }))} placeholder="如 好氧区溶解氧DO" /></Field>
         <Field label="参数单位"><Input value={changeDlg.paramUnit} onChange={v => setChangeDlg(x => ({ ...x, paramUnit: v }))} placeholder="如 mg/L、%、LMH" /></Field>
@@ -999,7 +1036,7 @@ export default function WwtpProcessPlanOps() {
       <Btn kind="pri" loading={busy} onClick={submitNewCal}>登记并自动判定</Btn>
     </>}>
       <div className="biz-grid2">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={calDlg.plantId} onChange={v => setCalDlg(x => ({ ...x, plantId: v }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" plants={plants} all={false} value={calDlg.plantId} onChange={v => setCalDlg(x => ({ ...x, plantId: v }))} /></Field>
         <Field label="监测点位" req><Input value={calDlg.monitorPoint} onChange={v => setCalDlg(x => ({ ...x, monitorPoint: v }))} /></Field>
         <Field label="监测因子" req><Select value={calDlg.factorCode} onChange={v => setCalDlg(x => ({ ...x, factorCode: v }))} options={FACTOR_OPTIONS} /></Field>
         <Field label="质控类型" req><Select value={calDlg.calType} onChange={v => setCalDlg(x => ({ ...x, calType: v }))} options={CAL_TYPES} /></Field>
@@ -1016,7 +1053,7 @@ export default function WwtpProcessPlanOps() {
       <Btn kind="pri" loading={busy} onClick={submitNewQc}>提交判定</Btn>
     </>}>
       <div className="biz-grid2">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={qcDlg.plantId} onChange={v => setQcDlg(x => ({ ...x, plantId: v }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" plants={plants} all={false} value={qcDlg.plantId} onChange={v => setQcDlg(x => ({ ...x, plantId: v }))} /></Field>
         <Field label="关联校准记录"><Select value={qcDlg.calibrationId} onChange={v => setQcDlg(x => ({ ...x, calibrationId: v }))} all="不关联单条校准" options={calRows.map(c => ({ v: String(c.id), n: `${c.calCode} (${c.factorCode})` }))} /></Field>
         <Field label="监测点位" req><Input value={qcDlg.monitorPoint} onChange={v => setQcDlg(x => ({ ...x, monitorPoint: v }))} /></Field>
         <Field label="监测因子" req><Select value={qcDlg.factorCode} onChange={v => setQcDlg(x => ({ ...x, factorCode: v }))} options={FACTOR_OPTIONS} /></Field>

@@ -1,9 +1,9 @@
 // T50-02：工业废水纳管特征因子监控、超标阶梯惩罚计费与截流，以及 MBR/UF/RO 膜系统 TMP 衰减、CIP 清洗与换膜寿命预测
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, Card, Stat, Tag, Btn, Tabs, Table,
   Modal, Drawer, Steps, Field, Input, Area, Select, Check, PlantSelect, Search, FilterBar, BizChart, BizIcon, Loading,
-  askText, fmtN, thisMonth, today, toast,
+  AttachPanel, askText, fmtN, thisMonth, today, toast,
 } from './kit'
 import { exportCsv, NUM_STYLE } from './ReportMonthly'
 
@@ -244,6 +244,9 @@ export default function WwtpIndMembraneOps() {
 
   const tabRaw = qs('tab')
   const tab = (tabRaw === 'contracts' || tabRaw === 'membranes') ? tabRaw : 'bills'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
+  const openedRef = useRef('')
 
   const [plantId, setPlantId] = useState(qs('plantId'))
   const [period, setPeriod] = useState(qs('period') || '')
@@ -259,6 +262,7 @@ export default function WwtpIndMembraneOps() {
   const [contractDlg, setContractDlg] = useState(null)
   const [memDlg, setMemDlg] = useState(null)
   const [cipDlg, setCipDlg] = useState(null)
+  const [cipPrefillLoading, setCipPrefillLoading] = useState(false)
   const [cutoffDlg, setCutoffDlg] = useState(null)
 
   // 内嵌超标阶梯加价实时试算器状态
@@ -304,6 +308,19 @@ export default function WwtpIndMembraneOps() {
   const contracts = contractsSt.data?.list ?? []
   const bills = billsSt.data?.list ?? []
   const trains = memsSt.data?.list ?? []
+
+  useEffect(() => {
+    if (!focusId) return
+    const key = `${tab}:${focusId}`
+    if (openedRef.current === key) return
+    if (tab === 'bills' && !billsSt.loading) {
+      openedRef.current = key
+      setBillDrawerId(focusId)
+    } else if (tab === 'membranes' && !memsSt.loading) {
+      openedRef.current = key
+      setMemDrawerId(focusId)
+    }
+  }, [focusId, tab, billsSt.loading, memsSt.loading])
 
   // 默认选中第一份合同用于实时试算器
   const selectedCalcContract = useMemo(() => {
@@ -568,7 +585,32 @@ export default function WwtpIndMembraneOps() {
       permAfter: String(roundN(safeNum(tr.currentPermLmhBar, 100) * 1.25, 1)),
       chemCostYuan: tr.healthStatus === 'need_efm' ? '4200' : '16800',
       conclusion: '',
+      iotSources: '',
     })
+  }
+
+  const handlePrefillCipIot = async () => {
+    if (!cipDlg?.trainId || cipPrefillLoading) return
+    setCipPrefillLoading(true)
+    try {
+      const res = await biz.get(`/t50-wwtp-deep/membranes/${cipDlg.trainId}/prefill-iot`)
+      if (res) {
+        const srcText = Array.isArray(res.sources)
+          ? res.sources.join('、')
+          : (typeof res.sources === 'string' ? res.sources : 'IoT 实时数采')
+        setCipDlg(f => f ? ({
+          ...f,
+          tmpBeforeKpa: res.tmpBeforeKpa != null ? String(res.tmpBeforeKpa) : f.tmpBeforeKpa,
+          permBefore: res.permBeforeLmhBar != null ? String(res.permBeforeLmhBar) : f.permBefore,
+          iotSources: srcText,
+        }) : f)
+        toast.ok(`已拉取 IoT 实时压差与比通量（来源：${srcText || 'IoT 数采'}）`)
+      }
+    } catch (e) {
+      toast.err(e?.message || '拉取 IoT 实时压差失败')
+    } finally {
+      setCipPrefillLoading(false)
+    }
   }
 
   const submitCipLog = async () => {
@@ -705,7 +747,7 @@ export default function WwtpIndMembraneOps() {
         basePermLmhBar: '165', currentPermLmhBar: '150', note: '',
       })}>新增膜组台账</Btn>}
     </>}>
-      <PlantSelect value={plantId} onChange={setPlantId} plants={plants} />
+      <PlantSelect bizType="wwtp" value={plantId} onChange={setPlantId} plants={plants} />
       <Select value={period} onChange={setPeriod} all="全部月份" style={{ width: 132 }}
         options={[thisMonth(), '2026-11', '2026-10']} />
       <Search value={keyword} onChange={setKeyword} placeholder={tab === 'membranes' ? '膜组号/品牌' : '单号/企业/因子'} />
@@ -752,6 +794,16 @@ export default function WwtpIndMembraneOps() {
         <BizChart option={memDecayChartOption} height={270} />
       </Card>
     </div>
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          正在定位待办单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs value={tab} onChange={k => { setQs({ tab: k }); setStatusFilter('') }} items={[
       { k: 'bills', n: '工业纳管超标阶梯计费与截流', c: bills.filter(x => x.triggerCutoff && !x.cutoffExecuted).length, icon: 'money' },
@@ -828,18 +880,18 @@ export default function WwtpIndMembraneOps() {
       </Card>
 
       <Card title="工业废水超标阶梯加价与应急截流账单台账" sub={`共 ${bills.length} 笔`} flush icon="file">
-        <Table columns={billColumns} rows={bills} loading={billsSt.loading} onRow={r => setBillDrawerId(r.id)} empty="暂无符合条件的超标计费账单" />
+        <Table columns={billColumns} rows={bills} loading={billsSt.loading} selected={focusId > 0 ? focusId : null} onRow={r => setBillDrawerId(r.id)} empty="暂无符合条件的超标计费账单" />
       </Card>
     </>}
 
     {/* Tab 2：工业纳管错峰协议档案 */}
     {tab === 'contracts' && <Card title="工业废水纳管特征因子与错峰排放协议档案" sub={`共 ${contracts.length} 家企业`} flush icon="clipboard">
-      <Table columns={contractColumns} rows={contracts} loading={contractsSt.loading} empty="暂无工业纳管协议档案" />
+      <Table columns={contractColumns} rows={contracts} loading={contractsSt.loading} selected={focusId > 0 ? focusId : null} empty="暂无工业纳管协议档案" />
     </Card>}
 
     {/* Tab 3：MBR/UF/RO 膜组全生命周期台账 */}
     {tab === 'membranes' && <Card title="MBR / UF / RO 膜组 TMP 衰减与换膜寿命预测台账" sub={`总换膜预算 ${fmtVal(memOv?.replaceBudgetWan, 0)} 万元 · 濒临换膜 ${memOv?.replaceWarnCount ?? 0} 套`} flush icon="layers">
-      <Table columns={membraneColumns} rows={trains} loading={memsSt.loading} onRow={r => setMemDrawerId(r.id)} empty="暂无膜组运行台账" />
+      <Table columns={membraneColumns} rows={trains} loading={memsSt.loading} selected={focusId > 0 ? focusId : null} onRow={r => setMemDrawerId(r.id)} empty="暂无膜组运行台账" />
     </Card>}
 
     {/* 抽屉 1：工业超标惩罚与截流详情 Drawer (width=780) */}
@@ -900,6 +952,10 @@ export default function WwtpIndMembraneOps() {
             { k: 'billStatus', t: '状态', w: 108, r: r => <Tag c={BILL_STATUS[r.billStatus]?.c || 'gray'}>{BILL_STATUS[r.billStatus]?.n || r.billStatus}</Tag> },
           ]} empty="暂无历史账单" />
         </Card>
+
+        <div style={{ marginTop: 12 }}>
+          <AttachPanel bizType="ind_bill" bizId={billDetail.bill.id} plantId={billDetail.bill.plantId} canEdit={canOperate} title="佐证附件与影像留档" />
+        </div>
       </>}
     </Drawer>}
 
@@ -950,12 +1006,22 @@ export default function WwtpIndMembraneOps() {
             { k: 'conclusion', t: '评估结论', w: 200, r: r => <span style={{ fontSize: 12, color: r.recoveryRatePct < 30 ? '#b91c1c' : '#334155' }}>{r.conclusion}</span> },
           ]} empty="暂无清洗记录" />
         </Card>
+
+        <div style={{ marginTop: 12 }}>
+          <AttachPanel bizType="membrane" bizId={memDetail.train.id} plantId={memDetail.train.plantId} canEdit={canOperate} title="佐证附件与影像留档" />
+        </div>
       </>}
     </Drawer>}
 
     {/* 弹窗 1：登记 EFM/CIP 化学清洗 Modal */}
     {cipDlg && <Modal width={640} title={`登记 EFM / CIP 化学清洗 · ${cipDlg.trainCode}`} onClose={() => setCipDlg(null)}
       footer={<><Btn onClick={() => setCipDlg(null)}>取消</Btn><Btn kind="pri" loading={busy} icon="check" onClick={submitCipLog}>保存并原子更新膜组状态</Btn></>}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12, padding: '8px 12px', borderRadius: 8, background: '#f0f9ff', border: '1px solid #bae6fd' }}>
+        <span style={{ fontSize: 12.5, color: '#0c4a6e' }}>
+          可一键从在线 SCADA/IoT 传感器自动回填洗前 TMP 与比通量{cipDlg.iotSources ? `（来源：${cipDlg.iotSources}）` : ''}
+        </span>
+        <Btn sm kind="soft" icon="activity" loading={cipPrefillLoading} onClick={handlePrefillCipIot}>拉取 IoT 实时压差</Btn>
+      </div>
       <div className="biz-form">
         <Field label="清洗模式" req><Select value={cipDlg.cleanMode} onChange={v => setCipDlg(f => ({ ...f, cleanMode: v }))} options={CLEAN_MODES} /></Field>
         <Field label="清洗日期" req><Input type="date" value={cipDlg.cleanDate} onChange={v => setCipDlg(f => ({ ...f, cleanDate: v }))} /></Field>
@@ -996,7 +1062,7 @@ export default function WwtpIndMembraneOps() {
     {contractDlg && <Modal width={640} title="新增工业废水纳管特征因子与错峰协议" onClose={() => setContractDlg(null)}
       footer={<><Btn onClick={() => setContractDlg(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitNewContract}>保存协议</Btn></>}>
       <div className="biz-form">
-        <Field label="接收净化厂" req><PlantSelect all={false} value={contractDlg.plantId} onChange={v => setContractDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
+        <Field label="接收净化厂" req><PlantSelect bizType="wwtp" all={false} value={contractDlg.plantId} onChange={v => setContractDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
         <Field label="行业类型" req><Select value={contractDlg.industryType} onChange={v => setContractDlg(f => ({ ...f, industryType: v }))} options={INDUSTRY_OPTIONS} /></Field>
         <Field label="工业企业名称" req full><Input value={contractDlg.enterpriseName} onChange={v => setContractDlg(f => ({ ...f, enterpriseName: v }))} placeholder="如：苏州工业园区XX科技有限公司" /></Field>
         <Field label="协议日纳管量 (m³/d)" req><Input type="number" value={contractDlg.agreedDailyM3} onChange={v => setContractDlg(f => ({ ...f, agreedDailyM3: v }))} /></Field>
@@ -1015,7 +1081,7 @@ export default function WwtpIndMembraneOps() {
     {memDlg && <Modal width={640} title="新增 MBR / UF / RO 膜组全生命周期台账" onClose={() => setMemDlg(null)}
       footer={<><Btn onClick={() => setMemDlg(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitNewMembrane}>保存膜组</Btn></>}>
       <div className="biz-form">
-        <Field label="所属厂站" req><PlantSelect all={false} value={memDlg.plantId} onChange={v => setMemDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
+        <Field label="所属厂站" req><PlantSelect bizType="wwtp" all={false} value={memDlg.plantId} onChange={v => setMemDlg(f => ({ ...f, plantId: v }))} plants={plants} /></Field>
         <Field label="膜工艺段" req><Select value={memDlg.processStage} onChange={v => setMemDlg(f => ({ ...f, processStage: v }))} options={STAGE_OPTIONS} /></Field>
         <Field label="膜组编号"><Input value={memDlg.trainCode} onChange={v => setMemDlg(f => ({ ...f, trainCode: v }))} placeholder="留空自动生成，如 MBR-PJ-03" /></Field>
         <Field label="膜组件品牌规格" req><Input value={memDlg.membraneBrand} onChange={v => setMemDlg(f => ({ ...f, membraneBrand: v }))} /></Field>

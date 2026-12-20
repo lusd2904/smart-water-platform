@@ -3,7 +3,7 @@ import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs,
   Table, Pager, Drawer, Modal, Field, Input, Area, Select, Check, PlantSelect, Search,
-  FilterBar, BizChart, Steps, toast, askText, fmtN, fmtT, today, thisMonth,
+  FilterBar, BizChart, Steps, AttachPanel, toast, askText, fmtN, fmtT, today, thisMonth,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -159,7 +159,7 @@ export default function RuralWaterOps() {
     </div>
 
     <FilterBar right={<Btn sm icon="refresh" onClick={ov.reload}>刷新总览</Btn>}>
-      <PlantSelect value={topPlantId} onChange={v => setQs({ plantId: v, id: '' })} />
+      <PlantSelect bizType="rural" value={topPlantId} onChange={v => setQs({ plantId: v, id: '' })} />
     </FilterBar>
 
     <div className="biz-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 12 }}>
@@ -449,7 +449,7 @@ function StationsTab({ topPlantId, focusId, canEdit, onChanged }) {
         footer={<><Btn onClick={() => setEditing(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>保存档案</Btn></>}>
         <div className="biz-grid2">
           <Field label="站点编码" hint="留空自动生成"><Input value={editing.stationCode} disabled={!editing.isNew} onChange={v => setEditing(f => ({ ...f, stationCode: v }))} /></Field>
-          <Field label="所属厂站" req><PlantSelect value={editing.plantId} onChange={v => setEditing(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="rural" value={editing.plantId} onChange={v => setEditing(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="乡镇名" req><Input value={editing.townName} onChange={v => setEditing(f => ({ ...f, townName: v }))} /></Field>
           <Field label="行政村名" req><Input value={editing.villageName} onChange={v => setEditing(f => ({ ...f, villageName: v }))} /></Field>
           <Field label="站点名称" req full><Input value={editing.stationName} onChange={v => setEditing(f => ({ ...f, stationName: v }))} /></Field>
@@ -583,6 +583,10 @@ function StationsTab({ topPlantId, focusId, canEdit, onChanged }) {
                 </div>
               ) : <div className="biz-muted">该站点暂无季节性启停报备单</div>}
             </Card>
+
+            <div style={{ marginTop: 12 }}>
+              <AttachPanel bizType="rural_station" bizId={det.station.id} plantId={det.station.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
+            </div>
           </>
         ) : null}
       </Drawer>
@@ -789,7 +793,7 @@ function FeesTab({ topPlantId, focusId, canEdit, onChanged }) {
       <Modal title="新增农村水费收缴台账" onClose={() => setOpenCreate(false)} width={600}
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>保存台账</Btn></>}>
         <div className="biz-grid2">
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="rural" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="账期" req><Input type="month" value={form.period} onChange={v => setForm(f => ({ ...f, period: v }))} /></Field>
           <Field label="关联站点编码"><Input value={form.stationCode} onChange={v => setForm(f => ({ ...f, stationCode: v }))} placeholder="如：RF-WZ-001" /></Field>
           <Field label="乡镇名" req><Input value={form.townName} onChange={v => setForm(f => ({ ...f, townName: v }))} /></Field>
@@ -953,7 +957,7 @@ function SeasonalTab({ topPlantId, focusId, canEdit, canApprove, onChanged }) {
       <Modal title="提交农污季节性启停合规报备" onClose={() => setOpenCreate(false)} width={620}
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>提交审批</Btn></>}>
         <div className="biz-grid2">
-          <Field label="所属厂站" req><PlantSelect value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属厂站" req><PlantSelect bizType="rural" value={form.plantId} onChange={v => setForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="站点编码" req><Input value={form.stationCode} onChange={v => setForm(f => ({ ...f, stationCode: v }))} placeholder="如：RF-WZ-002" /></Field>
           <Field label="站点名称" hint="匹配档案时可留空"><Input value={form.stationName} onChange={v => setForm(f => ({ ...f, stationName: v }))} /></Field>
           <Field label="报备动作"><Select value={form.actionType} onChange={v => setForm(f => ({ ...f, actionType: v }))} options={ACTION_OPTS} /></Field>

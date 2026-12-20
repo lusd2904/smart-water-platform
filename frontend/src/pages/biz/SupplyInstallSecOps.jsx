@@ -1,11 +1,13 @@
 // T50-01：获得用水极速报装全生命周期工程管理、二次供水产权统管移交与泵房六维安防 / 五步洗消闭环
-import React, { useMemo, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs,
   Table, Pager, Drawer, Modal, Field, Input, Area, Select, Check, PlantSelect, Search,
-  FilterBar, BizChart, Steps, toast, fmtN, fmtT, today,
+  FilterBar, BizChart, Steps, AttachPanel, Loading, toast, fmtN, fmtT, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
+
+const SupplyMeterSecOps = lazy(() => import('./SupplyMeterSecOps'))
 
 const NUM_STYLE = { fontVariantNumeric: 'tabular-nums' }
 const PAGE_SIZE = 15
@@ -107,7 +109,9 @@ function stageIndex(stage) {
 export default function SupplyInstallSecOps() {
   const [qs, setQs] = useQS()
   const rawTab = qs('tab')
-  const tab = ['installs', 'sec-rooms', 'clean-logs'].includes(rawTab) ? rawTab : 'installs'
+  const tab = ['installs', 'sec-rooms', 'clean-logs', 'meter-sec'].includes(rawTab) ? rawTab : 'installs'
+  const rawFocusId = Number(qs('id'))
+  const focusId = Number.isFinite(rawFocusId) && rawFocusId > 0 ? rawFocusId : 0
   const topPlantId = qs('plantId')
   const { can } = useBiz() || { can: () => true }
   const canEdit = can('report.daily.edit') || can('order.dispatch.edit')
@@ -305,22 +309,34 @@ export default function SupplyInstallSecOps() {
         sub={d?.secCleanFailed > 0 ? `历史不合格留痕 ${d.secCleanFailed} 条` : '第三方 CMA 全项复检'} onClick={() => setQs({ tab: 'clean-logs' })} />
     </div>
 
-    <div className="t50-chart-2">
-      <Card
-        title={tab === 'installs' ? '报装 7 阶段分布漏斗' : '二供泵房 180 天洗消倒计时与节电率'}
-        icon={tab === 'installs' ? 'chart' : 'clock'}
-        sub={tab === 'installs' ? '全生命周期实时流转态势' : '红=已超期，橙=30日内临期，青=正常'}
-      >
-        <BizChart option={tab === 'installs' ? stageChartOpt : secChartOpt} height={260} />
-      </Card>
-      <Card
-        title={tab === 'installs' ? '3/5/10 工作日极速报装 SLA 达标对比' : '泵房白天恒压 vs 夜间低谷降压对比'}
-        icon={tab === 'installs' ? 'target' : 'gauge'}
-        sub={tab === 'installs' ? '国办函〔2020〕129号营商环境改革考核' : '精准压差控制兼顾高峰保压与低谷减漏'}
-      >
-        <BizChart option={tab === 'installs' ? slaTypeChartOpt : pressureCompareOpt} height={260} />
-      </Card>
-    </div>
+    {tab !== 'meter-sec' && (
+      <div className="t50-chart-2">
+        <Card
+          title={tab === 'installs' ? '报装 7 阶段分布漏斗' : '二供泵房 180 天洗消倒计时与节电率'}
+          icon={tab === 'installs' ? 'chart' : 'clock'}
+          sub={tab === 'installs' ? '全生命周期实时流转态势' : '红=已超期，橙=30日内临期，青=正常'}
+        >
+          <BizChart option={tab === 'installs' ? stageChartOpt : secChartOpt} height={260} />
+        </Card>
+        <Card
+          title={tab === 'installs' ? '3/5/10 工作日极速报装 SLA 达标对比' : '泵房白天恒压 vs 夜间低谷降压对比'}
+          icon={tab === 'installs' ? 'target' : 'gauge'}
+          sub={tab === 'installs' ? '国办函〔2020〕129号营商环境改革考核' : '精准压差控制兼顾高峰保压与低谷减漏'}
+        >
+          <BizChart option={tab === 'installs' ? slaTypeChartOpt : pressureCompareOpt} height={260} />
+        </Card>
+      </div>
+    )}
+
+    {focusId > 0 && (
+      <div className="biz-alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12, background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e3a8a' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BizIcon n="pin" s={15} c="#1677ff" />
+          正在定位待办单据 <b>#{focusId}</b>
+        </span>
+        <Btn sm onClick={() => setQs({ id: '' })}>清除定位</Btn>
+      </div>
+    )}
 
     <Tabs
       value={tab}
@@ -329,18 +345,20 @@ export default function SupplyInstallSecOps() {
         { k: 'installs', n: '获得用水极速报装全链', icon: 'route', c: d?.installActive },
         { k: 'sec-rooms', n: '二次供水产权统管与六维安防', icon: 'shield', c: d?.secOverdueClean },
         { k: 'clean-logs', n: '水箱五步洗消与CMA复检', icon: 'flask', c: d?.secCleanTotal },
+        { k: 'meter-sec', n: '大表强检与二供历史归档', icon: 'gauge' },
       ]}
     />
 
-    {tab === 'installs' && <InstallsTab topPlantId={topPlantId} canEdit={canEdit} onChanged={ov.reload} />}
-    {tab === 'sec-rooms' && <SecRoomsTab topPlantId={topPlantId} canEdit={canEdit} onChanged={ov.reload} />}
+    {tab === 'installs' && <InstallsTab topPlantId={topPlantId} focusId={focusId} canEdit={canEdit} onChanged={ov.reload} />}
+    {tab === 'sec-rooms' && <SecRoomsTab topPlantId={topPlantId} focusId={focusId} canEdit={canEdit} onChanged={ov.reload} />}
     {tab === 'clean-logs' && <CleanOverviewTab topPlantId={topPlantId} onOpenRoom={() => setQs({ tab: 'sec-rooms' })} />}
+    {tab === 'meter-sec' && <Suspense fallback={<Loading />}><SupplyMeterSecOps /></Suspense>}
   </>
 }
 
 // ---------------------------------------------------------------- Tab 1：获得用水极速报装全生命周期
 
-function InstallsTab({ topPlantId, canEdit, onChanged }) {
+function InstallsTab({ topPlantId, focusId, canEdit, onChanged }) {
   const plants = usePlants()
   const [stage, setStage] = useState('')
   const [projectType, setProjectType] = useState('')
@@ -349,6 +367,7 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
   const [page, setPage] = useState(1)
   const [openCreate, setOpenCreate] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const openedRef = useRef('')
   const [advModal, setAdvModal] = useState(null) // { row, action }
   const [run, busy] = useAct()
 
@@ -358,12 +377,22 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
   )
   const rows = st.data?.list || []
 
+  useEffect(() => {
+    if (!focusId || st.loading) return
+    const key = `installs:${focusId}`
+    if (openedRef.current === key) return
+    openedRef.current = key
+    setDetailId(focusId)
+  }, [focusId, st.loading])
+
   const detailSt = useLoad(
     () => detailId ? biz.get(`/t50-supply-eng/installs/${detailId}/detail`) : Promise.resolve(null),
     [detailId],
   )
   const dt = detailSt.data?.project
   const dtGates = detailSt.data?.gates || []
+  const syncedAccount = detailSt.data?.syncedAccount
+  const syncedMeter = detailSt.data?.syncedMeter
 
   const [createForm, setCreateForm] = useState({
     plantId: topPlantId || '',
@@ -563,7 +592,7 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
       <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编号/单位/工程/户号" />
     </FilterBar>
 
-    <Table columns={cols} rows={rows} loading={st.loading} onRow={r => setDetailId(r.id)} empty="暂无报装工程数据" />
+    <Table columns={cols} rows={rows} loading={st.loading} selected={focusId > 0 ? focusId : null} onRow={r => setDetailId(r.id)} empty="暂无报装工程数据" />
     <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
 
     {openCreate && (
@@ -574,7 +603,7 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
           <strong>营商环境硬红线：</strong>依据国办函〔2020〕129号，建筑区划红线外接入工程费用依法必须为 <b>0 元</b>，系统将自动拦截任何大于 0 的红线外收费填报。
         </div>
         <div className="biz-form">
-          <Field label="所属供水厂站" req><PlantSelect plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属供水厂站" req><PlantSelect bizType="water_supply" plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="报装工程类型" req hint="SLA时限由服务端按类型强制核定 3/5/10 工作日">
             <Select value={createForm.projectType} onChange={v => setCreateForm(f => ({ ...f, projectType: v }))}
               options={[
@@ -695,21 +724,34 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
             <Tag c="green" dot>红线外实收 ¥0.00</Tag>
           </div>
 
-          {dt.linkedAccountNo && (
-            <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: '12px 14px', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          {(dt.linkedAccountNo || syncedAccount) ? (
+            <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: '12px 14px', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <div>
-                <div style={{ fontWeight: 700, color: '#1e3a8a' }}>
-                  <BizIcon n="checkCircle" s={15} style={{ verticalAlign: -2, marginRight: 6 }} />
+                <div style={{ fontWeight: 700, color: '#1e3a8a', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <BizIcon n="checkCircle" s={15} />
                   装表通水自动建档成功（已同步营销营业 CIS 系统）
+                  <Tag c="green" dot>已落户营业户档</Tag>
                 </div>
-                <div style={{ fontSize: 12, color: '#1d4ed8', marginTop: 3 }}>
+                <div style={{ fontSize: 12, color: '#1d4ed8', marginTop: 4 }}>
                   通水时间：{fmtT(dt.connectedAt)} · 审勘核验：{dt.surveyorName || '--'} / {dt.approverName || '--'}
+                  {syncedAccount?.customerName ? ` · 户名：${syncedAccount.customerName}` : ''}
                 </div>
               </div>
               <div style={{ textAlign: 'right', ...NUM_STYLE }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>{dt.linkedAccountNo}</div>
-                <div style={{ fontSize: 12, color: '#475569' }}>水表号：{dt.linkedMeterCode || '--'}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>{syncedAccount?.accountCode || dt.linkedAccountNo}</div>
+                <div style={{ fontSize: 12, color: '#475569' }}>
+                  水表号：{syncedMeter?.meterCode || dt.linkedMeterCode || '--'}
+                  {syncedMeter?.meterDnMm ? `（DN${syncedMeter.meterDnMm}）` : ''}
+                </div>
               </div>
+            </div>
+          ) : (
+            <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, padding: '10px 14px', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 13, color: '#475569', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <BizIcon n="info" s={15} c="#64748b" />
+                装表通水后自动落户营业户档
+              </span>
+              <Tag c="gray">待通水建档</Tag>
             </div>
           )}
 
@@ -748,6 +790,10 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
               ))}
             </div>
           </Card>
+
+          <div style={{ marginTop: 14 }}>
+            <AttachPanel bizType="install_project" bizId={dt.id} plantId={dt.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
+          </div>
 
           {/* 专用打印区域：《供水报装竣工验收及通水确认单》 */}
           <div id="t50-install-print-sheet" className="t50-print-sheet">
@@ -803,7 +849,7 @@ function InstallsTab({ topPlantId, canEdit, onChanged }) {
 
 // ---------------------------------------------------------------- Tab 2：二次供水产权统管与六维安防
 
-function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
+function SecRoomsTab({ topPlantId, focusId, canEdit, onChanged }) {
   const plants = usePlants()
   const [district, setDistrict] = useState('')
   const [handoverType, setHandoverType] = useState('')
@@ -812,6 +858,7 @@ function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
   const [page, setPage] = useState(1)
   const [openCreate, setOpenCreate] = useState(false)
   const [detailId, setDetailId] = useState(null)
+  const openedRef = useRef('')
   const [cleanModalRoom, setCleanModalRoom] = useState(null)
   const [run, busy] = useAct()
 
@@ -820,6 +867,14 @@ function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
     [topPlantId, district, handoverType, handoverStage, kw, page],
   )
   const rows = st.data?.list || []
+
+  useEffect(() => {
+    if (!focusId || st.loading) return
+    const key = `sec-rooms:${focusId}`
+    if (openedRef.current === key) return
+    openedRef.current = key
+    setDetailId(focusId)
+  }, [focusId, st.loading])
 
   const detailSt = useLoad(
     () => detailId ? biz.get(`/t50-supply-eng/sec-rooms/${detailId}/detail`) : Promise.resolve(null),
@@ -978,7 +1033,7 @@ function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
       <Search value={kw} onChange={v => { setKw(v); setPage(1) }} placeholder="编码/小区/业委会" />
     </FilterBar>
 
-    <Table columns={cols} rows={rows} loading={st.loading} onRow={r => setDetailId(r.id)} empty="暂无二供泵房档案" />
+    <Table columns={cols} rows={rows} loading={st.loading} selected={focusId > 0 ? focusId : null} onRow={r => setDetailId(r.id)} empty="暂无二供泵房档案" />
     <Pager page={page} size={PAGE_SIZE} total={st.data?.total} onChange={setPage} />
 
     {openCreate && (
@@ -986,7 +1041,7 @@ function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
         footer={<><Btn onClick={() => setOpenCreate(false)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitCreate}>确认登记</Btn></>}
       >
         <div className="biz-form">
-          <Field label="所属供水厂站" req><PlantSelect plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
+          <Field label="所属供水厂站" req><PlantSelect bizType="water_supply" plants={plants} value={createForm.plantId || topPlantId || String(plants[0]?.id || '')} onChange={v => setCreateForm(f => ({ ...f, plantId: v }))} all={false} /></Field>
           <Field label="小区名称" req><Input value={createForm.communityName} onChange={v => setCreateForm(f => ({ ...f, communityName: v }))} placeholder="如：姑苏清风华庭" /></Field>
           <Field label="所属区县"><Select value={createForm.districtName} onChange={v => setCreateForm(f => ({ ...f, districtName: v }))} options={DISTRICT_OPTS} /></Field>
           <Field label="移交模式" req><Select value={createForm.handoverType} onChange={v => setCreateForm(f => ({ ...f, handoverType: v }))} options={Object.entries(HANDOVER_TYPE_META).map(([v, m]) => ({ v, n: m[1] }))} /></Field>
@@ -1125,6 +1180,10 @@ function SecRoomsTab({ topPlantId, canEdit, onChanged }) {
               ]}
             />
           </Card>
+
+          <div style={{ marginTop: 14 }}>
+            <AttachPanel bizType="sec_clean" bizId={rm.id} plantId={rm.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
+          </div>
         </>}
       </Drawer>
     )}

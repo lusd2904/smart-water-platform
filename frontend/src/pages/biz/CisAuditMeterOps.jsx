@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react'
 import {
   biz, useLoad, useQS, useAct, useBiz, usePlants, BizIcon, Card, Stat, Tag, Btn, Tabs, Table, Pager,
   Modal, Drawer, Field, Input, Area, Select, PlantSelect, Search, FilterBar, Check, Steps, Loading, Empty,
-  BizChart, fmtN, today,
+  BizChart, AttachPanel, fmtN, today,
 } from './kit'
 import { exportCsv } from './ReportMonthly'
 
@@ -174,7 +174,7 @@ export default function CisAuditMeterOps() {
         <h2 className="biz-page-t">反窃水稽查追补与 JJG 162-2019 三流量点检定表务</h2>
         <div className="biz-page-s">取证与复核不相容分离 · 追补算式拆解与执法移交闭环 · Q1(±5%)/Q2(±2%)/Q3(±2%) 三流量点示值误差检定及表务全生命周期追溯</div>
       </div>
-      <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
+      <PlantSelect bizType="water_supply" plants={plants} value={plantId} onChange={setPlantId} />
     </div>
 
     {focusId > 0 && (
@@ -485,7 +485,7 @@ function AuditAddModal({ plants, defaultPlantId, onClose, onDone }) {
     <Btn kind="pri" loading={busy} onClick={submit}>保存登记</Btn>
   </>}>
     <div className="biz-grid2">
-      <Field label="营业片区 / 厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
+      <Field label="营业片区 / 厂站" req><PlantSelect bizType="water_supply" plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
       <Field label="违章类型" req><Select value={f.caseType} onChange={v => set('caseType', v)} options={CASE_TYPES} /></Field>
       <Field label="涉案户号"><Input value={f.accountNo} onChange={v => set('accountNo', v)} placeholder="如 KH-WX-601182" /></Field>
       <Field label="涉案对象名称" req><Input value={f.customerName} onChange={v => set('customerName', v)} /></Field>
@@ -831,6 +831,8 @@ function MeterDetailDrawer({ meterId, canEdit, onClose, onChanged }) {
               </div>
             </div>
           </Card>
+
+          <AttachPanel bizType="cis_meter" bizId={m.id} plantId={m.plantId} canEdit={canEdit} title="佐证附件与影像留档" />
         </div>
       )}
 
@@ -1038,7 +1040,7 @@ function MeterAddModal({ plants, defaultPlantId, onClose, onDone }) {
     <Btn kind="pri" loading={busy} onClick={submit}>登记入库</Btn>
   </>}>
     <div className="biz-grid2">
-      <Field label="营业片区 / 厂站" req><PlantSelect plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
+      <Field label="营业片区 / 厂站" req><PlantSelect bizType="water_supply" plants={plants} all={false} value={f.plantId} onChange={v => set('plantId', v)} /></Field>
       <Field label="表号"><Input value={f.meterCode} onChange={v => set('meterCode', v)} placeholder="留空自动生成 WM-DN..." /></Field>
       <Field label="公称口径 (mm)" req hint={cycle ? `JJG 162 自动判定：${cycle} 年强检轮换` : ''}>
         <Select value={f.caliberDn} onChange={v => set('caliberDn', v)} options={METER_CALIBERS.map(dn => ({ v: String(dn), n: `DN${dn}` }))} />
@@ -1106,26 +1108,31 @@ function MeterVerifyModal({ row, onClose, onDone }) {
 }
 
 function MeterRotateModal({ row, onClose, onDone }) {
-  const [f, setF] = useState({ oldEndReading: String(row.lastReading ?? ''), newMeterCode: '', note: '' })
+  const [f, setF] = useState({ oldEndReading: String(row.lastReading ?? ''), newInitReading: '0', newMeterCode: '', note: '' })
   const [run, busy] = useAct()
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
 
   const submit = () => {
-    run(() => biz.post(`/t48-cis/meters/${row.id}/rotate`, {
-      oldEndReading: Number(f.oldEndReading),
+    const body = {
       newMeterCode: f.newMeterCode.trim(),
       note: f.note.trim(),
-    }), '已完成到期轮换，旧表报废归档').then(res => { if (res) onDone() })
+    }
+    if (f.oldEndReading !== '') body.oldEndReading = Number(f.oldEndReading)
+    if (f.newInitReading !== '') body.newInitReading = Number(f.newInitReading)
+    run(() => biz.post(`/t48-cis/meters/${row.id}/rotate`, body), '已完成到期轮换，旧表报废归档并联动更新营业户档').then(res => { if (res) onDone() })
   }
 
-  return <Modal title={`到期水表轮换 · ${row.meterCode}`} onClose={onClose} width={480} footer={<>
+  return <Modal title={`到期水表轮换 · ${row.meterCode}`} onClose={onClose} width={500} footer={<>
     <Btn onClick={onClose}>取消</Btn>
     <Btn kind="danger" loading={busy} onClick={submit}>确认轮换并报废旧表</Btn>
   </>}>
     <div style={{ marginBottom: 12, fontSize: 13 }}>
       户名：<b>{row.customerName || '--'}</b> · 上次抄见底度：<b style={NUM_STYLE}>{fmtN(row.lastReading, 2)}</b>
     </div>
-    <Field label="旧表拆表止度 (m³)" req><Input type="number" value={f.oldEndReading} onChange={v => set('oldEndReading', v)} /></Field>
+    <div className="biz-grid2">
+      <Field label="旧表止度 (m³)" hint="可选，提交后联动归档"><Input type="number" value={f.oldEndReading} onChange={v => set('oldEndReading', v)} /></Field>
+      <Field label="新表起度 (m³)" hint="可选，同步更新营业户档底度"><Input type="number" value={f.newInitReading} onChange={v => set('newInitReading', v)} /></Field>
+    </div>
     <Field label="替换新表号" req><Input value={f.newMeterCode} onChange={v => set('newMeterCode', v)} placeholder="如 WM-DN20-20261115" /></Field>
     <Field label="轮换备注"><Area value={f.note} onChange={v => set('note', v)} rows={2} /></Field>
   </Modal>
