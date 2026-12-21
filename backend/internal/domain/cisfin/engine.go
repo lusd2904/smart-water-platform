@@ -108,22 +108,6 @@ func (e *Engine) Reconcile(plantID uint, batchNo, bank string, lines []BankLine)
 			}
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				d = CollectionDetail{PlantID: plantID, BatchID: batch.ID, ChannelTxnNo: line.ChannelTxnNo, BillNo: line.BillNo, AccountNo: line.AccountNo, BankAmount: httputil.Round2(line.Amount), Status: "exception", Exception: "渠道交易号或账单号未匹配"}
-				var local CollectionDetail
-				q := tx.Where("plant_id = ? AND channel_txn_no = ? AND bill_no = ?", plantID, line.ChannelTxnNo, line.BillNo).First(&local)
-				if q.Error == nil {
-					d = local
-					d.BatchID = batch.ID
-					d.BankAmount = httputil.Round2(line.Amount)
-					if d.AccountNo != line.AccountNo {
-						d.Status, d.Exception = "exception", "户号不符"
-					} else if httputil.Round2(d.Amount) != d.BankAmount {
-						d.Status, d.Exception = "exception", "金额长短款差错"
-					} else {
-						d.Status, d.Exception = "matched", ""
-					}
-				} else {
-					d.Status, d.Exception = "exception", "渠道交易号或账单号未匹配"
-				}
 				if err := tx.Create(&d).Error; err != nil {
 					return err
 				}

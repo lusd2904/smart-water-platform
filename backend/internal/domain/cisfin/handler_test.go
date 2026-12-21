@@ -1,9 +1,17 @@
 package cisfin
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"net/http"
+	"net/http/httptest"
 	"swplatform/internal/httputil"
+	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
 	"testing"
 )
 
@@ -141,5 +149,172 @@ func TestReconcileRequiresBothKeysAndChecksAccountAndAmount(t *testing.T) {
 	_, rows, err = e.Reconcile(1, "BATCH-3", "测试银行", []BankLine{{ChannelTxnNo: "TX-1", BillNo: "WRONG", AccountNo: "A1", Amount: 12.34}})
 	if err != nil || len(rows) != 1 || rows[0].Status != "exception" {
 		t.Fatalf("missing bill match should enter exception queue: %#v %v", rows, err)
+	}
+}
+
+func TestPolishDemoDataEmptyAndIdempotent(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:cisfin-demo-empty?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasTable(&EInvoice{}) {
+		t.Fatal("empty database must not create cisfin tables")
+	}
+	if err := db.AutoMigrate(&model.Plant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasTable(&EInvoice{}) {
+		t.Fatal("plants table without rows must not create cisfin tables")
+	}
+	for i := 1; i <= 4; i++ {
+		if err := db.Create(&model.Plant{OrgID: uint(i), Name: fmt.Sprintf("演示厂站%d", i), Status: "active"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	models := []any{&EInvoice{}, &CollectionBatch{}, &CollectionDetail{}, &ClearingRule{}, &TariffHearing{}, &KeyUser{}, &AuditSignal{}}
+	counts := make([]int64, len(models))
+	for i, model := range models {
+		if err := db.Model(model).Count(&counts[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if counts[i] < 3 {
+			t.Fatalf("%T has %d demo rows", model, counts[i])
+		}
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	for i, model := range models {
+		var count int64
+		if err := db.Model(model).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != counts[i] {
+			t.Fatalf("%T demo data duplicated: before=%d after=%d", model, counts[i], count)
+		}
+	}
+}
+
+func TestHTTPRoutesCoverCisFinLifecycle(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	e := testEngine(t)
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{PlantIDs: []uint{1}}); c.Next() })
+	NewHandler(e.DB).Register(router.Group("/api/biz/t60-cis-fin"))
+	call := func(method, path string, body any) (int, map[string]any) {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		var result map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &result)
+		return w.Code, result
+	}
+	data := func(result map[string]any) map[string]any {
+		t.Helper()
+		out, ok := result["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("missing response data: %#v", result)
+		}
+		return out
+	}
+	if code, _ := call(http.MethodGet, "/api/biz/t60-cis-fin/overview", nil); code != 200 {
+		t.Fatalf("overview status %d", code)
+	}
+	code, result := call(http.MethodPost, "/api/biz/t60-cis-fin/einvoices", map[string]any{"plantId": 1, "accountNo": "户号一", "billNo": "账单一", "idempotencyKey": "http-key-1", "amount": 100, "taxAmount": 6})
+	if code != 200 {
+		t.Fatalf("invoice apply: %d %#v", code, result)
+	}
+	invoiceID := int(data(result)["id"].(float64))
+	code, _ = call(http.MethodPost, fmt.Sprintf("/api/biz/t60-cis-fin/einvoices/%d/issue", invoiceID), map[string]any{})
+	if code != 200 {
+		t.Fatalf("invoice issue status %d", code)
+	}
+	code, _ = call(http.MethodPost, fmt.Sprintf("/api/biz/t60-cis-fin/einvoices/%d/red", invoiceID), map[string]any{"amount": 99, "taxAmount": 6})
+	if code != 400 {
+		t.Fatalf("invalid red invoice status %d", code)
+	}
+	code, _ = call(http.MethodPost, fmt.Sprintf("/api/biz/t60-cis-fin/einvoices/%d/red", invoiceID), map[string]any{"amount": 100, "taxAmount": 6, "reason": "校验通过"})
+	if code != 200 {
+		t.Fatalf("red invoice status %d", code)
+	}
+	code, result = call(http.MethodPost, "/api/biz/t60-cis-fin/collections", map[string]any{"plantId": 1, "channelTxnNo": "渠道一", "billNo": "账单二", "accountNo": "户号二", "amount": 88})
+	if code != 200 {
+		t.Fatalf("collection registration: %d %#v", code, result)
+	}
+	collectionID := int(data(result)["id"].(float64))
+	code, _ = call(http.MethodPost, "/api/biz/t60-cis-fin/collections/reconcile", map[string]any{"plantId": 1, "batchNo": "对账批次HTTP", "bankName": "测试银行", "lines": []any{map[string]any{"channelTxnNo": "渠道一", "billNo": "账单二", "accountNo": "户号二", "amount": 88}}})
+	if code != 200 {
+		t.Fatalf("reconcile status %d", code)
+	}
+	refundPath := fmt.Sprintf("/api/biz/t60-cis-fin/collections/%d/refund-review", collectionID)
+	code, _ = call(http.MethodPost, refundPath, map[string]any{"applicant": "甲", "reviewer": "甲"})
+	if code != 400 {
+		t.Fatalf("same-person refund review status %d", code)
+	}
+	code, _ = call(http.MethodPost, refundPath, map[string]any{"applicant": "甲", "reviewer": "乙"})
+	if code != 200 {
+		t.Fatalf("refund review status %d", code)
+	}
+	code, result = call(http.MethodPost, "/api/biz/t60-cis-fin/tariff-hearings", map[string]any{"plantId": 1, "version": "听证HTTP-1", "oldRate": 2, "newRate": 2.5})
+	if code != 200 {
+		t.Fatalf("hearing creation: %d %#v", code, result)
+	}
+	hearingID := int(data(result)["id"].(float64))
+	advance := fmt.Sprintf("/api/biz/t60-cis-fin/tariff-hearings/%d/advance", hearingID)
+	code, _ = call(http.MethodPost, advance, map[string]any{"action": "activate"})
+	if code != 400 {
+		t.Fatalf("early activation status %d", code)
+	}
+	steps := []map[string]any{{"action": "hearing", "record": "居民代表参加听证"}, {"action": "public", "publicDays": 7}, {"action": "approve", "approver": "审批人"}, {"action": "activate"}}
+	for _, step := range steps {
+		code, _ = call(http.MethodPost, advance, step)
+		if code != 200 {
+			t.Fatalf("hearing workflow step %#v: %d", step, code)
+		}
+	}
+	code, result = call(http.MethodPost, "/api/biz/t60-cis-fin/tariff-hearings/preview", map[string]any{"oldRate": 2, "newRate": 2.5, "usage": 10})
+	if code != 200 || data(result)["delta"] != float64(5) {
+		t.Fatalf("preview response: %d %#v", code, result)
+	}
+	user := KeyUser{PlantID: 1, AccountNo: "重点户HTTP", SeasonalBaseline: 100, RecentUsage: 190, NightMinFlow: 2}
+	if err := e.DB.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, result = call(http.MethodPost, fmt.Sprintf("/api/biz/t60-cis-fin/key-users/%d/score", user.ID), map[string]any{})
+	if code != 200 {
+		t.Fatalf("AI score status %d %#v", code, result)
+	}
+	signalID := int(data(result)["id"].(float64))
+	verify := fmt.Sprintf("/api/biz/t60-cis-fin/audit-signals/%d/verify", signalID)
+	code, _ = call(http.MethodPost, verify, map[string]any{"fieldChecked": true, "reviewer": "复核员", "recoveryAmount": "12.5"})
+	if code != 400 {
+		t.Fatalf("string recovery amount should fail binding: %d", code)
+	}
+	code, _ = call(http.MethodPost, verify, map[string]any{"fieldChecked": false, "reviewer": "复核员", "recoveryAmount": 12.5})
+	if code != 400 {
+		t.Fatalf("unchecked field review should fail: %d", code)
+	}
+	code, _ = call(http.MethodPost, verify, map[string]any{"fieldChecked": true, "reviewer": "复核员", "recoveryAmount": 12.5})
+	if code != 200 {
+		t.Fatalf("verified recovery status %d", code)
+	}
+	var saved AuditSignal
+	if err := e.DB.First(&saved, signalID).Error; err != nil || saved.RecoveryAmount != 12.5 {
+		t.Fatalf("recovery amount was not persisted: %#v %v", saved, err)
 	}
 }
