@@ -39,7 +39,11 @@ func 测试数据库(t *testing.T) *gorm.DB {
 func 测试路由(db *gorm.DB, ids []uint) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{PlantIDs: ids}); c.Next() })
+	role := "user"
+	if ids == nil {
+		role = "admin"
+	}
+	r.Use(func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{Role: role, PlantIDs: ids}); c.Next() })
 	Register(r.Group("/biz/t64-smart-meter"), db)
 	return r
 }
@@ -115,6 +119,15 @@ func Test受限厂站范围拒绝越权(t *testing.T) {
 	if len(result["list"].([]any)) != 0 {
 		t.Fatalf("受限厂站查询返回范围外数据：%v", result)
 	}
+	gin.SetMode(gin.TestMode)
+	nilUser := gin.New()
+	nilUser.Use(func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{Role: "user", PlantIDs: nil}); c.Next() })
+	Register(nilUser.Group("/biz/t64-smart-meter"), db)
+	nilRes := 调用接口(t, nilUser, "GET", "/devices", nil, 200)
+	if len(nilRes["list"].([]any)) != 0 {
+		t.Fatalf("普通角色空厂站范围不应返回数据：%v", nilRes)
+	}
+	调用接口(t, nilUser, "POST", "/devices", map[string]any{"plantId": 8, "meterCode": "越权水表二号", "protocol": "4G", "dnMM": 20}, 403)
 }
 
 func Test演示数据逐表幂等(t *testing.T) {

@@ -34,7 +34,7 @@ export default function WaterSourceProtectOps() {
     await biz.put(path, close ? { enforceOrderNo: action.enforceOrderNo, verifyConclusion: action.verifyConclusion } : { releasedBy: action.releasedBy })
     setAction(null); st.reload()
   }, action.kind === 'close' ? '巡查问题已销号' : '污染事件已解封')
-  const openNew = () => setForm({ plantId: plantId || '', ...(tab === 'zones' ? { level: '二级', intakeStatus: '正常取水' } : tab === 'pollutions' ? { riskLevel: '中', chemical: '活性炭' } : {}) })
+  const openNew = () => setForm({ plantId: plantId || (plants[0]?.id ? String(plants[0].id) : ''), ...(tab === 'zones' ? { level: '二级', intakeStatus: '正常取水' } : tab === 'pollutions' ? { riskLevel: '中', chemical: '活性炭' } : {}) })
   const columns = tab === 'zones' ? [
     { k: 'name', t: '保护区名称', r: r => show(r.name) }, { k: 'level', t: '级别', r: r => show(r.level) },
     { k: 'plantId', t: '厂站', r: r => plants.find(p => p.id === r.plantId)?.name || '--' }, { k: 'intakeStatus', t: '取水状态', r: r => statusTag(r.intakeStatus) }, { k: 'areaMu', t: '面积（亩）', num: true, r: r => show(r.areaMu) },
@@ -50,7 +50,7 @@ export default function WaterSourceProtectOps() {
     <div className="biz-page-hd"><div><h2 className="biz-page-t">水源地保护与污染应急</h2><div className="biz-page-s">保护区巡查、污染处置、双人复检与取水恢复闭环</div></div></div>
     <div className="biz-stats"><Stat k="当前记录" v={st.loading ? '--' : rows.length} unit="条" tone="blue" /><Stat k="待处置事件" v={st.loading ? '--' : rows.filter(r => ['整改中', '待核查', '处置中'].includes(r.status)).length} unit="条" tone="orange" /><Stat k="高风险预警" v={st.loading ? '--' : rows.filter(r => r.riskLevel === '高').length} unit="条" tone="red" /></div>
     <Tabs value={tab} onChange={setTab} items={Object.entries(TABS).map(([k, n]) => ({ k, n }))} />
-    <FilterBar right={<><Btn onClick={st.reload}>刷新</Btn><Btn kind="pri" onClick={openNew}>新增记录</Btn></>}><PlantSelect all={false} plants={plants} value={plantId} onChange={setPlantId} /></FilterBar>
+    <FilterBar right={<><Btn onClick={st.reload}>刷新</Btn><Btn kind="pri" onClick={openNew}>新增记录</Btn></>}><PlantSelect plants={plants} value={plantId} onChange={setPlantId} /></FilterBar>
     <Card title={TABS[tab]}>{st.error && <div className="biz-alert biz-err">{st.error}</div>}<Table loading={st.loading} rows={rows} empty="当前范围暂无记录" columns={columns} /></Card>
     {form && <Modal title={'新增' + TABS[tab]} onClose={() => !busy && setForm(null)} footer={<><Btn disabled={busy} onClick={() => setForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>保存</Btn></>}>
       <Field label="所属厂站" req><PlantSelect all={false} plants={plants} value={String(form.plantId || '')} onChange={v => put('plantId', v)} /></Field>

@@ -27,7 +27,7 @@ func PolishDemoData(db *gorm.DB) error {
 	if err := seedIfEmpty(db, &SecurityCheck{}, []SecurityCheck{{PlantID: p, CheckNo: "安巡-001", AreaName: "加氯间周界", DualLockOK: true, FenceOK: true, CameraOK: true, Inspector: "值守员甲", Status: "合格"}, {PlantID: p, CheckNo: "安巡-002", AreaName: "危化品库入口", DualLockOK: false, FenceOK: true, CameraOK: true, Inspector: "值守员乙", Status: "待整改"}}); err != nil {
 		return err
 	}
-	if err := seedIfEmpty(db, &HazwasteManifest{}, []HazwasteManifest{{PlantID: p, ManifestNo: "危废联单-001", WasteName: "化验废液", WasteCode: "900-047-49", ReceiverName: "清源环保", SendWeightKg: 120, RecvWeightKg: 119.2, Creator: "化验员甲", Status: "待签收"}, {PlantID: p, ManifestNo: "危废联单-002", WasteName: "废机油", WasteCode: "900-249-08", ReceiverName: "清源环保", LicenseNo: "苏危废经字示例号", SendWeightKg: 80, RecvWeightKg: 82.5, Creator: "机修员甲", Status: "待签收"}}); err != nil {
+	if err := seedIfEmpty(db, &HazwasteManifest{}, []HazwasteManifest{{PlantID: p, ManifestNo: "危废联单-001", WasteName: "化验废液", WasteCode: "900-047-49", ReceiverName: "清源环保", SendWeightKg: 120, RecvWeightKg: 119.2, Creator: "化验员甲", Status: "待签收"}, {PlantID: p, ManifestNo: "危废联单-002", WasteName: "废机油", WasteCode: "900-249-08", ReceiverName: "清源环保", LicenseNo: "苏危废经字2026018号", SendWeightKg: 80, RecvWeightKg: 82.5, Creator: "机修员甲", Status: "待签收"}}); err != nil {
 		return err
 	}
 	if err := seedIfEmpty(db, &SentimentEvent{}, []SentimentEvent{{PlantID: p, EventNo: "舆情-001", Title: "供水服务咨询集中反馈", Level: "蓝色", Channel: "服务热线", Handler: "客服值班员", Status: "处置中"}, {PlantID: p, EventNo: "舆情-002", Title: "区域性供水异常网络关注", Level: "橙色", Channel: "网络平台", Handler: "值班负责人", Status: "处置中"}}); err != nil {

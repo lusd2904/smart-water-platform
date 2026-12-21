@@ -34,12 +34,16 @@ import (
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
+	"swplatform/internal/domain/pumphealth"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
+	"swplatform/internal/domain/smartmeter"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
+	"swplatform/internal/domain/waterlab"
 	"swplatform/internal/domain/waterloss"
+	"swplatform/internal/domain/watersafety"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -173,12 +177,16 @@ func main() {
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
+		{"pumphealth", pumphealth.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
+		{"smartmeter", smartmeter.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
+		{"waterlab", waterlab.EnsureSchema},
 		{"waterloss", waterloss.EnsureSchema},
+		{"watersafety", watersafety.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -348,6 +356,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T63PMZ压力管理FAVAD节水与MNF漏点闭环", waterloss.PolishDemoData},
 		{"T63SCADA四遥操作票防误联锁与强解审批", scadactrl.PolishDemoData},
 		{"T64管网开挖占道打压闭水与GIS移交", pipelineops.PolishDemoData},
+		{"T63水源地保护与突发污染双人复检解封", waterlab.PolishDemoData},
+		{"T64泵组风机ISO10816振动与效率PdM检修", pumphealth.PolishDemoData},
+		{"T64远传水表生命周期告警与原子换表", smartmeter.PolishDemoData},
+		{"T64厂站反恐安防危废偏差与舆情审签", watersafety.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

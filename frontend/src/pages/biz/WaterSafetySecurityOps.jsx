@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
-import { biz, useLoad, Table, Tabs, Select, Input, PlantSelect, Modal, Btn, Field, Area, Empty, toast } from './kit'
+import { biz, useLoad, usePlants, Table, Tabs, Select, Input, PlantSelect, Modal, Btn, Field, Area, toast } from './kit'
 
 const BASE = '/t64-water-safety'
 const TABS = [{ k: 'sec-checks', n: '反恐安防巡查' }, { k: 'hazwaste', n: '危废转移联单' }, { k: 'sentiments', n: '突发舆情' }, { k: 'drills', n: '反恐应急演练' }]
 const blank = { plantId: '', checkNo: '', areaName: '', inspector: '', dualLockOK: false, fenceOK: false, cameraOK: false }
 export default function WaterSafetySecurityOps() {
+ const plants = usePlants()
  const [tab, setTab] = useState(TABS[0].k), [plantId, setPlantId] = useState(''), [modal, setModal] = useState(null), [form, setForm] = useState(blank), [tick, setTick] = useState(0)
  const load = useLoad(() => biz.get(BASE + '/' + tab, { plantId }), [tab, plantId, tick])
  const rows = load.data?.list || []
@@ -27,10 +28,10 @@ export default function WaterSafetySecurityOps() {
   : [{ k: 'drillNo', t: '演练编号' }, { k: 'scenario', t: '演练场景' }, { k: 'participants', t: '参加人数', num: true }, { k: 'score', t: '评估分数', num: true }, { k: 'assessor', t: '评估人' }, { k: 'status', t: '状态' }]
  return <div className="biz-page">
   <h2 className="biz-page-t">厂站反恐安防与环境风险办理</h2>
-  <div className="biz-toolbar"><PlantSelect all={false} value={plantId} onChange={setPlantId} /><Btn kind="pri" onClick={() => { setForm({ ...blank, plantId }); setModal({ kind: '新增' }) }}>新增记录</Btn></div>
+  <div className="biz-toolbar"><PlantSelect plants={plants} value={plantId} onChange={setPlantId} /><Btn kind="pri" onClick={() => { const defPlant = plantId || (plants[0]?.id ? String(plants[0].id) : ''); setForm({ ...blank, plantId: defPlant }); setModal({ kind: '新增' }) }}>新增记录</Btn></div>
   <Tabs items={TABS} value={tab} onChange={setTab} />
   {load.error && <div className="biz-alert biz-err">加载失败：{load.error}</div>}
-  {!load.error && <Table columns={columns} rows={rows} loading={load.loading} empty={<Empty text="暂无办理记录" />} />}
+  {!load.error && <Table columns={columns} rows={rows} loading={load.loading} empty="暂无办理记录" />}
   {modal?.kind === '新增' && <Modal title="新增记录" onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" onClick={save}>保存</Btn></>}>
    <div className="biz-form"><Field label="所属厂站" req><PlantSelect all={false} value={form.plantId} onChange={v => change('plantId', v)} /></Field>
     {tab === 'sec-checks' && <><Field label="巡查编号" req><Input value={form.checkNo} onChange={v => change('checkNo', v)} /></Field><Field label="重点部位" req><Input value={form.areaName} onChange={v => change('areaName', v)} /></Field><Field label="巡查人" req><Input value={form.inspector} onChange={v => change('inspector', v)} /></Field>{['dualLockOK', 'fenceOK', 'cameraOK'].map(k => <Field key={k} label={{ dualLockOK: '双人双锁', fenceOK: '围界完好', cameraOK: '视频监控正常' }[k]}><Select value={form[k] ? '是' : '否'} onChange={v => change(k, v === '是')} options={['是', '否']} /></Field>)}</>}

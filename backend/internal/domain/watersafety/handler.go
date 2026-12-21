@@ -18,6 +18,7 @@ type Handler struct{ DB *gorm.DB }
 var handlerMu sync.Mutex
 
 func Register(g *gin.RouterGroup, db *gorm.DB) {
+	_ = EnsureSchema(db)
 	h := Handler{DB: db}
 	g.GET("/overview", h.overview)
 	g.GET("/sec-checks", h.listSecurity)

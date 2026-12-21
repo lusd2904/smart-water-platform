@@ -34,9 +34,18 @@ func fail(c *gin.Context, err error) {
 }
 
 func (h Handler) ids(c *gin.Context) []uint {
-	ids := mw.Get(c).PlantIDs
-	if ids != nil {
-		return ids
+	sc := mw.Get(c)
+	if sc == nil {
+		return nil
+	}
+	if sc.PlantIDs != nil {
+		return sc.PlantIDs
+	}
+	if !strings.EqualFold(strings.TrimSpace(sc.Role), "admin") {
+		return nil
+	}
+	if !h.DB.Migrator().HasTable("plants") {
+		return nil
 	}
 	var all []uint
 	if h.DB.WithContext(c.Request.Context()).Table("plants").Order("id").Pluck("id", &all).Error != nil {

@@ -196,7 +196,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t63-scada-ctrl/audits
 /api/biz/t64-pipeline-ops/excavations
 /api/biz/t64-pipeline-ops/pressure-tests
-/api/biz/t64-pipeline-ops/gis-intakes'
+/api/biz/t64-pipeline-ops/gis-intakes
+/api/biz/t63-source-protect/zones
+/api/biz/t63-source-protect/patrols
+/api/biz/t63-source-protect/pollutions
+/api/biz/t64-pump-health/profiles
+/api/biz/t64-pump-health/vib-samples
+/api/biz/t64-pump-health/overhaul-orders
+/api/biz/t64-smart-meter/devices
+/api/biz/t64-smart-meter/alerts
+/api/biz/t64-smart-meter/replace-orders
+/api/biz/t64-water-safety/sec-checks
+/api/biz/t64-water-safety/hazwaste
+/api/biz/t64-water-safety/sentiments'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then
