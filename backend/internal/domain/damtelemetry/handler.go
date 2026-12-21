@@ -216,12 +216,22 @@ func (h *Handler) listArchives(c *gin.Context) {
 }
 
 func (h *Handler) createSensor(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createSensorReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前操作人"))
 		return
 	}
 	row := DamSensor{
@@ -240,16 +250,21 @@ func (h *Handler) createSensor(c *gin.Context) {
 }
 
 func (h *Handler) createReading(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createReadingReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前监测读数操作人"))
 		return
 	}
@@ -272,6 +287,11 @@ func (h *Handler) createReading(c *gin.Context) {
 }
 
 func (h *Handler) closeAlarm(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
@@ -284,13 +304,8 @@ func (h *Handler) closeAlarm(c *gin.Context) {
 			return
 		}
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
-		return
-	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前销警复核人"))
 		return
 	}
@@ -303,16 +318,21 @@ func (h *Handler) closeAlarm(c *gin.Context) {
 }
 
 func (h *Handler) createArchive(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createArchiveReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前归档发起人"))
 		return
 	}
@@ -331,18 +351,18 @@ func (h *Handler) createArchive(c *gin.Context) {
 }
 
 func (h *Handler) lockArchive(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前归档审批人"))
 		return
 	}

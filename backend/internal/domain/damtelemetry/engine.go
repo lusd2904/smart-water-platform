@@ -46,7 +46,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -140,7 +143,7 @@ func CreateReading(db *gorm.DB, row *SensorReading, now time.Time) (*DamAlarm, e
 	if row.ReadingNo == "" {
 		return nil, invalid("读数单号不能为空")
 	}
-	if row.Operator == "" {
+	if row.OperatorUserID == 0 || row.Operator == "" {
 		return nil, invalid("无法识别当前监测读数操作人")
 	}
 	if !isFinite(row.Value) {
@@ -178,12 +181,20 @@ func CreateReading(db *gorm.DB, row *SensorReading, now time.Time) (*DamAlarm, e
 		}
 
 		if !row.Passed {
+			alarmID := row.ID
+			if sensor.LastAlarmID > alarmID {
+				alarmID = sensor.LastAlarmID
+			}
+			alarmAt := row.MeasuredAt.UTC()
+			if sensor.LastAlarmAt != nil && sensor.LastAlarmAt.UTC().After(alarmAt) {
+				alarmAt = sensor.LastAlarmAt.UTC()
+			}
 			up := httputil.ApplyPlantScope(tx.Model(&DamSensor{}), "plant_id", []uint{row.PlantID}).
 				Where("id = ? AND plant_id = ?", sensor.ID, row.PlantID).
 				Updates(map[string]any{
 					"status":        SensorStatusRedLocked,
-					"last_alarm_id": row.ID,
-					"last_alarm_at": *row.MeasuredAt,
+					"last_alarm_id": alarmID,
+					"last_alarm_at": &alarmAt,
 				})
 			if up.Error != nil {
 				return up.Error
@@ -228,7 +239,7 @@ func CloseAlarm(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewer
 	}
 	reviewer = strings.TrimSpace(reviewer)
 	closeNote = strings.TrimSpace(closeNote)
-	if reviewer == "" {
+	if reviewerID == 0 || reviewer == "" {
 		return nil, invalid("无法识别当前销警复核人")
 	}
 	if now.IsZero() {
@@ -268,11 +279,33 @@ func CloseAlarm(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewer
 		}
 
 		lastAt := sensor.LastAlarmAt.UTC()
-		var checkReading SensorReading
+		var latestAny SensorReading
 		err := httputil.ApplyPlantScope(tx.Model(&SensorReading{}), "plant_id", []uint{alarm.PlantID}).
-			Where("sensor_id = ? AND plant_id = ? AND is_manual_check = ? AND passed = ? AND measured_at > ? AND id > ?",
-				sensor.ID, alarm.PlantID, true, true, lastAt, sensor.LastAlarmID).
-			Order("id DESC").
+			Where("sensor_id = ? AND plant_id = ? AND measured_at > ? AND id > ?",
+				sensor.ID, alarm.PlantID, lastAt, sensor.LastAlarmID).
+			Order("measured_at DESC, id DESC").
+			First(&latestAny).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return invalid("缺少晚于红警锁定基线的人工合格复测记录，禁止销警")
+		}
+		if err != nil {
+			return err
+		}
+		if latestAny.MeasuredAt == nil || !latestAny.MeasuredAt.UTC().After(lastAt) || latestAny.ID <= sensor.LastAlarmID {
+			return invalid("最新监测记录未严格晚于最近红警锁定基线，禁止销警")
+		}
+		if isFuture(latestAny.MeasuredAt, now) {
+			return invalid("最新监测记录时间异常晚于当前时间，禁止销警")
+		}
+		if !latestAny.Passed {
+			return invalid("红警锁定后最新一次监测读数仍超红警阈值，禁止销警")
+		}
+
+		var checkReading SensorReading
+		err = httputil.ApplyPlantScope(tx.Model(&SensorReading{}), "plant_id", []uint{alarm.PlantID}).
+			Where("sensor_id = ? AND plant_id = ? AND is_manual_check = ? AND measured_at > ? AND id > ?",
+				sensor.ID, alarm.PlantID, true, lastAt, sensor.LastAlarmID).
+			Order("measured_at DESC, id DESC").
 			First(&checkReading).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return invalid("缺少晚于红警锁定基线的人工合格复测记录，禁止销警")
@@ -282,6 +315,12 @@ func CloseAlarm(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewer
 		}
 		if checkReading.MeasuredAt == nil || !checkReading.MeasuredAt.UTC().After(lastAt) || checkReading.ID <= sensor.LastAlarmID {
 			return invalid("人工合格复测记录未严格晚于最近红警锁定基线，禁止销警")
+		}
+		if isFuture(checkReading.MeasuredAt, now) {
+			return invalid("人工复测记录时间异常晚于当前时间，禁止销警")
+		}
+		if !checkReading.Passed {
+			return invalid("红警锁定后最新一次人工复测仍超红警阈值，禁止销警")
 		}
 		if sameActor(reviewerID, checkReading.OperatorUserID, reviewer, checkReading.Operator) {
 			return invalid("销警复核人与人工合格复测操作人必须为不同人员")
@@ -352,7 +391,7 @@ func CreateArchive(db *gorm.DB, row *QuarterArchive) error {
 	if row.ArchiveNo == "" {
 		return invalid("归档编号不能为空")
 	}
-	if row.Creator == "" {
+	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前归档发起人")
 	}
 
@@ -395,7 +434,7 @@ func LockArchive(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" {
+	if approverID == 0 || approver == "" {
 		return nil, invalid("无法识别当前归档审批人")
 	}
 	if now.IsZero() {
@@ -421,13 +460,26 @@ func LockArchive(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 			return invalid("归档双签审批人与归档发起人必须为不同人员")
 		}
 
-		var openAlarmCnt int64
-		if err := httputil.ApplyPlantScope(tx.Model(&DamAlarm{}), "plant_id", []uint{arch.PlantID}).
-			Where("plant_id = ? AND status = ?", arch.PlantID, AlarmStatusOpen).
-			Count(&openAlarmCnt).Error; err != nil {
+		// 互斥屏障：先按 id ASC 锁定同厂站全部测点（与 CreateReading 行锁互斥），再锁定读校验无活跃红警
+		var lockedSensors []DamSensor
+		if err := httputil.ApplyPlantScope(tx.Model(&DamSensor{}), "plant_id", []uint{arch.PlantID}).
+			Where("plant_id = ?", arch.PlantID).
+			Order("id ASC").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Find(&lockedSensors).Error; err != nil {
 			return err
 		}
-		if openAlarmCnt > 0 {
+
+		var openAlarms []DamAlarm
+		if err := httputil.ApplyPlantScope(tx.Model(&DamAlarm{}), "plant_id", []uint{arch.PlantID}).
+			Where("plant_id = ? AND status = ?", arch.PlantID, AlarmStatusOpen).
+			Order("id ASC").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Limit(1).
+			Find(&openAlarms).Error; err != nil {
+			return err
+		}
+		if len(openAlarms) > 0 {
 			return invalid("同厂站仍存在红警待核告警，禁止锁定季度安全归档")
 		}
 

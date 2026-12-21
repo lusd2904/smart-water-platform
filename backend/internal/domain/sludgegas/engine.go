@@ -40,7 +40,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -101,7 +104,7 @@ func CreateGasCheck(db *gorm.DB, row *GasQualityCheck, now time.Time) error {
 	if row.CheckNo == "" {
 		return invalid("检测单号不能为空")
 	}
-	if row.Checker == "" {
+	if row.CheckerUserID == 0 || row.Checker == "" {
 		return invalid("无法识别当前检测人")
 	}
 	if !isFinite(row.H2sPpm) || row.H2sPpm < 0 {
@@ -126,6 +129,9 @@ func CreateGasCheck(db *gorm.DB, row *GasQualityCheck, now time.Time) error {
 			First(&digester, "id = ? AND plant_id = ?", row.DigesterID, row.PlantID).Error; err != nil {
 			return err
 		}
+		if digester.Status == StatusDigesterMaint {
+			return invalid("消化池处于停机检修状态，禁止录入沼气脱硫检测")
+		}
 
 		row.ID = 0
 		row.Passed = row.H2sPpm <= digester.MaxH2sPpm && row.Ch4Pct >= digester.MinCh4Pct
@@ -134,12 +140,20 @@ func CreateGasCheck(db *gorm.DB, row *GasQualityCheck, now time.Time) error {
 		}
 
 		if !row.Passed {
+			tripID := row.ID
+			if digester.LastTripID > tripID {
+				tripID = digester.LastTripID
+			}
+			tripAt := *row.CheckedAt
+			if digester.LastTripAt != nil && digester.LastTripAt.After(tripAt) {
+				tripAt = *digester.LastTripAt
+			}
 			up := httputil.ApplyPlantScope(tx.Model(&BiogasDigester{}), "plant_id", []uint{row.PlantID}).
-				Where("id = ? AND plant_id = ?", digester.ID, row.PlantID).
+				Where("id = ? AND plant_id = ? AND status <> ?", digester.ID, row.PlantID, StatusDigesterMaint).
 				Updates(map[string]any{
 					"status":       StatusDigesterFlared,
-					"last_trip_id": row.ID,
-					"last_trip_at": row.CheckedAt,
+					"last_trip_id": tripID,
+					"last_trip_at": &tripAt,
 				})
 			if up.Error != nil {
 				return up.Error
@@ -169,7 +183,7 @@ func CreateChpRun(db *gorm.DB, row *ChpRunLog) error {
 	if !validPeriodMonth(row.PeriodMonth) {
 		return invalid("核算账期月份格式必须为 YYYY-MM")
 	}
-	if row.Operator == "" {
+	if row.OperatorUserID == 0 || row.Operator == "" {
 		return invalid("无法识别当前运行填报人")
 	}
 	if !isFinite(row.BiogasNm3) || row.BiogasNm3 <= 0 {
@@ -222,7 +236,7 @@ func VerifyChpRun(db *gorm.DB, id uint, plantIDs []uint, reviewer string, review
 		return forbidden("无权访问该厂站数据")
 	}
 	reviewer = strings.TrimSpace(reviewer)
-	if reviewer == "" {
+	if reviewerID == 0 || reviewer == "" {
 		return invalid("无法识别当前核销复核人")
 	}
 	if now.IsZero() {
@@ -277,7 +291,7 @@ func CreateResumeReq(db *gorm.DB, row *GasResumeReq) error {
 	if row.ResumeNo == "" || row.RectifyNote == "" {
 		return invalid("恢复单号与脱硫整改说明不能为空")
 	}
-	if row.Applicant == "" {
+	if row.ApplicantUserID == 0 || row.Applicant == "" {
 		return invalid("无法识别当前整改申请人")
 	}
 
@@ -289,6 +303,9 @@ func CreateResumeReq(db *gorm.DB, row *GasResumeReq) error {
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&digester, "id = ? AND plant_id = ?", row.DigesterID, row.PlantID).Error; err != nil {
 			return err
+		}
+		if digester.Status != StatusDigesterFlared {
+			return invalid("仅处于联锁切火炬状态的消化池允许提交恢复产气申请")
 		}
 
 		row.ID = 0
@@ -309,7 +326,7 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		return forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" {
+	if approverID == 0 || approver == "" {
 		return invalid("无法识别当前双签审批人")
 	}
 	if now.IsZero() {
@@ -345,22 +362,28 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			return invalid("缺少有效的切火炬联锁基线记录，无法校验复测时序")
 		}
 
-		var passCheck GasQualityCheck
+		var latestCheck GasQualityCheck
 		err := httputil.ApplyPlantScope(tx.Model(&GasQualityCheck{}), "plant_id", plantIDs).
-			Where("digester_id = ? AND plant_id = ? AND passed = ? AND checked_at > ? AND id > ?",
-				digester.ID, req.PlantID, true, *digester.LastTripAt, digester.LastTripID).
+			Where("digester_id = ? AND plant_id = ? AND checked_at > ? AND id > ?",
+				digester.ID, req.PlantID, *digester.LastTripAt, digester.LastTripID).
 			Order("checked_at DESC, id DESC").
-			First(&passCheck).Error
+			First(&latestCheck).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return invalid("未查到切火炬联锁之后的脱硫复测合格记录，禁止恢复产气")
 		}
 		if err != nil {
 			return err
 		}
-		if isFuture(passCheck.CheckedAt, now) {
+		if latestCheck.CheckedAt == nil || !latestCheck.CheckedAt.After(*digester.LastTripAt) || latestCheck.ID <= digester.LastTripID {
+			return invalid("脱硫复测记录未严格晚于切火炬联锁基线，禁止恢复产气")
+		}
+		if isFuture(latestCheck.CheckedAt, now) {
 			return invalid("合格复测记录时间异常晚于当前时间，禁止恢复产气")
 		}
-		if sameActor(approverID, passCheck.CheckerUserID, approver, passCheck.Checker) {
+		if !latestCheck.Passed {
+			return invalid("切火炬后最新一次脱硫复测未达标，禁止恢复产气")
+		}
+		if sameActor(approverID, latestCheck.CheckerUserID, approver, latestCheck.Checker) {
 			return invalid("复供双签审批人不得与合格复测检测人为同一人")
 		}
 

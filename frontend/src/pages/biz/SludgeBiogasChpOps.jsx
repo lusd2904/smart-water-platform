@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Table, Card, Stat,
   FilterBar, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT, thisMonth, toast,
@@ -27,6 +27,7 @@ const STATUS_TONE = {
 }
 
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 export default function SludgeBiogasChpOps() {
   const plants = usePlants()
@@ -82,13 +83,18 @@ export default function SludgeBiogasChpOps() {
   const openModal = kind => {
     const defaultPlant = String(plantId || plants[0]?.id || '')
     const scopedDigesters = digesters.filter(d => !defaultPlant || Number(d.plantId) === Number(defaultPlant))
+    const preferredDigester = kind === 'resume'
+      ? (scopedDigesters.find(d => d.status === '联锁切火炬') || scopedDigesters[0])
+      : kind === 'chp'
+        ? (scopedDigesters.find(d => d.status === '正常产气') || scopedDigesters[0])
+        : scopedDigesters[0]
     setForm({
       plantId: defaultPlant,
       digesterCode: '',
       digesterName: '',
       maxH2sPpm: '200',
       minCh4Pct: '55',
-      digesterId: scopedDigesters[0] ? String(scopedDigesters[0].id) : '',
+      digesterId: preferredDigester ? String(preferredDigester.id) : '',
       checkNo: '',
       h2sPpm: '80',
       ch4Pct: '62',
@@ -102,6 +108,24 @@ export default function SludgeBiogasChpOps() {
     })
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      const defPlant = String(plantId || plants[0]?.id || '')
+      if (!defPlant) return
+      const scoped = digesters.filter(d => Number(d.plantId) === Number(defPlant))
+      const preferred = modal === 'resume'
+        ? (scoped.find(d => d.status === '联锁切火炬') || scoped[0])
+        : modal === 'chp'
+          ? (scoped.find(d => d.status === '正常产气') || scoped[0])
+          : scoped[0]
+      setForm(prev => ({
+        ...prev,
+        plantId: defPlant,
+        digesterId: prev.digesterId || (preferred ? String(preferred.id) : ''),
+      }))
+    }
+  }, [modal, form.plantId, plants, plantId, digesters])
 
   const digesterOptions = useMemo(() => {
     const scoped = digesters.filter(d => !form.plantId || Number(d.plantId) === Number(form.plantId))
@@ -124,12 +148,22 @@ export default function SludgeBiogasChpOps() {
     }
     let ok
     if (modal === 'digester') {
+      const maxH2sPpm = parseReqNum(form.maxH2sPpm)
+      const minCh4Pct = parseReqNum(form.minCh4Pct)
+      if (!Number.isFinite(maxH2sPpm) || maxH2sPpm <= 0) {
+        toast.err('请填写大于 0 的硫化氢上限阈值')
+        return
+      }
+      if (!Number.isFinite(minCh4Pct) || minCh4Pct <= 0 || minCh4Pct > 100) {
+        toast.err('请填写 0~100 之间的甲烷最低含量阈值')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/digesters`, {
         plantId: p,
         digesterCode: form.digesterCode.trim(),
         digesterName: form.digesterName.trim(),
-        maxH2sPpm: Number(form.maxH2sPpm),
-        minCh4Pct: Number(form.minCh4Pct),
+        maxH2sPpm,
+        minCh4Pct,
       }), '厌氧消化池与沼气柜台账已登记')
     } else if (modal === 'check') {
       const did = Number(form.digesterId)
@@ -137,12 +171,22 @@ export default function SludgeBiogasChpOps() {
         toast.err('请选择所属厌氧消化池')
         return
       }
+      const h2sPpm = parseReqNum(form.h2sPpm)
+      const ch4Pct = parseReqNum(form.ch4Pct)
+      if (!Number.isFinite(h2sPpm) || h2sPpm < 0) {
+        toast.err('请填写有效的 H2S 实测浓度（不能留空或为负）')
+        return
+      }
+      if (!Number.isFinite(ch4Pct) || ch4Pct < 0 || ch4Pct > 100) {
+        toast.err('请填写 0~100 之间的 CH4 实测含量（不能留空）')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/gas-checks`, {
         plantId: p,
         digesterId: did,
         checkNo: form.checkNo.trim(),
-        h2sPpm: Number(form.h2sPpm),
-        ch4Pct: Number(form.ch4Pct),
+        h2sPpm,
+        ch4Pct,
       }), '沼气成分脱硫检测已录入')
     } else if (modal === 'chp') {
       const did = Number(form.digesterId)
@@ -150,14 +194,33 @@ export default function SludgeBiogasChpOps() {
         toast.err('请选择供气厌氧消化池')
         return
       }
+      const biogasNm3 = parseReqNum(form.biogasNm3)
+      const powerKwh = parseReqNum(form.powerKwh)
+      const heatGj = parseReqNum(form.heatGj)
+      if (!Number.isFinite(biogasNm3) || biogasNm3 <= 0) {
+        toast.err('请填写大于 0 的沼气消耗量')
+        return
+      }
+      if (!Number.isFinite(powerKwh) || powerKwh < 0) {
+        toast.err('请填写有效的并网发电量（不能留空或为负）')
+        return
+      }
+      if (!Number.isFinite(heatGj) || heatGj < 0) {
+        toast.err('请填写有效的余热回收量（不能留空或为负）')
+        return
+      }
+      if (powerKwh === 0 && heatGj === 0) {
+        toast.err('并网发电量与余热回收量不能同时为 0')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/chp-runs`, {
         plantId: p,
         digesterId: did,
         runNo: form.runNo.trim(),
         periodMonth: form.periodMonth.trim(),
-        biogasNm3: Number(form.biogasNm3),
-        powerKwh: Number(form.powerKwh),
-        heatGj: Number(form.heatGj),
+        biogasNm3,
+        powerKwh,
+        heatGj,
       }), 'CHP 热电并网运行记录已填报')
     } else if (modal === 'resume') {
       const did = Number(form.digesterId)
@@ -319,7 +382,7 @@ export default function SludgeBiogasChpOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, digesterId: '' }))}

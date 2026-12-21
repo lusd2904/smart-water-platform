@@ -79,26 +79,30 @@ func bizScope(c *gin.Context) *mw.Scope {
 	return sc
 }
 
-func (h *Handler) plantIDs(c *gin.Context) []uint {
+func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	sc := bizScope(c)
 	if sc == nil {
-		return nil
+		return nil, false
 	}
 	if strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil {
 		if h.DB == nil || !h.DB.Migrator().HasTable("plants") {
-			return nil
+			return []uint{}, true
 		}
 		var ids []uint
 		if err := h.DB.WithContext(c.Request.Context()).Model(&model.Plant{}).Order("id").Pluck("id", &ids).Error; err != nil {
-			return nil
+			return []uint{}, true
 		}
-		return ids
+		return ids, true
 	}
-	return sc.PlantIDs
+	if len(sc.PlantIDs) == 0 {
+		return []uint{}, true
+	}
+	return sc.PlantIDs, true
 }
 
 func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
-	return plantID > 0 && httputil.ContainsPlant(h.plantIDs(c), plantID)
+	ids, ok := h.plantIDs(c)
+	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -149,8 +153,8 @@ func parseID(c *gin.Context) (uint, error) {
 }
 
 func (h *Handler) query(c *gin.Context, m any, allowUnit, allowMonth bool) (*gorm.DB, error) {
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
+	ids, ok := h.plantIDs(c)
+	if !ok {
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids)
@@ -184,45 +188,52 @@ func (h *Handler) query(c *gin.Context, m any, allowUnit, allowMonth bool) (*gor
 	return q, nil
 }
 
-func listRows[T any](h *Handler, c *gin.Context, m any, out *[]T, allowUnit, allowMonth bool) {
+func listRows[T any](h *Handler, c *gin.Context, m any, allowUnit, allowMonth bool) {
 	q, err := h.query(c, m, allowUnit, allowMonth)
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": out})
+	resp.OK(c, gin.H{"list": rows})
 }
 
 func (h *Handler) listUnits(c *gin.Context) {
-	var rows []HydroUnit
-	listRows(h, c, &HydroUnit{}, &rows, false, false)
+	listRows[HydroUnit](h, c, &HydroUnit{}, false, false)
 }
 
 func (h *Handler) listEcoChecks(c *gin.Context) {
-	var rows []EcoFlowCheck
-	listRows(h, c, &EcoFlowCheck{}, &rows, true, false)
+	listRows[EcoFlowCheck](h, c, &EcoFlowCheck{}, true, false)
 }
 
 func (h *Handler) listGenerations(c *gin.Context) {
-	var rows []PowerGenBill
-	listRows(h, c, &PowerGenBill{}, &rows, true, true)
+	listRows[PowerGenBill](h, c, &PowerGenBill{}, true, true)
 }
 
 func (h *Handler) listResumes(c *gin.Context) {
-	var rows []UnitResumeReq
-	listRows(h, c, &UnitResumeReq{}, &rows, true, false)
+	listRows[UnitResumeReq](h, c, &UnitResumeReq{}, true, false)
 }
 
 func (h *Handler) createUnit(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createUnitReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前操作人"))
 		return
 	}
 	row := HydroUnit{
@@ -240,16 +251,21 @@ func (h *Handler) createUnit(c *gin.Context) {
 }
 
 func (h *Handler) createEcoCheck(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createEcoCheckReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前检测人"))
 		return
 	}
@@ -271,16 +287,21 @@ func (h *Handler) createEcoCheck(c *gin.Context) {
 }
 
 func (h *Handler) createGeneration(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createGenerationReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前结算经办人"))
 		return
 	}
@@ -302,18 +323,18 @@ func (h *Handler) createGeneration(c *gin.Context) {
 }
 
 func (h *Handler) verifyGeneration(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
-		return
-	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前核销复核人"))
 		return
 	}
@@ -322,11 +343,8 @@ func (h *Handler) verifyGeneration(c *gin.Context) {
 		return
 	}
 	var row PowerGenBill
-	q, err := h.query(c, &PowerGenBill{}, false, false)
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&PowerGenBill{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -334,16 +352,21 @@ func (h *Handler) verifyGeneration(c *gin.Context) {
 }
 
 func (h *Handler) createResume(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createResumeReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前复机申请人"))
 		return
 	}
@@ -363,18 +386,18 @@ func (h *Handler) createResume(c *gin.Context) {
 }
 
 func (h *Handler) approveResume(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
-		return
-	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前复机审批人"))
 		return
 	}
@@ -383,11 +406,8 @@ func (h *Handler) approveResume(c *gin.Context) {
 		return
 	}
 	var row UnitResumeReq
-	q, err := h.query(c, &UnitResumeReq{}, false, false)
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&UnitResumeReq{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

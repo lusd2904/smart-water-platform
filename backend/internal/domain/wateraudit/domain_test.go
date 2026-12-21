@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,11 +20,17 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
@@ -555,5 +562,146 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if err := ApproveCert(db, pendingCert.ID, []uint{pendingCert.PlantID}, "市节水办评审员", 8888, time.Now()); err != nil {
 		t.Fatalf("demo pending cert should pass all preconditions for dual-sign approval, got err: %v", err)
+	}
+
+	// 删除最小厂站后新增高 ID 厂站再重跑 PolishDemoData，基于 P%02d 主键不撞 1062 且幂等
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 9}, OrgID: 109, Name: "第三净水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := PolishDemoData(db); err != nil {
+			t.Fatalf("PolishDemoData after plant shift failed: %v", err)
+		}
+	}
+}
+
+func TestT79AuditRegressionsWaterAudit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	now := time.Now().Truncate(time.Second)
+
+	if err := db.Create(&model.User{Base: model.Base{ID: 701}, Username: "wa_u1", Name: "水务甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 702}, Username: "wa_u2", Name: "水务乙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P0-7: sameActor uid==0 fail-closed & 建单/双签拒绝 uid==0
+	if !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when uid == 0")
+	}
+	if err := CreatePlan(db, &BalancePlan{
+		PlantID: 1, PlanCode: "WA-UID0", PlanName: "匿名计划", PeriodMonth: "2026-04",
+		MaxLeakPct: 10, Creator: "匿名", CreatorUserID: 0,
+	}); err == nil {
+		t.Fatal("CreatePlan with uid==0 must be rejected")
+	}
+
+	// 2. P1-2: 0.001 舍入归零与 1e308 溢出拦截
+	if err := CreatePlan(db, &BalancePlan{
+		PlantID: 1, PlanCode: "WA-TINY", PlanName: "极小阈值", PeriodMonth: "2026-04",
+		MaxLeakPct: 0.001, Creator: "水务甲", CreatorUserID: 701,
+	}); err == nil {
+		t.Fatal("CreatePlan with MaxLeakPct=0.001 rounding to 0 must be rejected")
+	}
+	plan := seedPlan(t, db, 1, "WA-REG-PL1", 10.0)
+	if err := CreateBalance(db, &BalanceRecord{
+		PlantID: 1, PlanID: plan.ID, RecordNo: "WA-TINY-BAL",
+		SupplyM3: 0.001, BilledM3: 0, Operator: "水务甲", OperatorUserID: 701,
+	}, now); err == nil {
+		t.Fatal("CreateBalance with SupplyM3=0.001 rounding to 0 must be rejected")
+	}
+	if err := CreateBalance(db, &BalanceRecord{
+		PlantID: 1, PlanID: plan.ID, RecordNo: "WA-INF-BAL",
+		SupplyM3: 1e308, BilledM3: 0, Operator: "水务甲", OperatorUserID: 701,
+	}, now); err == nil {
+		t.Fatal("CreateBalance with SupplyM3=1e308 must be rejected")
+	}
+	if err := CreateBalance(db, &BalanceRecord{
+		PlantID: 1, PlanID: plan.ID, RecordNo: "WA-UID0-BAL",
+		SupplyM3: 1000, BilledM3: 950, Operator: "匿名", OperatorUserID: 0,
+	}, now); err == nil {
+		t.Fatal("CreateBalance with uid==0 must be rejected")
+	}
+
+	// 3. P1-3: 空范围写操作即使带畸形 JSON 或非法 ID 也必须优先返 403
+	rEmpty := gin.New()
+	gEmpty := rEmpty.Group("/api/biz/t79-water-audit", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 701, Role: "operator", PlantIDs: []uint{}})
+		c.Next()
+	})
+	Register(gEmpty, db)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/biz/t79-water-audit/plans", `{bad-json`},
+		{http.MethodPost, "/api/biz/t79-water-audit/balances", `{bad-json`},
+		{http.MethodPost, "/api/biz/t79-water-audit/leaks", `{bad-json`},
+		{http.MethodPut, "/api/biz/t79-water-audit/leaks/abc/close", `{bad-json`},
+		{http.MethodPost, "/api/biz/t79-water-audit/certs", `{bad-json`},
+		{http.MethodPut, "/api/biz/t79-water-audit/certs/abc/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 first, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 4. P0-1: PUT closeLeak & approveCert 带 ?plantId=abc 写后回读必须成功 200
+	if err := CreateBalance(db, &BalanceRecord{
+		PlantID: 1, PlanID: plan.ID, RecordNo: "WA-REG-BAL1",
+		SupplyM3: 10000, BilledM3: 9400, Operator: "第三方检测员", OperatorUserID: 703,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	leak := LeakRectify{
+		PlantID: 1, PlanID: plan.ID, LeakNo: "WA-REG-LK1",
+		LeakType: LeakTypePhysical, Location: "主干管", Creator: "水务甲", CreatorUserID: 701,
+	}
+	if err := CreateLeak(db, &leak); err != nil {
+		t.Fatal(err)
+	}
+	cert := SavingCert{
+		PlantID: 1, PlanID: plan.ID, CertNo: "WA-REG-CERT1",
+		Applicant: "水务甲", ApplicantUserID: 701,
+	}
+	if err := CreateCert(db, &cert); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloseLeak(db, leak.ID, []uint{1}, "水务乙", 0, "ok", now); err == nil {
+		t.Fatal("CloseLeak with uid==0 must be rejected")
+	}
+	if err := ApproveCert(db, cert.ID, []uint{1}, "水务乙", 0, now); err == nil {
+		t.Fatal("ApproveCert with uid==0 must be rejected")
+	}
+
+	r := gin.New()
+	g := r.Group("/api/biz/t79-water-audit", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 702, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(g, db)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t79-water-audit/leaks/%d/close?plantId=abc", leak.ID), bytes.NewBufferString(`{"reviewNote":"复核销号"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT closeLeak with ?plantId=abc expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t79-water-audit/certs/%d/approve?plantId=abc", cert.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approveCert with ?plantId=abc expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 }

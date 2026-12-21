@@ -42,13 +42,13 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%02d", i+1)
+			tag := fmt.Sprintf("P%02d", p.ID)
 
 			// 1. 待评定计划：最新测试合格 + 关联漏点已销号 + 待双签授牌评定单
 			planReadyCode := "WA-PLAN-" + tag + "-01"
 			var planReady BalancePlan
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND plan_code = ?", p.ID, planReadyCode).
+				Where("plan_code = ?", planReadyCode).
 				Attrs(BalancePlan{
 					PlantID:       p.ID,
 					PlanCode:      planReadyCode,
@@ -66,7 +66,7 @@ func PolishDemoData(db *gorm.DB) error {
 			balPassNo := "WA-BAL-" + tag + "-01"
 			var balPass BalanceRecord
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND record_no = ?", p.ID, balPassNo).
+				Where("record_no = ?", balPassNo).
 				Attrs(BalanceRecord{
 					PlantID:        p.ID,
 					PlanID:         planReady.ID,
@@ -87,7 +87,7 @@ func PolishDemoData(db *gorm.DB) error {
 			leakClosedNo := "WA-LEAK-" + tag + "-01"
 			var leakClosed LeakRectify
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND leak_no = ?", p.ID, leakClosedNo).
+				Where("leak_no = ?", leakClosedNo).
 				Attrs(LeakRectify{
 					PlantID:        p.ID,
 					PlanID:         planReady.ID,
@@ -109,7 +109,7 @@ func PolishDemoData(db *gorm.DB) error {
 			certNo := "WA-CERT-" + tag + "-01"
 			var cert SavingCert
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND cert_no = ?", p.ID, certNo).
+				Where("cert_no = ?", certNo).
 				Attrs(SavingCert{
 					PlantID:         p.ID,
 					PlanID:          planReady.ID,
@@ -126,7 +126,7 @@ func PolishDemoData(db *gorm.DB) error {
 			planRectCode := "WA-PLAN-" + tag + "-02"
 			var planRect BalancePlan
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND plan_code = ?", p.ID, planRectCode).
+				Where("plan_code = ?", planRectCode).
 				Attrs(BalancePlan{
 					PlantID:       p.ID,
 					PlanCode:      planRectCode,
@@ -144,7 +144,7 @@ func PolishDemoData(db *gorm.DB) error {
 			balFailNo := "WA-BAL-" + tag + "-02"
 			var balFail BalanceRecord
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND record_no = ?", p.ID, balFailNo).
+				Where("record_no = ?", balFailNo).
 				Attrs(BalanceRecord{
 					PlantID:        p.ID,
 					PlanID:         planRect.ID,
@@ -165,7 +165,7 @@ func PolishDemoData(db *gorm.DB) error {
 			leakOpenNo := "WA-LEAK-" + tag + "-02"
 			var leakOpen LeakRectify
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND leak_no = ?", p.ID, leakOpenNo).
+				Where("leak_no = ?", leakOpenNo).
 				Attrs(LeakRectify{
 					PlantID:       p.ID,
 					PlanID:        planRect.ID,

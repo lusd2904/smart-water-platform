@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Table, Card, Stat,
   FilterBar, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT, thisMonth, toast,
@@ -27,6 +27,7 @@ const STATUS_TONE = {
 }
 
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 export default function HydroEcoPowerOps() {
   const plants = usePlants()
@@ -104,6 +105,24 @@ export default function HydroEcoPowerOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      const defPlant = String(plantId || plants[0]?.id || '')
+      if (!defPlant) return
+      const scoped = units.filter(u => Number(u.plantId) === Number(defPlant))
+      const preferred = modal === 'resume'
+        ? (scoped.find(u => u.status === '生态红线锁机') || scoped[0])
+        : modal === 'generation'
+          ? (scoped.find(u => u.status === '正常发电') || scoped[0])
+          : scoped[0]
+      setForm(prev => ({
+        ...prev,
+        plantId: defPlant,
+        unitId: prev.unitId || (preferred ? String(preferred.id) : ''),
+      }))
+    }
+  }, [modal, form.plantId, plants, plantId, units])
+
   const unitOptions = useMemo(() => {
     const scoped = units.filter(u => !form.plantId || Number(u.plantId) === Number(form.plantId))
     return [
@@ -118,8 +137,8 @@ export default function HydroEcoPowerOps() {
   }
 
   const estSettleYuan = useMemo(() => {
-    const kwh = Number(form.genKwh)
-    const tariff = Number(form.tariffYuan)
+    const kwh = parseReqNum(form.genKwh)
+    const tariff = parseReqNum(form.tariffYuan)
     if (!Number.isFinite(kwh) || !Number.isFinite(tariff) || kwh <= 0 || tariff <= 0) return 0
     return Math.round(kwh * tariff * 100) / 100
   }, [form.genKwh, form.tariffYuan])
@@ -132,12 +151,22 @@ export default function HydroEcoPowerOps() {
     }
     let ok
     if (modal === 'unit') {
+      const ratedKw = parseReqNum(form.ratedKw)
+      const minEcoFlowM3s = parseReqNum(form.minEcoFlowM3s)
+      if (!Number.isFinite(ratedKw) || ratedKw <= 0) {
+        toast.err('请填写大于 0 的额定装机功率')
+        return
+      }
+      if (!Number.isFinite(minEcoFlowM3s) || minEcoFlowM3s <= 0) {
+        toast.err('请填写大于 0 的最小生态基流红线')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/units`, {
         plantId: p,
         unitCode: form.unitCode.trim(),
         unitName: form.unitName.trim(),
-        ratedKw: Number(form.ratedKw),
-        minEcoFlowM3s: Number(form.minEcoFlowM3s),
+        ratedKw,
+        minEcoFlowM3s,
       }), '生态水电机组已登记')
     } else if (modal === 'check') {
       const uid = Number(form.unitId)
@@ -145,11 +174,16 @@ export default function HydroEcoPowerOps() {
         toast.err('请选择检测机组')
         return
       }
+      const actualFlowM3s = parseReqNum(form.actualFlowM3s)
+      if (!Number.isFinite(actualFlowM3s) || actualFlowM3s < 0) {
+        toast.err('请填写有效的实测下泄流量（不能留空或为负）')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/eco-checks`, {
         plantId: p,
         unitId: uid,
         checkNo: form.checkNo.trim(),
-        actualFlowM3s: Number(form.actualFlowM3s),
+        actualFlowM3s,
       }), '生态基流检测已登记')
     } else if (modal === 'generation') {
       const uid = Number(form.unitId)
@@ -157,13 +191,23 @@ export default function HydroEcoPowerOps() {
         toast.err('请选择发电结算机组')
         return
       }
+      const genKwh = parseReqNum(form.genKwh)
+      const tariffYuan = parseReqNum(form.tariffYuan)
+      if (!Number.isFinite(genKwh) || genKwh <= 0) {
+        toast.err('请填写大于 0 的上网发电量')
+        return
+      }
+      if (!Number.isFinite(tariffYuan) || tariffYuan <= 0) {
+        toast.err('请填写大于 0 的上网电价')
+        return
+      }
       ok = await run(() => biz.post(`${BASE}/generations`, {
         plantId: p,
         unitId: uid,
         periodMonth: form.periodMonth.trim(),
         billNo: form.billNo.trim(),
-        genKwh: Number(form.genKwh),
-        tariffYuan: Number(form.tariffYuan),
+        genKwh,
+        tariffYuan,
       }), '上网发电量与电费结算单已创建')
     } else if (modal === 'resume') {
       const uid = Number(form.unitId)
@@ -323,7 +367,7 @@ export default function HydroEcoPowerOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, unitId: '' }))}

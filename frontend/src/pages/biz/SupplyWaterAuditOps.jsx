@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Card, Stat, Tabs, Table, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT, thisMonth,
@@ -31,6 +31,8 @@ const STATUS_TONE = {
   已销号: 'green',
   已授牌: 'green',
 }
+
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 function renderStatus(v) {
   return <Tag c={STATUS_TONE[v] || 'gray'}>{STATUS_LABEL[v] || '其他状态'}</Tag>
@@ -103,6 +105,14 @@ export default function SupplyWaterAuditOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      const defPlant = String(plantId || plants[0]?.id || '')
+      if (!defPlant) return
+      setForm(prev => ({ ...prev, plantId: defPlant }))
+    }
+  }, [modal, form.plantId, plants, plantId])
+
   const openCloseModal = row => {
     setCloseTarget(row)
     setReviewNote('')
@@ -152,33 +162,63 @@ export default function SupplyWaterAuditOps() {
     }
     let ok = false
     if (modal === 'plan') {
+      const maxLeakPct = parseReqNum(form.maxLeakPct)
+      if (!Number.isFinite(maxLeakPct) || maxLeakPct <= 0 || maxLeakPct > 100) {
+        toast.err('请填写 (0, 100] 区间内的控制漏损率上限')
+        return
+      }
       ok = await run(() => biz.post(`${API}/plans`, {
         plantId: pid,
         planCode: form.planCode,
         planName: form.planName,
         periodMonth: form.periodMonth,
-        maxLeakPct: Number(form.maxLeakPct),
+        maxLeakPct,
       }), '水平衡测试计划已登记')
     } else if (modal === 'balance') {
+      const planIdNum = Number(form.planId)
+      if (!planIdNum) {
+        toast.err('请选择关联水平衡测试计划')
+        return
+      }
+      const supplyM3 = parseReqNum(form.supplyM3)
+      const billedM3 = parseReqNum(form.billedM3)
+      if (!Number.isFinite(supplyM3) || supplyM3 <= 0) {
+        toast.err('请填写大于 0 的供水量')
+        return
+      }
+      if (!Number.isFinite(billedM3) || billedM3 < 0 || billedM3 > supplyM3) {
+        toast.err('请填写有效的售水量（不能留空，且需在 0 至供水量之间）')
+        return
+      }
       ok = await run(() => biz.post(`${API}/balances`, {
         plantId: pid,
-        planId: Number(form.planId),
+        planId: planIdNum,
         recordNo: form.recordNo,
-        supplyM3: Number(form.supplyM3),
-        billedM3: Number(form.billedM3),
+        supplyM3,
+        billedM3,
       }), '供售水漏损核算已提交')
     } else if (modal === 'leak') {
+      const planIdNum = Number(form.planId)
+      if (!planIdNum) {
+        toast.err('请选择关联水平衡测试计划')
+        return
+      }
       ok = await run(() => biz.post(`${API}/leaks`, {
         plantId: pid,
-        planId: Number(form.planId),
+        planId: planIdNum,
         leakNo: form.leakNo,
         leakType: form.leakType,
         location: form.location,
       }), '漏点整改单已登记')
     } else if (modal === 'cert') {
+      const planIdNum = Number(form.planId)
+      if (!planIdNum) {
+        toast.err('请选择关联水平衡测试计划')
+        return
+      }
       ok = await run(() => biz.post(`${API}/certs`, {
         plantId: pid,
-        planId: Number(form.planId),
+        planId: planIdNum,
         certNo: form.certNo,
       }), '节水型水厂评定申请已提交')
     }
@@ -339,7 +379,7 @@ export default function SupplyWaterAuditOps() {
         >
           <Field label="所属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, planId: '' }))}

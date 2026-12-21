@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,11 +20,17 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
@@ -620,5 +627,188 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if _, err := LockArchive(db, pendArch.ID, []uint{1}, "值班总工", 8801, time.Now().UTC()); err != nil {
 		t.Fatalf("demo pending archive should be legally lockable after alarm close, got err: %v", err)
+	}
+
+	// 删除最小厂站后新增高 ID 厂站再重跑 PolishDemoData，基于 P%02d 主键不撞 1062 且幂等
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 6}, OrgID: 106, Name: "云峰水库大坝监测站"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := PolishDemoData(db); err != nil {
+			t.Fatalf("PolishDemoData after plant shift failed: %v", err)
+		}
+	}
+}
+
+func TestT79AuditRegressionsDamTelemetry(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := db.Create(&model.User{Base: model.Base{ID: 601}, Username: "dt_u1", Name: "监测甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 602}, Username: "dt_u2", Name: "主管乙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	s := seedSensor(t, db, 1, "DT-REG-S1", 20, 40)
+
+	// 1. P0-7: sameActor uid==0 fail-closed & 建单/双签拒绝 uid==0
+	if !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when uid == 0")
+	}
+	if _, err := CreateReading(db, &SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-UID0-R1", Value: 15,
+		Operator: "匿名", OperatorUserID: 0,
+	}, now); err == nil {
+		t.Fatal("CreateReading with uid==0 must be rejected")
+	}
+	if err := CreateArchive(db, &QuarterArchive{
+		PlantID: 1, Quarter: "2026-Q3", ArchiveNo: "DT-UID0-ARC",
+		Creator: "匿名", CreatorUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateArchive with uid==0 must be rejected")
+	}
+
+	// 2. P1-3: 空范围写操作即使传畸形 JSON 或非法 ID 也必须优先返回 403
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 601, Role: "operator", PlantIDs: []uint{}})
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/biz/t79-dam-telemetry/sensors", `{bad-json`},
+		{http.MethodPost, "/api/biz/t79-dam-telemetry/readings", `{bad-json`},
+		{http.MethodPut, "/api/biz/t79-dam-telemetry/alarms/abc/close", `{bad-json`},
+		{http.MethodPost, "/api/biz/t79-dam-telemetry/archives", `{bad-json`},
+		{http.MethodPut, "/api/biz/t79-dam-telemetry/archives/abc/lock", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 first, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 3. P0-7: 单调锁基线防倒退 & 复检合格后再次超标拦销警
+	tLate := now.Add(-5 * time.Minute)
+	alm1, err := CreateReading(db, &SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-MONO-LATE", Value: 52,
+		MeasuredAt: &tLate, Operator: "监测甲", OperatorUserID: 601,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tEarly := now.Add(-15 * time.Minute)
+	alm2, err := CreateReading(db, &SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-MONO-EARLY", Value: 55,
+		MeasuredAt: &tEarly, Operator: "监测甲", OperatorUserID: 601,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotS DamSensor
+	if err := db.First(&gotS, s.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotS.LastAlarmAt == nil || !gotS.LastAlarmAt.UTC().Equal(tLate) {
+		t.Fatalf("LastAlarmAt must remain monotonic %v, got %v", tLate, gotS.LastAlarmAt)
+	}
+	if gotS.LastAlarmID != alm2.ReadingID {
+		t.Fatalf("LastAlarmID expected %d, got %d", alm2.ReadingID, gotS.LastAlarmID)
+	}
+
+	// 锁后人工合格复测 + 更晚再次超标读数 -> 拦截销警
+	tManPass1 := tLate.Add(time.Minute)
+	if _, err := CreateReading(db, &SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-MAN-PASS-1", Value: 25, IsManualCheck: true,
+		MeasuredAt: &tManPass1, Operator: "巡检丙", OperatorUserID: 603,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	tFailAgain := tLate.Add(2 * time.Minute)
+	if err := db.Create(&SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-FAIL-AGAIN", Value: 49, IsManualCheck: false,
+		Passed: false, MeasuredAt: &tFailAgain, Operator: "自动遥测", OperatorUserID: 609,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CloseAlarm(db, alm1.ID, []uint{1}, "主管乙", 602, "尝试销警", now); err == nil {
+		t.Fatal("latest post-lock failed reading must block CloseAlarm")
+	}
+
+	// 再次人工合格复测（tLate+3m）-> uid==0 拦截，HTTP 带 ?plantId=abc 销警与锁档成功
+	tManPass2 := tLate.Add(3 * time.Minute)
+	if _, err := CreateReading(db, &SensorReading{
+		PlantID: 1, SensorID: s.ID, ReadingNo: "DT-MAN-PASS-2", Value: 22, IsManualCheck: true,
+		MeasuredAt: &tManPass2, Operator: "巡检丙", OperatorUserID: 603,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CloseAlarm(db, alm1.ID, []uint{1}, "主管乙", 0, "ok", now); err == nil {
+		t.Fatal("CloseAlarm with uid==0 must be rejected")
+	}
+
+	r := newTestRouter(db, &mw.Scope{UserID: 602, Role: "operator", PlantIDs: []uint{1}})
+	for _, aid := range []uint{alm1.ID, alm2.ID} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t79-dam-telemetry/alarms/%d/close?plantId=abc", aid), bytes.NewBufferString(`{"closeNote":"复测销警"}`))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT closeAlarm %d with ?plantId=abc expected 200, got %d: %s", aid, w.Code, w.Body.String())
+		}
+	}
+
+	// 4. P0-6: 并发锁档与超标读数互斥验证（绝不允许出现已锁定归档同时存在活跃红警的不一致状态，或锁定前有红警必被拦截）
+	arch := QuarterArchive{
+		PlantID: 1, Quarter: "2026-Q3", ArchiveNo: "DT-MUTEX-ARC",
+		Creator: "监测甲", CreatorUserID: 601,
+	}
+	if err := CreateArchive(db, &arch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockArchive(db, arch.ID, []uint{1}, "主管乙", 0, now); err == nil {
+		t.Fatal("LockArchive with uid==0 must be rejected")
+	}
+
+	var wg sync.WaitGroup
+	var lockErr error
+	var readErr error
+	var createdAlm *DamAlarm
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		createdAlm, readErr = CreateReading(db, &SensorReading{
+			PlantID: 1, SensorID: s.ID, ReadingNo: "DT-MUTEX-RED", Value: 66,
+			Operator: "监测甲", OperatorUserID: 601,
+		}, now.Add(time.Second))
+	}()
+	go func() {
+		defer wg.Done()
+		_, lockErr = LockArchive(db, arch.ID, []uint{1}, "主管乙", 602, now.Add(time.Second))
+	}()
+	wg.Wait()
+	if readErr != nil || createdAlm == nil {
+		t.Fatalf("concurrent red reading failed: err=%v alm=%v", readErr, createdAlm)
+	}
+	// 如果 CreateReading 先拿锁写完红警，LockArchive 必须返回错误；如果 LockArchive 先拿锁完成锁档，则 LockArchive 时无红警（事后红警允许）
+	var finalArch QuarterArchive
+	if err := db.First(&finalArch, arch.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lockErr == nil {
+		if finalArch.Status != ArchiveStatusLocked || finalArch.OpenAlarmCount != 0 {
+			t.Fatalf("locked archive unexpected state: %+v", finalArch)
+		}
+	} else {
+		if finalArch.Status != ArchiveStatusPending {
+			t.Fatalf("failed lock must leave archive pending, got %+v", finalArch)
+		}
 	}
 }

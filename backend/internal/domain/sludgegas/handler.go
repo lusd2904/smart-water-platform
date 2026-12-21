@@ -78,26 +78,30 @@ func bizScope(c *gin.Context) *mw.Scope {
 	return sc
 }
 
-func (h *Handler) plantIDs(c *gin.Context) []uint {
+func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	sc := bizScope(c)
 	if sc == nil {
-		return nil
+		return nil, false
 	}
 	if strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil {
 		if h.DB == nil || !h.DB.Migrator().HasTable("plants") {
-			return nil
+			return []uint{}, true
 		}
 		var ids []uint
 		if err := h.DB.WithContext(c.Request.Context()).Model(&model.Plant{}).Order("id").Pluck("id", &ids).Error; err != nil {
-			return nil
+			return []uint{}, true
 		}
-		return ids
+		return ids, true
 	}
-	return sc.PlantIDs
+	if len(sc.PlantIDs) == 0 {
+		return []uint{}, true
+	}
+	return sc.PlantIDs, true
 }
 
 func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
-	return plantID > 0 && httputil.ContainsPlant(h.plantIDs(c), plantID)
+	ids, ok := h.plantIDs(c)
+	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -113,6 +117,20 @@ func (h *Handler) actor(c *gin.Context) (uint, string) {
 	return a.UserID, name
 }
 
+func isDuplicateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "error 1062") ||
+		strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key")
+}
+
 func fail(c *gin.Context, err error) {
 	code, msg := http.StatusInternalServerError, "数据库操作失败"
 	var re requestError
@@ -120,6 +138,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isDuplicateErr(err) {
+		code, msg = http.StatusConflict, "编码或单号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -146,8 +166,8 @@ func parseID(c *gin.Context) (uint, error) {
 }
 
 func (h *Handler) query(c *gin.Context, m any, withDigester, withPeriod bool) (*gorm.DB, error) {
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
+	ids, ok := h.plantIDs(c)
+	if !ok {
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids)
@@ -181,45 +201,52 @@ func (h *Handler) query(c *gin.Context, m any, withDigester, withPeriod bool) (*
 	return q, nil
 }
 
-func listRows[T any](h *Handler, c *gin.Context, m any, withDigester, withPeriod bool, out *[]T) {
+func listRows[T any](h *Handler, c *gin.Context, m any, withDigester, withPeriod bool) {
 	q, err := h.query(c, m, withDigester, withPeriod)
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": out})
+	resp.OK(c, gin.H{"list": rows})
 }
 
 func (h *Handler) listDigesters(c *gin.Context) {
-	var rows []BiogasDigester
-	listRows(h, c, &BiogasDigester{}, false, false, &rows)
+	listRows[BiogasDigester](h, c, &BiogasDigester{}, false, false)
 }
 
 func (h *Handler) listGasChecks(c *gin.Context) {
-	var rows []GasQualityCheck
-	listRows(h, c, &GasQualityCheck{}, true, false, &rows)
+	listRows[GasQualityCheck](h, c, &GasQualityCheck{}, true, false)
 }
 
 func (h *Handler) listChpRuns(c *gin.Context) {
-	var rows []ChpRunLog
-	listRows(h, c, &ChpRunLog{}, true, true, &rows)
+	listRows[ChpRunLog](h, c, &ChpRunLog{}, true, true)
 }
 
 func (h *Handler) listResumes(c *gin.Context) {
-	var rows []GasResumeReq
-	listRows(h, c, &GasResumeReq{}, true, false, &rows)
+	listRows[GasResumeReq](h, c, &GasResumeReq{}, true, false)
 }
 
 func (h *Handler) createDigester(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createDigesterReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前操作人"))
 		return
 	}
 	row := BiogasDigester{
@@ -237,16 +264,21 @@ func (h *Handler) createDigester(c *gin.Context) {
 }
 
 func (h *Handler) createGasCheck(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createGasCheckReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前检测人"))
 		return
 	}
@@ -269,16 +301,21 @@ func (h *Handler) createGasCheck(c *gin.Context) {
 }
 
 func (h *Handler) createChpRun(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createChpRunReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前运行填报人"))
 		return
 	}
@@ -301,19 +338,19 @@ func (h *Handler) createChpRun(c *gin.Context) {
 }
 
 func (h *Handler) verifyChpRun(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前核销复核人"))
-		return
-	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	if err = VerifyChpRun(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
@@ -321,11 +358,8 @@ func (h *Handler) verifyChpRun(c *gin.Context) {
 		return
 	}
 	var row ChpRunLog
-	q, err := h.query(c, &ChpRunLog{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ChpRunLog{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -333,16 +367,21 @@ func (h *Handler) verifyChpRun(c *gin.Context) {
 }
 
 func (h *Handler) createResume(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createResumeReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前整改申请人"))
 		return
 	}
@@ -362,19 +401,19 @@ func (h *Handler) createResume(c *gin.Context) {
 }
 
 func (h *Handler) approveResume(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前双签审批人"))
-		return
-	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	if err = ApproveResumeReq(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
@@ -382,11 +421,8 @@ func (h *Handler) approveResume(c *gin.Context) {
 		return
 	}
 	var row GasResumeReq
-	q, err := h.query(c, &GasResumeReq{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&GasResumeReq{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

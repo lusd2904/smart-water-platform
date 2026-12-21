@@ -46,8 +46,16 @@ func isFuture(t *time.Time, now time.Time) bool {
 	return t != nil && t.After(now.Add(time.Minute))
 }
 
+const (
+	maxGenKwh     = 1e12
+	maxTariffYuan = 1e6
+)
+
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -114,7 +122,7 @@ func CreateEcoCheck(db *gorm.DB, row *EcoFlowCheck, now time.Time) error {
 	if row.PlantID == 0 || row.UnitID == 0 || row.CheckNo == "" {
 		return invalid("归属厂站、机组与检测单号均为必填")
 	}
-	if row.Checker == "" {
+	if row.CheckerUserID == 0 || row.Checker == "" {
 		return invalid("无法识别当前检测人")
 	}
 	if !finite(row.ActualFlowM3s) || row.ActualFlowM3s < 0 {
@@ -151,12 +159,20 @@ func CreateEcoCheck(db *gorm.DB, row *EcoFlowCheck, now time.Time) error {
 		}
 
 		if !row.Passed {
+			lockID := row.ID
+			if unit.LastLockID > lockID {
+				lockID = unit.LastLockID
+			}
+			lockAt := row.CheckedAt.UTC()
+			if unit.LastLockAt != nil && unit.LastLockAt.UTC().After(lockAt) {
+				lockAt = unit.LastLockAt.UTC()
+			}
 			up := httputil.ApplyPlantScope(tx.Model(&HydroUnit{}), "plant_id", []uint{row.PlantID}).
 				Where("id = ? AND plant_id = ?", unit.ID, row.PlantID).
 				Updates(map[string]any{
 					"status":       StatusUnitLocked,
-					"last_lock_id": row.ID,
-					"last_lock_at": row.CheckedAt,
+					"last_lock_id": lockID,
+					"last_lock_at": &lockAt,
 				})
 			if up.Error != nil {
 				return up.Error
@@ -180,14 +196,22 @@ func CreateGeneration(db *gorm.DB, row *PowerGenBill) error {
 	if row.PlantID == 0 || row.UnitID == 0 || row.BillNo == "" || !validPeriodMonth(row.PeriodMonth) {
 		return invalid("归属厂站、机组、结算单号与结算月份（YYYY-MM）均为必填")
 	}
-	if row.Operator == "" {
+	if row.OperatorUserID == 0 || row.Operator == "" {
 		return invalid("无法识别当前结算经办人")
 	}
-	if !finite(row.GenKwh) || row.GenKwh <= 0 {
-		return invalid("上网发电量必须大于 0")
+	if !finite(row.GenKwh) || row.GenKwh <= 0 || row.GenKwh > maxGenKwh {
+		return invalid("上网发电量必须大于 0 且不超过合理上限")
 	}
-	if !finite(row.TariffYuan) || row.TariffYuan <= 0 {
-		return invalid("上网电价必须大于 0")
+	if !finite(row.TariffYuan) || row.TariffYuan <= 0 || row.TariffYuan > maxTariffYuan {
+		return invalid("上网电价必须大于 0 且不超过合理上限")
+	}
+	rawSettle := row.GenKwh * row.TariffYuan
+	if math.IsInf(rawSettle, 0) || math.IsNaN(rawSettle) {
+		return invalid("结算电费计算溢出，请核对发电量与电价")
+	}
+	settleYuan := httputil.Round2(rawSettle)
+	if !finite(settleYuan) || settleYuan <= 0 {
+		return invalid("结算电费金额舍入后必须大于 0")
 	}
 
 	writeMu.Lock()
@@ -210,7 +234,7 @@ func CreateGeneration(db *gorm.DB, row *PowerGenBill) error {
 		}
 
 		row.ID = 0
-		row.SettleYuan = httputil.Round2(row.GenKwh * row.TariffYuan)
+		row.SettleYuan = settleYuan
 		row.Reviewer = ""
 		row.ReviewerUserID = 0
 		row.Status = StatusBillPending
@@ -235,7 +259,7 @@ func VerifyGeneration(db *gorm.DB, id uint, plantIDs []uint, reviewer string, re
 		return forbidden("无权访问该厂站数据")
 	}
 	reviewer = strings.TrimSpace(reviewer)
-	if reviewer == "" {
+	if reviewerID == 0 || reviewer == "" {
 		return invalid("无法识别当前核销复核人")
 	}
 	if now.IsZero() {
@@ -288,7 +312,7 @@ func CreateResume(db *gorm.DB, row *UnitResumeReq) error {
 	if row.PlantID == 0 || row.UnitID == 0 || row.ResumeNo == "" || row.RectifyNote == "" {
 		return invalid("归属厂站、机组、复机单号与生态整改说明均为必填")
 	}
-	if row.Applicant == "" {
+	if row.ApplicantUserID == 0 || row.Applicant == "" {
 		return invalid("无法识别当前复机申请人")
 	}
 
@@ -300,6 +324,9 @@ func CreateResume(db *gorm.DB, row *UnitResumeReq) error {
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&unit, "id = ? AND plant_id = ?", row.UnitID, row.PlantID).Error; err != nil {
 			return err
+		}
+		if unit.Status != StatusUnitLocked {
+			return invalid("仅处于生态红线锁机状态的机组允许提交复机申请")
 		}
 
 		row.ID = 0
@@ -327,7 +354,7 @@ func ApproveResume(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" {
+	if approverID == 0 || approver == "" {
 		return invalid("无法识别当前复机审批人")
 	}
 	if now.IsZero() {
@@ -367,9 +394,9 @@ func ApproveResume(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 		var latestCheck EcoFlowCheck
 		if err := httputil.ApplyPlantScope(tx.Model(&EcoFlowCheck{}), "plant_id", plantIDs).
-			Where("plant_id = ? AND unit_id = ? AND passed = ? AND checked_at > ? AND id > ?",
-				req.PlantID, req.UnitID, true, lockAt, unit.LastLockID).
-			Order("id DESC").
+			Where("plant_id = ? AND unit_id = ? AND checked_at > ? AND id > ?",
+				req.PlantID, req.UnitID, lockAt, unit.LastLockID).
+			Order("checked_at DESC, id DESC").
 			First(&latestCheck).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return invalid("锁机后尚无合格的生态基流复核记录，禁止复机解锁")
@@ -378,6 +405,12 @@ func ApproveResume(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		}
 		if latestCheck.CheckedAt == nil || !latestCheck.CheckedAt.UTC().After(lockAt) || latestCheck.ID <= unit.LastLockID {
 			return invalid("锁机后尚无合格的生态基流复核记录，禁止复机解锁")
+		}
+		if isFuture(latestCheck.CheckedAt, now) {
+			return invalid("生态基流复核记录时间异常晚于当前时间，禁止复机解锁")
+		}
+		if !latestCheck.Passed {
+			return invalid("锁机后最新一次生态基流复核未达标，禁止复机解锁")
 		}
 		if sameActor(approverID, latestCheck.CheckerUserID, approver, latestCheck.Checker) {
 			return invalid("复机审批人与生态基流合格复核检测人必须为不同人员")

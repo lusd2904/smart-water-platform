@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Table, Card, Stat,
   FilterBar, Tag, Btn, Modal, Field, Input, Select, Area, Check, fmtT, fmtN, toast,
@@ -34,6 +34,7 @@ const METRIC_OPTIONS = [
 ]
 
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 function currentQuarter() {
   const d = new Date()
@@ -110,6 +111,19 @@ export default function DamSafetyTelemetryOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      const defPlant = String(plantId || plants[0]?.id || '')
+      if (!defPlant) return
+      const scoped = sensors.filter(s => Number(s.plantId) === Number(defPlant))
+      setForm(prev => ({
+        ...prev,
+        plantId: defPlant,
+        sensorId: prev.sensorId || (scoped[0] ? String(scoped[0].id) : ''),
+      }))
+    }
+  }, [modal, form.plantId, plants, plantId, sensors])
+
   const sensorOptions = useMemo(() => {
     const scoped = sensors.filter(s => !form.plantId || Number(s.plantId) === Number(form.plantId))
     return scoped.map(s => ({
@@ -131,14 +145,14 @@ export default function DamSafetyTelemetryOps() {
     }
     let ok
     if (modal === 'sensor') {
-      const warn = Number(form.warnThreshold)
-      const red = Number(form.redThreshold)
+      const warn = parseReqNum(form.warnThreshold)
+      const red = parseReqNum(form.redThreshold)
       if (!form.sensorCode.trim() || !form.sensorName.trim()) {
         toast.err('请填写测点编码与测点名称')
         return
       }
       if (!Number.isFinite(warn) || !Number.isFinite(red) || red <= warn) {
-        toast.err('红警阈值必须为有效数值且严格大于预警阈值')
+        toast.err('预警阈值与红警阈值均不能为空且红警阈值必须严格大于预警阈值')
         return
       }
       ok = await run(() => biz.post(`${BASE}/sensors`, {
@@ -151,7 +165,7 @@ export default function DamSafetyTelemetryOps() {
       }), '大坝监测测点已登记')
     } else if (modal === 'reading') {
       const sid = Number(form.sensorId)
-      const val = Number(form.value)
+      const val = parseReqNum(form.value)
       if (!sid) {
         toast.err('请选择关联监测测点')
         return
@@ -160,7 +174,7 @@ export default function DamSafetyTelemetryOps() {
         toast.err('请填写读数单号')
         return
       }
-      if (String(form.value).trim() === '' || !Number.isFinite(val)) {
+      if (!Number.isFinite(val)) {
         toast.err('请填写有效的实测数值')
         return
       }
@@ -343,7 +357,7 @@ export default function DamSafetyTelemetryOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, sensorId: '' }))}

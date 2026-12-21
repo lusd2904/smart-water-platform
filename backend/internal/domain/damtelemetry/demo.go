@@ -43,18 +43,23 @@ func PolishDemoData(db *gorm.DB) error {
 	now := time.Now().UTC().Truncate(time.Second)
 	curQ, prevQ := currentAndPrevQuarter(now)
 
+	normalNames := []string{"主坝体0+120断面渗压计", "副坝左岸坝肩测压管"}
+	lockedNames := []string{"溢洪道左墩水平位移监测点", "坝顶0+280断面水平位移引张线"}
+	histNames := []string{"主坝坝基量水堰渗流量测点", "右岸绕坝渗流监测点"}
+
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", i+1)
+			tag := fmt.Sprintf("P%02d", p.ID)
 
 			// 1. 正常监测渗压测点
+			sNormalCode := "DT-SNS-" + tag + "-01"
 			sNormal := DamSensor{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND sensor_code = ?", p.ID, "DT-SNS-"+tag+"-01").
+				Where("sensor_code = ?", sNormalCode).
 				Attrs(DamSensor{
 					PlantID:       p.ID,
-					SensorCode:    "DT-SNS-" + tag + "-01",
-					SensorName:    []string{"主坝体0+120断面渗压计", "副坝左岸坝肩测压管"}[i],
+					SensorCode:    sNormalCode,
+					SensorName:    normalNames[i%len(normalNames)],
 					MetricType:    MetricSeepagePressure,
 					WarnThreshold: 85.0,
 					RedThreshold:  100.0,
@@ -64,13 +69,14 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			rNormalNo := "DT-RD-" + tag + "-01"
 			rNormal := SensorReading{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND reading_no = ?", p.ID, "DT-RD-"+tag+"-01").
+				Where("reading_no = ?", rNormalNo).
 				Attrs(SensorReading{
 					PlantID:        p.ID,
 					SensorID:       sNormal.ID,
-					ReadingNo:      "DT-RD-" + tag + "-01",
+					ReadingNo:      rNormalNo,
 					Value:          76.4,
 					IsManualCheck:  false,
 					Passed:         true,
@@ -83,14 +89,15 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 2. 红警锁定水平位移测点 + 超红线读数 + 红警待核单 + 锁后人工合格复测读数
+			sLockedCode := "DT-SNS-" + tag + "-02"
 			sLocked := DamSensor{}
 			redAt := now.Add(-4 * time.Hour)
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND sensor_code = ?", p.ID, "DT-SNS-"+tag+"-02").
+				Where("sensor_code = ?", sLockedCode).
 				Attrs(DamSensor{
 					PlantID:       p.ID,
-					SensorCode:    "DT-SNS-" + tag + "-02",
-					SensorName:    []string{"溢洪道左墩水平位移监测点", "坝顶0+280断面水平位移引张线"}[i],
+					SensorCode:    sLockedCode,
+					SensorName:    lockedNames[i%len(lockedNames)],
 					MetricType:    MetricHorizDisplacement,
 					WarnThreshold: 12.0,
 					RedThreshold:  18.0,
@@ -101,13 +108,14 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			rRedNo := "DT-RD-" + tag + "-02"
 			rRed := SensorReading{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND reading_no = ?", p.ID, "DT-RD-"+tag+"-02").
+				Where("reading_no = ?", rRedNo).
 				Attrs(SensorReading{
 					PlantID:        p.ID,
 					SensorID:       sLocked.ID,
-					ReadingNo:      "DT-RD-" + tag + "-02",
+					ReadingNo:      rRedNo,
 					Value:          21.6,
 					IsManualCheck:  false,
 					Passed:         false,
@@ -120,7 +128,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			if sLocked.LastAlarmID == 0 {
-				if err := tx.Model(&DamSensor{}).
+				if err := tx.Unscoped().Model(&DamSensor{}).
 					Where("id = ? AND last_alarm_id = 0", sLocked.ID).
 					Updates(map[string]any{
 						"last_alarm_id": rRed.ID,
@@ -130,14 +138,15 @@ func PolishDemoData(db *gorm.DB) error {
 				}
 			}
 
+			aOpenNo := "DT-ALM-" + tag + "-01"
 			aOpen := DamAlarm{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND alarm_no = ?", p.ID, "DT-ALM-"+tag+"-01").
+				Where("alarm_no = ?", aOpenNo).
 				Attrs(DamAlarm{
 					PlantID:       p.ID,
 					SensorID:      sLocked.ID,
 					ReadingID:     rRed.ID,
-					AlarmNo:       "DT-ALM-" + tag + "-01",
+					AlarmNo:       aOpenNo,
 					PeakValue:     21.6,
 					Creator:       "监测值班员周明",
 					CreatorUserID: uint(9792 + i*10),
@@ -147,13 +156,14 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			rManualNo := "DT-RD-" + tag + "-03"
 			rManual := SensorReading{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND reading_no = ?", p.ID, "DT-RD-"+tag+"-03").
+				Where("reading_no = ?", rManualNo).
 				Attrs(SensorReading{
 					PlantID:        p.ID,
 					SensorID:       sLocked.ID,
-					ReadingNo:      "DT-RD-" + tag + "-03",
+					ReadingNo:      rManualNo,
 					Value:          14.2,
 					IsManualCheck:  true,
 					Passed:         true,
@@ -166,14 +176,15 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 3. 历史已销警闭环渗流量测点
+			sHistCode := "DT-SNS-" + tag + "-03"
 			sHist := DamSensor{}
 			histRedAt := now.Add(-48 * time.Hour)
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND sensor_code = ?", p.ID, "DT-SNS-"+tag+"-03").
+				Where("sensor_code = ?", sHistCode).
 				Attrs(DamSensor{
 					PlantID:       p.ID,
-					SensorCode:    "DT-SNS-" + tag + "-03",
-					SensorName:    []string{"主坝坝基量水堰渗流量测点", "右岸绕坝渗流监测点"}[i],
+					SensorCode:    sHistCode,
+					SensorName:    histNames[i%len(histNames)],
 					MetricType:    MetricSeepageFlow,
 					WarnThreshold: 30.0,
 					RedThreshold:  45.0,
@@ -184,13 +195,14 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			rHistRedNo := "DT-RD-" + tag + "-04"
 			rHistRed := SensorReading{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND reading_no = ?", p.ID, "DT-RD-"+tag+"-04").
+				Where("reading_no = ?", rHistRedNo).
 				Attrs(SensorReading{
 					PlantID:        p.ID,
 					SensorID:       sHist.ID,
-					ReadingNo:      "DT-RD-" + tag + "-04",
+					ReadingNo:      rHistRedNo,
 					Value:          48.5,
 					IsManualCheck:  false,
 					Passed:         false,
@@ -203,7 +215,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			if sHist.LastAlarmID == 0 {
-				if err := tx.Model(&DamSensor{}).
+				if err := tx.Unscoped().Model(&DamSensor{}).
 					Where("id = ? AND last_alarm_id = 0", sHist.ID).
 					Updates(map[string]any{
 						"last_alarm_id": rHistRed.ID,
@@ -213,13 +225,14 @@ func PolishDemoData(db *gorm.DB) error {
 				}
 			}
 
+			rHistManualNo := "DT-RD-" + tag + "-05"
 			rHistManual := SensorReading{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND reading_no = ?", p.ID, "DT-RD-"+tag+"-05").
+				Where("reading_no = ?", rHistManualNo).
 				Attrs(SensorReading{
 					PlantID:        p.ID,
 					SensorID:       sHist.ID,
-					ReadingNo:      "DT-RD-" + tag + "-05",
+					ReadingNo:      rHistManualNo,
 					Value:          28.3,
 					IsManualCheck:  true,
 					Passed:         true,
@@ -231,14 +244,15 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			aClosedNo := "DT-ALM-" + tag + "-02"
 			aClosed := DamAlarm{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND alarm_no = ?", p.ID, "DT-ALM-"+tag+"-02").
+				Where("alarm_no = ?", aClosedNo).
 				Attrs(DamAlarm{
 					PlantID:        p.ID,
 					SensorID:       sHist.ID,
 					ReadingID:      rHistRed.ID,
-					AlarmNo:        "DT-ALM-" + tag + "-02",
+					AlarmNo:        aClosedNo,
 					PeakValue:      48.5,
 					CloseNote:      "人工量水堰复测渗流量回落至 28.3，低于红警阈值，双签销警恢复监测",
 					Creator:        "监测值班员周明",
@@ -253,30 +267,37 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 4. 当季待双签归档与上季已锁定归档
-			archPending := QuarterArchive{}
+			archPendingNo := "DT-ARC-" + tag + "-" + curQ
+			var archPending QuarterArchive
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND quarter = ?", p.ID, curQ).
-				Attrs(QuarterArchive{
+				Where("archive_no = ? OR (plant_id = ? AND quarter = ?)", archPendingNo, p.ID, curQ).
+				First(&archPending).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+				archPending = QuarterArchive{
 					PlantID:        p.ID,
 					Quarter:        curQ,
-					ArchiveNo:      "DT-ARC-" + tag + "-" + curQ,
+					ArchiveNo:      archPendingNo,
 					ReadingCount:   5,
 					OpenAlarmCount: 1,
 					Creator:        "水工资料员吴敏",
 					CreatorUserID:  uint(9795 + i*10),
 					Status:         ArchiveStatusPending,
-				}).
-				FirstOrCreate(&archPending).Error; err != nil {
+				}
+				if err := tx.Create(&archPending).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
 				return err
 			}
 
-			archLocked := QuarterArchive{}
+			archLockedNo := "DT-ARC-" + tag + "-" + prevQ
+			var archLocked QuarterArchive
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND quarter = ?", p.ID, prevQ).
-				Attrs(QuarterArchive{
+				Where("archive_no = ? OR (plant_id = ? AND quarter = ?)", archLockedNo, p.ID, prevQ).
+				First(&archLocked).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+				archLocked = QuarterArchive{
 					PlantID:        p.ID,
 					Quarter:        prevQ,
-					ArchiveNo:      "DT-ARC-" + tag + "-" + prevQ,
+					ArchiveNo:      archLockedNo,
 					ReadingCount:   128,
 					OpenAlarmCount: 0,
 					Creator:        "水工资料员吴敏",
@@ -285,8 +306,11 @@ func PolishDemoData(db *gorm.DB) error {
 					ApproverUserID: uint(9794 + i*10),
 					Status:         ArchiveStatusLocked,
 					LockedAt:       timePtr(now.AddDate(0, -1, 0)),
-				}).
-				FirstOrCreate(&archLocked).Error; err != nil {
+				}
+				if err := tx.Create(&archLocked).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
 				return err
 			}
 		}

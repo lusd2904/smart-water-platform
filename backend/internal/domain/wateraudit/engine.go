@@ -41,8 +41,13 @@ func isFuture(t *time.Time, now time.Time) bool {
 	return t != nil && t.After(now.Add(time.Minute))
 }
 
+const maxWaterVolumeM3 = 1e13
+
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a := strings.TrimSpace(name)
@@ -101,12 +106,16 @@ func CreatePlan(db *gorm.DB, row *BalancePlan) error {
 	if !finite(row.MaxLeakPct) || row.MaxLeakPct <= 0 || row.MaxLeakPct > 100 {
 		return invalid("控制漏损率上限必须在 (0, 100] 区间内")
 	}
-	if row.Creator == "" {
+	maxLeakPct := httputil.Round2(row.MaxLeakPct)
+	if !finite(maxLeakPct) || maxLeakPct <= 0 || maxLeakPct > 100 {
+		return invalid("控制漏损率上限舍入后必须在 (0, 100] 区间内")
+	}
+	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前计划制单人")
 	}
 
 	row.ID = 0
-	row.MaxLeakPct = httputil.Round2(row.MaxLeakPct)
+	row.MaxLeakPct = maxLeakPct
 	row.Status = PlanStatusTesting
 
 	writeMu.Lock()
@@ -136,14 +145,19 @@ func CreateBalance(db *gorm.DB, row *BalanceRecord, now time.Time) error {
 	if row.RecordNo == "" {
 		return invalid("测试核算单号不能为空")
 	}
-	if row.Operator == "" {
+	if row.OperatorUserID == 0 || row.Operator == "" {
 		return invalid("无法识别当前测试操作人")
 	}
 	if !finite(row.SupplyM3) || !finite(row.BilledM3) {
 		return invalid("供水量与售水量必须为有效数值")
 	}
-	if row.SupplyM3 <= 0 || row.BilledM3 < 0 || row.BilledM3 > row.SupplyM3 {
-		return invalid("需满足供水量大于 0 且 0 <= 售水量 <= 供水量")
+	if row.SupplyM3 <= 0 || row.SupplyM3 > maxWaterVolumeM3 || row.BilledM3 < 0 || row.BilledM3 > row.SupplyM3 {
+		return invalid("需满足供水量大于 0 且不超过合理上限，且 0 <= 售水量 <= 供水量")
+	}
+	supplyM3 := httputil.Round2(row.SupplyM3)
+	billedM3 := httputil.Round2(row.BilledM3)
+	if !finite(supplyM3) || !finite(billedM3) || supplyM3 <= 0 || billedM3 < 0 || billedM3 > supplyM3 {
+		return invalid("供水量舍入后必须大于 0 且满足 0 <= 售水量 <= 供水量")
 	}
 	if row.TestedAt == nil || row.TestedAt.IsZero() {
 		t := now
@@ -165,13 +179,16 @@ func CreateBalance(db *gorm.DB, row *BalanceRecord, now time.Time) error {
 			return invalid("该测试计划已达标授牌，禁止继续录入测试记录")
 		}
 
-		rawLeakPct := (row.SupplyM3 - row.BilledM3) / row.SupplyM3 * 100
+		rawLeakPct := (supplyM3 - billedM3) / supplyM3 * 100
+		if !finite(rawLeakPct) {
+			return invalid("漏损率计算异常，请核对供售水量")
+		}
 		leakPct := httputil.Round2(rawLeakPct)
 		passed := leakPct <= plan.MaxLeakPct
 
 		row.ID = 0
-		row.SupplyM3 = httputil.Round2(row.SupplyM3)
-		row.BilledM3 = httputil.Round2(row.BilledM3)
+		row.SupplyM3 = supplyM3
+		row.BilledM3 = billedM3
 		row.LeakPct = leakPct
 		row.Passed = passed
 
@@ -221,7 +238,7 @@ func CreateLeak(db *gorm.DB, row *LeakRectify) error {
 	if !validLeakType(row.LeakType) {
 		return invalid("漏损类型必须为物理暗漏、明漏爆管或表观误差")
 	}
-	if row.Creator == "" {
+	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前漏点登记人")
 	}
 
@@ -264,7 +281,7 @@ func CloseLeak(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewerI
 	}
 	reviewer = strings.TrimSpace(reviewer)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if reviewer == "" {
+	if reviewerID == 0 || reviewer == "" {
 		return invalid("无法识别当前复核销号人")
 	}
 	if now.IsZero() {
@@ -319,7 +336,7 @@ func CreateCert(db *gorm.DB, row *SavingCert) error {
 	if row.CertNo == "" {
 		return invalid("节水评定单号不能为空")
 	}
-	if row.Applicant == "" {
+	if row.ApplicantUserID == 0 || row.Applicant == "" {
 		return invalid("无法识别当前评定申请人")
 	}
 
@@ -360,7 +377,7 @@ func ApproveCert(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 		return forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" {
+	if approverID == 0 || approver == "" {
 		return invalid("无法识别当前评定审批人")
 	}
 	if now.IsZero() {
@@ -415,6 +432,9 @@ func ApproveCert(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 		}
 		if err != nil {
 			return err
+		}
+		if latest.TestedAt == nil || isFuture(latest.TestedAt, now) {
+			return invalid("该测试计划最新一次水平衡测试时间异常，禁止审批授牌")
 		}
 		if !latest.Passed || latest.Status != BalanceStatusPassed {
 			return invalid("该测试计划最新一次水平衡测试未合格，禁止审批授牌")

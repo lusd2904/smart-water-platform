@@ -197,16 +197,21 @@ func (h *Handler) listLeaks(c *gin.Context)    { listRows[LeakRectify](h, c, &Le
 func (h *Handler) listCerts(c *gin.Context)    { listRows[SavingCert](h, c, &SavingCert{}, true) }
 
 func (h *Handler) createPlan(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createPlanReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前计划制单人"))
 		return
 	}
@@ -227,16 +232,21 @@ func (h *Handler) createPlan(c *gin.Context) {
 }
 
 func (h *Handler) createBalance(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createBalanceReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前测试操作人"))
 		return
 	}
@@ -259,16 +269,21 @@ func (h *Handler) createBalance(c *gin.Context) {
 }
 
 func (h *Handler) createLeak(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createLeakReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前漏点登记人"))
 		return
 	}
@@ -289,14 +304,14 @@ func (h *Handler) createLeak(c *gin.Context) {
 }
 
 func (h *Handler) closeLeak(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	var in closeLeakReq
@@ -307,7 +322,7 @@ func (h *Handler) closeLeak(c *gin.Context) {
 		}
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前复核销号人"))
 		return
 	}
@@ -316,11 +331,8 @@ func (h *Handler) closeLeak(c *gin.Context) {
 		return
 	}
 	var row LeakRectify
-	q, err := h.scopedQuery(c, &LeakRectify{}, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&LeakRectify{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -328,16 +340,21 @@ func (h *Handler) closeLeak(c *gin.Context) {
 }
 
 func (h *Handler) createCert(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createCertReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前评定申请人"))
 		return
 	}
@@ -356,18 +373,18 @@ func (h *Handler) createCert(c *gin.Context) {
 }
 
 func (h *Handler) approveCert(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前评定审批人"))
 		return
 	}
@@ -376,11 +393,8 @@ func (h *Handler) approveCert(c *gin.Context) {
 		return
 	}
 	var row SavingCert
-	q, err := h.scopedQuery(c, &SavingCert{}, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&SavingCert{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

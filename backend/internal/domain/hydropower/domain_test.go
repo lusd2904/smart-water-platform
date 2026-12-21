@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,11 +19,17 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
@@ -62,34 +69,71 @@ func TestScopeEmptyAndCrossPlantBlocked(t *testing.T) {
 	// 无 scope
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-	if len(h.plantIDs(ctx)) != 0 {
-		t.Fatal("missing scope must return empty plantIDs")
-	}
-
-	// 非 admin 空范围 nil
-	ctx.Set("sw.scope", &mw.Scope{UserID: 2, Role: "operator", PlantIDs: nil})
-	if h.authorized(ctx, 1) {
-		t.Fatal("non-admin nil scope must not authorize plant")
+	if ids, ok := h.plantIDs(ctx); ok || len(ids) != 0 {
+		t.Fatal("missing scope must return ok=false and empty plantIDs")
 	}
 	if _, err := h.query(ctx, &HydroUnit{}, false, false); err == nil {
-		t.Fatal("non-admin nil scope query must fail")
+		t.Fatal("missing scope query must fail")
 	} else {
 		var re requestError
 		if !errors.As(err, &re) || re.code != http.StatusForbidden {
-			t.Fatalf("expected 403, got %v", err)
+			t.Fatalf("expected 403 for missing scope, got %v", err)
 		}
 	}
 
-	// 非 admin 空切片 []uint{}
-	ctx.Set("sw.scope", &mw.Scope{UserID: 2, Role: "operator", PlantIDs: []uint{}})
-	if _, err := h.query(ctx, &HydroUnit{}, false, false); err == nil {
-		t.Fatal("non-admin empty slice scope query must fail")
+	// 非 admin 空范围 nil / []uint{}：GET 返回 200 []，带 ?plantId=1 返回 403，写操作优先返回 403
+	_ = seedUnit(t, db, 1, "SCOPE-U1", 800, 1.5)
+	for idx, emptyScope := range []*mw.Scope{
+		{UserID: 2, Role: "operator", PlantIDs: nil},
+		{UserID: 2, Role: "operator", PlantIDs: []uint{}},
+	} {
+		rEmpty := gin.New()
+		gEmpty := rEmpty.Group("/api/biz/t79-hydro-power", func(c *gin.Context) {
+			c.Set("sw.scope", emptyScope)
+			c.Next()
+		})
+		Register(gEmpty, db)
+
+		w := httptest.NewRecorder()
+		rEmpty.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t79-hydro-power/units", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("case %d: empty scope GET expected 200, got %d: %s", idx, w.Code, w.Body.String())
+		}
+		if !bytes.Contains(w.Body.Bytes(), []byte(`"list":[]`)) {
+			t.Fatalf("case %d: empty scope GET expected explicit empty array [], got %s", idx, w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		rEmpty.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t79-hydro-power/units?plantId=1", nil))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("case %d: empty scope GET ?plantId=1 expected 403, got %d", idx, w.Code)
+		}
+
+		for _, tc := range []struct {
+			method string
+			path   string
+			body   string
+		}{
+			{http.MethodPost, "/api/biz/t79-hydro-power/units", `{bad-json`},
+			{http.MethodPost, "/api/biz/t79-hydro-power/eco-checks", `{bad-json`},
+			{http.MethodPost, "/api/biz/t79-hydro-power/generations", `{bad-json`},
+			{http.MethodPut, "/api/biz/t79-hydro-power/generations/abc/verify", `{}`},
+			{http.MethodPost, "/api/biz/t79-hydro-power/resumes", `{bad-json`},
+			{http.MethodPut, "/api/biz/t79-hydro-power/resumes/abc/approve", `{}`},
+		} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rEmpty.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("case %d: empty scope %s %s expected 403 first, got %d: %s", idx, tc.method, tc.path, w.Code, w.Body.String())
+			}
+		}
 	}
 
 	// admin 空切片 PlantIDs=nil 可读取全部厂站
 	ctx.Set("sw.scope", &mw.Scope{UserID: 1, Role: "admin", PlantIDs: nil})
-	if ids := h.plantIDs(ctx); len(ids) != 2 {
-		t.Fatalf("admin nil scope expected 2 plants, got %v", ids)
+	if ids, ok := h.plantIDs(ctx); !ok || len(ids) != 2 {
+		t.Fatalf("admin nil scope expected ok=true and 2 plants, got ok=%v ids=%v", ok, ids)
 	}
 
 	// 跨厂站查询拦截
@@ -695,5 +739,175 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if err := VerifyGeneration(db, pendingBill.ID, []uint{1}, "财务复核主管", 1, time.Now()); err != nil {
 		t.Fatalf("demo pending bill should be verifiable: %v", err)
+	}
+
+	// 删除最小厂站后新增高 ID 厂站再重跑 PolishDemoData，基于 P%02d 主键不撞 1062 且幂等
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 8}, OrgID: 108, Name: "云岭水库枢纽"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := PolishDemoData(db); err != nil {
+			t.Fatalf("PolishDemoData after plant shift failed: %v", err)
+		}
+	}
+}
+
+func TestT79AuditRegressionsHydroPower(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := db.Create(&model.User{Base: model.Base{ID: 901}, Username: "hp_u1", Name: "运行甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 902}, Username: "hp_u2", Name: "审批乙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	u := seedUnit(t, db, 1, "HP-REG-U1", 1000, 1.5)
+
+	// 1. P0-7: sameActor uid==0 fail-closed 与写/双签拒绝 uid==0
+	if !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when uid == 0")
+	}
+	if err := CreateEcoCheck(db, &EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-UID0-CHK", ActualFlowM3s: 2.0,
+		Checker: "匿名", CheckerUserID: 0,
+	}, now); err == nil {
+		t.Fatal("CreateEcoCheck with uid==0 must be rejected")
+	}
+	if err := CreateGeneration(db, &PowerGenBill{
+		PlantID: 1, UnitID: u.ID, PeriodMonth: "2026-09", BillNo: "HP-UID0-GEN",
+		GenKwh: 1000, TariffYuan: 0.3, Operator: "匿名", OperatorUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateGeneration with uid==0 must be rejected")
+	}
+
+	// 2. P1-2: 0.001 舍入归零与 1e308 溢出拦截
+	if err := CreateGeneration(db, &PowerGenBill{
+		PlantID: 1, UnitID: u.ID, PeriodMonth: "2026-08", BillNo: "HP-ZERO-ROUND",
+		GenKwh: 0.001, TariffYuan: 0.001, Operator: "运行甲", OperatorUserID: 901,
+	}); err == nil {
+		t.Fatal("CreateGeneration rounding settleYuan to 0 must be rejected")
+	}
+	if err := CreateGeneration(db, &PowerGenBill{
+		PlantID: 1, UnitID: u.ID, PeriodMonth: "2026-08", BillNo: "HP-OVERFLOW",
+		GenKwh: 1e308, TariffYuan: 10, Operator: "运行甲", OperatorUserID: 901,
+	}); err == nil {
+		t.Fatal("CreateGeneration 1e308 overflow must be rejected")
+	}
+
+	// 3. P0-7: 正常态禁止预填复机申请单
+	if err := CreateResume(db, &UnitResumeReq{
+		PlantID: 1, UnitID: u.ID, ResumeNo: "HP-PRE-RES",
+		RectifyNote: "正常态预填", Applicant: "运行甲", ApplicantUserID: 901,
+	}); err == nil {
+		t.Fatal("CreateResume on normal unit must be rejected")
+	}
+
+	// 先创建一笔待核销电费单用于后面测试 ?plantId=abc 写后回读
+	bill := PowerGenBill{
+		PlantID: 1, UnitID: u.ID, PeriodMonth: "2026-09", BillNo: "HP-REG-BILL-1",
+		GenKwh: 10000, TariffYuan: 0.32, Operator: "运行甲", OperatorUserID: 901,
+	}
+	if err := CreateGeneration(db, &bill); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyGeneration(db, bill.ID, []uint{1}, "审批乙", 0, now); err == nil {
+		t.Fatal("VerifyGeneration with uid==0 must be rejected")
+	}
+
+	// 4. P0-7: 单调锁基线防倒退 & 复检合格后再次超标拦解锁
+	tLockLate := now.Add(-5 * time.Minute)
+	lockLate := EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-MONO-LATE", ActualFlowM3s: 1.0,
+		CheckedAt: &tLockLate, Checker: "值班员", CheckerUserID: 901,
+	}
+	if err := CreateEcoCheck(db, &lockLate, now); err != nil {
+		t.Fatal(err)
+	}
+	tLockEarly := now.Add(-15 * time.Minute)
+	lockEarly := EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-MONO-EARLY", ActualFlowM3s: 0.8,
+		CheckedAt: &tLockEarly, Checker: "值班员", CheckerUserID: 901,
+	}
+	if err := CreateEcoCheck(db, &lockEarly, now); err != nil {
+		t.Fatal(err)
+	}
+	var gotU HydroUnit
+	if err := db.First(&gotU, u.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotU.LastLockAt == nil || !gotU.LastLockAt.UTC().Equal(tLockLate) {
+		t.Fatalf("LastLockAt must not regress: want %v, got %v", tLockLate, gotU.LastLockAt)
+	}
+	if gotU.LastLockID != lockEarly.ID {
+		t.Fatalf("LastLockID expected %d, got %d", lockEarly.ID, gotU.LastLockID)
+	}
+
+	if err := CreateResume(db, &UnitResumeReq{
+		PlantID: 1, UnitID: u.ID, ResumeNo: "HP-UID0-RES",
+		RectifyNote: "整改", Applicant: "匿名", ApplicantUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateResume with uid==0 must be rejected")
+	}
+	resReq := UnitResumeReq{
+		PlantID: 1, UnitID: u.ID, ResumeNo: "HP-REG-RES-1",
+		RectifyNote: "已调节泄流闸门", Applicant: "运行甲", ApplicantUserID: 901,
+	}
+	if err := CreateResume(db, &resReq); err != nil {
+		t.Fatal(err)
+	}
+
+	// 锁后先录合格复核，再出现更晚不合格记录 -> 拦截解锁
+	tPass1 := tLockLate.Add(time.Minute)
+	if err := CreateEcoCheck(db, &EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-PASS-1", ActualFlowM3s: 2.0,
+		CheckedAt: &tPass1, Checker: "第三方复测员", CheckerUserID: 903,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	tFailAfter := tLockLate.Add(2 * time.Minute)
+	if err := db.Create(&EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-FAIL-AFTER", ActualFlowM3s: 1.1,
+		Passed: false, CheckedAt: &tFailAfter, Checker: "第三方复测员", CheckerUserID: 903,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveResume(db, resReq.ID, []uint{1}, "审批乙", 902, now); err == nil {
+		t.Fatal("latest post-lock failed check must block resume approval")
+	}
+
+	// 最新合格复核 -> uid==0 拦截；HTTP 带 ?plantId=abc 写后回读必须 200
+	tPass2 := tLockLate.Add(3 * time.Minute)
+	if err := CreateEcoCheck(db, &EcoFlowCheck{
+		PlantID: 1, UnitID: u.ID, CheckNo: "HP-PASS-2", ActualFlowM3s: 2.2,
+		CheckedAt: &tPass2, Checker: "第三方复测员", CheckerUserID: 903,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveResume(db, resReq.ID, []uint{1}, "审批乙", 0, now); err == nil {
+		t.Fatal("ApproveResume with uid==0 must be rejected")
+	}
+
+	r := gin.New()
+	g := r.Group("/api/biz/t79-hydro-power", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 902, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(g, db)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t79-hydro-power/generations/%d/verify?plantId=abc", bill.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT verifyGeneration with ?plantId=abc expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t79-hydro-power/resumes/%d/approve?plantId=abc", resReq.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approveResume with ?plantId=abc expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 }
