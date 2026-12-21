@@ -182,6 +182,10 @@ func (h *Handler) createPayment(c *gin.Context) {
 			fail(c, 400, "幂等号或支付单号已存在")
 			return
 		}
+		if err == ErrInvalid {
+			fail(c, 400, err.Error())
+			return
+		}
 		if err == ErrBudget || err == ErrWhitelist || err == ErrDuplicate || err == ErrApproval {
 			fail(c, 409, err.Error())
 			return

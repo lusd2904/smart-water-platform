@@ -145,6 +145,7 @@ func (e *Engine) Reconcile(plantID uint, batchNo, bank string, lines []BankLine)
 		if err := tx.Model(&CollectionDetail{}).Where("plant_id = ? AND batch_id = ?", plantID, batch.ID).Select("COALESCE(SUM(bank_amount), 0)").Scan(&batch.TotalAmount).Error; err != nil {
 			return err
 		}
+		batch.TotalAmount = httputil.Round2(batch.TotalAmount)
 		return tx.Model(&batch).Updates(map[string]any{"total_amount": batch.TotalAmount, "status": batch.Status}).Error
 	})
 	return batch, details, err
