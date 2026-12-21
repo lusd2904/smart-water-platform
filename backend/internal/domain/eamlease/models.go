@@ -63,7 +63,7 @@ type GearDamageClaim struct {
 	model.Base
 	PlantID        uint       `gorm:"index" json:"plantId"`
 	GearID         uint       `gorm:"index" json:"gearId"`
-	ReturnCheckID  uint       `gorm:"index" json:"returnCheckId"`
+	ReturnCheckID  uint       `gorm:"uniqueIndex" json:"returnCheckId"`
 	ClaimNo        string     `gorm:"size:64;uniqueIndex" json:"claimNo"`
 	RepairYuan     float64    `json:"repairYuan"`
 	LiableUnit     string     `gorm:"size:128" json:"liableUnit"`

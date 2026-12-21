@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast, fmtT,
   Tabs, Card, Table, Stat, Tag, Btn, FilterBar, PlantSelect, Modal, Field, Input, Select, Area, Check,
@@ -49,6 +49,7 @@ const safeAmount = v => {
   const n = Number(v)
   return Number.isFinite(n) ? n.toFixed(2) : '0.00'
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const emptyGear = (plantId = '') => ({
   plantId, gearCode: '', gearName: '', category: '大流量泵车', inspectDueAt: '',
@@ -111,10 +112,37 @@ export default function EamSharedGearOps() {
     return map
   }, [returns])
 
+  const claimedReturnIds = useMemo(
+    () => new Set(claims.map(c => Number(c.returnCheckId)).filter(n => n > 0)),
+    [claims],
+  )
+
   const defaultPlantId = plantId || String(plants[0]?.id || '')
   const defaultBorrowerPlantId = String(plants[1]?.id || plants[0]?.id || '')
   const refresh = () => setTick(n => n + 1)
   const close = () => setModal('')
+
+  useEffect(() => {
+    if (!modal || plants.length === 0) return
+    const pid = String(plantId || plants[0]?.id || '')
+    const bpid = String(plants[1]?.id || plants[0]?.id || '')
+    if (modal === 'gear' && !gearForm.plantId && pid) {
+      setGearForm(f => (f.plantId ? f : { ...f, plantId: pid }))
+    }
+    if (modal === 'loan' && ((!loanForm.plantId && pid) || (!loanForm.borrowerPlantId && bpid))) {
+      setLoanForm(f => ({
+        ...f,
+        plantId: f.plantId || pid,
+        borrowerPlantId: f.borrowerPlantId || bpid,
+      }))
+    }
+    if (modal === 'return' && !retForm.plantId && pid) {
+      setRetForm(f => (f.plantId ? f : { ...f, plantId: pid }))
+    }
+    if (modal === 'claim' && !claimForm.plantId && pid) {
+      setClaimForm(f => (f.plantId ? f : { ...f, plantId: pid }))
+    }
+  }, [modal, plants, plantId, gearForm.plantId, loanForm.plantId, loanForm.borrowerPlantId, retForm.plantId, claimForm.plantId])
 
   const submitAndRefresh = async (fn, okMsg) => {
     const ok = await run(fn, okMsg)
@@ -140,7 +168,7 @@ export default function EamSharedGearOps() {
     .map(l => ({ v: String(l.id), n: `${l.loanNo} · ${gearById[l.gearId]?.gearName || `装备#${l.gearId}`}` }))
 
   const plantDamagedReturnOptions = pid => returns
-    .filter(r => (!pid || String(r.plantId) === String(pid)) && r.status === '已办结' && !r.intact)
+    .filter(r => (!pid || String(r.plantId) === String(pid)) && r.status === '已办结' && !r.intact && !claimedReturnIds.has(Number(r.id)))
     .map(r => ({ v: String(r.id), n: `${r.checkNo} · ${gearById[r.gearId]?.gearName || `装备#${r.gearId}`}` }))
 
   const gearCols = [
@@ -241,7 +269,7 @@ export default function EamSharedGearOps() {
               复核归库
             </Btn>
           )}
-          {r.status === '已办结' && !r.intact && (
+          {r.status === '已办结' && !r.intact && !claimedReturnIds.has(Number(r.id)) && (
             <Btn
               sm
               onClick={() => {
@@ -251,6 +279,9 @@ export default function EamSharedGearOps() {
             >
               发起定责
             </Btn>
+          )}
+          {r.status === '已办结' && !r.intact && claimedReturnIds.has(Number(r.id)) && (
+            <span className="biz-muted">已发起定责</span>
           )}
           {r.status === '已办结' && r.intact && <span className="biz-muted">--</span>}
         </div>
@@ -289,9 +320,9 @@ export default function EamSharedGearOps() {
   ]
 
   const submitGear = async () => {
-    const pid = Number(gearForm.plantId)
+    const pid = parseReqNum(gearForm.plantId)
     const dueIso = toIsoOrNull(gearForm.inspectDueAt)
-    if (!Number.isFinite(pid) || pid <= 0) { toast.err('请选择归属厂站'); return }
+    if (!Number.isInteger(pid) || pid <= 0) { toast.err('请选择归属厂站'); return }
     if (!dueIso) { toast.err('请填写有效的检定到期时间'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/gears', {
@@ -306,15 +337,15 @@ export default function EamSharedGearOps() {
   }
 
   const submitLoan = async () => {
-    const pid = Number(loanForm.plantId)
-    const gid = Number(loanForm.gearId)
-    const bpid = Number(loanForm.borrowerPlantId)
+    const pid = parseReqNum(loanForm.plantId)
+    const gid = parseReqNum(loanForm.gearId)
+    const bpid = parseReqNum(loanForm.borrowerPlantId)
     const dueIso = toIsoOrNull(loanForm.dueReturnAt)
-    if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(gid) || gid <= 0) {
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(gid) || gid <= 0) {
       toast.err('请选择归属厂站与在库可借装备')
       return
     }
-    if (!Number.isFinite(bpid) || bpid <= 0) { toast.err('请选择借用厂站'); return }
+    if (!Number.isInteger(bpid) || bpid <= 0) { toast.err('请选择借用厂站'); return }
     if (!dueIso) { toast.err('请填写有效的预计归还时间'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/loans', {
@@ -330,9 +361,9 @@ export default function EamSharedGearOps() {
   }
 
   const submitReturn = async () => {
-    const pid = Number(retForm.plantId)
-    const lid = Number(retForm.loanId)
-    if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(lid) || lid <= 0) {
+    const pid = parseReqNum(retForm.plantId)
+    const lid = parseReqNum(retForm.loanId)
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(lid) || lid <= 0) {
       toast.err('请选择归属厂站与出借中的借用单')
       return
     }
@@ -353,10 +384,10 @@ export default function EamSharedGearOps() {
   }
 
   const submitClaim = async () => {
-    const pid = Number(claimForm.plantId)
-    const rid = Number(claimForm.returnCheckId)
-    const amount = Number(claimForm.repairYuan)
-    if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(rid) || rid <= 0) {
+    const pid = parseReqNum(claimForm.plantId)
+    const rid = parseReqNum(claimForm.returnCheckId)
+    const amount = parseReqNum(claimForm.repairYuan)
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(rid) || rid <= 0) {
       toast.err('请选择归属厂站与已办结损坏归还单')
       return
     }
@@ -460,7 +491,7 @@ export default function EamSharedGearOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={gearForm.plantId} onChange={v => setGearForm(f => ({ ...f, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={gearForm.plantId} onChange={v => setGearForm(f => ({ ...f, plantId: v }))} />
             </Field>
             <Field label="装备编号" req>
               <Input value={gearForm.gearCode} onChange={v => setGearForm(f => ({ ...f, gearCode: v }))} placeholder="如 EL-GR-01A" />
@@ -491,7 +522,7 @@ export default function EamSharedGearOps() {
         >
           <div className="biz-grid">
             <Field label="装备归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={loanForm.plantId} onChange={v => setLoanForm(f => ({ ...f, plantId: v, gearId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={loanForm.plantId} onChange={v => setLoanForm(f => ({ ...f, plantId: v, gearId: '' }))} />
             </Field>
             <Field label="借用装备（在库可借）" req>
               <Select value={loanForm.gearId} onChange={v => setLoanForm(f => ({ ...f, gearId: v }))} all="请选择在库可借装备" options={plantGearOptions(loanForm.plantId)} />
@@ -500,7 +531,7 @@ export default function EamSharedGearOps() {
               <Input value={loanForm.loanNo} onChange={v => setLoanForm(f => ({ ...f, loanNo: v }))} placeholder="如 EL-LN-202601" />
             </Field>
             <Field label="借用厂站" req>
-              <PlantSelect plants={plants} all={false} value={loanForm.borrowerPlantId} onChange={v => setLoanForm(f => ({ ...f, borrowerPlantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={loanForm.borrowerPlantId} onChange={v => setLoanForm(f => ({ ...f, borrowerPlantId: v }))} />
             </Field>
             <Field label="预计归还时间" req>
               <Input type="datetime-local" value={loanForm.dueReturnAt} onChange={v => setLoanForm(f => ({ ...f, dueReturnAt: v }))} />
@@ -525,7 +556,7 @@ export default function EamSharedGearOps() {
         >
           <div className="biz-grid">
             <Field label="装备归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={retForm.plantId} onChange={v => setRetForm(f => ({ ...f, plantId: v, loanId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={retForm.plantId} onChange={v => setRetForm(f => ({ ...f, plantId: v, loanId: '' }))} />
             </Field>
             <Field label="关联出借中借用单" req>
               <Select value={retForm.loanId} onChange={v => setRetForm(f => ({ ...f, loanId: v }))} all="请选择出借中的借用单" options={plantActiveLoanOptions(retForm.plantId)} />
@@ -560,7 +591,7 @@ export default function EamSharedGearOps() {
         >
           <div className="biz-grid">
             <Field label="装备归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={claimForm.plantId} onChange={v => setClaimForm(f => ({ ...f, plantId: v, returnCheckId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={claimForm.plantId} onChange={v => setClaimForm(f => ({ ...f, plantId: v, returnCheckId: '' }))} />
             </Field>
             <Field label="损坏归还验收单（已办结）" req>
               <Select value={claimForm.returnCheckId} onChange={v => setClaimForm(f => ({ ...f, returnCheckId: v }))} all="请选择已办结的损坏验收单" options={plantDamagedReturnOptions(claimForm.plantId)} />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants,
   Card, Stat, Tabs, Table, Btn, Modal, Field, Input, Area, Select, PlantSelect, FilterBar, Tag, toast,
@@ -26,6 +26,8 @@ const STATUS_MAP = {
   冻结待整改: { label: '冻结待整改', tone: 'red' },
   已解封: { label: '已解封', tone: 'green' },
 }
+
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const renderStatus = value => {
   const item = STATUS_MAP[value]
@@ -109,15 +111,23 @@ export default function OrgSealGovOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      const pid = String(plantId || plants[0]?.id || '')
+      if (pid) setForm(prev => (prev.plantId ? prev : { ...prev, plantId: pid }))
+    }
+  }, [modal, form.plantId, plants, plantId])
+
   const handleSubmit = async () => {
-    if (!form.plantId) {
+    const pid = parseReqNum(form.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
       toast.err('请选择归属厂站')
       return
     }
     const ok = await run(async () => {
       if (modal === 'seals') {
         await biz.post(ROOT + '/seals', {
-          plantId: Number(form.plantId),
+          plantId: pid,
           sealCode: (form.sealCode || '').trim(),
           sealName: (form.sealName || '').trim(),
           sealType: form.sealType,
@@ -125,35 +135,47 @@ export default function OrgSealGovOps() {
           custodianB: (form.custodianB || '').trim(),
         })
       } else if (modal === 'grants') {
-        const maxUses = Number(form.maxUses)
+        const sealId = parseReqNum(form.sealId)
+        if (!Number.isInteger(sealId) || sealId <= 0) {
+          throw new Error('请选择关联在管正常印章')
+        }
+        const maxUses = parseReqNum(form.maxUses)
         if (!Number.isInteger(maxUses) || maxUses <= 0) {
           throw new Error('核定最大用印次数必须为正整数')
         }
         await biz.post(ROOT + '/grants', {
-          plantId: Number(form.plantId),
-          sealId: Number(form.sealId),
+          plantId: pid,
+          sealId,
           grantNo: (form.grantNo || '').trim(),
           docTitle: (form.docTitle || '').trim(),
           maxUses,
         })
       } else if (modal === 'useLogs') {
-        const useCount = Number(form.useCount)
+        const grantId = parseReqNum(form.grantId)
+        if (!Number.isInteger(grantId) || grantId <= 0) {
+          throw new Error('请选择关联已双签授权单')
+        }
+        const useCount = parseReqNum(form.useCount)
         if (!Number.isInteger(useCount) || useCount <= 0) {
           throw new Error('本次用印次数必须为正整数')
         }
-        const selectedGrant = grants.find(g => Number(g.id) === Number(form.grantId))
+        const selectedGrant = grants.find(g => Number(g.id) === grantId)
         await biz.post(ROOT + '/use-logs', {
-          plantId: Number(form.plantId),
+          plantId: pid,
           sealId: selectedGrant ? Number(selectedGrant.sealId) : 0,
-          grantId: Number(form.grantId),
+          grantId,
           logNo: (form.logNo || '').trim(),
           useCount,
           docHash: (form.docHash || '').trim(),
         })
       } else if (modal === 'freezes') {
+        const sealId = parseReqNum(form.sealId)
+        if (!Number.isInteger(sealId) || sealId <= 0) {
+          throw new Error('请选择涉事印章')
+        }
         await biz.post(ROOT + '/freezes', {
-          plantId: Number(form.plantId),
-          sealId: Number(form.sealId),
+          plantId: pid,
+          sealId,
           freezeNo: (form.freezeNo || '').trim(),
           issueType: form.issueType,
           detail: (form.detail || '').trim(),
@@ -328,7 +350,7 @@ export default function OrgSealGovOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId || ''}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, sealId: '', grantId: '' }))}

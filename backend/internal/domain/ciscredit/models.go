@@ -63,7 +63,7 @@ type FeeWaiverRestore struct {
 	ActionType     string     `gorm:"size:24;index" json:"actionType"`
 	WaiveYuan      float64    `json:"waiveYuan"`
 	PaidYuan       float64    `json:"paidYuan"`
-	BankReceiptNo  string     `gorm:"size:64;index" json:"bankReceiptNo"`
+	BankReceiptNo  *string    `gorm:"size:64;uniqueIndex" json:"bankReceiptNo"`
 	Proposer       string     `gorm:"size:64" json:"proposer"`
 	ProposerUserID uint       `gorm:"index" json:"proposerUserId"`
 	Approver       string     `gorm:"size:64" json:"approver"`

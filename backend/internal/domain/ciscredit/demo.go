@@ -10,6 +10,7 @@ import (
 )
 
 func timePtr(t time.Time) *time.Time { return &t }
+func strPtr(s string) *string        { return &s }
 
 // PolishDemoData 幂等写入供水欠费催缴、保供禁停红线锁、停水令双签与缴费复水中文演示数据。
 func PolishDemoData(db *gorm.DB) error {
@@ -41,7 +42,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%02d", i+1)
+			tag := fmt.Sprintf("P%02d", p.ID)
 
 			// 1. 医院保供户（IsLifeline 强制为 true，用于演示禁停红线硬拦截）
 			hospAccNo := "CC-HOSP-" + tag + "-01"
@@ -158,7 +159,7 @@ func PolishDemoData(db *gorm.DB) error {
 					ActionType:     ActionTypeWaive,
 					WaiveYuan:      240.00,
 					PaidYuan:       0,
-					BankReceiptNo:  "",
+					BankReceiptNo:  nil,
 					Proposer:       "客服受理员沈静",
 					ProposerUserID: uint(8103 + i*10),
 					Status:         WaiverStatusPending,
@@ -216,7 +217,7 @@ func PolishDemoData(db *gorm.DB) error {
 					ActionType:     ActionTypeRestore,
 					WaiveYuan:      0,
 					PaidYuan:       1323.00,
-					BankReceiptNo:  fmt.Sprintf("BNK-T81-2026-%s-001", tag),
+					BankReceiptNo:  strPtr(fmt.Sprintf("BNK-T81-2026-%s-001", tag)),
 					Proposer:       "财务出纳王芳",
 					ProposerUserID: uint(8105 + i*10),
 					Status:         WaiverStatusPending,

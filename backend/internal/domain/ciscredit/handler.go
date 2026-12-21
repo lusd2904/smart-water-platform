@@ -101,14 +101,6 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) allowedPlant(c *gin.Context, plantID uint) ([]uint, bool) {
-	ids, ok := h.plantIDs(c)
-	if !ok || plantID == 0 || len(ids) == 0 || !httputil.ContainsPlant(ids, plantID) {
-		return nil, false
-	}
-	return ids, true
-}
-
 func (h *Handler) actor(c *gin.Context) (uint, string) {
 	sc := h.bizScope(c)
 	if sc == nil {
@@ -203,13 +195,22 @@ func (h *Handler) listWaivers(c *gin.Context) {
 }
 
 func (h *Handler) createAccount(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createAccountInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.allowedPlant(c, in.PlantID)
-	if !ok {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前建档经办人"))
 		return
 	}
 	row := ArrearsAccount{
@@ -230,17 +231,21 @@ func (h *Handler) createAccount(c *gin.Context) {
 }
 
 func (h *Handler) createNotice(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createNoticeInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.allowedPlant(c, in.PlantID)
-	if !ok {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前催缴经办人"))
 		return
 	}
@@ -262,12 +267,16 @@ func (h *Handler) createNotice(c *gin.Context) {
 }
 
 func (h *Handler) createShutoff(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createShutoffInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.allowedPlant(c, in.PlantID)
-	if !ok {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -292,14 +301,14 @@ func (h *Handler) createShutoff(c *gin.Context) {
 }
 
 func (h *Handler) approveShutoff(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -316,12 +325,16 @@ func (h *Handler) approveShutoff(c *gin.Context) {
 }
 
 func (h *Handler) createWaiver(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createWaiverInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.allowedPlant(c, in.PlantID)
-	if !ok {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -330,6 +343,10 @@ func (h *Handler) createWaiver(c *gin.Context) {
 		fail(c, invalid("无法识别当前申请提请人"))
 		return
 	}
+	var receiptPtr *string
+	if r := strings.TrimSpace(in.BankReceiptNo); r != "" {
+		receiptPtr = &r
+	}
 	row := FeeWaiverRestore{
 		PlantID:        in.PlantID,
 		AccountID:      in.AccountID,
@@ -337,7 +354,7 @@ func (h *Handler) createWaiver(c *gin.Context) {
 		ActionType:     in.ActionType,
 		WaiveYuan:      in.WaiveYuan,
 		PaidYuan:       in.PaidYuan,
-		BankReceiptNo:  in.BankReceiptNo,
+		BankReceiptNo:  receiptPtr,
 		Proposer:       name,
 		ProposerUserID: uid,
 	}
@@ -349,14 +366,14 @@ func (h *Handler) createWaiver(c *gin.Context) {
 }
 
 func (h *Handler) approveWaiver(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)

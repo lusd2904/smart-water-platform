@@ -661,4 +661,109 @@ func TestDemoDataIdempotent(t *testing.T) {
 			t.Fatalf("%T count=%d, want %d", item.m, cnt, item.n)
 		}
 	}
+
+	// 验证不同厂站主键变更（下标漂移）时不会撞键
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 3, Name: "南区水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("demo data failed after plant id drift: %v", err)
+	}
+	var zoneCnt int64
+	if err := db.Model(&FireZone{}).Count(&zoneCnt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if zoneCnt != 6 {
+		t.Fatalf("expected 6 fire zones across plants 1/2/3, got %d", zoneCnt)
+	}
+}
+
+func TestZeroUserIDFailClosedAndEmptyScopePriority403(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "一水厂"}).Error
+	zNormal := seedZone(t, db, 1, "ZN-UID0-A", ZoneStatusNormal)
+	zLocked := seedZone(t, db, 1, "ZN-UID0-B", ZoneStatusLocked)
+
+	// 1. sameActor 任一 id == 0 必须 fail-closed 返回 true
+	if !sameActor(0, 10, "Alice", "Bob") || !sameActor(10, 0, "Alice", "Bob") || !sameActor(0, 0, "Alice", "Bob") {
+		t.Fatal("sameActor must fail-closed when either actor ID is 0")
+	}
+
+	// 2. Engine 层 CreateCheck / CreateHotWork / CreateUnlock 强制拒绝 uid == 0
+	if err := CreateCheck(db, &FireEquipCheck{
+		PlantID: 1, ZoneID: zNormal.ID, CheckNo: "CHK-UID0",
+		PressureMpa: 0.22, ExtinguisherOk: true, AlarmLinked: true,
+		Inspector: "无ID巡检员", InspectorUserID: 0,
+	}, []uint{1}, time.Now().UTC()); err == nil {
+		t.Fatal("CreateCheck must reject InspectorUserID == 0")
+	}
+	if err := CreateHotWork(db, &HotWorkGate{
+		PlantID: 1, ZoneID: zNormal.ID, PermitNo: "HW-UID0",
+		WorkDesc: "补焊", GasCleared: true, FireWatchName: "看火人",
+		Applicant: "无ID申请人", ApplicantUserID: 0,
+	}, []uint{1}); err == nil {
+		t.Fatal("CreateHotWork must reject ApplicantUserID == 0")
+	}
+	if err := CreateUnlock(db, &FireDefectClose{
+		PlantID: 1, ZoneID: zLocked.ID, UnlockNo: "ULK-UID0",
+		RectifyDetail: "整改完毕", Applicant: "无ID解禁人", ApplicantUserID: 0,
+	}, []uint{1}); err == nil {
+		t.Fatal("CreateUnlock must reject ApplicantUserID == 0")
+	}
+
+	// 3. Handler 层：uid == 0 被拒绝；空范围写入口优先返回 403（早于 bindJSON / parseID）
+	var curScope *mw.Scope
+	r := setupRouter(db, func(*gin.Context) *mw.Scope { return curScope })
+
+	curScope = &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{1}}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/biz/t81-hse-fire/zones", `{"plantId":1,"zoneCode":"Z-H0","zoneName":"区","riskLevel":"甲类","hydrantCount":2}`},
+		{http.MethodPost, "/biz/t81-hse-fire/checks", fmt.Sprintf(`{"plantId":1,"zoneId":%d,"checkNo":"C-H0","pressureMpa":0.22,"extinguisherOk":true,"alarmLinked":true}`, zNormal.ID)},
+		{http.MethodPost, "/biz/t81-hse-fire/hotworks", fmt.Sprintf(`{"plantId":1,"zoneId":%d,"permitNo":"H-H0","workDesc":"焊","gasCleared":true,"fireWatchName":"王"}`, zNormal.ID)},
+		{http.MethodPost, "/biz/t81-hse-fire/unlocks", fmt.Sprintf(`{"plantId":1,"zoneId":%d,"unlockNo":"U-H0","rectifyDetail":"改"}`, zLocked.ID)},
+		{http.MethodPut, "/biz/t81-hse-fire/hotworks/1/approve", `{}`},
+		{http.MethodPut, "/biz/t81-hse-fire/hotworks/1/close", `{}`},
+		{http.MethodPut, "/biz/t81-hse-fire/unlocks/1/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("uid==0 %s %s expected 400, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	curScope = &mw.Scope{UserID: 101, Role: "operator", PlantIDs: []uint{}}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/biz/t81-hse-fire/zones", `{bad-json`},
+		{http.MethodPost, "/biz/t81-hse-fire/checks", `{bad-json`},
+		{http.MethodPost, "/biz/t81-hse-fire/hotworks", `{bad-json`},
+		{http.MethodPost, "/biz/t81-hse-fire/unlocks", `{bad-json`},
+		{http.MethodPut, "/biz/t81-hse-fire/hotworks/abc/approve", `{}`},
+		{http.MethodPut, "/biz/t81-hse-fire/hotworks/abc/close", `{}`},
+		{http.MethodPut, "/biz/t81-hse-fire/unlocks/abc/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
 }

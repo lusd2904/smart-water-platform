@@ -3,6 +3,7 @@ package eamlease
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -744,6 +745,155 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		db.Model(m).Count(&c)
 		if c != counts1[i] {
 			t.Fatalf("non-idempotent %T: first=%d second=%d", m, counts1[i], c)
+		}
+	}
+	// 验证厂站主键漂移后重跑 PolishDemoData 不撞键
+	if err := db.Exec("DELETE FROM plants WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO plants(id) VALUES (3)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("demo data failed after plant id drift: %v", err)
+	}
+}
+
+func TestPutReadbackIgnoresQueryPlantIDAndUniqueClaimAndAuthGuards(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	db.Create(&model.User{Base: model.Base{ID: 601}, Username: "u601", Name: "借用人甲"})
+	db.Create(&model.User{Base: model.Base{ID: 602}, Username: "u602", Name: "审批人乙"})
+	db.Create(&model.User{Base: model.Base{ID: 603}, Username: "u603", Name: "检验人丙"})
+	db.Create(&model.User{Base: model.Base{ID: 604}, Username: "u604", Name: "复核人丁"})
+	db.Create(&model.User{Base: model.Base{ID: 605}, Username: "u605", Name: "定责人戊"})
+	db.Create(&model.User{Base: model.Base{ID: 606}, Username: "u606", Name: "核销人己"})
+
+	future := time.Now().UTC().Add(30 * 24 * time.Hour)
+	dueRet := time.Now().UTC().Add(24 * time.Hour)
+	gear := seedGear(t, db, 1, "GR-PUT-Q", "大流量泵车", future)
+
+	loan := GearLoanOrder{
+		PlantID: 1, GearID: gear.ID, LoanNo: "LN-PUT-Q", BorrowerPlantID: 2,
+		Purpose: "带脏查询参数回读回归测试", DueReturnAt: &dueRet,
+		Borrower: "借用人甲", BorrowerUserID: 601,
+	}
+	if err := CreateLoan(db, &loan); err != nil {
+		t.Fatal(err)
+	}
+
+	var curScope *mw.Scope
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if curScope != nil {
+			c.Set("sw.scope", curScope)
+		}
+		c.Next()
+	})
+	Register(r.Group(""), db)
+
+	// 1. P0-1: 全部 3 个 PUT 接口携带 ?plantId=abc 写后回读不得误返 400/403/404，必须成功返回最新实体
+	curScope = &mw.Scope{UserID: 602, Role: "operator", PlantIDs: []uint{1}}
+	wLoan := httptest.NewRecorder()
+	r.ServeHTTP(wLoan, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/loans/%d/approve?plantId=abc", loan.ID), strings.NewReader(`{}`)))
+	if wLoan.Code != http.StatusOK || !strings.Contains(wLoan.Body.String(), LoanStatusActive) {
+		t.Fatalf("PUT approveLoan with ?plantId=abc expected 200 active, got %d body=%s", wLoan.Code, wLoan.Body.String())
+	}
+
+	ret := GearReturnCheck{
+		PlantID: 1, LoanID: loan.ID, CheckNo: "RT-PUT-Q",
+		Intact: false, DamageNote: "泵体密封圈渗漏",
+		Inspector: "检验人丙", InspectorUserID: 603,
+	}
+	if err := CreateReturn(db, &ret); err != nil {
+		t.Fatal(err)
+	}
+	curScope = &mw.Scope{UserID: 604, Role: "operator", PlantIDs: []uint{1}}
+	wRet := httptest.NewRecorder()
+	r.ServeHTTP(wRet, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/returns/%d/verify?plantId=abc", ret.ID), strings.NewReader(`{}`)))
+	if wRet.Code != http.StatusOK || !strings.Contains(wRet.Body.String(), ReturnStatusDone) {
+		t.Fatalf("PUT verifyReturn with ?plantId=abc expected 200 done, got %d body=%s", wRet.Code, wRet.Body.String())
+	}
+
+	// 2. P2-3: 同一损坏归还单仅允许创建 1 份索赔单，重复发起必须被拦截并返回 409 Conflict
+	claim1 := GearDamageClaim{
+		PlantID: 1, ReturnCheckID: ret.ID, ClaimNo: "CL-UNIQ-1",
+		RepairYuan: 1500, LiableUnit: "二厂运维队", Proposer: "定责人戊", ProposerUserID: 605,
+	}
+	if err := CreateClaim(db, &claim1); err != nil {
+		t.Fatal(err)
+	}
+	claimDup := GearDamageClaim{
+		PlantID: 1, ReturnCheckID: ret.ID, ClaimNo: "CL-UNIQ-2",
+		RepairYuan: 1600, LiableUnit: "二厂运维队", Proposer: "定责人戊", ProposerUserID: 605,
+	}
+	errDup := CreateClaim(db, &claimDup)
+	var re requestError
+	if !errors.As(errDup, &re) || re.code != http.StatusConflict {
+		t.Fatalf("duplicate claim for same returnCheckId expected 409, got %v", errDup)
+	}
+	// DB 唯一约束防线校验
+	if err := db.Create(&GearDamageClaim{
+		PlantID: 1, GearID: gear.ID, ReturnCheckID: ret.ID, ClaimNo: "CL-UNIQ-RAW",
+		RepairYuan: 500, LiableUnit: "二厂", Proposer: "定责人戊", ProposerUserID: 605, Status: ClaimStatusPending,
+	}).Error; !isDuplicateErr(err) {
+		t.Fatalf("DB uniqueIndex on return_check_id must reject duplicate claim, got %v", err)
+	}
+
+	curScope = &mw.Scope{UserID: 606, Role: "operator", PlantIDs: []uint{1}}
+	wClaim := httptest.NewRecorder()
+	r.ServeHTTP(wClaim, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/claims/%d/approve?plantId=abc", claim1.ID), strings.NewReader(`{}`)))
+	if wClaim.Code != http.StatusOK || !strings.Contains(wClaim.Body.String(), ClaimStatusApproved) {
+		t.Fatalf("PUT approveClaim with ?plantId=abc expected 200 approved, got %d body=%s", wClaim.Code, wClaim.Body.String())
+	}
+
+	// 3. P2-1: sameActor 任一 id == 0 返回 true (fail-closed) + Handler uid == 0 拒绝 + 空范围写优先 403
+	if !sameActor(0, 601, "A", "B") || !sameActor(601, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either ID is 0")
+	}
+	curScope = &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{1}}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/gears", fmt.Sprintf(`{"plantId":1,"gearCode":"G-U0","gearName":"泵","category":"气测仪","inspectDueAt":%q}`, future.Format(time.RFC3339))},
+		{http.MethodPost, "/loans", fmt.Sprintf(`{"plantId":1,"gearId":%d,"loanNo":"L-U0","borrowerPlantId":2,"purpose":"用","dueReturnAt":%q}`, gear.ID, future.Format(time.RFC3339))},
+		{http.MethodPut, "/loans/1/approve", `{}`},
+		{http.MethodPost, "/returns", `{"plantId":1,"loanId":1,"checkNo":"R-U0","intact":true}`},
+		{http.MethodPut, "/returns/1/verify", `{}`},
+		{http.MethodPost, "/claims", `{"plantId":1,"returnCheckId":1,"claimNo":"C-U0","repairYuan":100,"liableUnit":"一厂"}`},
+		{http.MethodPut, "/claims/1/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("uid==0 %s %s expected 400, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	curScope = &mw.Scope{UserID: 601, Role: "operator", PlantIDs: []uint{}}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/gears", `{bad-json`},
+		{http.MethodPost, "/loans", `{bad-json`},
+		{http.MethodPost, "/returns", `{bad-json`},
+		{http.MethodPost, "/claims", `{bad-json`},
+		{http.MethodPut, "/loans/abc/approve", `{}`},
+		{http.MethodPut, "/returns/abc/verify", `{}`},
+		{http.MethodPut, "/claims/abc/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
 		}
 	}
 }

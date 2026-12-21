@@ -67,10 +67,6 @@ func (h *Handler) plantIDs(c *gin.Context) []uint {
 	return sc.PlantIDs
 }
 
-func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
-	return h.bizScope(c) != nil && plantID > 0 && httputil.ContainsPlant(h.plantIDs(c), plantID)
-}
-
 func (h *Handler) actor(c *gin.Context) (uint, string) {
 	sc := h.bizScope(c)
 	if sc == nil {
@@ -158,13 +154,22 @@ type createZoneInput struct {
 }
 
 func (h *Handler) createZone(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createZoneInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前操作人员身份"))
 		return
 	}
 	row := FireZone{
@@ -192,17 +197,21 @@ type createCheckInput struct {
 }
 
 func (h *Handler) createCheck(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createCheckInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前巡检人员"))
 		return
 	}
@@ -236,17 +245,21 @@ type createHotWorkInput struct {
 }
 
 func (h *Handler) createHotWork(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createHotWorkInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前动火申请人"))
 		return
 	}
@@ -268,14 +281,14 @@ func (h *Handler) createHotWork(c *gin.Context) {
 }
 
 func (h *Handler) approveHotWork(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -297,14 +310,19 @@ func (h *Handler) approveHotWork(c *gin.Context) {
 }
 
 func (h *Handler) closeHotWork(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, denied("无权访问该厂站数据"))
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前操作人员身份"))
 		return
 	}
 	if err := CloseHotWork(h.DB.WithContext(c.Request.Context()), id, ids); err != nil {
@@ -328,17 +346,21 @@ type createUnlockInput struct {
 }
 
 func (h *Handler) createUnlock(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createUnlockInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前解禁申请人"))
 		return
 	}
@@ -358,14 +380,14 @@ func (h *Handler) createUnlock(c *gin.Context) {
 }
 
 func (h *Handler) approveUnlock(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)

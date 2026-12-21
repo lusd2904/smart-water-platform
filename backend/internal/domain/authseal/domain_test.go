@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -763,6 +764,128 @@ func TestDemoDataIdempotent(t *testing.T) {
 		}
 		if n != tc.want {
 			t.Fatalf("%T count=%d, want %d", tc.model, n, tc.want)
+		}
+	}
+}
+
+func TestUnfreezeCurrentReadConcurrentFreezeUnicodeAndEmptyScopePriority(t *testing.T) {
+	db := openTestDB(t)
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "第一水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 701}, Username: "u701", Name: "审计专员"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 中文 50 字（150 字节 > 128 字节，但 50 字符 <= 128 字符）建档与建授权单不得被误拦截
+	cn50 := strings.Repeat("水", 50)
+	longSeal := OrgSeal{
+		PlantID:    1,
+		SealCode:   "SEAL-UTF8-50",
+		SealName:   cn50,
+		SealType:   SealTypeOfficial,
+		CustodianA: strings.Repeat("甲", 30),
+		CustodianB: strings.Repeat("乙", 30),
+	}
+	if err := CreateSeal(db, []uint{1}, &longSeal); err != nil {
+		t.Fatalf("50-rune Chinese SealName should be accepted, got: %v", err)
+	}
+	longGrant := SealAuthGrant{
+		PlantID:         1,
+		SealID:          longSeal.ID,
+		GrantNo:         "GR-UTF8-50",
+		DocTitle:        strings.Repeat("合", 100),
+		MaxUses:         2,
+		Applicant:       "申请人",
+		ApplicantUserID: 701,
+	}
+	if err := CreateGrant(db, []uint{1}, &longGrant); err != nil {
+		t.Fatalf("100-rune Chinese DocTitle should be accepted, got: %v", err)
+	}
+
+	// 2. sameActorStrict 遇任一 id == 0 返回 true (fail-closed)
+	if !sameActorStrict(0, 701, "Alice", "Bob") || !sameActorStrict(701, 0, "Alice", "Bob") || !sameActorStrict(0, 0, "Alice", "Bob") {
+		t.Fatal("sameActorStrict must fail-closed when either actor ID is 0")
+	}
+
+	// 3. UnfreezeAudit 事务内当前锁定读防误解封：并发解封与新增冻结后，印章状态必须与实际未解封记录数严格一致
+	now := time.Now().UTC()
+	f1 := SealAuditFreeze{
+		PlantID: 1, SealID: longSeal.ID, FreezeNo: "FRZ-CURR-1",
+		IssueType: IssueTypeUnauthorized, Detail: "首次违规",
+		Reporter: "审计甲", ReporterUserID: 711,
+	}
+	if err := CreateFreeze(db, []uint{1}, &f1, now); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = UnfreezeAudit(db, f1.ID, []uint{1}, "复核乙", 712, "整改完毕", now)
+	}()
+	go func() {
+		defer wg.Done()
+		f2 := SealAuditFreeze{
+			PlantID: 1, SealID: longSeal.ID, FreezeNo: "FRZ-CURR-2",
+			IssueType: IssueTypeBlankPage, Detail: "并发新增违规",
+			Reporter: "审计丙", ReporterUserID: 713,
+		}
+		_ = CreateFreeze(db, []uint{1}, &f2, now)
+	}()
+	wg.Wait()
+
+	var pendingCnt int64
+	if err := db.Model(&SealAuditFreeze{}).Where("seal_id = ? AND status = ?", longSeal.ID, FreezeStatusPending).Count(&pendingCnt).Error; err != nil {
+		t.Fatal(err)
+	}
+	var sealAfter OrgSeal
+	if err := db.First(&sealAfter, longSeal.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pendingCnt > 0 && sealAfter.Status != SealStatusFrozen {
+		t.Fatalf("seal prematurely unfrozen while %d pending freezes exist: status=%s", pendingCnt, sealAfter.Status)
+	}
+	if pendingCnt == 0 && sealAfter.Status != SealStatusActive {
+		t.Fatalf("seal should be active when no pending freeze exists: status=%s", sealAfter.Status)
+	}
+
+	// 4. Handler 层：uid == 0 被拒绝；空范围写入口优先返回 403（早于 bindJSON / parseID）
+	rZero := newTestRouter(db, &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{1}})
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, "/api/biz/t81-auth-seal/seals", map[string]any{"plantId": 1, "sealCode": "S0", "sealName": "章", "sealType": SealTypeOfficial, "custodianA": "甲", "custodianB": "乙"}},
+		{http.MethodPost, "/api/biz/t81-auth-seal/grants", map[string]any{"plantId": 1, "sealId": longSeal.ID, "grantNo": "G0", "docTitle": "文", "maxUses": 1}},
+		{http.MethodPut, "/api/biz/t81-auth-seal/grants/1/approve", map[string]any{}},
+		{http.MethodPut, "/api/biz/t81-auth-seal/freezes/1/unfreeze", map[string]any{"rectifyNote": "整改"}},
+	} {
+		if w := doJSON(t, rZero, tc.method, tc.path, tc.body); w.Code != http.StatusBadRequest {
+			t.Fatalf("uid==0 %s %s expected 400, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 701, Role: "operator", PlantIDs: []uint{}})
+	for _, tc := range []struct {
+		method string
+		path   string
+		raw    string
+	}{
+		{http.MethodPost, "/api/biz/t81-auth-seal/seals", `{bad-json`},
+		{http.MethodPost, "/api/biz/t81-auth-seal/grants", `{bad-json`},
+		{http.MethodPost, "/api/biz/t81-auth-seal/use-logs", `{bad-json`},
+		{http.MethodPost, "/api/biz/t81-auth-seal/freezes", `{bad-json`},
+		{http.MethodPut, "/api/biz/t81-auth-seal/grants/abc/approve", `{}`},
+		{http.MethodPut, "/api/biz/t81-auth-seal/freezes/abc/unfreeze", `{bad-json`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
 		}
 	}
 }

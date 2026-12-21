@@ -29,7 +29,7 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		now := time.Now().UTC()
 		for i, p := range plants {
-			idx := i + 1
+			tag := fmt.Sprintf("P%02d", p.ID)
 			peerPlantID := p.ID
 			if len(plants) > 1 {
 				peerPlantID = plants[(i+1)%len(plants)].ID
@@ -37,8 +37,8 @@ func PolishDemoData(db *gorm.DB) error {
 
 			gearAvailSeed := SharedGear{
 				PlantID:      p.ID,
-				GearCode:     fmt.Sprintf("EL-GR-%02dA", idx),
-				GearName:     []string{"1200m³/h移动式大流量抢险泵车", "800m³/h液压子母式防汛泵车"}[i],
+				GearCode:     fmt.Sprintf("EL-GR-%sA", tag),
+				GearName:     []string{"1200m³/h移动式大流量抢险泵车", "800m³/h液压子母式防汛泵车"}[i%2],
 				Category:     "大流量泵车",
 				InspectDueAt: timePtr(now.AddDate(0, 4, 0)),
 				Status:       GearStatusAvailable,
@@ -50,8 +50,8 @@ func PolishDemoData(db *gorm.DB) error {
 
 			gearLoanedSeed := SharedGear{
 				PlantID:      p.ID,
-				GearCode:     fmt.Sprintf("EL-GR-%02dB", idx),
-				GearName:     []string{"四合一防爆复合气体检测仪", "泵房有限空间红外气测仪"}[i],
+				GearCode:     fmt.Sprintf("EL-GR-%sB", tag),
+				GearName:     []string{"四合一防爆复合气体检测仪", "泵房有限空间红外气测仪"}[i%2],
 				Category:     "气测仪",
 				InspectDueAt: timePtr(now.AddDate(0, 3, 15)),
 				Status:       GearStatusLoaned,
@@ -63,8 +63,8 @@ func PolishDemoData(db *gorm.DB) error {
 
 			gearExpiredSeed := SharedGear{
 				PlantID:      p.ID,
-				GearCode:     fmt.Sprintf("EL-GR-%02dC", idx),
-				GearName:     []string{"多通道数字管网漏点相关仪", "高精度声学听漏相关分析仪"}[i],
+				GearCode:     fmt.Sprintf("EL-GR-%sC", tag),
+				GearName:     []string{"多通道数字管网漏点相关仪", "高精度声学听漏相关分析仪"}[i%2],
 				Category:     "漏点相关仪",
 				InspectDueAt: timePtr(now.AddDate(0, 0, -12)),
 				Status:       GearStatusInspectLocked,
@@ -76,8 +76,8 @@ func PolishDemoData(db *gorm.DB) error {
 
 			gearRepairSeed := SharedGear{
 				PlantID:      p.ID,
-				GearCode:     fmt.Sprintf("EL-GR-%02dD", idx),
-				GearName:     []string{"5吨电动葫芦与防坠吊装组具", "10吨门式抢修起重吊装工器具"}[i],
+				GearCode:     fmt.Sprintf("EL-GR-%sD", tag),
+				GearName:     []string{"5吨电动葫芦与防坠吊装组具", "10吨门式抢修起重吊装工器具"}[i%2],
 				Category:     "吊装工器具",
 				InspectDueAt: timePtr(now.AddDate(0, 5, 0)),
 				Status:       GearStatusRepairDisabled,
@@ -90,7 +90,7 @@ func PolishDemoData(db *gorm.DB) error {
 			loanPendingSeed := GearLoanOrder{
 				PlantID:         p.ID,
 				GearID:          gearAvail.ID,
-				LoanNo:          fmt.Sprintf("EL-LN-%02dA", idx),
+				LoanNo:          fmt.Sprintf("EL-LN-%sA", tag),
 				BorrowerPlantID: peerPlantID,
 				Purpose:         "主干管爆管应急抽排支援调拨",
 				DueReturnAt:     timePtr(now.Add(48 * time.Hour)),
@@ -106,7 +106,7 @@ func PolishDemoData(db *gorm.DB) error {
 			loanActiveSeed := GearLoanOrder{
 				PlantID:         p.ID,
 				GearID:          gearLoaned.ID,
-				LoanNo:          fmt.Sprintf("EL-LN-%02dB", idx),
+				LoanNo:          fmt.Sprintf("EL-LN-%sB", tag),
 				BorrowerPlantID: peerPlantID,
 				Purpose:         "深井阀门井清淤有限空间入井气体监测",
 				DueReturnAt:     timePtr(now.Add(24 * time.Hour)),
@@ -125,7 +125,7 @@ func PolishDemoData(db *gorm.DB) error {
 			loanReturnedSeed := GearLoanOrder{
 				PlantID:         p.ID,
 				GearID:          gearRepair.ID,
-				LoanNo:          fmt.Sprintf("EL-LN-%02dC", idx),
+				LoanNo:          fmt.Sprintf("EL-LN-%sC", tag),
 				BorrowerPlantID: peerPlantID,
 				Purpose:         "二沉池刮泥机减速箱跨厂吊装更换",
 				DueReturnAt:     timePtr(now.Add(-12 * time.Hour)),
@@ -146,7 +146,7 @@ func PolishDemoData(db *gorm.DB) error {
 				PlantID:         p.ID,
 				GearID:          gearLoaned.ID,
 				LoanID:          loanActive.ID,
-				CheckNo:         fmt.Sprintf("EL-RT-%02dA", idx),
+				CheckNo:         fmt.Sprintf("EL-RT-%sA", tag),
 				Intact:          true,
 				DamageNote:      "",
 				CheckedAt:       timePtr(now.Add(-1 * time.Hour)),
@@ -163,7 +163,7 @@ func PolishDemoData(db *gorm.DB) error {
 				PlantID:         p.ID,
 				GearID:          gearRepair.ID,
 				LoanID:          loanReturned.ID,
-				CheckNo:         fmt.Sprintf("EL-RT-%02dB", idx),
+				CheckNo:         fmt.Sprintf("EL-RT-%sB", tag),
 				Intact:          false,
 				DamageNote:      "起升钢丝绳外层断丝超标且限位开关护罩碰撞变形，需更换总成并复检",
 				CheckedAt:       timePtr(now.Add(-20 * time.Hour)),
@@ -183,9 +183,9 @@ func PolishDemoData(db *gorm.DB) error {
 				PlantID:        p.ID,
 				GearID:         gearRepair.ID,
 				ReturnCheckID:  retDamaged.ID,
-				ClaimNo:        fmt.Sprintf("EL-CL-%02dA", idx),
-				RepairYuan:     []float64{3850.0, 4200.0}[i],
-				LiableUnit:     []string{"城东片区抢修维护中心", "城北污水运维分公司"}[i],
+				ClaimNo:        fmt.Sprintf("EL-CL-%sA", tag),
+				RepairYuan:     []float64{3850.0, 4200.0}[i%2],
+				LiableUnit:     []string{"城东片区抢修维护中心", "城北污水运维分公司"}[i%2],
 				Proposer:       "装备核算员陈雪",
 				ProposerUserID: uint(970 + i),
 				Status:         ClaimStatusPending,

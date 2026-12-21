@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Stat,
-  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, fmtN, fmtT,
+  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, toast, fmtN, fmtT,
 } from './kit'
 
 const ROOT = '/t81-hse-fire'
@@ -55,6 +55,7 @@ const safeNum = (v, fallback = 0) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : fallback
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const initZoneForm = plantId => ({
   plantId,
@@ -136,6 +137,16 @@ export default function PlantFireSafetyOps() {
     if (kind === 'unlock') setUnlockForm(initUnlockForm(pid))
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (!modal || plants.length === 0) return
+    const pid = String(plantId || plants[0]?.id || '')
+    if (!pid) return
+    if (modal === 'zone' && !zoneForm.plantId) setZoneForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'check' && !checkForm.plantId) setCheckForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'hotwork' && !hotWorkForm.plantId) setHotWorkForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'unlock' && !unlockForm.plantId) setUnlockForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+  }, [modal, plants, plantId, zoneForm.plantId, checkForm.plantId, hotWorkForm.plantId, unlockForm.plantId])
 
   const lockedZonesCount = zones.filter(z => z.status === '缺陷禁动火').length
   const totalHydrants = zones.reduce((sum, z) => sum + safeNum(z.hydrantCount, 0), 0)
@@ -266,55 +277,108 @@ export default function PlantFireSafetyOps() {
     },
   ]
 
-  const submitZone = () => execAction(
-    () => biz.post(`${ROOT}/zones`, {
-      plantId: Number(zoneForm.plantId),
-      zoneCode: zoneForm.zoneCode.trim(),
-      zoneName: zoneForm.zoneName.trim(),
-      riskLevel: zoneForm.riskLevel,
-      hydrantCount: Number(zoneForm.hydrantCount),
-    }),
-    '重点防火分区已登记',
-    true,
-  )
+  const submitZone = () => {
+    const pid = parseReqNum(zoneForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const hydrantCount = parseReqNum(zoneForm.hydrantCount)
+    if (!Number.isInteger(hydrantCount) || hydrantCount <= 0) {
+      toast.err('消火栓配置数量必须为大于 0 的整数')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/zones`, {
+        plantId: pid,
+        zoneCode: zoneForm.zoneCode.trim(),
+        zoneName: zoneForm.zoneName.trim(),
+        riskLevel: zoneForm.riskLevel,
+        hydrantCount,
+      }),
+      '重点防火分区已登记',
+      true,
+    )
+  }
 
-  const submitCheck = () => execAction(
-    () => biz.post(`${ROOT}/checks`, {
-      plantId: Number(checkForm.plantId),
-      zoneId: Number(checkForm.zoneId),
-      checkNo: checkForm.checkNo.trim(),
-      pressureMpa: Number(checkForm.pressureMpa),
-      extinguisherOk: Boolean(checkForm.extinguisherOk),
-      alarmLinked: Boolean(checkForm.alarmLinked),
-      defectNote: checkForm.defectNote.trim(),
-    }),
-    '消防设施巡检已录入并完成自动门禁判定',
-    true,
-  )
+  const submitCheck = () => {
+    const pid = parseReqNum(checkForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const zid = parseReqNum(checkForm.zoneId)
+    if (!Number.isInteger(zid) || zid <= 0) {
+      toast.err('请选择关联防火分区')
+      return
+    }
+    const pressureMpa = parseReqNum(checkForm.pressureMpa)
+    if (!Number.isFinite(pressureMpa) || pressureMpa < 0) {
+      toast.err('请输入有效的最不利点静压数值（MPa）')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/checks`, {
+        plantId: pid,
+        zoneId: zid,
+        checkNo: checkForm.checkNo.trim(),
+        pressureMpa,
+        extinguisherOk: Boolean(checkForm.extinguisherOk),
+        alarmLinked: Boolean(checkForm.alarmLinked),
+        defectNote: checkForm.defectNote.trim(),
+      }),
+      '消防设施巡检已录入并完成自动门禁判定',
+      true,
+    )
+  }
 
-  const submitHotWork = () => execAction(
-    () => biz.post(`${ROOT}/hotworks`, {
-      plantId: Number(hotWorkForm.plantId),
-      zoneId: Number(hotWorkForm.zoneId),
-      permitNo: hotWorkForm.permitNo.trim(),
-      workDesc: hotWorkForm.workDesc.trim(),
-      gasCleared: Boolean(hotWorkForm.gasCleared),
-      fireWatchName: hotWorkForm.fireWatchName.trim(),
-    }),
-    '动火作业许可申请已提交待双签',
-    true,
-  )
+  const submitHotWork = () => {
+    const pid = parseReqNum(hotWorkForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const zid = parseReqNum(hotWorkForm.zoneId)
+    if (!Number.isInteger(zid) || zid <= 0) {
+      toast.err('请选择作业防火分区')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/hotworks`, {
+        plantId: pid,
+        zoneId: zid,
+        permitNo: hotWorkForm.permitNo.trim(),
+        workDesc: hotWorkForm.workDesc.trim(),
+        gasCleared: Boolean(hotWorkForm.gasCleared),
+        fireWatchName: hotWorkForm.fireWatchName.trim(),
+      }),
+      '动火作业许可申请已提交待双签',
+      true,
+    )
+  }
 
-  const submitUnlock = () => execAction(
-    () => biz.post(`${ROOT}/unlocks`, {
-      plantId: Number(unlockForm.plantId),
-      zoneId: Number(unlockForm.zoneId),
-      unlockNo: unlockForm.unlockNo.trim(),
-      rectifyDetail: unlockForm.rectifyDetail.trim(),
-    }),
-    '消防缺陷整改解禁申请已提交待复核',
-    true,
-  )
+  const submitUnlock = () => {
+    const pid = parseReqNum(unlockForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const zid = parseReqNum(unlockForm.zoneId)
+    if (!Number.isInteger(zid) || zid <= 0) {
+      toast.err('请选择缺陷禁动火分区')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/unlocks`, {
+        plantId: pid,
+        zoneId: zid,
+        unlockNo: unlockForm.unlockNo.trim(),
+        rectifyDetail: unlockForm.rectifyDetail.trim(),
+      }),
+      '消防缺陷整改解禁申请已提交待复核',
+      true,
+    )
+  }
 
   return (
     <div className="biz-page">
@@ -393,7 +457,7 @@ export default function PlantFireSafetyOps() {
         >
           <div className="biz-grid">
             <Field label="所属厂站" req>
-              <PlantSelect plants={plants} all={false} value={zoneForm.plantId} onChange={v => setZoneForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={zoneForm.plantId} onChange={v => setZoneForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="防火区编码" req>
               <Input placeholder="例如 HF-ZN-202601" value={zoneForm.zoneCode} onChange={v => setZoneForm(s => ({ ...s, zoneCode: v }))} />
@@ -424,7 +488,7 @@ export default function PlantFireSafetyOps() {
         >
           <div className="biz-grid">
             <Field label="所属厂站" req>
-              <PlantSelect plants={plants} all={false} value={checkForm.plantId} onChange={v => setCheckForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={checkForm.plantId} onChange={v => setCheckForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
             </Field>
             <Field label="关联防火分区" req>
               <Select value={checkForm.zoneId} onChange={v => setCheckForm(s => ({ ...s, zoneId: v }))} options={checkZoneOptions} />
@@ -465,7 +529,7 @@ export default function PlantFireSafetyOps() {
         >
           <div className="biz-grid">
             <Field label="所属厂站" req>
-              <PlantSelect plants={plants} all={false} value={hotWorkForm.plantId} onChange={v => setHotWorkForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={hotWorkForm.plantId} onChange={v => setHotWorkForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
             </Field>
             <Field label="作业防火分区" req>
               <Select value={hotWorkForm.zoneId} onChange={v => setHotWorkForm(s => ({ ...s, zoneId: v }))} options={hotWorkZoneOptions} />
@@ -501,7 +565,7 @@ export default function PlantFireSafetyOps() {
         >
           <div className="biz-grid">
             <Field label="所属厂站" req>
-              <PlantSelect plants={plants} all={false} value={unlockForm.plantId} onChange={v => setUnlockForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={unlockForm.plantId} onChange={v => setUnlockForm(s => ({ ...s, plantId: v, zoneId: '' }))} />
             </Field>
             <Field label="缺陷禁动火分区" req>
               <Select value={unlockForm.zoneId} onChange={v => setUnlockForm(s => ({ ...s, zoneId: v }))} options={unlockZoneOptions} />

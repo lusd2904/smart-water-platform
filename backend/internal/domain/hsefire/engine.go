@@ -72,7 +72,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -149,7 +152,7 @@ func CreateCheck(db *gorm.DB, row *FireEquipCheck, plantIDs []uint, now time.Tim
 	if row.CheckNo == "" {
 		return invalid("巡检单号不能为空")
 	}
-	if row.Inspector == "" {
+	if row.InspectorUserID == 0 || row.Inspector == "" {
 		return invalid("无法识别当前巡检人员")
 	}
 	if !isFinite(row.PressureMpa) || row.PressureMpa < 0 {
@@ -237,7 +240,7 @@ func CreateHotWork(db *gorm.DB, row *HotWorkGate, plantIDs []uint) error {
 	if row.PermitNo == "" || row.WorkDesc == "" || row.FireWatchName == "" {
 		return invalid("动火票号、作业内容与现场看火人均不能为空")
 	}
-	if row.Applicant == "" {
+	if row.ApplicantUserID == 0 || row.Applicant == "" {
 		return invalid("无法识别当前动火申请人")
 	}
 	if !row.GasCleared {
@@ -394,7 +397,7 @@ func CreateUnlock(db *gorm.DB, row *FireDefectClose, plantIDs []uint) error {
 	if row.UnlockNo == "" || row.RectifyDetail == "" {
 		return invalid("解禁单号与缺陷整改说明均不能为空")
 	}
-	if row.Applicant == "" {
+	if row.ApplicantUserID == 0 || row.Applicant == "" {
 		return invalid("无法识别当前解禁申请人")
 	}
 	row.ID = 0

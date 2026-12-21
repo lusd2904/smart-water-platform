@@ -50,13 +50,13 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("%02d", i+1)
+			tag := fmt.Sprintf("P%02d", p.ID)
 
 			// 1. 正常受控防火区（用于展示动火作业许可联动双签）
 			zNormalCode := fmt.Sprintf("HF-ZN-T81-%sA", tag)
 			zNormal := FireZone{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND zone_code = ?", p.ID, zNormalCode).
+				Where("zone_code = ?", zNormalCode).
 				Attrs(FireZone{
 					PlantID:      p.ID,
 					ZoneCode:     zNormalCode,
@@ -73,7 +73,7 @@ func PolishDemoData(db *gorm.DB) error {
 			zLockedCode := fmt.Sprintf("HF-ZN-T81-%sB", tag)
 			zLocked := FireZone{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND zone_code = ?", p.ID, zLockedCode).
+				Where("zone_code = ?", zLockedCode).
 				Attrs(FireZone{
 					PlantID:      p.ID,
 					ZoneCode:     zLockedCode,
@@ -91,7 +91,7 @@ func PolishDemoData(db *gorm.DB) error {
 			chkNormalNo := fmt.Sprintf("HF-CHK-T81-%sA", tag)
 			chkNormal := FireEquipCheck{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND check_no = ?", p.ID, chkNormalNo).
+				Where("check_no = ?", chkNormalNo).
 				Attrs(FireEquipCheck{
 					PlantID:         p.ID,
 					ZoneID:          zNormal.ID,
@@ -113,7 +113,7 @@ func PolishDemoData(db *gorm.DB) error {
 			chkFailNo := fmt.Sprintf("HF-CHK-T81-%sB", tag)
 			chkFail := FireEquipCheck{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND check_no = ?", p.ID, chkFailNo).
+				Where("check_no = ?", chkFailNo).
 				Attrs(FireEquipCheck{
 					PlantID:         p.ID,
 					ZoneID:          zLocked.ID,
@@ -134,7 +134,7 @@ func PolishDemoData(db *gorm.DB) error {
 			// 若防火区尚未记录锁区巡检基线 ID，则回填幂等基线（仅在 LastLockID == 0 时生效）
 			if zLocked.LastLockID == 0 {
 				if err := tx.Model(&FireZone{}).
-					Where("id = ? AND plant_id = ? AND last_lock_id = 0", zLocked.ID, p.ID).
+					Where("id = ? AND plant_id = ? AND last_lock_id = 0", zLocked.ID, zLocked.PlantID).
 					Updates(map[string]any{
 						"last_lock_id": chkFail.ID,
 						"last_lock_at": &lockCheckAt,
@@ -147,7 +147,7 @@ func PolishDemoData(db *gorm.DB) error {
 			chkPassNo := fmt.Sprintf("HF-CHK-T81-%sC", tag)
 			chkPass := FireEquipCheck{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND check_no = ?", p.ID, chkPassNo).
+				Where("check_no = ?", chkPassNo).
 				Attrs(FireEquipCheck{
 					PlantID:         p.ID,
 					ZoneID:          zLocked.ID,
@@ -169,7 +169,7 @@ func PolishDemoData(db *gorm.DB) error {
 			permitNo := fmt.Sprintf("HF-HW-T81-%s", tag)
 			hw := HotWorkGate{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND permit_no = ?", p.ID, permitNo).
+				Where("permit_no = ?", permitNo).
 				Attrs(HotWorkGate{
 					PlantID:         p.ID,
 					ZoneID:          zNormal.ID,
@@ -189,7 +189,7 @@ func PolishDemoData(db *gorm.DB) error {
 			unlockNo := fmt.Sprintf("HF-ULK-T81-%s", tag)
 			ulk := FireDefectClose{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND unlock_no = ?", p.ID, unlockNo).
+				Where("unlock_no = ?", unlockNo).
 				Attrs(FireDefectClose{
 					PlantID:         p.ID,
 					ZoneID:          zLocked.ID,

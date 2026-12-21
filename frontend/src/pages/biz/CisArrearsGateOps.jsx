@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Stat,
-  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, fmtN, fmtT,
+  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, toast, fmtN, fmtT,
 } from './kit'
 
 const ROOT = '/t81-cis-credit'
@@ -54,6 +54,7 @@ const numOf = v => {
   const n = Number(v)
   return Number.isFinite(n) ? n : 0
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const statusText = v => STATUS_MAP[v] || '其他状态'
 const statusTag = v => <Tag c={STATUS_COLOR[v] || 'gray'} dot>{statusText(v)}</Tag>
@@ -139,6 +140,16 @@ export default function CisArrearsGateOps() {
     if (kind === 'waiver') setWaiverForm(initWaiverForm(pid))
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (!modal || plants.length === 0) return
+    const pid = String(plantId || plants[0]?.id || '')
+    if (!pid) return
+    if (modal === 'account' && !accountForm.plantId) setAccountForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'notice' && !noticeForm.plantId) setNoticeForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'shutoff' && !shutoffForm.plantId) setShutoffForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'waiver' && !waiverForm.plantId) setWaiverForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+  }, [modal, plants, plantId, accountForm.plantId, noticeForm.plantId, shutoffForm.plantId, waiverForm.plantId])
 
   const lifelineCount = accounts.filter(x => Boolean(x.isLifeline) || x.customerType === '医院学校消防').length
   const shutoffCount = accounts.filter(x => x.status === '已停水').length
@@ -276,53 +287,130 @@ export default function CisArrearsGateOps() {
     },
   ]
 
-  const submitAccount = () => execAction(
-    () => biz.post(`${ROOT}/accounts`, {
-      plantId: numOf(accountForm.plantId),
-      accountNo: accountForm.accountNo.trim(),
-      customerName: accountForm.customerName.trim(),
-      customerType: accountForm.customerType,
-      isLifeline: accountForm.customerType === '医院学校消防' ? true : Boolean(accountForm.isLifeline),
-      arrearsYuan: numOf(accountForm.arrearsYuan),
-      lateFeeYuan: numOf(accountForm.lateFeeYuan),
-      overdueDays: Math.trunc(numOf(accountForm.overdueDays)),
-    }),
-    '欠费户档案已登记',
-    true,
-  )
+  const submitAccount = () => {
+    const pid = parseReqNum(accountForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const arrearsYuan = parseReqNum(accountForm.arrearsYuan)
+    if (!Number.isFinite(arrearsYuan) || arrearsYuan <= 0) {
+      toast.err('请输入大于 0 的有效欠费本金')
+      return
+    }
+    const lateFeeRaw = String(accountForm.lateFeeYuan ?? '').trim()
+    const lateFeeYuan = lateFeeRaw === '' ? 0 : Number(lateFeeRaw)
+    if (!Number.isFinite(lateFeeYuan) || lateFeeYuan < 0) {
+      toast.err('请输入有效的违约金金额')
+      return
+    }
+    const overdueRaw = String(accountForm.overdueDays ?? '').trim()
+    const overdueDays = overdueRaw === '' ? 0 : Number(overdueRaw)
+    if (!Number.isInteger(overdueDays) || overdueDays < 0) {
+      toast.err('请输入有效的非负整数逾期天数')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/accounts`, {
+        plantId: pid,
+        accountNo: accountForm.accountNo.trim(),
+        customerName: accountForm.customerName.trim(),
+        customerType: accountForm.customerType,
+        isLifeline: accountForm.customerType === '医院学校消防' ? true : Boolean(accountForm.isLifeline),
+        arrearsYuan,
+        lateFeeYuan,
+        overdueDays,
+      }),
+      '欠费户档案已登记',
+      true,
+    )
+  }
 
-  const submitNotice = () => execAction(
-    () => biz.post(`${ROOT}/notices`, {
-      plantId: numOf(noticeForm.plantId),
-      accountId: numOf(noticeForm.accountId),
-      noticeNo: noticeForm.noticeNo.trim(),
-      channel: noticeForm.channel,
-    }),
-    '催缴送达记录已登记并累计催缴次数',
-    true,
-  )
+  const submitNotice = () => {
+    const pid = parseReqNum(noticeForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const aid = parseReqNum(noticeForm.accountId)
+    if (!Number.isInteger(aid) || aid <= 0) {
+      toast.err('请选择关联欠费户')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/notices`, {
+        plantId: pid,
+        accountId: aid,
+        noticeNo: noticeForm.noticeNo.trim(),
+        channel: noticeForm.channel,
+      }),
+      '催缴送达记录已登记并累计催缴次数',
+      true,
+    )
+  }
 
-  const submitShutoff = () => execAction(
-    () => biz.post(`${ROOT}/shutoffs`, {
-      plantId: numOf(shutoffForm.plantId),
-      accountId: numOf(shutoffForm.accountId),
-      orderNo: shutoffForm.orderNo.trim(),
-      reason: shutoffForm.reason.trim(),
-    }),
-    '停水令已提交待异人双签审批',
-    true,
-  )
+  const submitShutoff = () => {
+    const pid = parseReqNum(shutoffForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const aid = parseReqNum(shutoffForm.accountId)
+    if (!Number.isInteger(aid) || aid <= 0) {
+      toast.err('请选择关联欠费户')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/shutoffs`, {
+        plantId: pid,
+        accountId: aid,
+        orderNo: shutoffForm.orderNo.trim(),
+        reason: shutoffForm.reason.trim(),
+      }),
+      '停水令已提交待异人双签审批',
+      true,
+    )
+  }
 
   const submitWaiver = () => {
+    const pid = parseReqNum(waiverForm.plantId)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    const aid = parseReqNum(waiverForm.accountId)
+    if (!Number.isInteger(aid) || aid <= 0) {
+      toast.err('请选择关联欠费户')
+      return
+    }
     const isRestore = waiverForm.actionType === '缴费复水'
+    let waiveYuan = 0
+    let paidYuan = 0
+    if (isRestore) {
+      paidYuan = parseReqNum(waiverForm.paidYuan)
+      if (!Number.isFinite(paidYuan) || paidYuan <= 0) {
+        toast.err('请输入大于 0 的有效实缴金额')
+        return
+      }
+      if (!waiverForm.bankReceiptNo.trim()) {
+        toast.err('请输入银行回单号')
+        return
+      }
+    } else {
+      waiveYuan = parseReqNum(waiverForm.waiveYuan)
+      if (!Number.isFinite(waiveYuan) || waiveYuan <= 0) {
+        toast.err('请输入大于 0 的有效减免违约金金额')
+        return
+      }
+    }
     return execAction(
       () => biz.post(`${ROOT}/waivers`, {
-        plantId: numOf(waiverForm.plantId),
-        accountId: numOf(waiverForm.accountId),
+        plantId: pid,
+        accountId: aid,
         recordNo: waiverForm.recordNo.trim(),
         actionType: waiverForm.actionType,
-        waiveYuan: isRestore ? 0 : numOf(waiverForm.waiveYuan),
-        paidYuan: isRestore ? numOf(waiverForm.paidYuan) : 0,
+        waiveYuan,
+        paidYuan,
         bankReceiptNo: isRestore ? waiverForm.bankReceiptNo.trim() : '',
       }),
       isRestore ? '缴费复水申请已提交待双签核销' : '违约金减免申请已提交待双签核销',
@@ -407,7 +495,7 @@ export default function CisArrearsGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={accountForm.plantId} onChange={v => setAccountForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={accountForm.plantId} onChange={v => setAccountForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="水费户号" req>
               <Input placeholder="例如 CC-BIZ-202601" value={accountForm.accountNo} onChange={v => setAccountForm(s => ({ ...s, accountNo: v }))} />
@@ -461,7 +549,7 @@ export default function CisArrearsGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={noticeForm.plantId} onChange={v => setNoticeForm(s => ({ ...s, plantId: v, accountId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={noticeForm.plantId} onChange={v => setNoticeForm(s => ({ ...s, plantId: v, accountId: '' }))} />
             </Field>
             <Field label="关联欠费户" req>
               <Select value={noticeForm.accountId} onChange={v => setNoticeForm(s => ({ ...s, accountId: v }))} options={activeNoticeAccounts} />
@@ -489,7 +577,7 @@ export default function CisArrearsGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={shutoffForm.plantId} onChange={v => setShutoffForm(s => ({ ...s, plantId: v, accountId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={shutoffForm.plantId} onChange={v => setShutoffForm(s => ({ ...s, plantId: v, accountId: '' }))} />
             </Field>
             <Field label="关联欠费户" req>
               <Select value={shutoffForm.accountId} onChange={v => setShutoffForm(s => ({ ...s, accountId: v }))} options={shutoffAccountOptions} />
@@ -517,7 +605,7 @@ export default function CisArrearsGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={waiverForm.plantId} onChange={v => setWaiverForm(s => ({ ...s, plantId: v, accountId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={waiverForm.plantId} onChange={v => setWaiverForm(s => ({ ...s, plantId: v, accountId: '' }))} />
             </Field>
             <Field label="关联欠费户" req>
               <Select value={waiverForm.accountId} onChange={v => setWaiverForm(s => ({ ...s, accountId: v }))} options={waiverAccountOptions} />

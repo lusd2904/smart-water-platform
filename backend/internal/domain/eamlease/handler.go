@@ -70,11 +70,6 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
-	ids, ok := h.plantIDs(c)
-	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
-}
-
 func (h *Handler) actor(c *gin.Context) (uint, string) {
 	sc := bizScope(c)
 	if sc == nil {
@@ -165,12 +160,22 @@ type createGearInput struct {
 }
 
 func (h *Handler) createGear(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createGearInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前装备建档人"))
 		return
 	}
 	row := SharedGear{
@@ -197,11 +202,16 @@ type createLoanInput struct {
 }
 
 func (h *Handler) createLoan(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createLoanInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -228,14 +238,14 @@ func (h *Handler) createLoan(c *gin.Context) {
 }
 
 func (h *Handler) approveLoan(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -248,11 +258,8 @@ func (h *Handler) approveLoan(c *gin.Context) {
 		return
 	}
 	var row GearLoanOrder
-	q, err := h.scopedQuery(c, &GearLoanOrder{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&GearLoanOrder{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -269,11 +276,16 @@ type createReturnInput struct {
 }
 
 func (h *Handler) createReturn(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createReturnInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -302,14 +314,14 @@ func (h *Handler) createReturn(c *gin.Context) {
 }
 
 func (h *Handler) verifyReturn(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -322,11 +334,8 @@ func (h *Handler) verifyReturn(c *gin.Context) {
 		return
 	}
 	var row GearReturnCheck
-	q, err := h.scopedQuery(c, &GearReturnCheck{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&GearReturnCheck{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -343,11 +352,16 @@ type createClaimInput struct {
 }
 
 func (h *Handler) createClaim(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createClaimInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -374,14 +388,14 @@ func (h *Handler) createClaim(c *gin.Context) {
 }
 
 func (h *Handler) approveClaim(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -394,11 +408,8 @@ func (h *Handler) approveClaim(c *gin.Context) {
 		return
 	}
 	var row GearDamageClaim
-	q, err := h.scopedQuery(c, &GearDamageClaim{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&GearDamageClaim{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

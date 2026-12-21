@@ -190,13 +190,22 @@ func (h *Handler) listUseLogs(c *gin.Context) { listRows[SealUseLog](h, c, &Seal
 func (h *Handler) listFreezes(c *gin.Context) { listRows[SealAuditFreeze](h, c, &SealAuditFreeze{}) }
 
 func (h *Handler) createSeal(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createSealInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	uid, name := h.actor(c)
+	if uid == 0 || name == "" {
+		fail(c, invalid("无法识别当前建档操作人身份"))
 		return
 	}
 	row := OrgSeal{
@@ -215,12 +224,16 @@ func (h *Handler) createSeal(c *gin.Context) {
 }
 
 func (h *Handler) createGrant(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createGrantInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -246,14 +259,14 @@ func (h *Handler) createGrant(c *gin.Context) {
 }
 
 func (h *Handler) approveGrant(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -270,12 +283,16 @@ func (h *Handler) approveGrant(c *gin.Context) {
 }
 
 func (h *Handler) createUseLog(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createUseLogInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -304,12 +321,16 @@ func (h *Handler) createUseLog(c *gin.Context) {
 }
 
 func (h *Handler) createFreeze(c *gin.Context) {
+	ids, ok := h.plantIDs(c)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createFreezeInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -337,14 +358,14 @@ func (h *Handler) createFreeze(c *gin.Context) {
 }
 
 func (h *Handler) unfreezeAudit(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	var in unfreezeAuditInput

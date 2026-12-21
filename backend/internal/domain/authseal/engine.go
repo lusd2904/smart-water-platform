@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -52,10 +53,10 @@ func sameName(a, b string) bool {
 }
 
 func sameActorStrict(actorID, otherID uint, actorName, otherName string) bool {
-	if actorID == 0 {
+	if actorID == 0 || otherID == 0 {
 		return true
 	}
-	if otherID != 0 && actorID == otherID {
+	if actorID == otherID {
 		return true
 	}
 	return sameName(actorName, otherName)
@@ -90,19 +91,19 @@ func CreateSeal(db *gorm.DB, plantIDs []uint, row *OrgSeal) error {
 	row.CustodianA = strings.TrimSpace(row.CustodianA)
 	row.CustodianB = strings.TrimSpace(row.CustodianB)
 
-	if row.SealCode == "" || len(row.SealCode) > 64 {
+	if row.SealCode == "" || utf8.RuneCountInString(row.SealCode) > 64 {
 		return invalid("印章编号不能为空且不超过64个字符")
 	}
-	if row.SealName == "" || len(row.SealName) > 128 {
+	if row.SealName == "" || utf8.RuneCountInString(row.SealName) > 128 {
 		return invalid("印章名称不能为空且不超过128个字符")
 	}
 	if !oneOf(row.SealType, SealTypeOfficial, SealTypeContract, SealTypeFinance, SealTypeEsign) {
 		return invalid("印章类型仅支持：公章、合同专用章、财务专用章、电子签章")
 	}
-	if row.CustodianA == "" || len(row.CustodianA) > 64 {
+	if row.CustodianA == "" || utf8.RuneCountInString(row.CustodianA) > 64 {
 		return invalid("保管人A不能为空且不超过64个字符")
 	}
-	if row.CustodianB == "" || len(row.CustodianB) > 64 {
+	if row.CustodianB == "" || utf8.RuneCountInString(row.CustodianB) > 64 {
 		return invalid("保管人B不能为空且不超过64个字符")
 	}
 	if strings.EqualFold(row.CustodianA, row.CustodianB) {
@@ -138,10 +139,10 @@ func CreateGrant(db *gorm.DB, plantIDs []uint, row *SealAuthGrant) error {
 	if row.SealID == 0 {
 		return invalid("必须指定关联印章")
 	}
-	if row.GrantNo == "" || len(row.GrantNo) > 64 {
+	if row.GrantNo == "" || utf8.RuneCountInString(row.GrantNo) > 64 {
 		return invalid("授权单号不能为空且不超过64个字符")
 	}
-	if row.DocTitle == "" || len(row.DocTitle) > 160 {
+	if row.DocTitle == "" || utf8.RuneCountInString(row.DocTitle) > 160 {
 		return invalid("用印文件标题不能为空且不超过160个字符")
 	}
 	if row.MaxUses <= 0 || row.MaxUses > 10000 {
@@ -201,16 +202,22 @@ func ApproveGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 		return nil, invalid("无法识别当前双签审批人身份")
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	// 事务外先读取归属 SealID 元数据，确保事务内首条 SQL 即行锁父表 OrgSeal，避免 MySQL 8.0 RR 提前建立旧 ReadView。
+	var meta SealAuthGrant
+	if err := httputil.ApplyPlantScope(db.Model(&SealAuthGrant{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "seal_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated SealAuthGrant
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta SealAuthGrant
-		if err := httputil.ApplyPlantScope(tx.Model(&SealAuthGrant{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一加锁顺序：先锁父表 OrgSeal，再锁子表 SealAuthGrant，避免并发死锁。
 		var seal OrgSeal
 		if err := httputil.ApplyPlantScope(tx.Model(&OrgSeal{}), "plant_id", plantIDs).
@@ -232,6 +239,9 @@ func ApproveGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&grant).Error; err != nil {
 			return err
+		}
+		if grant.SealID != seal.ID {
+			return conflict("授权单关联印章异常，请刷新后重试")
 		}
 		if grant.Status != GrantStatusPending {
 			return conflict("该用印授权单已处理或状态已变化")
@@ -279,17 +289,20 @@ func CreateUseLog(db *gorm.DB, plantIDs []uint, row *SealUseLog, now time.Time) 
 	if row.GrantID == 0 {
 		return invalid("必须指定关联用印授权单")
 	}
-	if row.LogNo == "" || len(row.LogNo) > 64 {
+	if row.LogNo == "" || utf8.RuneCountInString(row.LogNo) > 64 {
 		return invalid("用印流水号不能为空且不超过64个字符")
 	}
 	if row.UseCount <= 0 {
 		return invalid("本次用印次数必须大于 0")
 	}
-	if row.DocHash == "" || len(row.DocHash) > 128 {
+	if row.DocHash == "" || utf8.RuneCountInString(row.DocHash) > 128 {
 		return invalid("用印文件摘要哈希不能为空且不超过128个字符")
 	}
 	if row.OperatorUserID == 0 || row.Operator == "" {
 		return invalid("无法识别当前用印操作人身份")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
 	}
 	if row.UsedAt == nil {
 		t := now.UTC()
@@ -298,27 +311,29 @@ func CreateUseLog(db *gorm.DB, plantIDs []uint, row *SealUseLog, now time.Time) 
 		return invalid("用印时间不得晚于当前时间")
 	}
 
+	// 事务外先读取授权单归属 SealID，确保事务内首条 SQL 即行锁父表 OrgSeal。
+	var grantMeta SealAuthGrant
+	if err := httputil.ApplyPlantScope(db.Model(&SealAuthGrant{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "seal_id").
+		Where("id = ? AND plant_id = ?", row.GrantID, row.PlantID).
+		First(&grantMeta).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return invalid("关联用印授权单不存在或不属于当前厂站")
+		}
+		return err
+	}
+	if row.SealID != 0 && row.SealID != grantMeta.SealID {
+		return invalid("所选印章与授权单绑定的印章不一致")
+	}
+
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
-		var grant SealAuthGrant
-		if err := httputil.ApplyPlantScope(tx.Model(&SealAuthGrant{}), "plant_id", plantIDs).
-			Where("id = ? AND plant_id = ?", row.GrantID, row.PlantID).
-			First(&grant).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return invalid("关联用印授权单不存在或不属于当前厂站")
-			}
-			return err
-		}
-		if row.SealID != 0 && row.SealID != grant.SealID {
-			return invalid("所选印章与授权单绑定的印章不一致")
-		}
-
 		// 行锁印章并强制核验在管正常：审计冻结印章立刻阻断所有已授权用印。
 		var seal OrgSeal
 		if err := httputil.ApplyPlantScope(tx.Model(&OrgSeal{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND plant_id = ?", grant.SealID, row.PlantID).
+			Where("id = ? AND plant_id = ?", grantMeta.SealID, row.PlantID).
 			First(&seal).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return invalid("关联印章不存在或不属于当前厂站")
@@ -331,8 +346,8 @@ func CreateUseLog(db *gorm.DB, plantIDs []uint, row *SealUseLog, now time.Time) 
 
 		// 原子条件扣减：SET 中先求值 status 再更新 remaining_uses，保证 MySQL 8.0 与 SQLite 语义完全一致且无裸 IN 子句。
 		res := tx.Exec(
-			"UPDATE t81_as_grants SET status = CASE WHEN remaining_uses - ? = 0 THEN ? ELSE status END, remaining_uses = remaining_uses - ?, updated_at = ? WHERE id = ? AND plant_id = ? AND status = ? AND remaining_uses >= ?",
-			row.UseCount, GrantStatusExhausted, row.UseCount, now.UTC(), grant.ID, row.PlantID, GrantStatusApproved, row.UseCount,
+			"UPDATE t81_as_grants SET status = CASE WHEN remaining_uses - ? = 0 THEN ? ELSE status END, remaining_uses = remaining_uses - ?, updated_at = ? WHERE id = ? AND plant_id = ? AND seal_id = ? AND status = ? AND remaining_uses >= ?",
+			row.UseCount, GrantStatusExhausted, row.UseCount, now.UTC(), grantMeta.ID, row.PlantID, seal.ID, GrantStatusApproved, row.UseCount,
 		)
 		if res.Error != nil {
 			return res.Error
@@ -342,7 +357,7 @@ func CreateUseLog(db *gorm.DB, plantIDs []uint, row *SealUseLog, now time.Time) 
 		}
 
 		row.ID = 0
-		row.SealID = grant.SealID
+		row.SealID = seal.ID
 		if err := tx.Create(row).Error; err != nil {
 			if isUniqueErr(err) {
 				return conflict("用印流水号已存在")
@@ -369,7 +384,7 @@ func CreateFreeze(db *gorm.DB, plantIDs []uint, row *SealAuditFreeze, now time.T
 	if row.SealID == 0 {
 		return invalid("必须指定冻结印章")
 	}
-	if row.FreezeNo == "" || len(row.FreezeNo) > 64 {
+	if row.FreezeNo == "" || utf8.RuneCountInString(row.FreezeNo) > 64 {
 		return invalid("冻结单号不能为空且不超过64个字符")
 	}
 	if !oneOf(row.IssueType, IssueTypeUnauthorized, IssueTypeBlankPage, IssueTypeDualMissing) {
@@ -452,17 +467,23 @@ func UnfreezeAudit(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, unfr
 		return nil, invalid("解封整改说明不能为空")
 	}
 
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	// 事务外先读取归属 SealID，确保事务内首条 SQL 即行锁父表 OrgSeal，彻底根治 MySQL 8.0 RR 跨表过期快照读绕过解封门禁。
+	var meta SealAuditFreeze
+	if err := httputil.ApplyPlantScope(db.Model(&SealAuditFreeze{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "seal_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated SealAuditFreeze
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta SealAuditFreeze
-		if err := httputil.ApplyPlantScope(tx.Model(&SealAuditFreeze{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
-		// 统一加锁顺序：先锁父表 OrgSeal，再锁子表 SealAuditFreeze。
+		// 统一加锁顺序：事务内首条 SQL 先锁父表 OrgSeal，再锁子表 SealAuditFreeze。
 		var seal OrgSeal
 		if err := httputil.ApplyPlantScope(tx.Model(&OrgSeal{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -480,6 +501,9 @@ func UnfreezeAudit(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, unfr
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&freeze).Error; err != nil {
 			return err
+		}
+		if freeze.SealID != seal.ID {
+			return conflict("冻结记录关联印章异常，请刷新后重试")
 		}
 		if freeze.Status != FreezeStatusPending {
 			return conflict("该审计冻结记录已解封或状态已变化")
@@ -505,13 +529,23 @@ func UnfreezeAudit(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, unfr
 			return conflict("冻结记录状态已变化，无法重复解封")
 		}
 
-		var remainPending int64
-		if err := httputil.ApplyPlantScope(tx.Model(&SealAuditFreeze{}), "plant_id", plantIDs).
-			Where("seal_id = ? AND plant_id = ? AND status = ?", freeze.SealID, freeze.PlantID, FreezeStatusPending).
-			Count(&remainPending).Error; err != nil {
-			return err
+		// 使用当前锁定读（FOR UPDATE）校验是否仍存在其他未解封的冻结记录，杜绝 RR 快照读遗漏并发新冻结。
+		var remainDummy SealAuditFreeze
+		remErr := httputil.ApplyPlantScope(tx.Model(&SealAuditFreeze{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("seal_id = ? AND plant_id = ? AND status = ? AND id <> ?", freeze.SealID, freeze.PlantID, FreezeStatusPending, freeze.ID).
+			Limit(1).
+			Take(&remainDummy).Error
+		hasRemaining := true
+		if remErr != nil {
+			if errors.Is(remErr, gorm.ErrRecordNotFound) {
+				hasRemaining = false
+			} else {
+				return remErr
+			}
 		}
-		if remainPending == 0 && seal.Status == SealStatusFrozen {
+		if !hasRemaining && seal.Status == SealStatusFrozen {
 			sealRes := httputil.ApplyPlantScope(tx.Model(&OrgSeal{}), "plant_id", plantIDs).
 				Where("id = ? AND plant_id = ? AND status = ?", seal.ID, seal.PlantID, SealStatusFrozen).
 				Update("status", SealStatusActive)

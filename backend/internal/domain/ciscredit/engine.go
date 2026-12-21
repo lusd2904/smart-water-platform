@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -38,6 +39,9 @@ const (
 
 	MinShutoffNotices     = 2
 	MinShutoffOverdueDays = 30
+
+	// MaxAmountYuan 单笔欠费本金/违约金/实缴金额上限（1000 亿元），防范浮点溢出与 Round2(+Inf) 归零绕过。
+	MaxAmountYuan = 1e11
 )
 
 type requestError struct {
@@ -88,17 +92,24 @@ func validWaiverAction(v string) bool {
 	}
 }
 
+func sameActor(actorID, otherID uint, actorName, otherName string) bool {
+	if actorID == 0 || otherID == 0 {
+		return true
+	}
+	if actorID == otherID {
+		return true
+	}
+	a := strings.TrimSpace(actorName)
+	b := strings.TrimSpace(otherName)
+	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
 func validateDualSign(approverID, proposerID uint, approverName, proposerName string) error {
-	if approverID == 0 {
-		return invalid("无法识别当前审批人用户身份")
+	if approverID == 0 || proposerID == 0 {
+		return invalid("无法识别有效的双签人员用户身份")
 	}
-	if approverID == proposerID {
+	if sameActor(approverID, proposerID, approverName, proposerName) {
 		return invalid("双签审批人与提请人必须为不同人员")
-	}
-	a := strings.TrimSpace(approverName)
-	b := strings.TrimSpace(proposerName)
-	if a != "" && b != "" && strings.EqualFold(a, b) {
-		return invalid("双签审批人与提请人姓名不可相同")
 	}
 	return nil
 }
@@ -119,9 +130,45 @@ func isDuplicateErr(err error) bool {
 }
 
 // EnsureSchema 自动迁移 T81-03 供水欠费催缴、保供禁停锁与缴费复水四张业务表。
+// 对存量老库在建 bank_receipt_no 唯一索引前平滑将列改可空（MySQL）、清洗历史空串为 NULL 并清理旧非唯一索引。
 func EnsureSchema(db *gorm.DB) error {
 	if db == nil {
 		return errors.New("数据库不能为空")
+	}
+	if db.Migrator().HasTable(&FeeWaiverRestore{}) && db.Migrator().HasColumn(&FeeWaiverRestore{}, "bank_receipt_no") {
+		if db.Dialector.Name() == "mysql" {
+			needModify := true
+			if cols, err := db.Migrator().ColumnTypes(&FeeWaiverRestore{}); err == nil {
+				for _, col := range cols {
+					if strings.EqualFold(col.Name(), "bank_receipt_no") {
+						if nullable, ok := col.Nullable(); ok && nullable {
+							needModify = false
+						}
+						break
+					}
+				}
+			}
+			if needModify {
+				if err := db.Exec("ALTER TABLE t81_cc_waivers MODIFY COLUMN bank_receipt_no varchar(64) NULL").Error; err != nil {
+					return err
+				}
+			}
+		}
+		if err := db.Exec("UPDATE t81_cc_waivers SET bank_receipt_no = NULL WHERE bank_receipt_no = ''").Error; err != nil {
+			return err
+		}
+		if indexes, err := db.Migrator().GetIndexes(&FeeWaiverRestore{}); err == nil {
+			for _, idx := range indexes {
+				cols := idx.Columns()
+				if len(cols) == 1 && strings.EqualFold(cols[0], "bank_receipt_no") {
+					if unique, ok := idx.Unique(); !ok || !unique {
+						if err := db.Migrator().DropIndex(&FeeWaiverRestore{}, idx.Name()); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
 	}
 	return db.AutoMigrate(&ArrearsAccount{}, &DunningNotice{}, &ShutoffOrder{}, &FeeWaiverRestore{})
 }
@@ -137,20 +184,23 @@ func CreateAccount(db *gorm.DB, row *ArrearsAccount, plantIDs []uint) error {
 	row.AccountNo = strings.TrimSpace(row.AccountNo)
 	row.CustomerName = strings.TrimSpace(row.CustomerName)
 	row.CustomerType = strings.TrimSpace(row.CustomerType)
-	if row.AccountNo == "" || len(row.AccountNo) > 64 {
+	if row.AccountNo == "" || utf8.RuneCountInString(row.AccountNo) > 64 {
 		return invalid("水费户号不能为空且不超过64个字符")
 	}
-	if row.CustomerName == "" || len(row.CustomerName) > 128 {
+	if row.CustomerName == "" || utf8.RuneCountInString(row.CustomerName) > 128 {
 		return invalid("客户名称不能为空且不超过128个字符")
 	}
 	if !validCustomerType(row.CustomerType) {
 		return invalid("客户类型仅支持：居民、工商、医院学校消防")
 	}
-	if !finite(row.ArrearsYuan) || row.ArrearsYuan <= 0 {
-		return invalid("欠费本金必须大于 0")
+	if !finite(row.ArrearsYuan) || row.ArrearsYuan <= 0 || row.ArrearsYuan > MaxAmountYuan {
+		return invalid("欠费本金必须大于 0 且不超过合理金额上限")
 	}
-	if !finite(row.LateFeeYuan) || row.LateFeeYuan < 0 {
-		return invalid("违约金不能小于 0")
+	if !finite(row.LateFeeYuan) || row.LateFeeYuan < 0 || row.LateFeeYuan > MaxAmountYuan {
+		return invalid("违约金不能小于 0 且不得超过合理金额上限")
+	}
+	if !finite(row.ArrearsYuan + row.LateFeeYuan) {
+		return invalid("欠费本金与违约金合计数值溢出")
 	}
 	if row.OverdueDays < 0 {
 		return invalid("逾期天数不能小于 0")
@@ -192,13 +242,13 @@ func CreateNotice(db *gorm.DB, row *DunningNotice, plantIDs []uint, now time.Tim
 	if row.AccountID == 0 {
 		return invalid("关联欠费户不能为空")
 	}
-	if row.NoticeNo == "" || len(row.NoticeNo) > 64 {
+	if row.NoticeNo == "" || utf8.RuneCountInString(row.NoticeNo) > 64 {
 		return invalid("催缴单号不能为空且不超过64个字符")
 	}
 	if !validNoticeChannel(row.Channel) {
 		return invalid("催缴方式仅支持：短信、上门送达、挂号函")
 	}
-	if row.Operator == "" {
+	if row.OperatorUserID == 0 || row.Operator == "" {
 		return invalid("无法识别当前催缴经办人")
 	}
 	if now.IsZero() {
@@ -270,7 +320,7 @@ func CreateShutoff(db *gorm.DB, row *ShutoffOrder, plantIDs []uint) error {
 	if row.AccountID == 0 {
 		return invalid("关联欠费户不能为空")
 	}
-	if row.OrderNo == "" || len(row.OrderNo) > 64 {
+	if row.OrderNo == "" || utf8.RuneCountInString(row.OrderNo) > 64 {
 		return invalid("停水令编号不能为空且不超过64个字符")
 	}
 	if row.Reason == "" {
@@ -333,26 +383,37 @@ func ApproveShutoff(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		now = time.Now().UTC()
 	}
 
+	// 事务外先读归属 AccountID，事务内严格按固定父子锁序 ArrearsAccount -> ShutoffOrder 加 FOR UPDATE，消除 AB-BA 死锁。
+	var meta ShutoffOrder
+	if err := httputil.ApplyPlantScope(db.Model(&ShutoffOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "account_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated ShutoffOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
+		var acc ArrearsAccount
+		if err := httputil.ApplyPlantScope(tx.Model(&ArrearsAccount{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&acc, "id = ? AND plant_id = ?", meta.AccountID, meta.PlantID).Error; err != nil {
+			return err
+		}
 		var order ShutoffOrder
 		if err := httputil.ApplyPlantScope(tx.Model(&ShutoffOrder{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&order, "id = ?", id).Error; err != nil {
+			First(&order, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
+		}
+		if order.AccountID != acc.ID {
+			return conflict("停水令关联欠费户异常，请刷新后重试")
 		}
 		if order.Status != ShutoffStatusPending {
 			return conflict("停水令当前状态不可审批")
 		}
 		if err := validateDualSign(approverID, order.ProposerUserID, approver, order.Proposer); err != nil {
-			return err
-		}
-		var acc ArrearsAccount
-		if err := httputil.ApplyPlantScope(tx.Model(&ArrearsAccount{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&acc, "id = ? AND plant_id = ?", order.AccountID, order.PlantID).Error; err != nil {
 			return err
 		}
 		if err := checkShutoffGates(&acc); err != nil {
@@ -401,12 +462,21 @@ func CreateWaiver(db *gorm.DB, row *FeeWaiverRestore, plantIDs []uint) error {
 	}
 	row.RecordNo = strings.TrimSpace(row.RecordNo)
 	row.ActionType = strings.TrimSpace(row.ActionType)
-	row.BankReceiptNo = strings.TrimSpace(row.BankReceiptNo)
+	var receipt string
+	if row.BankReceiptNo != nil {
+		receipt = strings.TrimSpace(*row.BankReceiptNo)
+	}
+	if receipt == "" {
+		row.BankReceiptNo = nil
+	} else {
+		r := receipt
+		row.BankReceiptNo = &r
+	}
 	row.Proposer = strings.TrimSpace(row.Proposer)
 	if row.AccountID == 0 {
 		return invalid("关联欠费户不能为空")
 	}
-	if row.RecordNo == "" || len(row.RecordNo) > 64 {
+	if row.RecordNo == "" || utf8.RuneCountInString(row.RecordNo) > 64 {
 		return invalid("业务单号不能为空且不超过64个字符")
 	}
 	if !validWaiverAction(row.ActionType) {
@@ -415,8 +485,9 @@ func CreateWaiver(db *gorm.DB, row *FeeWaiverRestore, plantIDs []uint) error {
 	if row.Proposer == "" || row.ProposerUserID == 0 {
 		return invalid("无法识别当前申请提请人")
 	}
-	if !finite(row.WaiveYuan) || row.WaiveYuan < 0 || !finite(row.PaidYuan) || row.PaidYuan < 0 {
-		return invalid("减免金额与实缴金额不能为负数或无效数值")
+	if !finite(row.WaiveYuan) || row.WaiveYuan < 0 || row.WaiveYuan > MaxAmountYuan ||
+		!finite(row.PaidYuan) || row.PaidYuan < 0 || row.PaidYuan > MaxAmountYuan*2 {
+		return invalid("减免金额与实缴金额不能为负数、无效数值或超过合理上限")
 	}
 	row.ID = 0
 	row.Approver = ""
@@ -444,30 +515,35 @@ func CreateWaiver(db *gorm.DB, row *FeeWaiverRestore, plantIDs []uint) error {
 			}
 			row.WaiveYuan = waive
 			row.PaidYuan = 0
-			row.BankReceiptNo = ""
+			row.BankReceiptNo = nil
 		case ActionTypeRestore:
 			paid := httputil.Round2(row.PaidYuan)
 			if paid <= 0 {
 				return invalid("缴费复水实缴金额必须大于 0")
 			}
-			if row.BankReceiptNo == "" || len(row.BankReceiptNo) > 64 {
+			if receipt == "" || utf8.RuneCountInString(receipt) > 64 {
 				return invalid("缴费复水必须填写有效银行回单号且不超过64个字符")
 			}
 			var dupCount int64
 			if err := tx.Unscoped().Model(&FeeWaiverRestore{}).
-				Where("bank_receipt_no = ?", row.BankReceiptNo).
+				Where("bank_receipt_no = ?", receipt).
 				Count(&dupCount).Error; err != nil {
 				return err
 			}
 			if dupCount > 0 {
 				return conflict("银行回单号已存在，禁止重复提交")
 			}
+			r := receipt
+			row.BankReceiptNo = &r
 			row.PaidYuan = paid
 			row.WaiveYuan = 0
 		}
 		if err := tx.Create(row).Error; err != nil {
 			if isDuplicateErr(err) {
-				return conflict("业务单号已存在")
+				if strings.Contains(strings.ToLower(err.Error()), "bank_receipt_no") {
+					return conflict("银行回单号已存在，禁止重复提交")
+				}
+				return conflict("业务单号或银行回单号已存在，请勿重复提交")
 			}
 			return err
 		}
@@ -491,26 +567,47 @@ func ApproveWaiver(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		now = time.Now().UTC()
 	}
 
+	// 事务外先读归属 AccountID，事务内严格按固定父子锁序 ArrearsAccount -> ShutoffOrder -> FeeWaiverRestore 加 FOR UPDATE，消除 AB-BA 死锁。
+	var meta FeeWaiverRestore
+	if err := httputil.ApplyPlantScope(db.Model(&FeeWaiverRestore{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "account_id", "action_type").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated FeeWaiverRestore
 	err := db.Transaction(func(tx *gorm.DB) error {
+		var acc ArrearsAccount
+		if err := httputil.ApplyPlantScope(tx.Model(&ArrearsAccount{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&acc, "id = ? AND plant_id = ?", meta.AccountID, meta.PlantID).Error; err != nil {
+			return err
+		}
+		var activeShutoffs []ShutoffOrder
+		if meta.ActionType == ActionTypeRestore {
+			if err := httputil.ApplyPlantScope(tx.Model(&ShutoffOrder{}), "plant_id", plantIDs).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("plant_id = ? AND account_id = ? AND status = ?", acc.PlantID, acc.ID, ShutoffStatusExecuted).
+				Order("id ASC").
+				Find(&activeShutoffs).Error; err != nil {
+				return err
+			}
+		}
 		var w FeeWaiverRestore
 		if err := httputil.ApplyPlantScope(tx.Model(&FeeWaiverRestore{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&w, "id = ?", id).Error; err != nil {
+			First(&w, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
+		}
+		if w.AccountID != acc.ID || w.ActionType != meta.ActionType {
+			return conflict("单据关联欠费户或类型异常，请刷新后重试")
 		}
 		if w.Status != WaiverStatusPending {
 			return conflict("单据当前状态不可审批")
 		}
 		if err := validateDualSign(approverID, w.ProposerUserID, approver, w.Proposer); err != nil {
-			return err
-		}
-		var acc ArrearsAccount
-		if err := httputil.ApplyPlantScope(tx.Model(&ArrearsAccount{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&acc, "id = ? AND plant_id = ?", w.AccountID, w.PlantID).Error; err != nil {
 			return err
 		}
 		if acc.Status == AccountStatusRestored {
@@ -519,6 +616,12 @@ func ApproveWaiver(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 		switch w.ActionType {
 		case ActionTypeWaive:
+			if !finite(acc.LateFeeYuan) || acc.LateFeeYuan < 0 || acc.LateFeeYuan > MaxAmountYuan {
+				return invalid("账户违约金数值异常，禁止减免")
+			}
+			if !finite(w.WaiveYuan) || w.WaiveYuan <= 0 || w.WaiveYuan > MaxAmountYuan {
+				return invalid("减免金额数值异常，禁止核销")
+			}
 			waive := httputil.Round2(w.WaiveYuan)
 			if waive <= 0 || waive > httputil.Round2(acc.LateFeeYuan) {
 				return invalid("减免金额超过账户当前剩余违约金，禁止超额减免")
@@ -533,7 +636,10 @@ func ApproveWaiver(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 				return conflict("账户剩余违约金不足或状态已变化，无法完成减免")
 			}
 		case ActionTypeRestore:
-			receiptNo := strings.TrimSpace(w.BankReceiptNo)
+			receiptNo := ""
+			if w.BankReceiptNo != nil {
+				receiptNo = strings.TrimSpace(*w.BankReceiptNo)
+			}
 			if receiptNo == "" {
 				return invalid("缴费复水缺少有效银行回单号")
 			}
@@ -546,7 +652,20 @@ func ApproveWaiver(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			if dupCount > 0 {
 				return conflict("银行回单号已被其他记录使用，禁止重复复水")
 			}
-			required := httputil.Round2(acc.ArrearsYuan + acc.LateFeeYuan - 0.01)
+			if !finite(acc.ArrearsYuan) || !finite(acc.LateFeeYuan) || acc.ArrearsYuan < 0 || acc.LateFeeYuan < 0 {
+				return invalid("账户欠费本金或违约金数值异常，禁止复水")
+			}
+			if !finite(w.PaidYuan) || w.PaidYuan <= 0 || w.PaidYuan > MaxAmountYuan*2 {
+				return invalid("实缴金额异常，禁止复水")
+			}
+			rawReq := acc.ArrearsYuan + acc.LateFeeYuan
+			if math.IsInf(rawReq, 0) || math.IsNaN(rawReq) {
+				return invalid("账户应缴总额数值溢出，禁止复水")
+			}
+			required := httputil.Round2(rawReq - 0.01)
+			if math.IsInf(required, 0) || math.IsNaN(required) || (rawReq >= 0.01 && required <= 0) {
+				return invalid("应缴总额计算异常，禁止复水")
+			}
 			if httputil.Round2(w.PaidYuan) < required {
 				return invalid("实缴金额不足以结清欠费本金与违约金，禁止复水")
 			}
@@ -562,13 +681,6 @@ func ApproveWaiver(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			}
 			if res.RowsAffected != 1 {
 				return conflict("欠费户状态已变化，无法完成结清复供")
-			}
-			var activeShutoffs []ShutoffOrder
-			if err := httputil.ApplyPlantScope(tx.Model(&ShutoffOrder{}), "plant_id", plantIDs).
-				Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("plant_id = ? AND account_id = ? AND status = ?", acc.PlantID, acc.ID, ShutoffStatusExecuted).
-				Find(&activeShutoffs).Error; err != nil {
-				return err
 			}
 			restoredAt := now
 			for _, so := range activeShutoffs {

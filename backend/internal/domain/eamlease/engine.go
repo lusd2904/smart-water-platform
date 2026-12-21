@@ -43,10 +43,24 @@ func conflict(msg string) error  { return requestError{code: http.StatusConflict
 
 var writeMu sync.Mutex
 
-// EnsureSchema 确保特检与抢修专用共享装备池四张业务表存在。
+// EnsureSchema 确保特检与抢修专用共享装备池四张业务表存在，并在升级旧表时将 return_check_id 索引升级为唯一索引。
 func EnsureSchema(db *gorm.DB) error {
 	if db == nil {
 		return errors.New("数据库不能为空")
+	}
+	if db.Migrator().HasTable(&GearDamageClaim{}) {
+		if indexes, err := db.Migrator().GetIndexes(&GearDamageClaim{}); err == nil {
+			for _, idx := range indexes {
+				cols := idx.Columns()
+				if len(cols) == 1 && strings.EqualFold(cols[0], "return_check_id") {
+					if unique, ok := idx.Unique(); !ok || !unique {
+						if err := db.Migrator().DropIndex(&GearDamageClaim{}, idx.Name()); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
 	}
 	return db.AutoMigrate(&SharedGear{}, &GearLoanOrder{}, &GearReturnCheck{}, &GearDamageClaim{})
 }
@@ -65,7 +79,10 @@ func validCategory(s string) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -435,8 +452,8 @@ func CreateClaim(db *gorm.DB, row *GearDamageClaim) error {
 	if row.PlantID == 0 || row.ReturnCheckID == 0 || row.ClaimNo == "" || row.LiableUnit == "" || row.Proposer == "" || row.ProposerUserID == 0 {
 		return invalid("定责赔偿基础信息不完整")
 	}
-	if !finite(row.RepairYuan) || row.RepairYuan <= 0 {
-		return invalid("维修定损金额必须大于 0")
+	if !finite(row.RepairYuan) || row.RepairYuan <= 0 || row.RepairYuan > 1e11 {
+		return invalid("维修定损金额必须大于 0 且不超过合理上限")
 	}
 	row.RepairYuan = httputil.Round2(row.RepairYuan)
 	if row.RepairYuan <= 0 {
@@ -464,8 +481,25 @@ func CreateClaim(db *gorm.DB, row *GearDamageClaim) error {
 		if row.GearID != 0 && row.GearID != ret.GearID {
 			return invalid("损坏定责装备与归还检验单不匹配")
 		}
+		var existing GearDamageClaim
+		if e := tx.Unscoped().Model(&GearDamageClaim{}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("return_check_id = ?", row.ReturnCheckID).
+			Limit(1).
+			Take(&existing).Error; e == nil {
+			return conflict("该损坏归还检验单已存在定责赔偿单，禁止重复发起索赔")
+		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
+			return e
+		}
 		row.GearID = ret.GearID
-		return tx.Create(row).Error
+		if e := tx.Create(row).Error; e != nil {
+			if isDuplicateErr(e) {
+				return conflict("定责单号或关联归还检验单已存在索赔记录，请勿重复提交")
+			}
+			return e
+		}
+		return nil
 	})
 }
 
