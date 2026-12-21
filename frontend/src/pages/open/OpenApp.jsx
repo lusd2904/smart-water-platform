@@ -10,6 +10,7 @@ import './open.css'
 import { DrinkingWaterReport, ServiceNoticeBoard, OpenDayGuide, SnapPhotoFields } from './pro/PublicBoards'
 import { OpenProgressQuery } from './pro/OpenProgressQuery'
 import OpenCitizenServices from './pro/OpenCitizenServices'
+import OpenCitizenPlus from './pro/OpenCitizenPlus'
 
 // T23：私有 Logo（圆角渐变底 + 白色水滴）
 const OpenLogo = () => <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -18,7 +19,7 @@ const OpenLogo = () => <svg width="34" height="34" viewBox="0 0 36 36" fill="non
   <path d="M18 8C18 8 11 16 11 21a7 7 0 0 0 14 0C25 16 18 8 18 8Z" fill="#fff" opacity=".95" />
 </svg>
 
-const NAV = [['/open', '首页', true], ['/open/quality', '出水水质'], ['/open/visit', '开放日预约'], ['/open/complaint', '投诉建议']]
+const NAV = [['/open', '首页', true], ['/open/quality', '出水水质'], ['/open/visit', '开放日预约'], ['/open/complaint', '投诉建议'], ['/open/service', '便民互动']]
 const FREQ = { hourly: '每小时', daily: '每日' }
 const BOOK_C = { pending: 'orange', approved: 'green', rejected: 'red' }
 const APPEAL_C = { accepted: 'blue', dispatched: 'orange', handled: 'green', visited: 'green' }
@@ -27,13 +28,16 @@ const SESS_N = { open: ['报名中', 'green'], closed: ['已截止报名', 'gray
 export default function OpenApp() {
   const ref = useRef()
   const loc = useLocation()
+  const [a11y, setA11y] = useState(() => localStorage.getItem('sw_open_a11y') === '1')
   useEffect(() => { ref.current?.scrollTo(0, 0) }, [loc.pathname])
   useEffect(() => { const t = document.title; document.title = '公众服务'; return () => { document.title = t } }, [])
-  return <div className="open-app" ref={ref}>
+  const toggleA11y = () => setA11y(v => { const next = !v; localStorage.setItem('sw_open_a11y', next ? '1' : '0'); return next })
+  return <div className={'open-app' + (a11y ? ' is-a11y' : '')} ref={ref}>
     <header className="open-top"><div className="open-top-in">
       <Link to="/open" className="open-logo"><OpenLogo /><span>苏水环境 · 城乡供排水公众服务</span></Link>
       <span className="open-sub-badge">供水水质、停水公告与排水便民服务平台</span>
       <nav className="open-nav">{NAV.map(([to, t, end]) => <NavLink key={to} to={to} end={!!end}>{t}</NavLink>)}</nav>
+      <button className="open-a11y-toggle" type="button" aria-pressed={a11y} aria-label="切换长辈关怀与无障碍模式" onClick={toggleA11y}>{a11y ? '标准模式' : '长辈关怀 / 无障碍'}</button>
     </div></header>
     <main className="open-main">
       <Routes>
@@ -41,6 +45,7 @@ export default function OpenApp() {
         <Route path="quality" element={<Quality />} />
         <Route path="visit" element={<Visit />} />
         <Route path="complaint" element={<Complaint />} />
+        <Route path="service" element={<OpenCitizenPlus />} />
         <Route path="*" element={<Navigate to="/open" replace />} />
       </Routes>
     </main>

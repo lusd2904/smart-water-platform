@@ -45,6 +45,12 @@ export const oapi = {
   complainQuery: (code, phone4) => req('/complaints/query', { params: { code, phone4 } }),
   science: category => req('/science', { params: { category } }),
   scienceOne: id => req(`/science/${encodeURIComponent(id)}`),
+  t61Outages: () => req('/t61/outage-map'),
+  t61Subscribe: body => req('/t61/subscriptions', { method: 'POST', body }),
+  t61Unsubscribe: body => req('/t61/subscriptions/cancel', { method: 'POST', body }),
+  t61Hearing: body => req('/t61/hearing-opinions', { method: 'POST', body }),
+  t61HearingList: () => req('/t61/hearing-opinions'),
+  t61Bill: (accountNo, phone4) => req('/t61/bill-query', { params: { accountNo, phone4 } }),
 }
 
 // 估算 DataURL 字节数
