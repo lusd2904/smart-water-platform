@@ -184,7 +184,13 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t63-emergency/transfers
 /api/biz/t63-key-customer/quotas
 /api/biz/t63-key-customer/surcharges
-/api/biz/t63-key-customer/saving-certs'
+/api/biz/t63-key-customer/saving-certs
+/api/biz/t63-fleet/vehicles
+/api/biz/t63-fleet/dispatches
+/api/biz/t63-fleet/fuel-logs
+/api/biz/t63-water-loss/pmz-zones
+/api/biz/t63-water-loss/prv-schedules
+/api/biz/t63-water-loss/mnf-alerts'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

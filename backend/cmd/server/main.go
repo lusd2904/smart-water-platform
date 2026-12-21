@@ -34,8 +34,10 @@ import (
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/sitehse"
+	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
+	"swplatform/internal/domain/waterloss"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -169,8 +171,10 @@ func main() {
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
+		{"smartfleet", smartfleet.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
+		{"waterloss", waterloss.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -336,6 +340,8 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T62实验室CMA仪器锁标准曲线与质控三联", limsqc.PolishDemoData},
 		{"T63应急指挥与跨厂物资原子调拨", emergencycmd.PolishDemoData},
 		{"T63重点用水户累进加价与节水企业授牌", customerbi.PolishDemoData},
+		{"T63抢修泵车调度硬锁车与油耗里程审计", smartfleet.PolishDemoData},
+		{"T63PMZ压力管理FAVAD节水与MNF漏点闭环", waterloss.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
