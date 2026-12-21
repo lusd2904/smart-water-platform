@@ -42,12 +42,14 @@ func CreateInventory(db *gorm.DB, v *CarbonInventory, allowed bool) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
-		var n int64
-		if err := tx.Model(&ReportLock{}).Where("plant_id = ? AND report_year = ? AND status = ?", v.PlantID, v.ReportYear, "已锁定").Count(&n).Error; err != nil {
+		var locks []ReportLock
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("plant_id = ? AND report_year = ?", v.PlantID, v.ReportYear).Find(&locks).Error; err != nil {
 			return err
 		}
-		if n > 0 {
-			return errors.New("年报已锁定，禁止新增盘查")
+		for _, lk := range locks {
+			if lk.Status == "已锁定" {
+				return errors.New("年报已锁定，禁止新增盘查")
+			}
 		}
 		if err := calculateInventory(v); err != nil {
 			return err
@@ -73,12 +75,14 @@ func RetireVoucher(db *gorm.DB, id uint, actor string, allowed bool) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&v, id).Error; err != nil {
 			return err
 		}
-		var n int64
-		if err := tx.Model(&ReportLock{}).Where("plant_id = ? AND report_year = ? AND status = ?", v.PlantID, v.ReportYear, "已锁定").Count(&n).Error; err != nil {
+		var locks []ReportLock
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("plant_id = ? AND report_year = ?", v.PlantID, v.ReportYear).Find(&locks).Error; err != nil {
 			return err
 		}
-		if n > 0 {
-			return errors.New("年报已锁定，禁止核销凭证")
+		for _, lk := range locks {
+			if lk.Status == "已锁定" {
+				return errors.New("年报已锁定，禁止核销凭证")
+			}
 		}
 		if v.Status != "可用" {
 			return errors.New("凭证不可用或已核销")
@@ -112,7 +116,7 @@ func LockReport(db *gorm.DB, id uint, verifier, cert, approver string, allowed b
 		if r.Status == "已锁定" {
 			return errors.New("年报已锁定")
 		}
-		if strings.TrimSpace(approver) == strings.TrimSpace(r.Compiler) {
+		if strings.EqualFold(strings.TrimSpace(approver), strings.TrimSpace(r.Compiler)) {
 			return errors.New("编制人与审批人不得为同一人")
 		}
 		var gross, offset float64
@@ -123,6 +127,13 @@ func LockReport(db *gorm.DB, id uint, verifier, cert, approver string, allowed b
 			return err
 		}
 		now := time.Now()
-		return tx.Model(&r).Updates(map[string]any{"verifier_org": strings.TrimSpace(verifier), "cert_no": strings.TrimSpace(cert), "approver": strings.TrimSpace(approver), "gross_tco2e": httputil.Round2(gross), "offset_tco2e": httputil.Round2(offset), "net_tco2e": httputil.Round2(math.Max(0, gross-offset)), "status": "已锁定", "locked_at": now}).Error
+		res := tx.Model(&ReportLock{}).Where("id = ? AND status = ?", r.ID, "草稿").Updates(map[string]any{"verifier_org": strings.TrimSpace(verifier), "cert_no": strings.TrimSpace(cert), "approver": strings.TrimSpace(approver), "gross_tco2e": httputil.Round2(gross), "offset_tco2e": httputil.Round2(offset), "net_tco2e": httputil.Round2(math.Max(0, gross-offset)), "status": "已锁定", "locked_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("年报已锁定")
+		}
+		return nil
 	})
 }

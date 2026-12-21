@@ -139,13 +139,9 @@ func createVoucher(db *gorm.DB) gin.HandlerFunc {
 			fail(c, errors.New("凭证信息不正确"))
 			return
 		}
-		if v.Status == "" {
-			v.Status = "可用"
-		}
-		if v.Status != "可用" && v.Status != "已核销" {
-			fail(c, errors.New("凭证状态不正确"))
-			return
-		}
+		v.Status = "可用"
+		v.RetiredBy = ""
+		v.RetiredAt = nil
 		v.ID = 0
 		if err := db.Create(&v).Error; err != nil {
 			fail(c, err)

@@ -209,18 +209,25 @@ func (h *Handler) verifySurcharge(c *gin.Context) {
 		fail(c, invalid("该核算单已核销"))
 		return
 	}
-	if in.Reviewer == strings.TrimSpace(row.Calculator) {
+	if strings.EqualFold(in.Reviewer, strings.TrimSpace(row.Calculator)) {
 		fail(c, invalid("核销人与核算人必须为不同人员"))
 		return
 	}
 	now := time.Now()
+	res := h.DB.WithContext(c.Request.Context()).Model(&SurchargeBill{}).
+		Where("id = ? AND plant_id = ? AND status = ?", row.ID, row.PlantID, "待核销").
+		Updates(map[string]any{"reviewer": in.Reviewer, "status": "已核销", "verified_at": now})
+	if res.Error != nil {
+		fail(c, res.Error)
+		return
+	}
+	if res.RowsAffected != 1 {
+		fail(c, invalid("该核算单已核销，禁止重复核销"))
+		return
+	}
 	row.Reviewer = in.Reviewer
 	row.Status = "已核销"
 	row.VerifiedAt = &now
-	if e = h.DB.WithContext(c.Request.Context()).Save(&row).Error; e != nil {
-		fail(c, e)
-		return
-	}
 	resp.OK(c, row)
 }
 
@@ -268,7 +275,7 @@ func (h *Handler) approveBalanceTest(c *gin.Context) {
 		fail(c, invalid("检测机构和检测资质编号不能为空"))
 		return
 	}
-	if in.FirstReviewer == "" || in.SecondReviewer == "" || in.FirstReviewer == in.SecondReviewer {
+	if in.FirstReviewer == "" || in.SecondReviewer == "" || strings.EqualFold(in.FirstReviewer, in.SecondReviewer) {
 		fail(c, invalid("一审人与二审人不能为空且必须不同"))
 		return
 	}

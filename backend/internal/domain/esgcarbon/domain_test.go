@@ -1,13 +1,19 @@
 package esgcarbon
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"swplatform/internal/httputil"
+	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 )
 
@@ -135,5 +141,40 @@ func TestPlantScopeFailClosedAndDemoIdempotent(t *testing.T) {
 	}
 	if err := CreateInventory(db, &CarbonInventory{PlantID: 1, ReportYear: 2026}, true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCreateVoucherForcesAvailableStatus(t *testing.T) {
+	db := testDB(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{Role: "user", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/biz/t65-esg-carbon"), db)
+	body, _ := json.Marshal(map[string]any{
+		"plantId":     1,
+		"reportYear":  2026,
+		"voucherNo":   "绿证-防伪造-001",
+		"voucherType": "绿证",
+		"offsetTCO2e": 12.5,
+		"registryOrg": "国家可再生能源信息管理中心",
+		"status":      "已核销",
+		"retiredBy":   "伪造核销人",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/biz/t65-esg-carbon/vouchers", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("unexpected status %d: %s", w.Code, w.Body.String())
+	}
+	var saved OffsetVoucher
+	if err := db.Where("voucher_no = ?", "绿证-防伪造-001").First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status != "可用" || saved.RetiredBy != "" || saved.RetiredAt != nil {
+		t.Fatalf("voucher status bypass detected: %+v", saved)
 	}
 }

@@ -193,6 +193,28 @@ func (h *Handler) updateTicket(c *gin.Context) {
 		fail(c, invalid("仅待复核操作票允许修改"))
 		return
 	}
+	res := h.DB.WithContext(c.Request.Context()).Model(&ControlTicket{}).
+		Where("id = ? AND plant_id = ? AND status = ?", x.ID, x.PlantID, "待复核").
+		Updates(map[string]any{
+			"ticket_no":         in.TicketNo,
+			"device_tag":        in.DeviceTag,
+			"action_type":       in.ActionType,
+			"target_value":      in.TargetValue,
+			"unit":              in.Unit,
+			"interlock_rule_id": in.InterlockRuleID,
+			"operator":          in.Operator,
+			"reason":            in.Reason,
+			"guardian":          "",
+			"status":            "待复核",
+		})
+	if res.Error != nil {
+		fail(c, res.Error)
+		return
+	}
+	if res.RowsAffected != 1 {
+		fail(c, invalid("仅待复核操作票允许修改，请刷新重试"))
+		return
+	}
 	x.TicketNo = in.TicketNo
 	x.DeviceTag = in.DeviceTag
 	x.ActionType = in.ActionType
@@ -203,10 +225,6 @@ func (h *Handler) updateTicket(c *gin.Context) {
 	x.Reason = in.Reason
 	x.Guardian = ""
 	x.Status = "待复核"
-	if e = h.DB.WithContext(c.Request.Context()).Save(&x).Error; e != nil {
-		fail(c, e)
-		return
-	}
 	resp.OK(c, x)
 }
 func (h *Handler) reviewTicket(c *gin.Context) {

@@ -192,7 +192,7 @@ func resumeReturn(db *gorm.DB) gin.HandlerFunc {
 			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND plant_id = ?", event.ContractID, event.PlantID).First(&contract).Error; e != nil {
 				return e
 			}
-			if in.Approver == "" || in.Approver == event.Operator {
+			if in.Approver == "" || strings.EqualFold(in.Approver, strings.TrimSpace(event.Operator)) {
 				return errors.New("审批人必须填写且不得与操作人相同")
 			}
 			var count int64
