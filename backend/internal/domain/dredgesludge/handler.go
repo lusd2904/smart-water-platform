@@ -199,12 +199,11 @@ func (h Handler) createManifest(c *gin.Context) {
 	db := h.DB.WithContext(c.Request.Context())
 	var b DewaterBatch
 	var s DisposalSite
-	scope := httputil.ApplyPlantScope(db, "plant_id", h.scope(c))
-	if err := scope.Where("plant_id = ?", in.PlantID).First(&b, in.BatchID).Error; err != nil {
+	if err := httputil.ApplyPlantScope(db, "plant_id", h.scope(c)).Where("plant_id = ?", in.PlantID).First(&b, in.BatchID).Error; err != nil {
 		fail(c, err)
 		return
 	}
-	if err := scope.Where("plant_id = ?", in.PlantID).First(&s, in.SiteID).Error; err != nil {
+	if err := httputil.ApplyPlantScope(db, "plant_id", h.scope(c)).Where("plant_id = ?", in.PlantID).First(&s, in.SiteID).Error; err != nil {
 		fail(c, err)
 		return
 	}

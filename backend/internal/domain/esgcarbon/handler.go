@@ -97,6 +97,7 @@ func saveFactor(db *gorm.DB) gin.HandlerFunc {
 				return
 			}
 			v.ID = old.ID
+			v.CreatedAt = old.CreatedAt
 			if err = db.Save(&v).Error; err != nil {
 				fail(c, err)
 				return
@@ -112,7 +113,11 @@ func createInventory(db *gorm.DB) gin.HandlerFunc {
 			resp.Fail(c, 400, "提交数据格式不正确")
 			return
 		}
-		if err := CreateInventory(db, &v, permitted(c, v.PlantID)); err != nil {
+		if !permitted(c, v.PlantID) {
+			resp.Fail(c, 403, "无权访问该厂站数据")
+			return
+		}
+		if err := CreateInventory(db, &v, true); err != nil {
 			fail(c, err)
 			return
 		}

@@ -286,7 +286,7 @@ func (h *Handler) closePatrol(c *gin.Context) {
 		resp.Fail(c, 400, "记录编号无效")
 		return
 	}
-	r := httputil.ApplyPlantScope(h.DB.Model(&GatePatrol{}), "plant_id", h.plants(c)).Where("id = ? AND status = ?", ""+strconv.FormatUint(id, 10), "待整改").Updates(map[string]any{"status": "已闭环", "closed_at": time.Now()})
+	r := httputil.ApplyPlantScope(h.DB.Model(&GatePatrol{}), "plant_id", h.plants(c)).Where("id = ? AND status = ?", uint(id), "待整改").Updates(map[string]any{"status": "已闭环", "closed_at": time.Now()})
 	if r.Error != nil {
 		resp.Fail(c, 500, "数据库操作失败")
 		return

@@ -2,6 +2,7 @@ package reclaimnet
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -140,7 +141,11 @@ func createQuality(db *gorm.DB) gin.HandlerFunc {
 				return e
 			}
 			if !v.Passed {
-				event := ReturnEvent{PlantID: v.PlantID, ContractID: v.ContractID, QualityLogID: v.ID, EventNo: "退水-" + v.SampleNo, TriggerReason: v.FailReason, Status: "待退水处置", TriggeredAt: v.SampledAt}
+				operator := "在线值守系统"
+				if sc := mw.Get(c); sc != nil && sc.UserID > 0 {
+					operator = fmt.Sprintf("用户#%d", sc.UserID)
+				}
+				event := ReturnEvent{PlantID: v.PlantID, ContractID: v.ContractID, QualityLogID: v.ID, EventNo: "退水-" + v.SampleNo, TriggerReason: v.FailReason, Operator: operator, Status: "待退水处置", TriggeredAt: v.SampledAt}
 				if e := tx.Create(&event).Error; e != nil {
 					return e
 				}
@@ -175,10 +180,8 @@ func resumeReturn(db *gorm.DB) gin.HandlerFunc {
 		defer writeMu.Unlock()
 		var event ReturnEvent
 		err := db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-			q, ok := scope(c, tx, &ReturnEvent{})
-			if !ok {
-				return errors.New("无权访问退水事件")
-			}
+			ids := mw.Get(c).PlantIDs
+			q := httputil.ApplyPlantScope(tx.Model(&ReturnEvent{}), "plant_id", ids)
 			if e := q.Clauses(clause.Locking{Strength: "UPDATE"}).First(&event, uint(id)).Error; e != nil {
 				return e
 			}
@@ -213,6 +216,10 @@ func resumeReturn(db *gorm.DB) gin.HandlerFunc {
 			return nil
 		})
 		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				resp.Fail(c, 404, "退水事件不存在或无权访问")
+				return
+			}
 			resp.Fail(c, 400, err.Error())
 			return
 		}

@@ -91,7 +91,7 @@ func settle(db *gorm.DB, id uint, reviewer, note string) error {
 		if err := tx.Model(&HaulManifest{}).Where("id = ? AND status = ?", m.ID, "待核销").Updates(map[string]any{"diff_pct": diff, "reviewer": reviewer, "diff_note": note, "status": "已核销", "settled_at": now}).Error; err != nil {
 			return err
 		}
-		res := tx.Model(&DewaterBatch{}).Where("id = ? AND plant_id = ? AND status = ?", m.BatchID, m.PlantID, "达标待运").Update("status", "已外运")
+		res := tx.Model(&DewaterBatch{}).Where("id = ? AND plant_id = ? AND status IN ?", m.BatchID, m.PlantID, []string{"达标待运", "已外运"}).Update("status", "已外运")
 		if res.Error != nil {
 			return res.Error
 		}

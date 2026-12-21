@@ -22,12 +22,15 @@ import (
 	"swplatform/internal/domain/customerbi"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
+	"swplatform/internal/domain/dredgesludge"
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
+	"swplatform/internal/domain/esgcarbon"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
 	"swplatform/internal/domain/hrtalent"
+	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/limsqc"
@@ -35,6 +38,7 @@ import (
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/pumphealth"
+	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
@@ -165,12 +169,15 @@ func main() {
 		{"customerbi", customerbi.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
+		{"dredgesludge", dredgesludge.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
+		{"esgcarbon", esgcarbon.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
 		{"grpaudit", grpaudit.EnsureSchema},
 		{"hrtalent", hrtalent.EnsureSchema},
+		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
@@ -178,6 +185,7 @@ func main() {
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
+		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
@@ -360,6 +368,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T64泵组风机ISO10816振动与效率PdM检修", pumphealth.PolishDemoData},
 		{"T64远传水表生命周期告警与原子换表", smartmeter.PolishDemoData},
 		{"T64厂站反恐安防危废偏差与舆情审签", watersafety.PolishDemoData},
+		{"T65河湖库底泥清淤脱水干基与消纳核销", dredgesludge.PolishDemoData},
+		{"T65工业园区再生水专网退水门禁与冷却置换", reclaimnet.PolishDemoData},
+		{"T65灌区排涝泵闸孔流核算与机电联锁", hydrogate.PolishDemoData},
+		{"T65集团ISO14064碳盘查绿证核销与年报锁", esgcarbon.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

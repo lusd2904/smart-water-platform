@@ -16,6 +16,9 @@ func PolishDemoData(db *gorm.DB) error {
 	if len(ps) == 0 {
 		return nil
 	}
+	if err := EnsureSchema(db); err != nil {
+		return err
+	}
 	p := ps[0].ID
 	var n int64
 	if e := db.Model(&GateAsset{}).Where("plant_id = ?", p).Count(&n).Error; e != nil {
