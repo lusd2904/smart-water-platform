@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"strconv"
 	"strings"
 	"swplatform/internal/httputil"
@@ -182,17 +183,21 @@ func (h Handler) createAck(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
-	var o DispatchOrder
-	if e := h.DB.WithContext(c.Request.Context()).Where("plant_id = ?", x.PlantID).First(&o, x.OrderID).Error; e != nil {
-		fail(c, e)
-		return
-	}
-	x.ID = 0
-	x.Status = "待叫应"
-	x.AckNote = ""
-	x.AckedAt = nil
-	if e := h.DB.WithContext(c.Request.Context()).Create(&x).Error; e != nil {
-		fail(c, e)
+	issueMu.Lock()
+	defer issueMu.Unlock()
+	err := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		var o DispatchOrder
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("plant_id = ?", x.PlantID).First(&o, x.OrderID).Error; e != nil {
+			return e
+		}
+		x.ID = 0
+		x.Status = "待叫应"
+		x.AckNote = ""
+		x.AckedAt = nil
+		return tx.Create(&x).Error
+	})
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	resp.OK(c, x)

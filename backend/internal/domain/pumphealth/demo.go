@@ -1,6 +1,10 @@
 package pumphealth
 
-import "gorm.io/gorm"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 func PolishDemoData(db *gorm.DB) error {
 	if db == nil {
@@ -45,7 +49,7 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		if count == 0 {
 			z, a := AssessVibration(2.3, 61)
-			if err := tx.Create(&VibSample{PlantID: p.PlantID, ProfileID: p.ID, SampleNo: "振动采样一号", RmsVelMmS: 2.3, BearingTempC: 61, IsoZone: z, AlertLevel: a}).Error; err != nil {
+			if err := tx.Create(&VibSample{PlantID: p.PlantID, ProfileID: p.ID, SampleNo: "振动采样一号", RmsVelMmS: 2.3, BearingTempC: 61, IsoZone: z, AlertLevel: a, SampledAt: time.Now()}).Error; err != nil {
 				return err
 			}
 		}
@@ -57,7 +61,7 @@ func PolishDemoData(db *gorm.DB) error {
 			if err != nil {
 				return err
 			}
-			if err = tx.Create(&EffAudit{PlantID: p.PlantID, ProfileID: p.ID, AuditNo: "效率核算一号", FlowM3H: 300, HeadM: 26, ShaftPowerKW: 35, ActualEffPct: actual, DesignEffPct: p.DesignEffPct, DecayPct: decay, RecommendOverhaul: recommend}).Error; err != nil {
+			if err = tx.Create(&EffAudit{PlantID: p.PlantID, ProfileID: p.ID, AuditNo: "效率核算一号", FlowM3H: 300, HeadM: 26, ShaftPowerKW: 35, ActualEffPct: actual, DesignEffPct: p.DesignEffPct, DecayPct: decay, RecommendOverhaul: recommend, AuditedAt: time.Now()}).Error; err != nil {
 				return err
 			}
 		}

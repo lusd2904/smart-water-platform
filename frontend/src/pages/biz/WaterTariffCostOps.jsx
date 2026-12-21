@@ -24,7 +24,20 @@ export default function WaterTariffCostOps() {
   const states = { 'cost-audits': costs, 'tariff-plans': plans, 'hearing-records': hearings, 'subsidy-claims': claims }
   const st = states[tab]; const rows = st.data?.list || []
   const reloadAll = () => [costs, plans, hearings, claims].forEach(x => x.reload())
-  const openCreate = () => { setForm({ plantId: plantId || (plants[0]?.id ? String(plants[0].id) : '') }); setModal({ type: 'create', tab }) }
+  const openCreate = () => {
+    const pid = plantId || (plants[0]?.id ? String(plants[0].id) : '')
+    const base = { plantId: pid }
+    if (tab === 'tariff-plans') {
+      base.customerClass = '居民生活'
+      const firstAudit = (costs.data?.list || []).find(x => !pid || String(x.plantId) === String(pid))
+      if (firstAudit) base.auditId = String(firstAudit.id)
+    } else if (tab === 'hearing-records') {
+      const firstPlan = (plans.data?.list || []).find(x => !pid || String(x.plantId) === String(pid))
+      if (firstPlan) base.planId = String(firstPlan.id)
+    }
+    setForm(base)
+    setModal({ type: 'create', tab })
+  }
   const action = (row, type) => { setForm(type === 'review' ? { reviewer: '' } : { approver: '' }); setModal({ type, row }) }
   const edit = (k, v) => setForm(f => ({ ...(f || {}), [k]: v }))
   const submit = async () => {

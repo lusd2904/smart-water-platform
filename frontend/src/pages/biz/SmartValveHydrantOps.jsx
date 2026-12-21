@@ -15,7 +15,7 @@ export default function SmartValveHydrantOps() {
   const [tick, setTick] = useState(0)
   const [run, busy] = useAct()
   const load = useLoad(() => biz.get(BASE + '/' + tab, { plantId }), [tab, plantId, tick])
-  const assetPlant = modal?.kind ? form.plantId : plantId
+  const assetPlant = (modal?.kind === 'hammer' || modal?.kind === 'hydrant') ? form.plantId : plantId
   const assetsLoad = useLoad(() => biz.get(BASE + '/assets', { plantId: assetPlant }), [assetPlant, tick])
   const rows = load.data?.list || []
   const assets = assetsLoad.data?.list || []
@@ -58,7 +58,7 @@ export default function SmartValveHydrantOps() {
     {!load.error && <Table columns={columns} rows={rows} loading={load.loading} empty="暂无记录" />}
 
     {modal?.kind === 'hammer' && <Modal title="登记水锤事件" onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>保存</Btn></>}>
-      <div className="biz-form"><Field label="所属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId} onChange={v => change('plantId', v)} /></Field>
+      <div className="biz-form"><Field label="所属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId} onChange={v => setForm(x => ({ ...x, plantId: v, assetId: '' }))} /></Field>
         <Field label="资产" req><Select value={form.assetId} onChange={v => change('assetId', v)} options={assets.map(a => ({ v: String(a.id), n: a.assetCode + ' · ' + a.assetName }))} all="请选择资产" /></Field>
         <Field label="事件编号" req><Input value={form.eventNo} onChange={v => change('eventNo', v)} /></Field>
         <Field label="峰值压力（MPa）" req><Input type="number" value={form.peakPressureMpa} onChange={v => change('peakPressureMpa', v)} /></Field>
@@ -66,8 +66,8 @@ export default function SmartValveHydrantOps() {
         <Field label="操作人" req><Input value={form.operator} onChange={v => change('operator', v)} /></Field>
       </div>
     </Modal>}
-    {modal?.kind === 'hydrant' && <Modal title="登记消火栓巡检" onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>保存</Btn></></>}>
-      <div className="biz-form"><Field label="所属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId} onChange={v => change('plantId', v)} /></Field>
+    {modal?.kind === 'hydrant' && <Modal title="登记消火栓巡检" onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>保存</Btn></>}>
+      <div className="biz-form"><Field label="所属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId} onChange={v => setForm(x => ({ ...x, plantId: v, assetId: '' }))} /></Field>
         <Field label="市政消火栓" req><Select value={form.assetId} onChange={v => change('assetId', v)} options={visibleAssets.map(a => ({ v: String(a.id), n: a.assetCode + ' · ' + a.assetName }))} all="请选择消火栓" /></Field>
         <Field label="巡检编号" req><Input value={form.checkNo} onChange={v => change('checkNo', v)} /></Field>
         <Field label="静压（MPa）" req><Input type="number" value={form.staticPressureMpa} onChange={v => change('staticPressureMpa', v)} /></Field>
@@ -76,7 +76,7 @@ export default function SmartValveHydrantOps() {
         <Field label="巡检人" req><Input value={form.inspector} onChange={v => change('inspector', v)} /></Field>
       </div>
     </Modal>}
-    {modal?.kind === 'close' && modal.form && <Modal title={'工单验收闭环：' + modal.row.orderNo} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={close}>确认闭环</Btn></></>}>
+    {modal?.kind === 'close' && modal.form && <Modal title={'工单验收闭环：' + modal.row.orderNo} onClose={() => setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={close}>确认闭环</Btn></>}>
       <div className="biz-form"><Field label="验收备注" req><Area value={modal.form.checkNote} onChange={v => setModal(x => x ? { ...x, form: { ...x.form, checkNote: v } } : x)} /></Field>
         <Field label="验收人" req><Input value={modal.form.verifier} onChange={v => setModal(x => x ? { ...x, form: { ...x.form, verifier: v } } : x)} /></Field>
       </div>

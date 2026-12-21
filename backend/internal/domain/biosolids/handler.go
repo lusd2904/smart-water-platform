@@ -50,9 +50,6 @@ func (h *Handler) plantIDs(c *gin.Context) []uint {
 }
 func (h *Handler) scoped(c *gin.Context, model any) (*gorm.DB, error) {
 	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		return h.DB.WithContext(c.Request.Context()).Where("1 = 0"), nil
-	}
 	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(model), "plant_id", ids)
 	raw := c.Query("plantId")
 	if raw != "" {
@@ -129,9 +126,9 @@ func (h *Handler) unlock(c *gin.Context) {
 		return
 	}
 	var in struct {
-		AuditNo     string
-		RectifyNote string
-		Approver    string
+		AuditNo     string `json:"auditNo"`
+		RectifyNote string `json:"rectifyNote"`
+		Approver    string `json:"approver"`
 	}
 	if !bind(c, &in) {
 		return
@@ -172,7 +169,9 @@ func (h *Handler) verifyAsh(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	var in struct{ Verifier string }
+	var in struct {
+		Verifier string `json:"verifier"`
+	}
 	if !bind(c, &in) {
 		return
 	}

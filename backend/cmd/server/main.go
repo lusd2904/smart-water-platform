@@ -17,6 +17,7 @@ import (
 	"swplatform/internal/cache"
 	"swplatform/internal/config"
 	"swplatform/internal/db"
+	"swplatform/internal/domain/biosolids"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/customerbi"
@@ -28,6 +29,7 @@ import (
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/esgcarbon"
+	"swplatform/internal/domain/floodreservoir"
 	"swplatform/internal/domain/groundwater"
 	"swplatform/internal/domain/groupfinance"
 	"swplatform/internal/domain/groupgov"
@@ -49,6 +51,7 @@ import (
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/smartmeter"
+	"swplatform/internal/domain/smartvalve"
 	"swplatform/internal/domain/stormsponge"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
@@ -56,6 +59,7 @@ import (
 	"swplatform/internal/domain/waterloss"
 	"swplatform/internal/domain/watersafety"
 	"swplatform/internal/domain/watershedbio"
+	"swplatform/internal/domain/watertariff"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -172,6 +176,7 @@ func main() {
 		name string
 		fn   func(*gorm.DB) error
 	}{
+		{"biosolids", biosolids.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
@@ -183,6 +188,7 @@ func main() {
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
+		{"floodreservoir", floodreservoir.EnsureSchema},
 		{"groupfinance", groupfinance.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
 		{"groundwater", groundwater.EnsureSchema},
@@ -204,6 +210,7 @@ func main() {
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
 		{"smartmeter", smartmeter.EnsureSchema},
+		{"smartvalve", smartvalve.EnsureSchema},
 		{"stormsponge", stormsponge.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
@@ -211,6 +218,7 @@ func main() {
 		{"waterloss", waterloss.EnsureSchema},
 		{"watersafety", watersafety.EnsureSchema},
 		{"watershedbio", watershedbio.EnsureSchema},
+		{"watertariff", watertariff.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -396,6 +404,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T67污水厂除臭除味GB18918门禁填料验收与投诉闭环", odorcontrol.PolishDemoData},
 		{"T67地下水井群红警锁井配额防超采与回灌解封", groundwater.PolishDemoData},
 		{"T67县域农村供水网格管护水费收缴与维修基金防重", ruralrevital.PolishDemoData},
+		{"T68市政污泥热干化焚烧GB18485烟气门禁与灰渣核销", biosolids.PolishDemoData},
+		{"T68供水管网智慧调流调压阀消火栓水锤与工单闭环", smartvalve.PolishDemoData},
+		{"T68供排水价格成本监审调价听证门禁与财政补贴", watertariff.PolishDemoData},
+		{"T68水库防汛腾库预泄大流量双签与下游叫应红线", floodreservoir.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

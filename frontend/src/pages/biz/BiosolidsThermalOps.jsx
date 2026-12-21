@@ -47,10 +47,12 @@ export default function BiosolidsThermalOps() {
   const auditCols = [{ k: 'auditNo', t: '核查编号' }, { k: 'kilnId', t: '窑炉' }, { k: 'rectifyNote', t: '整改说明' }, { k: 'approver', t: '审批人' }, { k: 'approvedAt', t: '审批时间', r: r => r.approvedAt ? new Date(r.approvedAt).toLocaleString() : '' }]
   const current = tab === 'kilns' ? kilns : tab === 'flue-logs' ? logs : tab === 'ash-batches' ? ashes : audits
   return <div className="biz-page">
+    <div className="biz-page-hd"><div><h2 className="biz-page-t">污泥热干化焚烧与灰渣处置</h2><div className="biz-page-s">GB 18485 烟气门禁停窑锁定、双复测异人复产解锁与飞灰浸出核销</div></div></div>
     <Tabs items={[{ k: 'kilns', n: '焚烧窑' }, { k: 'flue-logs', n: '烟气门禁' }, { k: 'ash-batches', n: '灰渣外运核销' }, { k: 'unlock-audits', n: '复产解锁记录' }]} value={tab} onChange={setTab} />
     <FilterBar right={<>{tab === 'flue-logs' && <Btn kind="pri" onClick={() => { const p = plantId || (plants[0] ? String(plants[0].id) : ''); setFlueForm({ plantId: p, kilnId: '', logNo: '', pmMgNm3: '', so2MgNm3: '', noxMgNm3: '', hclMgNm3: '', furnaceTempC: '850', tester: '' }) }}>新增烟气检测</Btn>}{tab === 'ash-batches' && <Btn kind="pri" onClick={() => { const p = plantId || (plants[0] ? String(plants[0].id) : ''); setForm({ ...initialAsh, plantId: p }) }}>新增灰渣批次</Btn>}<Btn onClick={refresh}>刷新</Btn></>}>
       <PlantSelect value={plantId} onChange={setPlantId} plants={plants} all="全部厂站" />
     </FilterBar>
+    {current.error && <div className="biz-alert biz-err">{current.error}</div>}
     <Table columns={tab === 'kilns' ? kilnCols : tab === 'flue-logs' ? flueCols : tab === 'ash-batches' ? ashCols : auditCols} rows={current.data || []} loading={current.loading} empty={empty} />
     {flueForm !== null && <Modal title="提交烟气门禁检测" onClose={() => setFlueForm(null)} footer={<><Btn onClick={() => setFlueForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submitFlue}>提交检测</Btn></>}>
       <Field label="厂站" req><PlantSelect value={flueForm?.plantId || ''} onChange={v => setFlueForm(f => f ? { ...f, plantId: v, kilnId: '' } : f)} plants={plants} all={false} /></Field>
@@ -67,7 +69,7 @@ export default function BiosolidsThermalOps() {
       <Field label="厂站" req><PlantSelect value={form?.plantId || ''} onChange={v => setForm(f => f ? { ...f, plantId: v, kilnId: '' } : f)} plants={plants} all={false} /></Field>
       <Field label="焚烧窑" req><Select value={form?.kilnId || ''} onChange={v => setForm(f => f ? { ...f, kilnId: v } : f)} options={kilnOptions.filter(k => !form?.plantId || String(k.plantId) === String(form.plantId)).map(k => ({ v: String(k.id), n: k.kilnCode + ' · ' + k.kilnName }))} all="请选择焚烧窑" /></Field>
       <Field label="批次编号" req><Input value={form?.batchNo || ''} onChange={v => setForm(f => f ? { ...f, batchNo: v } : f)} /></Field>
-      <Field label="灰渣类型" req><Select value={form?.ashType || '底渣'} onChange={v => setForm(f => f ? { ...f, ashType: v } : f)} options={['底渣', '飞灰']} /></Field>
+      <Field label="灰渣类型" req><Select value={form?.ashType || '底渣'} onChange={v => setForm(f => f ? { ...f, ashType: v, disposalWay: v === '飞灰' && !f.leachPassed ? '危废填埋' : f.disposalWay } : f)} options={['底渣', '飞灰']} /></Field>
       <Field label="质量（吨）" req><Input type="number" value={form?.massTon || ''} onChange={v => setForm(f => f ? { ...f, massTon: v } : f)} /></Field>
       <Field label="浸出毒性"><Select value={form?.leachPassed ? 'true' : 'false'} onChange={v => setForm(f => f ? { ...f, leachPassed: v === 'true', disposalWay: v === 'false' && f.ashType === '飞灰' ? '危废填埋' : f.disposalWay } : f)} options={[{ v: 'true', n: '达标' }, { v: 'false', n: '未达标' }]} /></Field>
       <Field label="处置方式" req><Select value={form?.disposalWay || '建材利用'} onChange={v => setForm(f => f ? { ...f, disposalWay: v } : f)} options={form?.ashType === '飞灰' && !form?.leachPassed ? ['危废填埋'] : ['建材利用', '危废填埋']} /></Field>
