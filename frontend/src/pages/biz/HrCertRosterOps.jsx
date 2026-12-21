@@ -1,0 +1,45 @@
+import React, { useState } from 'react'
+import { biz, useLoad, useAct, usePlants, Card, Stat, Tabs, Table, Btn, Modal, Field, Input, Select, PlantSelect, FilterBar, Tag, toast, Check } from './kit'
+
+const ROOT = '/t62-hr-talent'
+const TABS = [{ k: 'certificates', n: '特种岗位证书' }, { k: 'shifts', n: '持证防疲劳排班' }, { k: 'skills', n: '技能等级评定' }, { k: 'allowances', n: '一线计件津贴' }]
+const CERT_TYPES = ['电工', '焊工', '有限空间监护', '压力容器', 'CMA化验']
+const LEVELS = ['初级', '中级', '高级', '技师']
+const label = { certificates: '特种岗位证书', shifts: '排班记录', skills: '技能评定', allowances: '计件津贴' }
+const col = (k, t, r) => ({ k, t, ...(r ? { r } : {}) })
+const tone = { 有效: 'green', 即将到期: 'orange', 已过期: 'red', 已吊销: 'red', 已排班: 'blue', 已完成: 'gray', 已评定: 'green', 待发放: 'orange', 已发放: 'green', 评定通过: 'green', 未晋级: 'gray' }
+const statusTag = s => <Tag c={tone[s] || 'gray'}>{s || '未设置'}</Tag>
+
+export default function HrCertRosterOps() {
+  const plants = usePlants(); const [plantId, setPlantId] = useState(''); const [tab, setTab] = useState('certificates'); const [tick, setTick] = useState(0); const [modal, setModal] = useState(null); const [form, setForm] = useState({}); const [run, busy] = useAct()
+  const certificates = useLoad(() => biz.get(ROOT + '/certificates', { plantId }), [plantId, tick])
+  const shifts = useLoad(() => biz.get(ROOT + '/shifts', { plantId }), [plantId, tick])
+  const skills = useLoad(() => biz.get(ROOT + '/skills', { plantId }), [plantId, tick])
+  const allowances = useLoad(() => biz.get(ROOT + '/allowances', { plantId }), [plantId, tick])
+  const states = { certificates, shifts, skills, allowances }; const rows = k => states[k].data?.list ?? []; const plantName = id => plants.find(p => Number(p.id) === Number(id))?.name || '未命名厂站'
+  const open = (kind, row) => { const base = kind === 'certificates' ? { certificateType: '电工', validUntil: '', status: '' } : kind === 'shifts' ? { isSpecial: false, startAt: '', endAt: '' } : kind === 'skills' ? { currentLevel: '初级', appliedLevel: '中级', practicalScore: '' } : { quantity: '', unitPrice: '', preparer: '', reviewer: '' }; setForm({ plantId: plantId || '', ...base, ...row }); setModal({ kind, row }) }
+  const save = () => run(async () => {
+    const kind = modal.kind; const p = { ...form }
+    if (!modal.row && !p.plantId) { toast.err('请选择归属厂站'); return }
+    if (kind === 'certificates' && p.validUntil) p.validUntil = new Date(p.validUntil + 'T23:59:59').toISOString()
+    if (kind === 'shifts') { p.startAt = new Date(p.startAt).toISOString(); p.endAt = new Date(p.endAt).toISOString() }
+    for (const k of ['plantId', 'practicalScore', 'quantity', 'unitPrice']) if (p[k] !== '' && p[k] != null) p[k] = Number(p[k])
+    p.isSpecial = !!p.isSpecial
+    if (modal.row) await biz.put(ROOT + '/' + kind + '/' + modal.row.id, p); else await biz.post(ROOT + '/' + kind, p)
+    toast.ok('已保存，服务端门禁校验通过'); setModal(null); setTick(v => v + 1)
+  })
+  const cols = {
+    certificates: [col('personName', '人员'), col('certificateType', '证书类型'), col('certificateNo', '证号'), col('issuingAuthority', '发证机构'), col('validUntil', '有效期', r => new Date(r.validUntil).toLocaleDateString('zh-CN')), col('remainingDays', '剩余天数', r => r.remainingDays + '天'), col('status', '状态', r => statusTag(r.status))],
+    shifts: [col('personName', '人员'), col('jobName', '岗位'), col('isSpecial', '岗位属性', r => r.isSpecial ? <Tag c="purple">特种岗位</Tag> : <Tag c="gray">普通岗位</Tag>), col('startAt', '开始时间', r => new Date(r.startAt).toLocaleString('zh-CN')), col('endAt', '结束时间', r => new Date(r.endAt).toLocaleString('zh-CN')), col('hours', '时长（小时）'), col('status', '状态', r => statusTag(r.status))],
+    skills: [col('personName', '人员'), col('currentLevel', '现等级'), col('appliedLevel', '申请等级'), col('practicalScore', '实操分数'), col('assessor', '评定人'), col('promotionResult', '晋级结果', r => statusTag(r.promotionResult)), col('status', '状态', r => statusTag(r.status))],
+    allowances: [col('workOrderNo', '工单编号'), col('workerName', '作业人员'), col('quantity', '工单量'), col('unitPrice', '单价'), col('amount', '补贴金额'), col('preparer', '制单人'), col('reviewer', '复核人'), col('status', '状态', r => statusTag(r.status))],
+  }
+  const fields = kind => {
+    if (kind === 'certificates') return <><Field label="人员" req><Input value={form.personName || ''} onChange={v => setForm(f => ({ ...f, personName: v }))} /></Field><Field label="证书类型" req><Select value={form.certificateType || ''} options={CERT_TYPES.map(v => ({ v, n: v }))} onChange={v => setForm(f => ({ ...f, certificateType: v }))} /></Field><Field label="证号" req><Input value={form.certificateNo || ''} onChange={v => setForm(f => ({ ...f, certificateNo: v }))} /></Field><Field label="发证机构" req><Input value={form.issuingAuthority || ''} onChange={v => setForm(f => ({ ...f, issuingAuthority: v }))} /></Field><Field label="有效期" req><Input type="date" value={form.validUntil ? String(form.validUntil).slice(0, 10) : ''} onChange={v => setForm(f => ({ ...f, validUntil: v }))} /></Field><Field label="状态"><Select value={form.status || ''} options={[{ v: '', n: '自动判定' }, { v: '已吊销', n: '已吊销' }]} onChange={v => setForm(f => ({ ...f, status: v }))} /></Field></>
+    if (kind === 'shifts') return <><Field label="人员" req><Input value={form.personName || ''} onChange={v => setForm(f => ({ ...f, personName: v }))} /></Field><Field label="岗位" req><Input value={form.jobName || ''} onChange={v => setForm(f => ({ ...f, jobName: v }))} /></Field><Field label="是否特种岗位"><Check checked={!!form.isSpecial} onChange={v => setForm(f => ({ ...f, isSpecial: v }))}>需要持证上岗</Check></Field><Field label="开始时间" req><Input type="datetime-local" value={form.startAt ? String(form.startAt).slice(0, 16) : ''} onChange={v => setForm(f => ({ ...f, startAt: v }))} /></Field><Field label="结束时间" req><Input type="datetime-local" value={form.endAt ? String(form.endAt).slice(0, 16) : ''} onChange={v => setForm(f => ({ ...f, endAt: v }))} /></Field></>
+    if (kind === 'skills') return <><Field label="人员" req><Input value={form.personName || ''} onChange={v => setForm(f => ({ ...f, personName: v }))} /></Field><Field label="现等级"><Select value={form.currentLevel || ''} options={LEVELS.map(v => ({ v, n: v }))} onChange={v => setForm(f => ({ ...f, currentLevel: v }))} /></Field><Field label="申请等级" req><Select value={form.appliedLevel || ''} options={LEVELS.map(v => ({ v, n: v }))} onChange={v => setForm(f => ({ ...f, appliedLevel: v }))} /></Field><Field label="实操考核分数" req><Input type="number" min="0" max="100" step="0.1" value={form.practicalScore || ''} onChange={v => setForm(f => ({ ...f, practicalScore: v }))} /></Field><Field label="评定人" req><Input value={form.assessor || ''} onChange={v => setForm(f => ({ ...f, assessor: v }))} /></Field></>
+    return <><Field label="工单编号" req><Input value={form.workOrderNo || ''} onChange={v => setForm(f => ({ ...f, workOrderNo: v }))} /></Field><Field label="作业人员" req><Input value={form.workerName || ''} onChange={v => setForm(f => ({ ...f, workerName: v }))} /></Field><Field label="工单量" req><Input type="number" min="0" step="0.01" value={form.quantity || ''} onChange={v => setForm(f => ({ ...f, quantity: v }))} /></Field><Field label="单价" req><Input type="number" min="0" step="0.01" value={form.unitPrice || ''} onChange={v => setForm(f => ({ ...f, unitPrice: v }))} /></Field><Field label="制单人" req><Input value={form.preparer || ''} onChange={v => setForm(f => ({ ...f, preparer: v }))} /></Field><Field label="复核人" req><Input value={form.reviewer || ''} onChange={v => setForm(f => ({ ...f, reviewer: v }))} /></Field></>
+  }
+  const st = states[tab]
+  return <div><h2 className="biz-page-t">人力资质与一线作业保障</h2><p className="biz-muted">特种岗位缺证禁排班 · 24小时超过16小时禁排班 · 计件津贴必须异人复核</p><div className="biz-stats"><Stat k="证书总数" v={rows('certificates').length} /><Stat k="即将到期" v={rows('certificates').filter(r => r.status === '即将到期').length} /><Stat k="当前排班" v={rows('shifts').filter(r => r.status === '已排班').length} /><Stat k="待发放补贴" v={rows('allowances').filter(r => r.status === '待发放').length} /></div><FilterBar><PlantSelect plants={plants} value={plantId} onChange={setPlantId} /><Btn onClick={() => setTick(v => v + 1)}>刷新</Btn></FilterBar><Tabs value={tab} onChange={setTab} items={TABS} /><Card title={label[tab]} ext={<Btn kind="pri" onClick={() => open(tab, null)}>新增记录</Btn>}>{st.error && <div className="biz-alert" role="alert">{st.error}<Btn sm onClick={st.reload}>重试</Btn></div>}<Table loading={st.loading} rows={rows(tab)} columns={[col('plantId', '厂站', r => plantName(r.plantId)), ...cols[tab], col('op', '办理', r => <Btn sm onClick={() => open(tab, r)}>调整</Btn>)]} empty="暂无记录，请选择厂站并新增" /></Card>{modal && <Modal title={modal.row ? '调整' + label[modal.kind] : '新增' + label[modal.kind]} onClose={() => !busy && setModal(null)} footer={<><Btn onClick={() => setModal(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>提交办理</Btn></>}>{!modal.row && <Field label="归属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId || ''} onChange={v => setForm(f => ({ ...f, plantId: v }))} /></Field>}{fields(modal.kind)}</Modal>}</div>
+}
