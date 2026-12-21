@@ -128,3 +128,30 @@ func TestT58SectorPanoramaAggregationScopeAndCache(t *testing.T) {
 		t.Fatalf("cross-plant isolation failed: %#v", otherFilter)
 	}
 }
+
+func TestT58SectorPanoramaIrrigationPlanStageCounts(t *testing.T) {
+	db := testutil.OpenMemorySQLite(t)
+	h := &H{DB: db}
+	if err := db.Exec("CREATE TABLE t49_hydro_irrigation_plans (plant_id integer, quota_wan_m3 real, terminal_deliv_wan_m3 real, plan_stage blob)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO t49_hydro_irrigation_plans (plant_id, quota_wan_m3, terminal_deliv_wan_m3, plan_stage) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", 1, 10, 8, []byte("planned"), 1, 12, 11, []byte("settled")).Error; err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/", nil)
+	c.Set("sw.scope", &middleware.Scope{PlantIDs: []uint{1}})
+	h.t58SecPanorama(c, "hydro")
+	var envelope struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	plans := envelope.Data["metrics"].(map[string]any)["irrigationPlans"].(map[string]any)
+	counts := plans["plan_stageCounts"].(map[string]any)
+	if plans["count"] != float64(2) || counts["planned"] != float64(1) || counts["settled"] != float64(1) {
+		t.Fatalf("incorrect irrigation plan stage counts for byte values: %#v", plans)
+	}
+}

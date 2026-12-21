@@ -140,7 +140,7 @@ func (h *H) t58SecPanorama(c *gin.Context, sector string) {
 				var numberCount int
 				var truthCount int
 				flagColumn := strings.HasSuffix(col, "pass") || strings.HasSuffix(col, "passed") || col == "qualified"
-				statusColumn := strings.Contains(col, "status") || strings.HasSuffix(col, "type") || strings.HasSuffix(col, "grade") || col == "clean_mode"
+				statusColumn := strings.Contains(col, "status") || strings.HasSuffix(col, "type") || strings.HasSuffix(col, "grade") || strings.HasSuffix(col, "_stage") || col == "clean_mode"
 				statusCounts := map[string]int{}
 				for _, record := range records {
 					value, ok := record[col]
