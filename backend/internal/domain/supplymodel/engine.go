@@ -32,13 +32,25 @@ func HazenWilliamsHeadLoss(lengthM, flowM3S, diameterMM, roughness float64) floa
 func CalculateHydraulic(m HydModel, nodes []HydNode, pipes []HydPipe, runType string) HydraulicResult {
 	pressures := make(map[string]float64, len(nodes))
 	known := make(map[string]bool, len(nodes))
+	hasSource := false
 	for _, n := range nodes {
-		if n.ObservedHeadM != nil {
-			pressures[n.NodeCode] = *n.ObservedHeadM
+		if n.IsSource {
+			hasSource = true
+			if n.ObservedHeadM != nil {
+				pressures[n.NodeCode] = *n.ObservedHeadM
+			} else {
+				pressures[n.NodeCode] = 30
+			}
 			known[n.NodeCode] = true
-		} else if n.IsSource {
-			pressures[n.NodeCode] = 30
-			known[n.NodeCode] = true
+		}
+	}
+	if !hasSource {
+		for _, n := range nodes {
+			if n.ObservedHeadM != nil {
+				pressures[n.NodeCode] = *n.ObservedHeadM
+				known[n.NodeCode] = true
+				break
+			}
 		}
 	}
 	ordered := append([]HydPipe(nil), pipes...)

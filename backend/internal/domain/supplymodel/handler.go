@@ -414,8 +414,27 @@ func (h *Handler) runModel(c *gin.Context) {
 	}
 	resp.OK(c, gin.H{"run": run, "pressures": r.Pressures})
 }
+func applyQueryPlant(c *gin.Context, q *gorm.DB) (*gorm.DB, bool) {
+	raw := strings.TrimSpace(c.Query("plantId"))
+	if raw == "" {
+		return q, true
+	}
+	id, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || id == 0 {
+		resp.Fail(c, http.StatusForbidden, "无权访问该厂站")
+		return nil, false
+	}
+	if failPlant(c, uint(id)) {
+		return nil, false
+	}
+	return q.Where("plant_id = ?", uint(id)), true
+}
+
 func (h *Handler) listRuns(c *gin.Context) {
-	q := httputil.ApplyPlantScope(h.DB.Model(&HydRun{}), "plant_id", plantIDs(c))
+	q, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&HydRun{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
 	if v := c.Query("modelId"); v != "" {
 		q = q.Where("hyd_model_id = ?", v)
 	}
@@ -441,9 +460,17 @@ func (h *Handler) listModelRuns(c *gin.Context) {
 	resp.OK(c, rows)
 }
 func (h *Handler) overview(c *gin.Context) {
+	qm, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&HydModel{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
+	qr, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&HydRun{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
 	var a, b int64
-	httputil.ApplyPlantScope(h.DB.Model(&HydModel{}), "plant_id", plantIDs(c)).Count(&a)
-	httputil.ApplyPlantScope(h.DB.Model(&HydRun{}), "plant_id", plantIDs(c)).Count(&b)
+	qm.Count(&a)
+	qr.Count(&b)
 	resp.OK(c, gin.H{"modelCount": a, "runCount": b})
 }
 func marshalFloatMap(v map[string]float64) string { b, _ := json.Marshal(v); return string(b) }
@@ -544,7 +571,10 @@ func (h *Handler) publishNetwork(c *gin.Context) {
 	resp.OK(c, n)
 }
 func (h *Handler) listSamples(c *gin.Context) {
-	q := httputil.ApplyPlantScope(h.DB.Model(&DQSample{}), "plant_id", plantIDs(c))
+	q, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&DQSample{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
 	if v := c.Query("networkId"); v != "" {
 		q = q.Where("network_id = ?", v)
 	}
@@ -597,7 +627,10 @@ func (h *Handler) createSample(c *gin.Context) {
 	resp.OK(c, s)
 }
 func (h *Handler) listSubscriptions(c *gin.Context) {
-	q := httputil.ApplyPlantScope(h.DB.Model(&DQSubscription{}), "plant_id", plantIDs(c))
+	q, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&DQSubscription{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
 	if v := c.Query("networkId"); v != "" {
 		q = q.Where("network_id = ?", v)
 	}
@@ -709,9 +742,21 @@ func (h *Handler) updateSubscription(c *gin.Context) {
 	resp.OK(c, old)
 }
 func (h *Handler) dqOverview(c *gin.Context) {
+	qn, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&DQNetwork{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
+	qs, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&DQSample{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
+	qsub, ok := applyQueryPlant(c, httputil.ApplyPlantScope(h.DB.Model(&DQSubscription{}), "plant_id", plantIDs(c)))
+	if !ok {
+		return
+	}
 	var a, b, d int64
-	httputil.ApplyPlantScope(h.DB.Model(&DQNetwork{}), "plant_id", plantIDs(c)).Count(&a)
-	httputil.ApplyPlantScope(h.DB.Model(&DQSample{}), "plant_id", plantIDs(c)).Count(&b)
-	httputil.ApplyPlantScope(h.DB.Model(&DQSubscription{}), "plant_id", plantIDs(c)).Count(&d)
+	qn.Count(&a)
+	qs.Count(&b)
+	qsub.Count(&d)
 	resp.OK(c, gin.H{"networkCount": a, "sampleCount": b, "subscriptionCount": d})
 }

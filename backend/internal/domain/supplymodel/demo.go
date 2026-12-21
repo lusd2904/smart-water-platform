@@ -67,6 +67,68 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 		}
+		var runCount int64
+		db.Model(&HydRun{}).Where("hyd_model_id = ?", hm.ID).Count(&runCount)
+		if runCount == 0 {
+			var demoNodes []HydNode
+			var demoPipes []HydPipe
+			if err = db.Where("hyd_model_id = ?", hm.ID).Find(&demoNodes).Error; err != nil {
+				return err
+			}
+			if err = db.Where("hyd_model_id = ?", hm.ID).Find(&demoPipes).Error; err != nil {
+				return err
+			}
+			if len(demoNodes) > 0 && len(demoPipes) > 0 {
+				res := CalculateHydraulic(hm, demoNodes, demoPipes, "calibration")
+				now := time.Now()
+				run := HydRun{
+					PlantID:       p.ID,
+					HydModelID:    hm.ID,
+					RunCode:       fmt.Sprintf("RUN-DEMO-%d", p.ID),
+					RunType:       "calibration",
+					Scenario:      "默认率定校验基准工况",
+					RMSE:          res.RMSE,
+					PressureDropM: res.DropM,
+					AffectedNodes: res.Affected,
+					ResultStatus:  "completed",
+					PressureJSON:  marshalFloatMap(res.Pressures),
+					StartedAt:     &now,
+					FinishedAt:    &now,
+					Operator:      "system",
+				}
+				if err = db.Create(&run).Error; err != nil {
+					return err
+				}
+				limit := hm.RMSELimit
+				if limit <= 0 {
+					limit = DefaultRMSELimit
+				}
+				calStatus, onlineStatus := "uncalibrated", "offline"
+				if res.RMSE <= limit && hm.GISSnapshotVersion != "" {
+					calStatus, onlineStatus = "qualified", "online"
+				}
+				if err = db.Model(&hm).Updates(map[string]any{
+					"calibration_rmse":   res.RMSE,
+					"calibration_status": calStatus,
+					"online_status":      onlineStatus,
+					"last_calibrated_at": &now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		var subCount int64
+		db.Model(&DQSubscription{}).Where("network_id = ?", net.ID).Count(&subCount)
+		if subCount == 0 {
+			now := time.Now()
+			subs := []DQSubscription{
+				{PlantID: p.ID, NetworkID: net.ID, SubscriptionNo: fmt.Sprintf("SUB-DEMO-%d-A", p.ID), CustomerName: p.Name + "办公区直饮水站", CustomerCode: fmt.Sprintf("DQ-CUST-%d-01", p.ID), BillingStatus: "billing", Status: "active", StartedAt: &now},
+				{PlantID: p.ID, NetworkID: net.ID, SubscriptionNo: fmt.Sprintf("SUB-DEMO-%d-B", p.ID), CustomerName: p.Name + "二期研发楼直饮点", CustomerCode: fmt.Sprintf("DQ-CUST-%d-02", p.ID), BillingStatus: "paused", Status: "blocked", BlockedReason: "待完成季度复检核验后恢复计费", StartedAt: &now},
+			}
+			if err = db.Create(&subs).Error; err != nil {
+				return err
+			}
+		}
 		if i >= 2 {
 			break
 		}

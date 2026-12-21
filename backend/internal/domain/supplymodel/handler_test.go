@@ -39,8 +39,8 @@ func TestCalculateHydraulicRMSE(t *testing.T) {
 	nodes := []HydNode{{NodeCode: "A", IsSource: true, ObservedHeadM: &obs1}, {NodeCode: "B", ObservedHeadM: &obs2}}
 	pipes := []HydPipe{{Base: model.Base{ID: 1}, UpstreamNode: "A", DownstreamNode: "B", LengthM: 100, DiameterMM: 400, FlowM3S: 0.01, Roughness: 130, Status: "open"}}
 	r := CalculateHydraulic(HydModel{}, nodes, pipes, "calibration")
-	if len(r.Pressures) != 2 || r.RMSE < 0 {
-		t.Fatalf("水力结果异常: %#v", r)
+	if len(r.Pressures) != 2 || r.RMSE <= 0 {
+		t.Fatalf("水力求解应仅以源节点作边界并算出非零 RMSE: %#v", r)
 	}
 }
 func TestPolishDemoDataEmptyGuardAndIdempotent(t *testing.T) {
@@ -61,12 +61,36 @@ func TestPolishDemoDataEmptyGuardAndIdempotent(t *testing.T) {
 	if err := PolishDemoData(db); err != nil {
 		t.Fatal(err)
 	}
-	var n int64
+	var n, runs, subs int64
 	if err := db.Model(&HydModel{}).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Fatalf("模型未幂等: %d", n)
+	if err := db.Model(&HydRun{}).Count(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&DQSubscription{}).Count(&subs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || runs != 1 || subs != 2 {
+		t.Fatalf("演示数据未幂等或缺失: models=%d runs=%d subs=%d", n, runs, subs)
+	}
+}
+func TestQueryPlantScopeForbidden(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("sw.scope", &mw.Scope{PlantIDs: []uint{1}}); c.Next() })
+	RegisterRoutes(r.Group("/"), db)
+	for _, path := range []string{"/runs?plantId=2", "/overview?plantId=2", "/dq/samples?plantId=2", "/dq/subscriptions?plantId=2", "/dq/overview?plantId=2", "/runs?plantId=invalid"} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", path, nil)
+		r.ServeHTTP(w, req)
+		if w.Code != 403 {
+			t.Fatalf("%s 应返回 403，得到 %d: %s", path, w.Code, w.Body.String())
+		}
 	}
 }
 func TestPublishBlockedReturnsChinese400(t *testing.T) {
