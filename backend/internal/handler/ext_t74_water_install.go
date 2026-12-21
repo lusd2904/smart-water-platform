@@ -7,6 +7,6 @@ import (
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
-		waterinstall.Register(a.Group("/biz/t74-water-install", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("order", "report", "hydro")), h.DB)
+		waterinstall.Register(a.Group("/biz/t74-water-install", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("cis", "supply", "order")), h.DB)
 	})
 }
