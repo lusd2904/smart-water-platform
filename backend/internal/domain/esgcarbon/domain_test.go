@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -17,12 +19,21 @@ import (
 	"swplatform/internal/model"
 )
 
+var esgTestDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:esg_%p?mode=memory&cache=shared", t)), &gorm.Config{})
+	name := strings.ReplaceAll(t.Name(), "/", "_")
+	dsn := fmt.Sprintf("file:esg_%s_%d?mode=memory&cache=shared", name, esgTestDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +56,9 @@ func TestInventoryIPCCAndGate(t *testing.T) {
 		t.Fatal("expected locked year inventory rejection")
 	}
 	voucher := OffsetVoucher{PlantID: 1, ReportYear: 2026, VoucherNo: "V", VoucherType: "绿证", OffsetTCO2e: 2, Status: "可用"}
-	db.Create(&voucher)
+	if err := db.Create(&voucher).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := RetireVoucher(db, voucher.ID, "审核员", true); err == nil {
 		t.Fatal("expected locked year retirement rejection")
 	}
@@ -53,7 +66,9 @@ func TestInventoryIPCCAndGate(t *testing.T) {
 func TestApprovalGuards(t *testing.T) {
 	db := testDB(t)
 	r := ReportLock{PlantID: 1, ReportYear: 2026, ReportNo: "R", Compiler: "李明", Status: "草稿"}
-	db.Create(&r)
+	if err := db.Create(&r).Error; err != nil {
+		t.Fatal(err)
+	}
 	if LockReport(db, r.ID, "核查机构", "证书", "李明", true) == nil {
 		t.Fatal("self approval accepted")
 	}
@@ -67,7 +82,9 @@ func TestApprovalGuards(t *testing.T) {
 func TestParallelRetireAndLock(t *testing.T) {
 	db := testDB(t)
 	v := OffsetVoucher{PlantID: 1, ReportYear: 2026, VoucherNo: "V", VoucherType: "CCER", OffsetTCO2e: 1, Status: "可用"}
-	db.Create(&v)
+	if err := db.Create(&v).Error; err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	ok := make(chan bool, 8)
 	for i := 0; i < 8; i++ {
@@ -86,7 +103,9 @@ func TestParallelRetireAndLock(t *testing.T) {
 		t.Fatalf("retire successes=%d", n)
 	}
 	r := ReportLock{PlantID: 2, ReportYear: 2026, ReportNo: "R", Compiler: "A", Status: "草稿"}
-	db.Create(&r)
+	if err := db.Create(&r).Error; err != nil {
+		t.Fatal(err)
+	}
 	ok = make(chan bool, 8)
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

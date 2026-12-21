@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 	"gorm.io/gorm"
 )
 
+var t44OpenDBSeq atomic.Uint64
+
 func t44OpenNewDB(t *testing.T, withTables bool) *gorm.DB {
 	t.Helper()
 	name := strings.ReplaceAll(t.Name(), "/", "_")
-	dsn := fmt.Sprintf("file:t44open_%s_%p?mode=memory&cache=shared", name, t)
+	dsn := fmt.Sprintf("file:t44open_%s_%d?mode=memory&cache=shared", name, t44OpenDBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +30,7 @@ func t44OpenNewDB(t *testing.T, withTables bool) *gorm.DB {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	if withTables {
 		if err := db.AutoMigrate(&T42CisInstallApp{}, &T42HotlineTicket{}); err != nil {
 			t.Fatal(err)

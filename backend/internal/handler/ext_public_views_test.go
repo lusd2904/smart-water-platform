@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -12,12 +14,21 @@ import (
 	"gorm.io/gorm"
 )
 
+var pubViewsDBSeq atomic.Uint64
+
 func TestPublicScienceViewsBufferedAndFlushed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:pubviews_%p?mode=memory&cache=shared", t)), &gorm.Config{})
+	name := strings.ReplaceAll(t.Name(), "/", "_")
+	dsn := fmt.Sprintf("file:pubviews_%s_%d?mode=memory&cache=shared", name, pubViewsDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = db.AutoMigrate(&PubScience{}); err != nil {
 		t.Fatal(err)
 	}

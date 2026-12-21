@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,14 +20,21 @@ import (
 	"gorm.io/gorm"
 )
 
+var pubBoardsDBSeq atomic.Uint64
+
 func pubBoardsTestDB(t *testing.T, withSeedPlants bool) *gorm.DB {
 	t.Helper()
 	name := strings.ReplaceAll(t.Name(), "/", "_")
-	dsn := fmt.Sprintf("file:pubboards_%s_%p?mode=memory&cache=shared", name, t)
+	dsn := fmt.Sprintf("file:pubboards_%s_%d?mode=memory&cache=shared", name, pubBoardsDBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := db.AutoMigrate(
 		&model.Org{},
 		&model.Plant{},

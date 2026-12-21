@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -13,12 +15,21 @@ import (
 	"swplatform/internal/model"
 )
 
+var netgeoPickDBSeq atomic.Uint64
+
 func TestNetgeoPickSelectionFiltersAndPlantScope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:netpick_%p?mode=memory&cache=shared", t)), &gorm.Config{})
+	name := strings.ReplaceAll(t.Name(), "/", "_")
+	dsn := fmt.Sprintf("file:netpick_%s_%d?mode=memory&cache=shared", name, netgeoPickDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = db.AutoMigrate(&model.PipeSegment{}); err != nil {
 		t.Fatal(err)
 	}

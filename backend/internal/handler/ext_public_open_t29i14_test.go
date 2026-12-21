@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -15,10 +16,12 @@ import (
 	"gorm.io/gorm"
 )
 
+var t29i14DBSeq atomic.Uint64
+
 func t29i14OpenMemDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	name := strings.ReplaceAll(t.Name(), "/", "_")
-	dsn := fmt.Sprintf("file:t29i14_%s_%p?mode=memory&cache=shared", name, t)
+	dsn := fmt.Sprintf("file:t29i14_%s_%d?mode=memory&cache=shared", name, t29i14DBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +29,12 @@ func t29i14OpenMemDB(t *testing.T) *gorm.DB {
 	if err = db.AutoMigrate(&PubScience{}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ShutdownAll() })
+	t.Cleanup(func() {
+		ShutdownAll()
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	return db
 }
 

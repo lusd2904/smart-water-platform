@@ -2,7 +2,9 @@ package stormsponge
 
 import (
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,12 +14,21 @@ import (
 	"swplatform/internal/model"
 )
 
+var stormTestDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:stormsponge_%p?mode=memory&cache=shared", t)), &gorm.Config{})
+	name := strings.ReplaceAll(t.Name(), "/", "_")
+	dsn := fmt.Sprintf("file:stormsponge_%s_%d?mode=memory&cache=shared", name, stormTestDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
