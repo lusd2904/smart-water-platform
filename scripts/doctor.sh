@@ -340,7 +340,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t75-shift-dispatch/directives
 /api/biz/t75-iot-firmware/packages
 /api/biz/t75-iot-firmware/rollouts
-/api/biz/t75-iot-firmware/rollbacks'
+/api/biz/t75-iot-firmware/rollbacks
+/api/biz/t76-knowledge-base/docs
+/api/biz/t76-knowledge-base/chunks
+/api/biz/t76-knowledge-base/corrections
+/api/biz/t76-rural-meter/villages
+/api/biz/t76-rural-meter/nrw-logs
+/api/biz/t76-rural-meter/reliefs
+/api/biz/t76-water-insure/policies
+/api/biz/t76-water-insure/claims
+/api/biz/t76-water-insure/renewals
+/api/biz/t76-contractor-hse/contractors
+/api/biz/t76-contractor-hse/trainings
+/api/biz/t76-contractor-hse/violations'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then
