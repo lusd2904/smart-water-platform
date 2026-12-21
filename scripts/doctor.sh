@@ -174,7 +174,8 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t62-energy-mgt/pump-plans
 /api/biz/t62-energy-mgt/vpp-responses
 /api/biz/t62-hr-talent/certificates
-/api/biz/t62-hr-talent/shifts'
+/api/biz/t62-hr-talent/shifts
+/api/internal/v1/health-mesh'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then
