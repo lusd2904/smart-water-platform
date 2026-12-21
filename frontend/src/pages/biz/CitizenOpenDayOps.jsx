@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Stat,
   Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, Stars, toast, fmtN, fmtT,
@@ -37,6 +37,7 @@ const STATUS_COLOR = {
 
 const statusTag = v => <Tag c={STATUS_COLOR[v] || 'gray'} dot>{v || '未知状态'}</Tag>
 const listOf = st => st.data?.list || []
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 function defaultOpenDateLocal() {
   const d = new Date(Date.now() + 24 * 3600 * 1000)
@@ -140,6 +141,16 @@ export default function CitizenOpenDayOps() {
     if (kind === 'feedback') setFeedbackForm(initFeedbackForm(pid))
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const fallback = String(plantId || plants[0]?.id || '')
+    if (!fallback) return
+    if (modal === 'session' && !sessionForm.plantId) setSessionForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'booking' && !bookingForm.plantId) setBookingForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'signoff' && !signoffForm.plantId) setSignoffForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'feedback' && !feedbackForm.plantId) setFeedbackForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+  }, [modal, plants, plantId, sessionForm.plantId, bookingForm.plantId, signoffForm.plantId, feedbackForm.plantId])
 
   const openSessionCount = sessions.filter(x => x.status === '报名中').length
   const fullSessionCount = sessions.filter(x => x.status === '已满员').length
@@ -318,13 +329,18 @@ export default function CitizenOpenDayOps() {
       toast.err('开放日期时间格式无效')
       return
     }
+    const maxCapacity = parseReqNum(sessionForm.maxCapacity)
+    if (!Number.isFinite(maxCapacity) || !Number.isInteger(maxCapacity) || maxCapacity <= 0) {
+      toast.err('最大接待容量必须为大于 0 的整数')
+      return
+    }
     return execAction(
       () => biz.post(`${ROOT}/sessions`, {
         plantId: Number(sessionForm.plantId),
         sessionCode: sessionForm.sessionCode.trim(),
         title: sessionForm.title.trim(),
         openDate: dt.toISOString(),
-        maxCapacity: Number(sessionForm.maxCapacity),
+        maxCapacity,
         leadGuide: sessionForm.leadGuide.trim(),
       }),
       '水厂公众开放场次已发布',
@@ -337,6 +353,11 @@ export default function CitizenOpenDayOps() {
       toast.err('请选择厂站与开放场次')
       return
     }
+    const visitorCount = parseReqNum(bookingForm.visitorCount)
+    if (!Number.isFinite(visitorCount) || !Number.isInteger(visitorCount) || visitorCount <= 0) {
+      toast.err('参观人数必须为大于 0 的整数')
+      return
+    }
     return execAction(
       () => biz.post(`${ROOT}/bookings`, {
         plantId: Number(bookingForm.plantId),
@@ -345,7 +366,7 @@ export default function CitizenOpenDayOps() {
         groupName: bookingForm.groupName.trim(),
         contactName: bookingForm.contactName.trim(),
         contactPhone: bookingForm.contactPhone.trim(),
-        visitorCount: Number(bookingForm.visitorCount),
+        visitorCount,
         hasMinors: Boolean(bookingForm.hasMinors),
       }),
       '团体预约已提交并完成名额原子扣减',
@@ -377,6 +398,11 @@ export default function CitizenOpenDayOps() {
       toast.err('请选择厂站与已入场预约单')
       return
     }
+    const rating = parseReqNum(feedbackForm.rating)
+    if (!Number.isFinite(rating) || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+      toast.err('科普满意度评分必须为 1 至 5 分')
+      return
+    }
     const selectedBooking = bookingMap.get(Number(feedbackForm.bookingId))
     return execAction(
       () => biz.post(`${ROOT}/feedbacks`, {
@@ -384,7 +410,7 @@ export default function CitizenOpenDayOps() {
         sessionId: Number(selectedBooking?.sessionId || feedbackForm.sessionId || 0),
         bookingId: Number(feedbackForm.bookingId),
         feedbackNo: feedbackForm.feedbackNo.trim(),
-        rating: Number(feedbackForm.rating),
+        rating,
         comment: feedbackForm.comment.trim(),
       }),
       '科普满意度回访记录已提交',
@@ -475,7 +501,7 @@ export default function CitizenOpenDayOps() {
         >
           <div className="biz-grid">
             <Field label="所属厂站" req>
-              <PlantSelect plants={plants} all={false} value={sessionForm.plantId} onChange={v => setSessionForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={sessionForm.plantId} onChange={v => setSessionForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="场次编号" req>
               <Input placeholder="例如 CO-SES-202601" value={sessionForm.sessionCode} onChange={v => setSessionForm(s => ({ ...s, sessionCode: v }))} />
@@ -511,7 +537,7 @@ export default function CitizenOpenDayOps() {
             <Field label="所属厂站" req>
               <PlantSelect
                 plants={plants}
-                all={false}
+                all="请选择归属厂站"
                 value={bookingForm.plantId}
                 onChange={v => setBookingForm(s => ({ ...s, plantId: v, sessionId: '' }))}
               />
@@ -562,7 +588,7 @@ export default function CitizenOpenDayOps() {
             <Field label="所属厂站" req>
               <PlantSelect
                 plants={plants}
-                all={false}
+                all="请选择归属厂站"
                 value={signoffForm.plantId}
                 onChange={v => setSignoffForm(s => ({ ...s, plantId: v, sessionId: '' }))}
               />
@@ -609,7 +635,7 @@ export default function CitizenOpenDayOps() {
             <Field label="所属厂站" req>
               <PlantSelect
                 plants={plants}
-                all={false}
+                all="请选择归属厂站"
                 value={feedbackForm.plantId}
                 onChange={v => setFeedbackForm(s => ({ ...s, plantId: v, bookingId: '', sessionId: '' }))}
               />

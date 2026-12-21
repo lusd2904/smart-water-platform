@@ -134,7 +134,7 @@ func CreateBooking(db *gorm.DB, row *OpenBooking, plantIDs []uint, now time.Time
 	if row.VisitorCount <= 0 {
 		return invalid("参观人数必须大于 0")
 	}
-	if row.Creator == "" {
+	if row.Creator == "" || row.CreatorUserID == 0 {
 		return invalid("无法识别当前预约登记人")
 	}
 	if now.IsZero() {
@@ -199,12 +199,24 @@ func CancelBooking(db *gorm.DB, id uint, plantIDs []uint, now time.Time) (*OpenB
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var probe OpenBooking
+	if err := httputil.ApplyPlantScope(db.Model(&OpenBooking{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
 	var updated OpenBooking
 	err := db.Transaction(func(tx *gorm.DB) error {
+		// 统一锁序：先锁父表 t80_co_sessions FOR UPDATE，再锁子表 t80_co_bookings FOR UPDATE，与 ApproveSignoff 锁序完全一致。
+		var sess OpenSession
+		if err := httputil.ApplyPlantScope(tx.Model(&OpenSession{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&sess, "id = ? AND plant_id = ?", probe.SessionID, probe.PlantID).Error; err != nil {
+			return err
+		}
 		var b OpenBooking
 		if err := httputil.ApplyPlantScope(tx.Model(&OpenBooking{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&b, "id = ?", id).Error; err != nil {
+			First(&b, "id = ? AND plant_id = ? AND session_id = ?", probe.ID, probe.PlantID, sess.ID).Error; err != nil {
 			return err
 		}
 		if b.Status != BookingStatusBooked {
@@ -488,7 +500,7 @@ func ArchiveFeedback(db *gorm.DB, id uint, plantIDs []uint, reviewer string, rev
 		return nil, denied("无权访问该厂站数据")
 	}
 	reviewer = strings.TrimSpace(reviewer)
-	if reviewer == "" {
+	if reviewer == "" || reviewerID == 0 {
 		return nil, invalid("无法识别当前回访归档人")
 	}
 	if now.IsZero() {

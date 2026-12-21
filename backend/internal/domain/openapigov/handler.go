@@ -182,11 +182,16 @@ type createAppInput struct {
 }
 
 func (h *Handler) createApp(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createAppInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -213,11 +218,16 @@ type createQuotaInput struct {
 }
 
 func (h *Handler) createQuota(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createQuotaInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -252,11 +262,16 @@ type createKeyRotationInput struct {
 }
 
 func (h *Handler) createKeyRotation(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createKeyRotationInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -281,14 +296,14 @@ func (h *Handler) createKeyRotation(c *gin.Context) {
 }
 
 func (h *Handler) approveKeyRotation(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if bizScope(c) == nil || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -301,11 +316,8 @@ func (h *Handler) approveKeyRotation(c *gin.Context) {
 		return
 	}
 	var row ApiKeyRotation
-	q, err := h.query(c, &ApiKeyRotation{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ApiKeyRotation{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -321,11 +333,16 @@ type createBreachInput struct {
 }
 
 func (h *Handler) createBreach(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createBreachInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -357,6 +374,11 @@ type unfreezeBreachInput struct {
 }
 
 func (h *Handler) unfreezeBreach(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
@@ -364,11 +386,6 @@ func (h *Handler) unfreezeBreach(c *gin.Context) {
 	}
 	var in unfreezeBreachInput
 	if !bindJSON(c, &in) {
-		return
-	}
-	ids := h.plantIDs(c)
-	if bizScope(c) == nil || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -381,11 +398,8 @@ func (h *Handler) unfreezeBreach(c *gin.Context) {
 		return
 	}
 	var row ApiBreachEvent
-	q, err := h.query(c, &ApiBreachEvent{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ApiBreachEvent{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

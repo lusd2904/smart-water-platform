@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -603,5 +605,174 @@ func TestDemoIdempotent(t *testing.T) {
 		if cnt != item.n {
 			t.Fatalf("%T count=%d, want %d", item.m, cnt, item.n)
 		}
+	}
+
+	// 删厂替换后按真实厂站主键造单号，不因循环下标漂移撞 1062
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 3, Name: "南区水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after plant switch should succeed: %v", err)
+	}
+	var cntP3 int64
+	db.Model(&WaterTender{}).Where("tender_code = ?", "PB-TND-T80-P03").Count(&cntP3)
+	if cntP3 != 1 {
+		t.Fatalf("expected PB-TND-T80-P03 seeded, got %d", cntP3)
+	}
+}
+
+func TestRoundingOverflowChineseRunesZeroUIDAndAuthOrder(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+
+	// 1. Round2 后归零 (0.001) 与超大值/Inf/NaN 溢出保护
+	for _, tc := range []struct {
+		code   string
+		budget float64
+		rate   float64
+	}{
+		{"T-TINY-BUDGET", 0.001, 1.0},
+		{"T-TINY-RATE", 100000, 0.001},
+		{"T-HUGE-BUDGET", 1e308, 2.0},
+		{"T-OVER-CAP", MaxBudgetYuan + 1, 1.0},
+		{"T-INF-BUDGET", math.Inf(1), 1.0},
+		{"T-NAN-BUDGET", math.NaN(), 1.0},
+	} {
+		row := WaterTender{
+			PlantID: 1, TenderCode: tc.code, TenderName: "数值保护测试",
+			BudgetYuan: tc.budget, BondRatePct: tc.rate,
+		}
+		assertReqErrCode(t, CreateTender(db, &row, []uint{1}), http.StatusBadRequest)
+	}
+	if got := MaxBondLimitYuan(1e308, 2.0); got != 0 {
+		t.Fatalf("MaxBondLimitYuan overflow should return 0, got %v", got)
+	}
+
+	// 2. 中文 50 字（150 字节但仅 50 字符 <= 128）不得被误拦；超过 128 字符仍拦截
+	cn50 := strings.Repeat("水", 50)
+	cn129 := strings.Repeat("水", 129)
+	tCN := WaterTender{
+		PlantID: 1, TenderCode: "T-CN-50", TenderName: cn50,
+		BudgetYuan: 1000000, BondRatePct: 2.0,
+	}
+	if err := CreateTender(db, &tCN, []uint{1}); err != nil {
+		t.Fatalf("50-char Chinese tenderName must be accepted, got %v", err)
+	}
+	tCNTooLong := WaterTender{
+		PlantID: 1, TenderCode: "T-CN-129", TenderName: cn129,
+		BudgetYuan: 1000000, BondRatePct: 2.0,
+	}
+	assertReqErrCode(t, CreateTender(db, &tCNTooLong, []uint{1}), http.StatusBadRequest)
+
+	bCN := BidBond{
+		PlantID: 1, TenderID: tCN.ID, BondNo: "BND-CN-50", BidderCode: "BID-CN-50", BidderName: cn50,
+		AmountYuan: 10000, BankReceiptNo: "RCPT-CN-50", Creator: "招采甲", CreatorUserID: 901,
+	}
+	if err := CreateBond(db, &bCN, []uint{1}, time.Now().UTC()); err != nil {
+		t.Fatalf("50-char Chinese bidderName must be accepted, got %v", err)
+	}
+	pCN := TenderProtest{
+		PlantID: 1, TenderID: tCN.ID, ProtestNo: "PRT-CN-50", BidderName: cn50,
+		Reason: "核查技术参数", Reporter: "监督甲", ReporterUserID: 902,
+	}
+	if err := CreateProtest(db, &pCN, []uint{1}, time.Now().UTC()); err != nil {
+		t.Fatalf("50-char Chinese protest bidderName must be accepted, got %v", err)
+	}
+
+	// 3. uid == 0 拒绝与 sameActor fail-closed
+	if !sameActor(0, 902, "甲", "乙") || !sameActor(902, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed when either id is 0")
+	}
+	assertReqErrCode(t, CreateBond(db, &BidBond{
+		PlantID: 1, TenderID: tCN.ID, BondNo: "BND-Z0", BidderCode: "BC-Z0", BidderName: "单位",
+		AmountYuan: 1000, BankReceiptNo: "RCPT-Z0", Creator: "登记人", CreatorUserID: 0,
+	}, []uint{1}, time.Now().UTC()), http.StatusBadRequest)
+	assertReqErrCode(t, CreateProtest(db, &TenderProtest{
+		PlantID: 1, TenderID: tCN.ID, ProtestNo: "PRT-Z0", BidderName: "单位", Reason: "事由",
+		Reporter: "登记人", ReporterUserID: 0,
+	}, []uint{1}, time.Now().UTC()), http.StatusBadRequest)
+	assertReqErrCode(t, CreateRefund(db, &BondRefund{
+		PlantID: 1, BondID: bCN.ID, RefundNo: "RFD-Z0", RefundType: RefundTypeNonWinner,
+		Proposer: "申请人", ProposerUserID: 0,
+	}, []uint{1}), http.StatusBadRequest)
+
+	// 4. 空范围写接口优先返回 403，早于 parseID / bindJSON
+	rEmpty := gin.New()
+	rEmpty.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 901, Role: "operator", PlantIDs: []uint{}})
+		c.Next()
+	})
+	Register(rEmpty.Group("/biz/t80-proj-bid"), db)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/biz/t80-proj-bid/tenders", `{bad`},
+		{http.MethodPost, "/biz/t80-proj-bid/bonds", `{bad`},
+		{http.MethodPost, "/biz/t80-proj-bid/refunds", `{bad`},
+		{http.MethodPut, "/biz/t80-proj-bid/refunds/abc/approve", `{bad`},
+		{http.MethodPost, "/biz/t80-proj-bid/protests", `{bad`},
+		{http.MethodPut, "/biz/t80-proj-bid/protests/abc/resolve", `{bad`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 first, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestResolveProtestAndApproveRefundCurrentReadRace(t *testing.T) {
+	db := testDB(t)
+	tender := seedTender(t, db, 1, "T-CR-RACE", 2000000, 2.0, TenderStatusAwarded)
+	bond := seedBond(t, db, 1, tender.ID, "BND-CR-1", "BID-CR-1", "RCPT-CR-1", 10000, false)
+	rf := BondRefund{
+		PlantID: 1, BondID: bond.ID, RefundNo: "RFD-CR-1", RefundType: RefundTypeNonWinner,
+		Proposer: "申请人", ProposerUserID: 801,
+	}
+	if err := CreateRefund(db, &rf, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	p1 := TenderProtest{
+		PlantID: 1, TenderID: tender.ID, ProtestNo: "PRT-CR-1", BidderName: "质疑方一",
+		Reason: "条款异议", Reporter: "监督员", ReporterUserID: 802,
+	}
+	if err := CreateProtest(db, &p1, []uint{1}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	// 并发闭环 p1、并发新增 p2、并发审批退付：只要存在未闭环质疑，绝不可错误放款或错误解冻
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		_, _ = ResolveProtest(db, p1.ID, []uint{1}, "复核人乙", 803, "已答复", time.Now().UTC())
+	}()
+	go func() {
+		defer wg.Done()
+		p2 := TenderProtest{
+			PlantID: 1, TenderID: tender.ID, ProtestNo: "PRT-CR-2", BidderName: "质疑方二",
+			Reason: "新质疑", Reporter: "监督员", ReporterUserID: 802,
+		}
+		_ = CreateProtest(db, &p2, []uint{1}, time.Now().UTC())
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = ApproveRefund(db, rf.ID, []uint{1}, "审批人丙", 804, time.Now().UTC())
+	}()
+	wg.Wait()
+
+	var openCnt int64
+	db.Model(&TenderProtest{}).Where("tender_id = ? AND status = ?", tender.ID, ProtestStatusOpen).Count(&openCnt)
+	var gotTender WaterTender
+	db.First(&gotTender, tender.ID)
+	if openCnt > 0 && gotTender.Status != TenderStatusFrozen {
+		t.Fatalf("invariant violated: openProtests=%d but tender status=%s", openCnt, gotTender.Status)
 	}
 }

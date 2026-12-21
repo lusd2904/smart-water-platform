@@ -161,11 +161,15 @@ type createTenderInput struct {
 }
 
 func (h *Handler) createTender(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createTenderInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
 	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
@@ -196,17 +200,21 @@ type createBondInput struct {
 }
 
 func (h *Handler) createBond(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createBondInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
 	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前登记人"))
 		return
 	}
@@ -240,17 +248,21 @@ type createRefundInput struct {
 }
 
 func (h *Handler) createRefund(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createRefundInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
 	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前退付申请人"))
 		return
 	}
@@ -271,14 +283,14 @@ func (h *Handler) createRefund(c *gin.Context) {
 }
 
 func (h *Handler) approveRefund(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -303,17 +315,21 @@ type createProtestInput struct {
 }
 
 func (h *Handler) createProtest(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createProtestInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
 	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前受理登记人"))
 		return
 	}
@@ -340,14 +356,14 @@ type resolveProtestInput struct {
 }
 
 func (h *Handler) resolveProtest(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	var in resolveProtestInput

@@ -81,8 +81,15 @@ func isDuplicateErr(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "unique constraint") || strings.Contains(s, "duplicate entry")
+	return strings.Contains(s, "unique constraint") ||
+		strings.Contains(s, "duplicate entry") ||
+		strings.Contains(s, "duplicate key") ||
+		strings.Contains(s, "duplicated key") ||
+		strings.Contains(s, "error 1062")
 }
 
 func fail(c *gin.Context, err error) {
@@ -94,7 +101,7 @@ func fail(c *gin.Context, err error) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		code, msg = http.StatusNotFound, "记录不存在"
 	case isDuplicateErr(err):
-		code, msg = http.StatusBadRequest, "编号已存在，请勿重复提交"
+		code, msg = http.StatusConflict, "编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -180,11 +187,16 @@ type createTankInput struct {
 }
 
 func (h *Handler) createTank(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createTankInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -197,7 +209,7 @@ func (h *Handler) createTank(c *gin.Context) {
 		MinLevelM:   in.MinLevelM,
 		MaxLevelM:   in.MaxLevelM,
 	}
-	if err := CreateTank(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateTank(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -214,16 +226,21 @@ type createChlorLogInput struct {
 }
 
 func (h *Handler) createChlorLog(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createChlorLogInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前巡测操作人"))
 		return
 	}
@@ -239,7 +256,7 @@ func (h *Handler) createChlorLog(c *gin.Context) {
 		Operator:       name,
 		OperatorUserID: uid,
 	}
-	if err := CreateChlorineLog(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateChlorineLog(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -255,16 +272,21 @@ type createCleanOrderInput struct {
 }
 
 func (h *Handler) createCleaning(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createCleanOrderInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前洗消创建人"))
 		return
 	}
@@ -277,7 +299,7 @@ func (h *Handler) createCleaning(c *gin.Context) {
 		Creator:       name,
 		CreatorUserID: uid,
 	}
-	if err := CreateCleanOrder(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateCleanOrder(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -285,14 +307,14 @@ func (h *Handler) createCleaning(c *gin.Context) {
 }
 
 func (h *Handler) verifyCleaning(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if bizScope(c) == nil || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -305,11 +327,8 @@ func (h *Handler) verifyCleaning(c *gin.Context) {
 		return
 	}
 	var row TankCleanOrder
-	q, err := h.query(c, &TankCleanOrder{})
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TankCleanOrder{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -324,16 +343,21 @@ type createRestoreReqInput struct {
 }
 
 func (h *Handler) createRestore(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in createRestoreReqInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前复供申请人"))
 		return
 	}
@@ -345,7 +369,7 @@ func (h *Handler) createRestore(c *gin.Context) {
 		Applicant:       name,
 		ApplicantUserID: uid,
 	}
-	if err := CreateRestoreReq(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateRestoreReq(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -353,14 +377,14 @@ func (h *Handler) createRestore(c *gin.Context) {
 }
 
 func (h *Handler) approveRestore(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if bizScope(c) == nil || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -373,11 +397,8 @@ func (h *Handler) approveRestore(c *gin.Context) {
 		return
 	}
 	var row TankRestoreReq
-	q, err := h.query(c, &TankRestoreReq{})
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TankRestoreReq{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

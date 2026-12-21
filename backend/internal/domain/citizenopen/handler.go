@@ -194,12 +194,16 @@ type createSessionInput struct {
 }
 
 func (h *Handler) createSession(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createSessionInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
@@ -230,17 +234,21 @@ type createBookingInput struct {
 }
 
 func (h *Handler) createBooking(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createBookingInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前预约登记人"))
 		return
 	}
@@ -266,14 +274,14 @@ func (h *Handler) createBooking(c *gin.Context) {
 }
 
 func (h *Handler) cancelBooking(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	row, err := CancelBooking(h.DB.WithContext(c.Request.Context()), id, ids, time.Now().UTC())
@@ -294,12 +302,16 @@ type createSignoffInput struct {
 }
 
 func (h *Handler) createSignoff(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createSignoffInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
@@ -326,14 +338,14 @@ func (h *Handler) createSignoff(c *gin.Context) {
 }
 
 func (h *Handler) approveSignoff(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -359,12 +371,16 @@ type createFeedbackInput struct {
 }
 
 func (h *Handler) createFeedback(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	var in createFeedbackInput
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
+	if !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
@@ -386,18 +402,18 @@ func (h *Handler) createFeedback(c *gin.Context) {
 }
 
 func (h *Handler) archiveFeedback(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids := h.plantIDs(c)
 	if len(ids) == 0 {
 		fail(c, denied("无权访问该厂站数据"))
 		return
 	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前回访归档人"))
 		return
 	}

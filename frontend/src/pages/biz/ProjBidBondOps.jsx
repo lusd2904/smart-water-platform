@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Stat,
-  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, fmtN, fmtT,
+  Tag, Btn, Modal, Field, Input, Area, Select, Check, FilterBar, toast, fmtN, fmtT,
 } from './kit'
 
 const ROOT = '/t80-proj-bid'
@@ -54,6 +54,7 @@ const safeNum = v => {
   const n = Number(v)
   return Number.isFinite(n) ? n : 0
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 const calcLimitYuan = (budgetYuan, bondRatePct) => Math.round(safeNum(budgetYuan) * safeNum(bondRatePct)) / 100
 
 const initTenderForm = plantId => ({
@@ -142,6 +143,16 @@ export default function ProjBidBondOps() {
     if (kind === 'protest') setProtestForm(initProtestForm(pid))
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const fallback = String(plantId || plants[0]?.id || '')
+    if (!fallback) return
+    if (modal === 'tender' && !tenderForm.plantId) setTenderForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'bond' && !bondForm.plantId) setBondForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'refund' && !refundForm.plantId) setRefundForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+    if (modal === 'protest' && !protestForm.plantId) setProtestForm(s => (s.plantId ? s : { ...s, plantId: fallback }))
+  }, [modal, plants, plantId, tenderForm.plantId, bondForm.plantId, refundForm.plantId, protestForm.plantId])
 
   const openResolveModal = row => {
     setResolveTarget(row)
@@ -273,56 +284,114 @@ export default function ProjBidBondOps() {
     },
   ]
 
-  const submitTender = () => execAction(
-    () => biz.post(`${ROOT}/tenders`, {
-      plantId: Number(tenderForm.plantId),
-      tenderCode: tenderForm.tenderCode.trim(),
-      tenderName: tenderForm.tenderName.trim(),
-      budgetYuan: Number(tenderForm.budgetYuan),
-      bondRatePct: Number(tenderForm.bondRatePct),
-    }),
-    '涉水工程招标标段已立项',
-    true,
-  )
+  const submitTender = () => {
+    const pid = parseReqNum(tenderForm.plantId)
+    const budgetYuan = parseReqNum(tenderForm.budgetYuan)
+    const bondRatePct = parseReqNum(tenderForm.bondRatePct)
+    if (!Number.isFinite(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    if (!Number.isFinite(budgetYuan) || budgetYuan <= 0) {
+      toast.err('工程估算价必须为大于 0 的有效数值')
+      return
+    }
+    if (!Number.isFinite(bondRatePct) || bondRatePct <= 0 || bondRatePct > 2) {
+      toast.err('保证金比例须大于 0 且不超过 2%')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/tenders`, {
+        plantId: pid,
+        tenderCode: tenderForm.tenderCode.trim(),
+        tenderName: tenderForm.tenderName.trim(),
+        budgetYuan,
+        bondRatePct,
+      }),
+      '涉水工程招标标段已立项',
+      true,
+    )
+  }
 
-  const submitBond = () => execAction(
-    () => biz.post(`${ROOT}/bonds`, {
-      plantId: Number(bondForm.plantId),
-      tenderId: Number(bondForm.tenderId),
-      bondNo: bondForm.bondNo.trim(),
-      bidderCode: bondForm.bidderCode.trim(),
-      bidderName: bondForm.bidderName.trim(),
-      amountYuan: Number(bondForm.amountYuan),
-      bankReceiptNo: bondForm.bankReceiptNo.trim(),
-      isWinner: Boolean(bondForm.isWinner),
-    }),
-    '投标保证金托管登记已完成',
-    true,
-  )
+  const submitBond = () => {
+    const pid = parseReqNum(bondForm.plantId)
+    const tid = parseReqNum(bondForm.tenderId)
+    const amountYuan = parseReqNum(bondForm.amountYuan)
+    if (!Number.isFinite(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    if (!Number.isFinite(tid) || tid <= 0) {
+      toast.err('请选择关联招标标段')
+      return
+    }
+    if (!Number.isFinite(amountYuan) || amountYuan <= 0) {
+      toast.err('缴款金额必须为大于 0 的有效数值')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/bonds`, {
+        plantId: pid,
+        tenderId: tid,
+        bondNo: bondForm.bondNo.trim(),
+        bidderCode: bondForm.bidderCode.trim(),
+        bidderName: bondForm.bidderName.trim(),
+        amountYuan,
+        bankReceiptNo: bondForm.bankReceiptNo.trim(),
+        isWinner: Boolean(bondForm.isWinner),
+      }),
+      '投标保证金托管登记已完成',
+      true,
+    )
+  }
 
-  const submitRefund = () => execAction(
-    () => biz.post(`${ROOT}/refunds`, {
-      plantId: Number(refundForm.plantId),
-      bondId: Number(refundForm.bondId),
-      tenderId: Number(selectedBondForRefund?.tenderId || 0),
-      refundNo: refundForm.refundNo.trim(),
-      refundType: refundForm.refundType,
-    }),
-    '退付/转履约申请已提交待异人双签',
-    true,
-  )
+  const submitRefund = () => {
+    const pid = parseReqNum(refundForm.plantId)
+    const bid = parseReqNum(refundForm.bondId)
+    if (!Number.isFinite(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    if (!Number.isFinite(bid) || bid <= 0) {
+      toast.err('请选择关联托管保证金')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/refunds`, {
+        plantId: pid,
+        bondId: bid,
+        tenderId: Number(selectedBondForRefund?.tenderId || 0),
+        refundNo: refundForm.refundNo.trim(),
+        refundType: refundForm.refundType,
+      }),
+      '退付/转履约申请已提交待异人双签',
+      true,
+    )
+  }
 
-  const submitProtest = () => execAction(
-    () => biz.post(`${ROOT}/protests`, {
-      plantId: Number(protestForm.plantId),
-      tenderId: Number(protestForm.tenderId),
-      protestNo: protestForm.protestNo.trim(),
-      bidderName: protestForm.bidderName.trim(),
-      reason: protestForm.reason.trim(),
-    }),
-    '质疑投诉已受理并自动冻结对应标段',
-    true,
-  )
+  const submitProtest = () => {
+    const pid = parseReqNum(protestForm.plantId)
+    const tid = parseReqNum(protestForm.tenderId)
+    if (!Number.isFinite(pid) || pid <= 0) {
+      toast.err('请选择归属厂站')
+      return
+    }
+    if (!Number.isFinite(tid) || tid <= 0) {
+      toast.err('请选择关联工程标段')
+      return
+    }
+    return execAction(
+      () => biz.post(`${ROOT}/protests`, {
+        plantId: pid,
+        tenderId: tid,
+        protestNo: protestForm.protestNo.trim(),
+        bidderName: protestForm.bidderName.trim(),
+        reason: protestForm.reason.trim(),
+      }),
+      '质疑投诉已受理并自动冻结对应标段',
+      true,
+    )
+  }
 
   const submitResolveProtest = () => {
     if (!resolveTarget) return
@@ -412,7 +481,7 @@ export default function ProjBidBondOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={tenderForm.plantId} onChange={v => setTenderForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={tenderForm.plantId} onChange={v => setTenderForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="标段编号" req>
               <Input placeholder="例如 PB-TND-202601" value={tenderForm.tenderCode} onChange={v => setTenderForm(s => ({ ...s, tenderCode: v }))} />
@@ -443,7 +512,7 @@ export default function ProjBidBondOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={bondForm.plantId} onChange={v => setBondForm(s => ({ ...s, plantId: v, tenderId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={bondForm.plantId} onChange={v => setBondForm(s => ({ ...s, plantId: v, tenderId: '' }))} />
             </Field>
             <Field label="关联招标标段" req>
               <Select value={bondForm.tenderId} onChange={v => setBondForm(s => ({ ...s, tenderId: v }))} options={biddingTenderOptions} />
@@ -485,7 +554,7 @@ export default function ProjBidBondOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={refundForm.plantId} onChange={v => setRefundForm(s => ({ ...s, plantId: v, bondId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={refundForm.plantId} onChange={v => setRefundForm(s => ({ ...s, plantId: v, bondId: '' }))} />
             </Field>
             <Field label="退付单号" req>
               <Input placeholder="例如 PB-RFD-202601" value={refundForm.refundNo} onChange={v => setRefundForm(s => ({ ...s, refundNo: v }))} />
@@ -513,7 +582,7 @@ export default function ProjBidBondOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={protestForm.plantId} onChange={v => setProtestForm(s => ({ ...s, plantId: v, tenderId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={protestForm.plantId} onChange={v => setProtestForm(s => ({ ...s, plantId: v, tenderId: '' }))} />
             </Field>
             <Field label="关联工程标段" req>
               <Select value={protestForm.tenderId} onChange={v => setProtestForm(s => ({ ...s, tenderId: v }))} options={allTenderOptionsForProtest} />

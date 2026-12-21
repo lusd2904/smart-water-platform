@@ -32,11 +32,11 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		now := time.Now().UTC()
 		for i, p := range plants {
-			idx := i + 1
+			tag := fmt.Sprintf("P%02d", p.ID)
 
 			normalTankSeed := HighTank{
 				PlantID:     p.ID,
-				TankCode:    fmt.Sprintf("RT-TK-%02dA", idx),
+				TankCode:    fmt.Sprintf("RT-TK-%sA", tag),
 				TankName:    []string{"青山村东坡高位蓄水池", "柳岸村北山高位水池"}[i],
 				VillageName: []string{"青山村", "柳岸村"}[i],
 				CapacityM3:  []float64{300, 240}[i],
@@ -51,7 +51,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 			lockedTankSeed := HighTank{
 				PlantID:     p.ID,
-				TankCode:    fmt.Sprintf("RT-TK-%02dB", idx),
+				TankCode:    fmt.Sprintf("RT-TK-%sB", tag),
 				TankName:    []string{"绿溪村高位调节池", "竹林村二次加压蓄水池"}[i],
 				VillageName: []string{"绿溪村", "竹林村"}[i],
 				CapacityM3:  []float64{200, 180}[i],
@@ -67,7 +67,7 @@ func PolishDemoData(db *gorm.DB) error {
 			normalLogSeed := ChlorineLog{
 				PlantID:        p.ID,
 				TankID:         normalTank.ID,
-				LogNo:          fmt.Sprintf("RT-CL-%02dA", idx),
+				LogNo:          fmt.Sprintf("RT-CL-%sA", tag),
 				LevelM:         []float64{2.35, 2.18}[i],
 				ResidualClMgL:  []float64{0.48, 0.56}[i],
 				TurbidityNtu:   []float64{0.31, 0.27}[i],
@@ -86,7 +86,7 @@ func PolishDemoData(db *gorm.DB) error {
 			lockLogSeed := ChlorineLog{
 				PlantID:        p.ID,
 				TankID:         lockedTank.ID,
-				LogNo:          fmt.Sprintf("RT-CL-%02dB", idx),
+				LogNo:          fmt.Sprintf("RT-CL-%sB", tag),
 				LevelM:         []float64{0.52, 0.61}[i],
 				ResidualClMgL:  []float64{0.02, 2.35}[i],
 				TurbidityNtu:   []float64{0.45, 1.28}[i],
@@ -101,7 +101,7 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 			if lockedTank.LastLockID == 0 || lockedTank.LastLockAt == nil {
-				if err := tx.Model(&HighTank{}).Where("id = ?", lockedTank.ID).Updates(map[string]any{
+				if err := tx.Unscoped().Model(&HighTank{}).Where("id = ?", lockedTank.ID).Updates(map[string]any{
 					"last_lock_id": lockLog.ID,
 					"last_lock_at": lockLog.SampledAt,
 				}).Error; err != nil {
@@ -109,28 +109,11 @@ func PolishDemoData(db *gorm.DB) error {
 				}
 			}
 
-			retestLogSeed := ChlorineLog{
-				PlantID:        p.ID,
-				TankID:         lockedTank.ID,
-				LogNo:          fmt.Sprintf("RT-CL-%02dC", idx),
-				LevelM:         []float64{2.10, 2.05}[i],
-				ResidualClMgL:  []float64{0.52, 0.46}[i],
-				TurbidityNtu:   []float64{0.28, 0.30}[i],
-				Passed:         true,
-				FailReason:     "",
-				SampledAt:      timePtr(now.Add(-1 * time.Hour)),
-				Operator:       "片区水质巡检员孙梅",
-				OperatorUserID: uint(920 + i),
-			}
-			var retestLog ChlorineLog
-			if err := tx.Unscoped().Where("log_no = ?", retestLogSeed.LogNo).Attrs(retestLogSeed).FirstOrCreate(&retestLog).Error; err != nil {
-				return err
-			}
-
 			cleanSeed := TankCleanOrder{
+				Base:           model.Base{CreatedAt: now.Add(-3 * time.Hour)},
 				PlantID:        p.ID,
 				TankID:         lockedTank.ID,
-				OrderNo:        fmt.Sprintf("RT-CLN-%02d", idx),
+				OrderNo:        fmt.Sprintf("RT-CLN-%s", tag),
 				Disinfectant:   []string{"次氯酸钠溶液(有效氯10%)", "食品级二氧化氯泡腾片"}[i],
 				CleanTeam:      []string{"农饮运维一班", "片区消杀保障组"}[i],
 				Creator:        "运维班长马涛",
@@ -145,10 +128,28 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			retestLogSeed := ChlorineLog{
+				PlantID:        p.ID,
+				TankID:         lockedTank.ID,
+				LogNo:          fmt.Sprintf("RT-CL-%sC", tag),
+				LevelM:         []float64{2.10, 2.05}[i],
+				ResidualClMgL:  []float64{0.52, 0.46}[i],
+				TurbidityNtu:   []float64{0.28, 0.30}[i],
+				Passed:         true,
+				FailReason:     "",
+				SampledAt:      timePtr(now.Add(-1 * time.Hour)),
+				Operator:       "片区水质巡检员孙梅",
+				OperatorUserID: uint(920 + i),
+			}
+			var retestLog ChlorineLog
+			if err := tx.Unscoped().Where("log_no = ?", retestLogSeed.LogNo).Attrs(retestLogSeed).FirstOrCreate(&retestLog).Error; err != nil {
+				return err
+			}
+
 			restoreSeed := TankRestoreReq{
 				PlantID:         p.ID,
 				TankID:          lockedTank.ID,
-				RestoreNo:       fmt.Sprintf("RT-RST-%02d", idx),
+				RestoreNo:       fmt.Sprintf("RT-RST-%s", tag),
 				RectifyNote:     "已完成补水防干烧液位恢复、池体清洗消毒验收及余氯浊度现场复检合格",
 				Applicant:       "站长吴刚",
 				ApplicantUserID: uint(950 + i),

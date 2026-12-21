@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast, fmtT,
   Tabs, Card, Table, Stat, Tag, Btn, FilterBar, PlantSelect, Modal, Field, Input, Select, Area,
@@ -40,6 +40,7 @@ const toSafeNum = v => {
   const n = Number(v ?? 0)
   return Number.isFinite(n) ? n : 0
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const emptyApp = (plantId = '') => ({
   plantId, appCode: '', appName: '', orgName: '', dailyQuota: '5000',
@@ -89,6 +90,16 @@ export default function OpenApiQuotaOps() {
   const defaultPlantId = plantId || String(plants[0]?.id || '')
   const refresh = () => setTick(n => n + 1)
   const close = () => setModal('')
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const fallback = String(plantId || plants[0]?.id || '')
+    if (!fallback) return
+    if (modal === 'app' && !appForm.plantId) setAppForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'quota' && !quotaForm.plantId) setQuotaForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'rotate' && !rotateForm.plantId) setRotateForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'breach' && !breachForm.plantId) setBreachForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+  }, [modal, plants, plantId, appForm.plantId, quotaForm.plantId, rotateForm.plantId, breachForm.plantId])
 
   const submitAndRefresh = async (fn, okMsg) => {
     const ok = await run(fn, okMsg)
@@ -226,10 +237,10 @@ export default function OpenApiQuotaOps() {
   ]
 
   const submitApp = async () => {
-    const pid = Number(appForm.plantId)
-    const quota = Number(appForm.dailyQuota)
+    const pid = parseReqNum(appForm.plantId)
+    const quota = parseReqNum(appForm.dailyQuota)
     if (!Number.isFinite(pid) || pid <= 0) { toast.err('请选择归属厂站'); return }
-    if (!Number.isFinite(quota) || quota <= 0) { toast.err('日调用配额必须为大于 0 的整数'); return }
+    if (!Number.isFinite(quota) || !Number.isInteger(quota) || quota <= 0) { toast.err('日调用配额必须为大于 0 的整数'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/apps', {
         plantId: pid,
@@ -243,11 +254,11 @@ export default function OpenApiQuotaOps() {
   }
 
   const submitQuota = async () => {
-    const pid = Number(quotaForm.plantId)
-    const aid = Number(quotaForm.appId)
-    const count = Number(quotaForm.callCount)
+    const pid = parseReqNum(quotaForm.plantId)
+    const aid = parseReqNum(quotaForm.appId)
+    const count = parseReqNum(quotaForm.callCount)
     if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(aid) || aid <= 0) { toast.err('请选择归属厂站与启用中应用'); return }
-    if (!Number.isFinite(count) || count <= 0) { toast.err('本次核销次数必须大于 0'); return }
+    if (!Number.isFinite(count) || !Number.isInteger(count) || count <= 0) { toast.err('本次核销次数必须为大于 0 的整数'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/quotas', {
         plantId: pid,
@@ -261,8 +272,8 @@ export default function OpenApiQuotaOps() {
   }
 
   const submitRotate = async () => {
-    const pid = Number(rotateForm.plantId)
-    const aid = Number(rotateForm.appId)
+    const pid = parseReqNum(rotateForm.plantId)
+    const aid = parseReqNum(rotateForm.appId)
     if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(aid) || aid <= 0) { toast.err('请选择归属厂站与共享应用'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/key-rotations', {
@@ -276,8 +287,8 @@ export default function OpenApiQuotaOps() {
   }
 
   const submitBreach = async () => {
-    const pid = Number(breachForm.plantId)
-    const aid = Number(breachForm.appId)
+    const pid = parseReqNum(breachForm.plantId)
+    const aid = parseReqNum(breachForm.appId)
     if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(aid) || aid <= 0) { toast.err('请选择归属厂站与共享应用'); return }
     await submitAndRefresh(
       () => biz.post(ROOT + '/breaches', {
@@ -384,7 +395,7 @@ export default function OpenApiQuotaOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={appForm.plantId} onChange={v => setAppForm(f => ({ ...f, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={appForm.plantId} onChange={v => setAppForm(f => ({ ...f, plantId: v }))} />
             </Field>
             <Field label="应用编码" req>
               <Input value={appForm.appCode} onChange={v => setAppForm(f => ({ ...f, appCode: v }))} placeholder="如 OA-APP-01" />
@@ -415,7 +426,7 @@ export default function OpenApiQuotaOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={quotaForm.plantId} onChange={v => setQuotaForm(f => ({ ...f, plantId: v, appId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={quotaForm.plantId} onChange={v => setQuotaForm(f => ({ ...f, plantId: v, appId: '' }))} />
             </Field>
             <Field label="启用中应用" req>
               <Select value={quotaForm.appId} onChange={v => setQuotaForm(f => ({ ...f, appId: v }))} all="请选择启用中应用" options={plantApps(quotaForm.plantId, 'active')} />
@@ -446,7 +457,7 @@ export default function OpenApiQuotaOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={rotateForm.plantId} onChange={v => setRotateForm(f => ({ ...f, plantId: v, appId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={rotateForm.plantId} onChange={v => setRotateForm(f => ({ ...f, plantId: v, appId: '' }))} />
             </Field>
             <Field label="目标应用" req>
               <Select value={rotateForm.appId} onChange={v => setRotateForm(f => ({ ...f, appId: v }))} all="请选择非注销应用" options={plantApps(rotateForm.plantId, 'nonRevoked')} />
@@ -474,7 +485,7 @@ export default function OpenApiQuotaOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={breachForm.plantId} onChange={v => setBreachForm(f => ({ ...f, plantId: v, appId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={breachForm.plantId} onChange={v => setBreachForm(f => ({ ...f, plantId: v, appId: '' }))} />
             </Field>
             <Field label="异常应用" req>
               <Select value={breachForm.appId} onChange={v => setBreachForm(f => ({ ...f, appId: v }))} all="请选择非注销应用" options={plantApps(breachForm.plantId, 'nonRevoked')} />

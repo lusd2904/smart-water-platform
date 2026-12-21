@@ -613,3 +613,135 @@ func TestDemoIdempotent(t *testing.T) {
 			openCnt, fullCnt, minorCnt, pendingSignCnt, pendingFbCnt)
 	}
 }
+
+func TestCancelBookingAndApproveSignoffConcurrentRace(t *testing.T) {
+	db := testDB(t)
+	for round := 0; round < 10; round++ {
+		sess := seedSession(t, db, 1, fmt.Sprintf("SES-RACE-%d", round), 20)
+		now := time.Now().UTC()
+		b1 := OpenBooking{
+			PlantID: 1, SessionID: sess.ID, BookingNo: fmt.Sprintf("BK-R1-%d", round), GroupName: "团体一",
+			ContactName: "甲", ContactPhone: "13800000101", VisitorCount: 10, BookedAt: &now,
+			Creator: "登记员", CreatorUserID: 101,
+		}
+		b2 := OpenBooking{
+			PlantID: 1, SessionID: sess.ID, BookingNo: fmt.Sprintf("BK-R2-%d", round), GroupName: "团体二",
+			ContactName: "乙", ContactPhone: "13800000102", VisitorCount: 10, BookedAt: &now,
+			Creator: "登记员", CreatorUserID: 101,
+		}
+		if err := CreateBooking(db, &b1, []uint{1}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := CreateBooking(db, &b2, []uint{1}, now); err != nil {
+			t.Fatal(err)
+		}
+		sf := SafetyBriefSignoff{
+			PlantID: 1, SessionID: sess.ID, SignoffNo: fmt.Sprintf("SG-R-%d", round),
+			SafetyChecklist: "核验通过", PPEVerified: true, Proposer: "提请人", ProposerUserID: 201,
+		}
+		if err := CreateSignoff(db, &sf, []uint{1}); err != nil {
+			t.Fatal(err)
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			_, _ = CancelBooking(db, b1.ID, []uint{1}, time.Now().UTC())
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = ApproveSignoff(db, sf.ID, []uint{1}, "安全长", 202, time.Now().UTC())
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = CancelBooking(db, b2.ID, []uint{1}, time.Now().UTC())
+		}()
+		wg.Wait()
+
+		var gotSess OpenSession
+		if err := db.First(&gotSess, sess.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if gotSess.RemainingSeats < 0 || gotSess.RemainingSeats > gotSess.MaxCapacity {
+			t.Fatalf("round %d invalid remaining seats: %d/%d", round, gotSess.RemainingSeats, gotSess.MaxCapacity)
+		}
+		var activeOrEntered int64
+		_ = db.Model(&OpenBooking{}).Where("session_id = ? AND status IN ?", sess.ID, []string{BookingStatusBooked, BookingStatusEntered}).
+			Select("COALESCE(SUM(visitor_count), 0)").Scan(&activeOrEntered).Error
+		if int(activeOrEntered)+gotSess.RemainingSeats != gotSess.MaxCapacity {
+			t.Fatalf("round %d seat conservation violated: used=%d rem=%d max=%d", round, activeOrEntered, gotSess.RemainingSeats, gotSess.MaxCapacity)
+		}
+	}
+}
+
+func TestAuthOrderZeroUIDAndDemoPlantSwitch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "东区水厂"}).Error
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 2}, OrgID: 2, Name: "西区水厂"}).Error
+
+	// 1. 写接口空范围优先返回 403，早于 parseID / bindJSON 校验
+	rEmpty := gin.New()
+	rEmpty.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 1, Role: "operator", PlantIDs: []uint{}})
+		c.Next()
+	})
+	Register(rEmpty.Group("/biz/t80-citizen-open"), db)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/sessions", `{bad-json`},
+		{http.MethodPost, "/bookings", `{bad-json`},
+		{http.MethodPut, "/bookings/abc/cancel", `{bad-json`},
+		{http.MethodPost, "/signoffs", `{bad-json`},
+		{http.MethodPut, "/signoffs/abc/approve", `{bad-json`},
+		{http.MethodPost, "/feedbacks", `{bad-json`},
+		{http.MethodPut, "/feedbacks/abc/archive", `{bad-json`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, "/biz/t80-citizen-open"+tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 before parse/bind, got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. Engine 层拒绝 uid == 0
+	sess := seedSession(t, db, 1, "SES-ZERO-UID", 10)
+	now := time.Now().UTC()
+	if err := CreateBooking(db, &OpenBooking{
+		PlantID: 1, SessionID: sess.ID, BookingNo: "BK-Z0", GroupName: "团", ContactName: "甲", ContactPhone: "13800000000",
+		VisitorCount: 2, BookedAt: &now, Creator: "登记员", CreatorUserID: 0,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("CreateBooking with CreatorUserID=0 must fail")
+	}
+	if _, err := ArchiveFeedback(db, 1, []uint{1}, "复核人", 0, now); err == nil {
+		t.Fatal("ArchiveFeedback with reviewerID=0 must fail")
+	}
+
+	// 3. 删厂并新增厂站后，demo 按真实厂站主键造单号不撞唯一键
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 3, Name: "南区水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after plant replacement should not collide: %v", err)
+	}
+	var cntP3 int64
+	db.Model(&OpenSession{}).Where("session_code = ?", "CO-SES-T80-P03A").Count(&cntP3)
+	if cntP3 != 1 {
+		t.Fatalf("expected session CO-SES-T80-P03A seeded, got %d", cntP3)
+	}
+}

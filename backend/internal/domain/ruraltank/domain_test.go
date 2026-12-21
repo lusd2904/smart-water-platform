@@ -399,9 +399,23 @@ func TestCleaningBlocksRestoreAndVerifyDoesNotAutoUnlock(t *testing.T) {
 		t.Fatal("verifying clean order must not auto-unlock tank")
 	}
 
-	// 洗消验收完成后，异人双签审批复供成功并恢复正常蓄水
+	// 洗消验收前录入的旧合格巡测记录，洗消验收后不得直接用于复供解锁
+	if err := ApproveRestoreReq(db, req.ID, []uint{1}, "审批人戊", 35, time.Now().UTC()); err == nil {
+		t.Fatal("pre-clean passed log must not unlock tank after clean verification")
+	}
+
+	// 洗消验收完成后补录最新合格复检记录，异人双签审批复供成功并恢复正常蓄水
+	tPostClean := time.Now().UTC().Add(2 * time.Second)
+	postCleanLog := ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-CLN-PASS-POST",
+		LevelM: 2.15, ResidualClMgL: 0.58, TurbidityNtu: 0.22,
+		SampledAt: &tPostClean, Operator: "复检员丙", OperatorUserID: 33,
+	}
+	if err := CreateChlorineLog(db, []uint{1}, &postCleanLog); err != nil {
+		t.Fatal(err)
+	}
 	if err := ApproveRestoreReq(db, req.ID, []uint{1}, "审批人戊", 35, time.Now().UTC()); err != nil {
-		t.Fatalf("restore approval should succeed after clean verified: %v", err)
+		t.Fatalf("restore approval should succeed after post-clean retest: %v", err)
 	}
 	db.First(&gotTank, tank.ID)
 	if gotTank.Status != StatusTankNormal {
@@ -593,7 +607,7 @@ func TestDualSignGuardsAndConcurrentRaceSafety(t *testing.T) {
 		t.Fatalf("expected exactly 1 clean verify success under race, got %d", cleanOK.Load())
 	}
 
-	tPass := time.Now().UTC().Add(-2 * time.Minute)
+	tPass := time.Now().UTC().Add(2 * time.Second)
 	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
 		PlantID: 1, TankID: tank.ID, LogNo: "CL-RACE-PASS",
 		LevelM: 2.0, ResidualClMgL: 0.6, TurbidityNtu: 0.3,
@@ -690,5 +704,209 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 	}
 	if err := ApproveRestoreReq(db, pending.ID, []uint{pending.PlantID}, "农村水务总工", 999, time.Now().UTC()); err != nil {
 		t.Fatalf("demo pending restore should be approvable: %v", err)
+	}
+
+	// 删厂替换后再次执行 PolishDemoData 不因循环下标漂移撞 1062
+	if err := db.Exec("DELETE FROM plants WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO plants(id) VALUES (3)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after plant switch should succeed: %v", err)
+	}
+	var cntP3 int64
+	db.Model(&HighTank{}).Where("tank_code = ?", "RT-TK-P03A").Count(&cntP3)
+	if cntP3 != 1 {
+		t.Fatalf("expected RT-TK-P03A seeded, got %d", cntP3)
+	}
+}
+
+func TestPutReadbackIgnoresQueryPlantIdAndDuplicate409(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	db.Create(&model.User{Base: model.Base{ID: 71}, Username: "op71", Name: "发起员甲"})
+	db.Create(&model.User{Base: model.Base{ID: 72}, Username: "op72", Name: "验收审批员乙"})
+	db.Create(&model.User{Base: model.Base{ID: 73}, Username: "op73", Name: "巡测复检员丙"})
+
+	tank := seedTank(t, db, 1, "TK-QUERY-01")
+	tLock := time.Now().UTC().Add(-10 * time.Minute)
+	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-Q-LOCK",
+		LevelM: 0.3, ResidualClMgL: 0.5, TurbidityNtu: 0.2,
+		SampledAt: &tLock, Operator: "巡测复检员丙", OperatorUserID: 73,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clean := TankCleanOrder{
+		PlantID: 1, TankID: tank.ID, OrderNo: "CLN-Q-01",
+		Disinfectant: "次氯酸钠", CleanTeam: "运维班",
+		Creator: "发起员甲", CreatorUserID: 71,
+	}
+	if err := CreateCleanOrder(db, []uint{1}, &clean); err != nil {
+		t.Fatal(err)
+	}
+	rst := TankRestoreReq{
+		PlantID: 1, TankID: tank.ID, RestoreNo: "RST-Q-01",
+		RectifyNote: "洗消后复检", Applicant: "发起员甲", ApplicantUserID: 71,
+	}
+	if err := CreateRestoreReq(db, []uint{1}, &rst); err != nil {
+		t.Fatal(err)
+	}
+
+	currentScope := &mw.Scope{UserID: 72, Role: "operator", PlantIDs: []uint{1}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if currentScope != nil {
+			c.Set("sw.scope", currentScope)
+		}
+		c.Next()
+	})
+	Register(r.Group(""), db)
+
+	// 1. PUT 携带非法 ?plantId=abc 时写后回读不得误返 400/403/404
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/cleanings/%d/verify?plantId=abc", clean.ID), strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT verify with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 洗消验收后补录合规复检
+	tPass := time.Now().UTC().Add(2 * time.Second)
+	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-Q-PASS",
+		LevelM: 2.0, ResidualClMgL: 0.6, TurbidityNtu: 0.2,
+		SampledAt: &tPass, Operator: "巡测复检员丙", OperatorUserID: 73,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/restores/%d/approve?plantId=abc", rst.ID), strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approve with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. 重复编号返回 HTTP 409，并校验 isDuplicateErr 识别全量 MySQL/SQLite/GORM 冲突模式
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/tanks", strings.NewReader(`{"plantId":1,"tankCode":"TK-QUERY-01","tankName":"重复池","villageName":"村","capacityM3":100,"minLevelM":0.5,"maxLevelM":3}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("duplicate tankCode expected 409, got %d body=%s", w.Code, w.Body.String())
+	}
+	for _, sampleErr := range []error{
+		gorm.ErrDuplicatedKey,
+		fmt.Errorf("Error 1062 (23000): Duplicate entry 'X' for key 'idx'"),
+		fmt.Errorf("pq: duplicate key value violates unique constraint"),
+		fmt.Errorf("UNIQUE constraint failed: t80_rt_tanks.tank_code"),
+	} {
+		if !isDuplicateErr(sampleErr) {
+			t.Fatalf("isDuplicateErr should match: %v", sampleErr)
+		}
+	}
+
+	// 3. 空范围写入即使路径参数非法或 JSON 损坏，也必须优先返回 403
+	currentScope = &mw.Scope{UserID: 72, Role: "operator", PlantIDs: []uint{}}
+	for _, tc := range []struct {
+		method string
+		url    string
+		body   string
+	}{
+		{http.MethodPost, "/tanks", `{bad`},
+		{http.MethodPost, "/chlor-logs", `{bad`},
+		{http.MethodPost, "/cleanings", `{bad`},
+		{http.MethodPut, "/cleanings/abc/verify", `{bad`},
+		{http.MethodPost, "/restores", `{bad`},
+		{http.MethodPut, "/restores/abc/approve", `{bad`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 first, got %d body=%s", tc.method, tc.url, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestLatestFailedLogBlocksRestoreAndZeroUIDFailClosed(t *testing.T) {
+	db := testDB(t)
+	tank := seedTank(t, db, 1, "TK-LATEST-FAIL")
+
+	// 锁池 -> 发起洗消 -> 验收 -> 合格复检 -> 再次超标（最新一条不合格）
+	tLock := time.Now().UTC().Add(-20 * time.Minute)
+	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-LF-1",
+		LevelM: 0.4, ResidualClMgL: 0.5, TurbidityNtu: 0.2,
+		SampledAt: &tLock, Operator: "巡测甲", OperatorUserID: 81,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clean := TankCleanOrder{
+		PlantID: 1, TankID: tank.ID, OrderNo: "CLN-LF-1",
+		Disinfectant: "次氯酸钠", CleanTeam: "一班",
+		Creator: "创建甲", CreatorUserID: 82,
+	}
+	if err := CreateCleanOrder(db, []uint{1}, &clean); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCleanOrder(db, clean.ID, []uint{1}, "验收乙", 83, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	tPass := time.Now().UTC().Add(2 * time.Second)
+	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-LF-PASS",
+		LevelM: 2.0, ResidualClMgL: 0.6, TurbidityNtu: 0.2,
+		SampledAt: &tPass, Operator: "复检丙", OperatorUserID: 84,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 直接写入一条最新的不合格记录（模拟合格后再次超标）
+	tFail := time.Now().UTC().Add(3 * time.Second)
+	if err := db.Create(&ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-LF-FAIL-LATEST",
+		LevelM: 2.0, ResidualClMgL: 0.01, TurbidityNtu: 1.8,
+		Passed: false, FailReason: "游离余氯低于0.05mg/L；出水浊度高于1.0NTU",
+		SampledAt: &tFail, Operator: "巡测甲", OperatorUserID: 81,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rst := TankRestoreReq{
+		PlantID: 1, TankID: tank.ID, RestoreNo: "RST-LF-1",
+		RectifyNote: "尝试凭旧合格单复供", Applicant: "申请丁", ApplicantUserID: 85,
+	}
+	if err := CreateRestoreReq(db, []uint{1}, &rst); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveRestoreReq(db, rst.ID, []uint{1}, "审批戊", 86, time.Now().UTC()); err == nil {
+		t.Fatal("latest failed chlorine log must block restore even when earlier passed log exists")
+	}
+
+	// Engine 建单拒绝 uid == 0，sameActor 遇 0 fail-closed
+	if !sameActor(0, 86, "甲", "乙") || !sameActor(86, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed when either userID is 0")
+	}
+	if err := CreateChlorineLog(db, []uint{1}, &ChlorineLog{
+		PlantID: 1, TankID: tank.ID, LogNo: "CL-Z0", LevelM: 2, ResidualClMgL: 0.5, TurbidityNtu: 0.2,
+		Operator: "操作人", OperatorUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateChlorineLog with OperatorUserID=0 must fail")
+	}
+	if err := CreateCleanOrder(db, []uint{1}, &TankCleanOrder{
+		PlantID: 1, TankID: tank.ID, OrderNo: "CLN-Z0", Disinfectant: "氯", CleanTeam: "班",
+		Creator: "创建人", CreatorUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateCleanOrder with CreatorUserID=0 must fail")
+	}
+	if err := CreateRestoreReq(db, []uint{1}, &TankRestoreReq{
+		PlantID: 1, TankID: tank.ID, RestoreNo: "RST-Z0", RectifyNote: "说明",
+		Applicant: "申请人", ApplicantUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateRestoreReq with ApplicantUserID=0 must fail")
 	}
 }

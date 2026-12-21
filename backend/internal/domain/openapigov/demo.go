@@ -32,10 +32,10 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		now := time.Now().UTC()
 		for i, p := range plants {
-			idx := i + 1
+			tag := fmt.Sprintf("P%02d", p.ID)
 			activeAppSeed := OpenApiApp{
 				PlantID:        p.ID,
-				AppCode:        fmt.Sprintf("OA-APP-%02dA", idx),
+				AppCode:        fmt.Sprintf("OA-APP-%sA", tag),
 				AppName:        []string{"生态环境在线监测数据共享应用", "城管排水管网联调共享应用"}[i],
 				OrgName:        []string{"市生态环境局数据中心", "市城市管理局数字化中心"}[i],
 				DailyQuota:     5000,
@@ -50,7 +50,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 			frozenAppSeed := OpenApiApp{
 				PlantID:        p.ID,
-				AppCode:        fmt.Sprintf("OA-APP-%02dB", idx),
+				AppCode:        fmt.Sprintf("OA-APP-%sB", tag),
 				AppName:        []string{"应急防汛水情实时推送应用", "水利防洪调度政务接口应用"}[i],
 				OrgName:        []string{"市应急管理指挥中心", "市水利局信息中心"}[i],
 				DailyQuota:     3000,
@@ -66,7 +66,7 @@ func PolishDemoData(db *gorm.DB) error {
 			quotaSeed := ApiQuotaCall{
 				PlantID:        p.ID,
 				AppID:          activeApp.ID,
-				CallNo:         fmt.Sprintf("OA-CALL-%02dA", idx),
+				CallNo:         fmt.Sprintf("OA-CALL-%sA", tag),
 				ApiPath:        []string{"/api/open/v1/water-quality/realtime", "/api/open/v1/drainage/levels"}[i],
 				CallCount:      320,
 				CalledAt:       timePtr(now.Add(-3 * time.Hour)),
@@ -81,7 +81,7 @@ func PolishDemoData(db *gorm.DB) error {
 			doneRotSeed := ApiKeyRotation{
 				PlantID:        p.ID,
 				AppID:          activeApp.ID,
-				RotateNo:       fmt.Sprintf("OA-ROT-%02dA", idx),
+				RotateNo:       fmt.Sprintf("OA-ROT-%sA", tag),
 				Reason:         "季度例行政务共享接口密钥合规轮换",
 				OldKeyVersion:  1,
 				NewKeyVersion:  2,
@@ -100,7 +100,7 @@ func PolishDemoData(db *gorm.DB) error {
 			pendingRotSeed := ApiKeyRotation{
 				PlantID:        p.ID,
 				AppID:          frozenApp.ID,
-				RotateNo:       fmt.Sprintf("OA-ROT-%02dB", idx),
+				RotateNo:       fmt.Sprintf("OA-ROT-%sB", tag),
 				Reason:         "排查发现测试环境疑似暴露访问凭据，申请双签紧急轮换密钥",
 				OldKeyVersion:  1,
 				NewKeyVersion:  0,
@@ -117,7 +117,7 @@ func PolishDemoData(db *gorm.DB) error {
 			breachSeed := ApiBreachEvent{
 				PlantID:        p.ID,
 				AppID:          frozenApp.ID,
-				BreachNo:       fmt.Sprintf("OA-BRC-%02dA", idx),
+				BreachNo:       fmt.Sprintf("OA-BRC-%sA", tag),
 				BreachType:     BreachKeyLeak,
 				Detail:         "网关审计检测到非白名单网段使用旧版签名调用，已自动触发熔断冻结并阻断配额核销",
 				OccurredAt:     timePtr(breachAt),
@@ -130,7 +130,7 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 			if frozenApp.LastBreachID == 0 || frozenApp.LastBreachAt == nil {
-				if err := tx.Model(&OpenApiApp{}).Where("id = ?", frozenApp.ID).Updates(map[string]any{
+				if err := tx.Unscoped().Model(&OpenApiApp{}).Where("id = ?", frozenApp.ID).Updates(map[string]any{
 					"last_breach_id": breach.ID,
 					"last_breach_at": breach.OccurredAt,
 				}).Error; err != nil {

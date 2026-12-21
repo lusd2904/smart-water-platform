@@ -58,7 +58,10 @@ func validBreachType(s string) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -100,7 +103,7 @@ func ConsumeQuotaCall(db *gorm.DB, row *ApiQuotaCall) error {
 	row.CallNo = strings.TrimSpace(row.CallNo)
 	row.ApiPath = strings.TrimSpace(row.ApiPath)
 	row.Operator = strings.TrimSpace(row.Operator)
-	if row.PlantID == 0 || row.AppID == 0 || row.CallNo == "" || row.ApiPath == "" || row.Operator == "" {
+	if row.PlantID == 0 || row.AppID == 0 || row.CallNo == "" || row.ApiPath == "" || row.Operator == "" || row.OperatorUserID == 0 {
 		return invalid("配额核销单号、关联应用、接口路径与操作人均不能为空")
 	}
 	if row.CallCount <= 0 {
@@ -156,7 +159,7 @@ func CreateKeyRotation(db *gorm.DB, row *ApiKeyRotation) error {
 	row.RotateNo = strings.TrimSpace(row.RotateNo)
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Proposer = strings.TrimSpace(row.Proposer)
-	if row.PlantID == 0 || row.AppID == 0 || row.RotateNo == "" || row.Reason == "" || row.Proposer == "" {
+	if row.PlantID == 0 || row.AppID == 0 || row.RotateNo == "" || row.Reason == "" || row.Proposer == "" || row.ProposerUserID == 0 {
 		return invalid("轮换单号、关联应用、轮换原因与申请人均不能为空")
 	}
 
@@ -276,7 +279,7 @@ func CreateBreachEvent(db *gorm.DB, row *ApiBreachEvent) error {
 	row.BreachType = strings.TrimSpace(row.BreachType)
 	row.Detail = strings.TrimSpace(row.Detail)
 	row.Reporter = strings.TrimSpace(row.Reporter)
-	if row.PlantID == 0 || row.AppID == 0 || row.BreachNo == "" || row.Detail == "" || row.Reporter == "" {
+	if row.PlantID == 0 || row.AppID == 0 || row.BreachNo == "" || row.Detail == "" || row.Reporter == "" || row.ReporterUserID == 0 {
 		return invalid("异常单号、关联应用、异常详情与上报人均不能为空")
 	}
 	if !validBreachType(row.BreachType) {

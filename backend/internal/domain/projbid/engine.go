@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -35,6 +36,7 @@ const (
 
 	MaxBondRatePct    = 2.0
 	BondToleranceYuan = 0.01
+	MaxBudgetYuan     = 1e13
 )
 
 type requestError struct {
@@ -68,7 +70,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -92,7 +97,14 @@ func isDuplicateErr(err error) bool {
 
 // MaxBondLimitYuan 计算标段保证金法定限额（估算价 × 比例%，保留两位小数）。
 func MaxBondLimitYuan(budgetYuan, bondRatePct float64) float64 {
-	return httputil.Round2(budgetYuan * bondRatePct / 100.0)
+	if !validPositive(budgetYuan) || !validPositive(bondRatePct) {
+		return 0
+	}
+	prod := budgetYuan * bondRatePct
+	if math.IsNaN(prod) || math.IsInf(prod, 0) {
+		return 0
+	}
+	return httputil.Round2(prod / 100.0)
 }
 
 // EnsureSchema 自动迁移 T80-04 工程招投标保证金托管四张业务表。
@@ -113,14 +125,14 @@ func CreateTender(db *gorm.DB, row *WaterTender, plantIDs []uint) error {
 	}
 	row.TenderCode = strings.TrimSpace(row.TenderCode)
 	row.TenderName = strings.TrimSpace(row.TenderName)
-	if row.TenderCode == "" || len(row.TenderCode) > 64 {
+	if row.TenderCode == "" || utf8.RuneCountInString(row.TenderCode) > 64 {
 		return invalid("标段编号不能为空且不超过64个字符")
 	}
-	if row.TenderName == "" || len(row.TenderName) > 128 {
+	if row.TenderName == "" || utf8.RuneCountInString(row.TenderName) > 128 {
 		return invalid("标段名称不能为空且不超过128个字符")
 	}
-	if !validPositive(row.BudgetYuan) {
-		return invalid("工程估算价必须大于 0")
+	if !validPositive(row.BudgetYuan) || row.BudgetYuan > MaxBudgetYuan {
+		return invalid("工程估算价必须大于 0 且不超过合理上限")
 	}
 	if !validPositive(row.BondRatePct) || row.BondRatePct > MaxBondRatePct {
 		return invalid("投标保证金比例须大于 0 且不得超过估算价的 2%")
@@ -128,8 +140,19 @@ func CreateTender(db *gorm.DB, row *WaterTender, plantIDs []uint) error {
 	row.ID = 0
 	row.BudgetYuan = httputil.Round2(row.BudgetYuan)
 	row.BondRatePct = httputil.Round2(row.BondRatePct)
-	if row.BondRatePct <= 0 || row.BondRatePct > MaxBondRatePct {
+	if !validPositive(row.BudgetYuan) || row.BudgetYuan > MaxBudgetYuan {
+		return invalid("工程估算价必须大于 0 且不超过合理上限")
+	}
+	if !validPositive(row.BondRatePct) || row.BondRatePct > MaxBondRatePct {
 		return invalid("投标保证金比例须大于 0 且不得超过估算价的 2%")
+	}
+	prod := row.BudgetYuan * row.BondRatePct
+	if math.IsNaN(prod) || math.IsInf(prod, 0) {
+		return invalid("工程估算价与保证金比例乘积超出数值安全范围")
+	}
+	limitYuan := MaxBondLimitYuan(row.BudgetYuan, row.BondRatePct)
+	if math.IsNaN(limitYuan) || math.IsInf(limitYuan, 0) {
+		return invalid("标段保证金法定限额计算溢出")
 	}
 	row.PrevStatus = ""
 	row.Status = TenderStatusBidding
@@ -158,19 +181,19 @@ func CreateBond(db *gorm.DB, row *BidBond, plantIDs []uint, now time.Time) error
 	row.BidderName = strings.TrimSpace(row.BidderName)
 	row.BankReceiptNo = strings.TrimSpace(row.BankReceiptNo)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.TenderID == 0 || row.BondNo == "" || len(row.BondNo) > 64 {
+	if row.TenderID == 0 || row.BondNo == "" || utf8.RuneCountInString(row.BondNo) > 64 {
 		return invalid("关联标段与托管单号不能为空且单号不超过64个字符")
 	}
-	if row.BidderCode == "" || len(row.BidderCode) > 64 || row.BidderName == "" || len(row.BidderName) > 128 {
+	if row.BidderCode == "" || utf8.RuneCountInString(row.BidderCode) > 64 || row.BidderName == "" || utf8.RuneCountInString(row.BidderName) > 128 {
 		return invalid("投标人代码与名称不能为空且不超过长度限制")
 	}
-	if row.BankReceiptNo == "" || len(row.BankReceiptNo) > 64 {
+	if row.BankReceiptNo == "" || utf8.RuneCountInString(row.BankReceiptNo) > 64 {
 		return invalid("银行回单号不能为空且不超过64个字符")
 	}
 	if !validPositive(row.AmountYuan) {
 		return invalid("保证金金额必须大于 0")
 	}
-	if row.Creator == "" {
+	if row.Creator == "" || row.CreatorUserID == 0 {
 		return invalid("无法识别当前登记人")
 	}
 	if now.IsZero() {
@@ -231,16 +254,16 @@ func CreateProtest(db *gorm.DB, row *TenderProtest, plantIDs []uint, now time.Ti
 	row.BidderName = strings.TrimSpace(row.BidderName)
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Reporter = strings.TrimSpace(row.Reporter)
-	if row.TenderID == 0 || row.ProtestNo == "" || len(row.ProtestNo) > 64 {
+	if row.TenderID == 0 || row.ProtestNo == "" || utf8.RuneCountInString(row.ProtestNo) > 64 {
 		return invalid("关联标段与质疑单号不能为空且单号不超过64个字符")
 	}
-	if row.BidderName == "" || len(row.BidderName) > 128 {
+	if row.BidderName == "" || utf8.RuneCountInString(row.BidderName) > 128 {
 		return invalid("质疑投标人名称不能为空且不超过128个字符")
 	}
 	if row.Reason == "" {
 		return invalid("质疑投诉事由不能为空")
 	}
-	if row.Reporter == "" {
+	if row.Reporter == "" || row.ReporterUserID == 0 {
 		return invalid("无法识别当前受理登记人")
 	}
 	if now.IsZero() {
@@ -315,13 +338,14 @@ func ResolveProtest(db *gorm.DB, id uint, plantIDs []uint, resolver string, reso
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var probe TenderProtest
+	if err := httputil.ApplyPlantScope(db.Model(&TenderProtest{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
 	var updated TenderProtest
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe TenderProtest
-		if err := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
+		// 事务首条 SQL 即对父表 WaterTender 加 FOR UPDATE，避免 MySQL REPEATABLE READ 快照读滞后。
 		var tender WaterTender
 		if err := httputil.ApplyPlantScope(tx.Model(&WaterTender{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -331,7 +355,7 @@ func ResolveProtest(db *gorm.DB, id uint, plantIDs []uint, resolver string, reso
 		var p TenderProtest
 		if err := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&p, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
+			First(&p, "id = ? AND plant_id = ? AND tender_id = ?", probe.ID, probe.PlantID, tender.ID).Error; err != nil {
 			return err
 		}
 		if p.Status != ProtestStatusOpen {
@@ -356,13 +380,18 @@ func ResolveProtest(db *gorm.DB, id uint, plantIDs []uint, resolver string, reso
 			return conflict("质疑记录状态已变化，请刷新后重试")
 		}
 
-		var openCnt int64
-		if err := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+		// 当前锁定读校验是否仍存在未闭环质疑，杜绝跨表快照读误解冻。
+		var openDummy TenderProtest
+		openErr := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND tender_id = ? AND status = ?", p.PlantID, p.TenderID, ProtestStatusOpen).
-			Count(&openCnt).Error; err != nil {
-			return err
+			Limit(1).
+			Take(&openDummy).Error
+		if openErr != nil && !errors.Is(openErr, gorm.ErrRecordNotFound) {
+			return openErr
 		}
-		if openCnt == 0 && tender.Status == TenderStatusFrozen {
+		if errors.Is(openErr, gorm.ErrRecordNotFound) && tender.Status == TenderStatusFrozen {
 			restoreStatus := strings.TrimSpace(tender.PrevStatus)
 			if restoreStatus == "" {
 				restoreStatus = TenderStatusBidding
@@ -401,13 +430,13 @@ func CreateRefund(db *gorm.DB, row *BondRefund, plantIDs []uint) error {
 	row.RefundNo = strings.TrimSpace(row.RefundNo)
 	row.RefundType = strings.TrimSpace(row.RefundType)
 	row.Proposer = strings.TrimSpace(row.Proposer)
-	if row.BondID == 0 || row.RefundNo == "" || len(row.RefundNo) > 64 {
+	if row.BondID == 0 || row.RefundNo == "" || utf8.RuneCountInString(row.RefundNo) > 64 {
 		return invalid("关联保证金与退付单号不能为空且单号不超过64个字符")
 	}
 	if !validRefundType(row.RefundType) {
 		return invalid("办理类型无效，仅支持未中标退付、废标退付或中标转履约")
 	}
-	if row.Proposer == "" {
+	if row.Proposer == "" || row.ProposerUserID == 0 {
 		return invalid("无法识别当前退付申请人")
 	}
 
@@ -420,12 +449,13 @@ func CreateRefund(db *gorm.DB, row *BondRefund, plantIDs []uint) error {
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var probe BidBond
+	if err := httputil.ApplyPlantScope(db.Model(&BidBond{}), "plant_id", plantIDs).
+		First(&probe, "id = ? AND plant_id = ?", row.BondID, row.PlantID).Error; err != nil {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		var probe BidBond
-		if err := httputil.ApplyPlantScope(tx.Model(&BidBond{}), "plant_id", plantIDs).
-			First(&probe, "id = ? AND plant_id = ?", row.BondID, row.PlantID).Error; err != nil {
-			return err
-		}
+		// 事务首条 SQL 即对父表 WaterTender 加 FOR UPDATE，确保当前读并统一锁序。
 		var tender WaterTender
 		if err := httputil.ApplyPlantScope(tx.Model(&WaterTender{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -435,7 +465,7 @@ func CreateRefund(db *gorm.DB, row *BondRefund, plantIDs []uint) error {
 		var bond BidBond
 		if err := httputil.ApplyPlantScope(tx.Model(&BidBond{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&bond, "id = ? AND plant_id = ?", probe.ID, row.PlantID).Error; err != nil {
+			First(&bond, "id = ? AND plant_id = ? AND tender_id = ?", probe.ID, row.PlantID, tender.ID).Error; err != nil {
 			return err
 		}
 		if reqTenderID > 0 && reqTenderID != bond.TenderID {
@@ -447,14 +477,18 @@ func CreateRefund(db *gorm.DB, row *BondRefund, plantIDs []uint) error {
 		if tender.Status == TenderStatusFrozen {
 			return conflict("标段处于质疑冻结状态，禁止提交退付或转履约申请")
 		}
-		var openProtests int64
-		if err := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+		var openDummy TenderProtest
+		openErr := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND tender_id = ? AND status = ?", row.PlantID, tender.ID, ProtestStatusOpen).
-			Count(&openProtests).Error; err != nil {
-			return err
-		}
-		if openProtests > 0 {
+			Limit(1).
+			Take(&openDummy).Error
+		if openErr == nil {
 			return conflict("标段存在调查中质疑投诉，禁止提交退付或转履约申请")
+		}
+		if !errors.Is(openErr, gorm.ErrRecordNotFound) {
+			return openErr
 		}
 		if row.RefundType == RefundTypeToPerf && !bond.IsWinner {
 			return invalid("非中标人保证金禁止申请中标转履约")
@@ -494,13 +528,14 @@ func ApproveRefund(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var probe BondRefund
+	if err := httputil.ApplyPlantScope(db.Model(&BondRefund{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
 	var updated BondRefund
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe BondRefund
-		if err := httputil.ApplyPlantScope(tx.Model(&BondRefund{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
+		// 事务首条 SQL 即对父表 WaterTender 加 FOR UPDATE，确保当前读并统一锁序。
 		var tender WaterTender
 		if err := httputil.ApplyPlantScope(tx.Model(&WaterTender{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -510,13 +545,13 @@ func ApproveRefund(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		var bond BidBond
 		if err := httputil.ApplyPlantScope(tx.Model(&BidBond{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&bond, "id = ? AND plant_id = ?", probe.BondID, probe.PlantID).Error; err != nil {
+			First(&bond, "id = ? AND plant_id = ? AND tender_id = ?", probe.BondID, probe.PlantID, tender.ID).Error; err != nil {
 			return err
 		}
 		var rf BondRefund
 		if err := httputil.ApplyPlantScope(tx.Model(&BondRefund{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&rf, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
+			First(&rf, "id = ? AND plant_id = ? AND bond_id = ? AND tender_id = ?", probe.ID, probe.PlantID, bond.ID, tender.ID).Error; err != nil {
 			return err
 		}
 		if rf.Status != RefundStatusPending {
@@ -528,14 +563,18 @@ func ApproveRefund(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		if tender.Status == TenderStatusFrozen {
 			return conflict("标段处于质疑冻结状态，禁止审批放款")
 		}
-		var openProtests int64
-		if err := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+		var openDummy TenderProtest
+		openErr := httputil.ApplyPlantScope(tx.Model(&TenderProtest{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND tender_id = ? AND status = ?", rf.PlantID, tender.ID, ProtestStatusOpen).
-			Count(&openProtests).Error; err != nil {
-			return err
-		}
-		if openProtests > 0 {
+			Limit(1).
+			Take(&openDummy).Error
+		if openErr == nil {
 			return conflict("标段存在调查中质疑投诉，禁止审批放款")
+		}
+		if !errors.Is(openErr, gorm.ErrRecordNotFound) {
+			return openErr
 		}
 		if sameActor(approverID, rf.ProposerUserID, approver, rf.Proposer) {
 			return invalid("双签审批人与退付申请人必须为不同人员")

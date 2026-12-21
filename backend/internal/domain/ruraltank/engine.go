@@ -44,7 +44,10 @@ func finite(v float64) bool {
 }
 
 func sameActor(idA, idB uint, nameA, nameB string) bool {
-	if idA > 0 && idB > 0 && idA == idB {
+	if idA == 0 || idB == 0 {
+		return true
+	}
+	if idA == idB {
 		return true
 	}
 	a, b := strings.TrimSpace(nameA), strings.TrimSpace(nameB)
@@ -128,7 +131,7 @@ func CreateChlorineLog(db *gorm.DB, plantIDs []uint, row *ChlorineLog) error {
 	}
 	row.LogNo = strings.TrimSpace(row.LogNo)
 	row.Operator = strings.TrimSpace(row.Operator)
-	if row.PlantID == 0 || row.TankID == 0 || row.LogNo == "" || row.Operator == "" {
+	if row.PlantID == 0 || row.TankID == 0 || row.LogNo == "" || row.Operator == "" || row.OperatorUserID == 0 {
 		return invalid("巡测单号、高位水池与巡测操作人不能为空")
 	}
 	if !finite(row.LevelM) || row.LevelM < 0 ||
@@ -214,7 +217,7 @@ func CreateCleanOrder(db *gorm.DB, plantIDs []uint, row *TankCleanOrder) error {
 	row.Disinfectant = strings.TrimSpace(row.Disinfectant)
 	row.CleanTeam = strings.TrimSpace(row.CleanTeam)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.PlantID == 0 || row.TankID == 0 || row.OrderNo == "" || row.Disinfectant == "" || row.CleanTeam == "" || row.Creator == "" {
+	if row.PlantID == 0 || row.TankID == 0 || row.OrderNo == "" || row.Disinfectant == "" || row.CleanTeam == "" || row.Creator == "" || row.CreatorUserID == 0 {
 		return invalid("洗消单号、水池、消毒剂、洗消班组与创建人均不能为空")
 	}
 	row.ID = 0
@@ -314,7 +317,7 @@ func CreateRestoreReq(db *gorm.DB, plantIDs []uint, row *TankRestoreReq) error {
 	row.RestoreNo = strings.TrimSpace(row.RestoreNo)
 	row.RectifyNote = strings.TrimSpace(row.RectifyNote)
 	row.Applicant = strings.TrimSpace(row.Applicant)
-	if row.PlantID == 0 || row.TankID == 0 || row.RestoreNo == "" || row.RectifyNote == "" || row.Applicant == "" {
+	if row.PlantID == 0 || row.TankID == 0 || row.RestoreNo == "" || row.RectifyNote == "" || row.Applicant == "" || row.ApplicantUserID == 0 {
 		return invalid("复供单号、高位水池、整改复检说明与申请人均不能为空")
 	}
 	row.ID = 0
@@ -388,41 +391,83 @@ func ApproveRestoreReq(db *gorm.DB, id uint, plantIDs []uint, approver string, a
 			return invalid("高位水池当前非锁池或洗消状态，禁止执行复供解锁")
 		}
 
-		var activeCleans int64
-		if err := httputil.ApplyPlantScope(tx.Model(&TankCleanOrder{}), "plant_id", plantIDs).
+		var activeCleanProbe TankCleanOrder
+		activeErr := httputil.ApplyPlantScope(tx.Model(&TankCleanOrder{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND tank_id = ? AND status = ?", req.PlantID, tank.ID, StatusCleanInProgress).
-			Count(&activeCleans).Error; err != nil {
-			return err
-		}
-		if activeCleans > 0 {
+			Limit(1).
+			Take(&activeCleanProbe).Error
+		if activeErr == nil {
 			return invalid("存在未验收完成的清洗消毒工单，禁止复供解锁")
 		}
+		if !errors.Is(activeErr, gorm.ErrRecordNotFound) {
+			return activeErr
+		}
 
-		nowPlus1m := time.Now().UTC().Add(time.Minute)
-		logQ := httputil.ApplyPlantScope(tx.Model(&ChlorineLog{}), "plant_id", plantIDs).
-			Where("plant_id = ? AND tank_id = ? AND passed = ? AND sampled_at <= ?",
-				req.PlantID, tank.ID, true, nowPlus1m)
+		// 查询该水池最新一条清洗消毒工单（若存在），计算复检时间基线 max(LastLockAt, latestClean.CreatedAt, latestClean.VerifiedAt)
+		var latestClean TankCleanOrder
+		hasClean := false
+		if err := httputil.ApplyPlantScope(tx.Model(&TankCleanOrder{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND tank_id = ?", req.PlantID, tank.ID).
+			Order("id DESC").
+			First(&latestClean).Error; err == nil {
+			hasClean = true
+			if latestClean.Status != StatusCleanVerified {
+				return invalid("存在未验收完成的清洗消毒工单，禁止复供解锁")
+			}
+			if latestClean.VerifiedAt == nil || latestClean.VerifiedAt.IsZero() {
+				return invalid("清洗消毒工单缺少有效验收时间，禁止复供解锁")
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
+		var baselineAt time.Time
 		if tank.LastLockID > 0 {
 			if tank.LastLockAt == nil || tank.LastLockAt.IsZero() {
 				return invalid("缺少有效的锁池基准时间，禁止复供解锁")
 			}
-			logQ = logQ.Where("id > ? AND sampled_at > ?", tank.LastLockID, tank.LastLockAt.UTC())
+			baselineAt = tank.LastLockAt.UTC()
+		} else if tank.LastLockAt != nil && !tank.LastLockAt.IsZero() {
+			baselineAt = tank.LastLockAt.UTC()
+		}
+		if hasClean {
+			if !latestClean.CreatedAt.IsZero() && latestClean.CreatedAt.UTC().After(baselineAt) {
+				baselineAt = latestClean.CreatedAt.UTC()
+			}
+			if latestClean.VerifiedAt != nil && !latestClean.VerifiedAt.IsZero() && latestClean.VerifiedAt.UTC().After(baselineAt) {
+				baselineAt = latestClean.VerifiedAt.UTC()
+			}
 		}
 
-		var passLog ChlorineLog
-		if err := logQ.Order("id DESC").First(&passLog).Error; err != nil {
+		// 严禁预先加 passed = true 过滤，强制读取该水池最新一条巡测记录并要求其本身合规且晚于全部基线时间。
+		var latestLog ChlorineLog
+		if err := httputil.ApplyPlantScope(tx.Model(&ChlorineLog{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND tank_id = ?", req.PlantID, tank.ID).
+			Order("id DESC").
+			First(&latestLog).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return invalid("缺少锁池后的合格液位与余氯复检记录，禁止复供解锁")
+				return invalid("缺少锁池或洗消后的合格液位与余氯复检记录，禁止复供解锁")
 			}
 			return err
 		}
-		if passLog.SampledAt == nil || passLog.SampledAt.UTC().After(nowPlus1m) {
+		nowPlus1m := time.Now().UTC().Add(time.Minute)
+		if !latestLog.Passed {
+			return invalid("最新一条液位与余氯巡测记录不达标，禁止复供解锁")
+		}
+		if latestLog.SampledAt == nil || latestLog.SampledAt.IsZero() || latestLog.SampledAt.UTC().After(nowPlus1m) {
 			return invalid("复检记录采样时间无效，禁止复供解锁")
 		}
-		if tank.LastLockID > 0 && (passLog.ID <= tank.LastLockID || tank.LastLockAt == nil || !passLog.SampledAt.UTC().After(tank.LastLockAt.UTC())) {
+		if tank.LastLockID > 0 && latestLog.ID <= tank.LastLockID {
 			return invalid("复检记录不满足锁池后严格单调复检要求，禁止复供解锁")
 		}
-		if sameActor(approverUserID, passLog.OperatorUserID, approver, passLog.Operator) {
+		if !baselineAt.IsZero() && !latestLog.SampledAt.UTC().After(baselineAt) {
+			return invalid("复检记录采样时间必须晚于锁池及清洗消毒验收时间，禁止复供解锁")
+		}
+		if sameActor(approverUserID, latestLog.OperatorUserID, approver, latestLog.Operator) {
 			return invalid("双签审批人必须与最新合格复检操作人不同")
 		}
 

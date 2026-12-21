@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast, fmtT,
   Tabs, Card, Table, Stat, Tag, Btn, FilterBar, PlantSelect, Modal, Field, Input, Select, Area,
@@ -35,6 +35,7 @@ const fmtDec = (v, n = 2) => {
   const num = Number(v)
   return Number.isFinite(num) ? num.toFixed(n) : '0.00'
 }
+const parseReqNum = v => (String(v ?? '').trim() === '' ? NaN : Number(v))
 
 const emptyTank = (plantId = '') => ({
   plantId, tankCode: '', tankName: '', villageName: '', capacityM3: '200', minLevelM: '0.8', maxLevelM: '3.5',
@@ -85,6 +86,16 @@ export default function RuralTankChlorOps() {
   const defaultPlantId = plantId || String(plants[0]?.id || '')
   const refresh = () => setTick(n => n + 1)
   const close = () => setModal('')
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const fallback = String(plantId || plants[0]?.id || '')
+    if (!fallback) return
+    if (modal === 'tank' && !tankForm.plantId) setTankForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'chlor' && !logForm.plantId) setLogForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'clean' && !cleanForm.plantId) setCleanForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+    if (modal === 'restore' && !restoreForm.plantId) setRestoreForm(f => (f.plantId ? f : { ...f, plantId: fallback }))
+  }, [modal, plants, plantId, tankForm.plantId, logForm.plantId, cleanForm.plantId, restoreForm.plantId])
 
   const submitAndRefresh = async (fn, okMsg) => {
     const ok = await run(fn, okMsg)
@@ -211,11 +222,11 @@ export default function RuralTankChlorOps() {
   ]
 
   const submitTank = async () => {
-    const pid = Number(tankForm.plantId)
-    const cap = Number(tankForm.capacityM3)
-    const minL = Number(tankForm.minLevelM)
-    const maxL = Number(tankForm.maxLevelM)
-    if (!pid) { toast.err('请选择归属厂站'); return }
+    const pid = parseReqNum(tankForm.plantId)
+    const cap = parseReqNum(tankForm.capacityM3)
+    const minL = parseReqNum(tankForm.minLevelM)
+    const maxL = parseReqNum(tankForm.maxLevelM)
+    if (!Number.isFinite(pid) || pid <= 0) { toast.err('请选择归属厂站'); return }
     if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(minL) || minL <= 0 || !Number.isFinite(maxL) || maxL <= minL) {
       toast.err('请填写合法的容积及液位上下限（最高液位须大于最低液位）')
       return
@@ -235,12 +246,12 @@ export default function RuralTankChlorOps() {
   }
 
   const submitChlorLog = async () => {
-    const pid = Number(logForm.plantId)
-    const tid = Number(logForm.tankId)
-    const levelM = Number(logForm.levelM)
-    const residualClMgL = Number(logForm.residualClMgL)
-    const turbidityNtu = Number(logForm.turbidityNtu)
-    if (!pid || !tid) { toast.err('请选择归属厂站与高位水池'); return }
+    const pid = parseReqNum(logForm.plantId)
+    const tid = parseReqNum(logForm.tankId)
+    const levelM = parseReqNum(logForm.levelM)
+    const residualClMgL = parseReqNum(logForm.residualClMgL)
+    const turbidityNtu = parseReqNum(logForm.turbidityNtu)
+    if (!Number.isFinite(pid) || pid <= 0 || !Number.isFinite(tid) || tid <= 0) { toast.err('请选择归属厂站与高位水池'); return }
     if (!Number.isFinite(levelM) || levelM < 0 || !Number.isFinite(residualClMgL) || residualClMgL < 0 || !Number.isFinite(turbidityNtu) || turbidityNtu < 0) {
       toast.err('液位、游离余氯与浊度须为非负数值')
       return
@@ -373,7 +384,7 @@ export default function RuralTankChlorOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={tankForm.plantId} onChange={v => setTankForm(f => ({ ...f, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={tankForm.plantId} onChange={v => setTankForm(f => ({ ...f, plantId: v }))} />
             </Field>
             <Field label="水池编号" req>
               <Input value={tankForm.tankCode} onChange={v => setTankForm(f => ({ ...f, tankCode: v }))} placeholder="如 RT-TK-01" />
@@ -410,7 +421,7 @@ export default function RuralTankChlorOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={logForm.plantId} onChange={v => setLogForm(f => ({ ...f, plantId: v, tankId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={logForm.plantId} onChange={v => setLogForm(f => ({ ...f, plantId: v, tankId: '' }))} />
             </Field>
             <Field label="高位水池" req>
               <Select value={logForm.tankId} onChange={v => setLogForm(f => ({ ...f, tankId: v }))} all="请选择高位水池" options={plantTankOptions(logForm.plantId, 'active')} />
@@ -444,7 +455,7 @@ export default function RuralTankChlorOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={cleanForm.plantId} onChange={v => setCleanForm(f => ({ ...f, plantId: v, tankId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={cleanForm.plantId} onChange={v => setCleanForm(f => ({ ...f, plantId: v, tankId: '' }))} />
             </Field>
             <Field label="高位水池" req>
               <Select value={cleanForm.tankId} onChange={v => setCleanForm(f => ({ ...f, tankId: v }))} all="请选择高位水池" options={plantTankOptions(cleanForm.plantId, 'active')} />
@@ -475,7 +486,7 @@ export default function RuralTankChlorOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={restoreForm.plantId} onChange={v => setRestoreForm(f => ({ ...f, plantId: v, tankId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={restoreForm.plantId} onChange={v => setRestoreForm(f => ({ ...f, plantId: v, tankId: '' }))} />
             </Field>
             <Field label="待复供水池" req>
               <Select value={restoreForm.tankId} onChange={v => setRestoreForm(f => ({ ...f, tankId: v }))} all="请选择停泵锁池或清洗消毒中水池" options={plantTankOptions(restoreForm.plantId, 'restorable')} />

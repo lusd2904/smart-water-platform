@@ -631,4 +631,117 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 			t.Fatalf("non-idempotent demo data for %T: first=%d second=%d", m, counts1[i], c)
 		}
 	}
+
+	// 删厂替换后按真实厂站主键造单号，避免循环下标漂移撞 1062
+	if err := db.Exec("DELETE FROM plants WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO plants(id) VALUES (3)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after plant switch should succeed: %v", err)
+	}
+	var cntP3 int64
+	db.Model(&OpenApiApp{}).Where("app_code = ?", "OA-APP-P03A").Count(&cntP3)
+	if cntP3 != 1 {
+		t.Fatalf("expected OA-APP-P03A seeded, got %d", cntP3)
+	}
+}
+
+func TestPutReadbackIgnoresQueryPlantIdAuthOrderAndZeroUID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	db.Create(&model.User{Base: model.Base{ID: 81}, Username: "op81", Name: "申请上报员甲"})
+	db.Create(&model.User{Base: model.Base{ID: 82}, Username: "op82", Name: "双签审批员乙"})
+
+	app := seedApp(t, db, 1, "APP-PUT-Q", 500)
+	rot := ApiKeyRotation{
+		PlantID: 1, AppID: app.ID, RotateNo: "ROT-PUT-Q",
+		Reason: "应急轮换", Proposer: "申请上报员甲", ProposerUserID: 81,
+	}
+	if err := CreateKeyRotation(db, &rot); err != nil {
+		t.Fatal(err)
+	}
+	ev := ApiBreachEvent{
+		PlantID: 1, AppID: app.ID, BreachNo: "BRC-PUT-Q",
+		BreachType: BreachRateBurst, Detail: "突发超频",
+		Reporter: "申请上报员甲", ReporterUserID: 81,
+	}
+	if err := CreateBreachEvent(db, &ev); err != nil {
+		t.Fatal(err)
+	}
+
+	currentScope := &mw.Scope{UserID: 82, Role: "operator", PlantIDs: []uint{1}}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if currentScope != nil {
+			c.Set("sw.scope", currentScope)
+		}
+		c.Next()
+	})
+	Register(r.Group(""), db)
+
+	// 1. PUT 带非法 ?plantId=abc 时写后回读不得误返 400/403/404
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/key-rotations/%d/approve?plantId=abc", rot.ID), strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approve with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/breaches/%d/unfreeze?plantId=abc", ev.ID), strings.NewReader(`{"rectifyNote":"已限流整改完毕"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT unfreeze with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. 空范围写入即使路径参数非法或 JSON 损坏，也必须优先返回 403
+	currentScope = &mw.Scope{UserID: 82, Role: "operator", PlantIDs: []uint{}}
+	for _, tc := range []struct {
+		method string
+		url    string
+		body   string
+	}{
+		{http.MethodPost, "/apps", `{bad`},
+		{http.MethodPost, "/quotas", `{bad`},
+		{http.MethodPost, "/key-rotations", `{bad`},
+		{http.MethodPut, "/key-rotations/abc/approve", `{bad`},
+		{http.MethodPost, "/breaches", `{bad`},
+		{http.MethodPut, "/breaches/abc/unfreeze", `{bad`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope %s %s expected 403 first, got %d body=%s", tc.method, tc.url, w.Code, w.Body.String())
+		}
+	}
+
+	// 3. Engine 拒绝 uid == 0 且 sameActor 遇 0 fail-closed
+	if !sameActor(0, 82, "甲", "乙") || !sameActor(82, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed when either id is 0")
+	}
+	if err := ConsumeQuotaCall(db, &ApiQuotaCall{
+		PlantID: 1, AppID: app.ID, CallNo: "CALL-Z0", ApiPath: "/api/v1/x", CallCount: 1,
+		Operator: "操作员", OperatorUserID: 0,
+	}); err == nil {
+		t.Fatal("ConsumeQuotaCall with OperatorUserID=0 must fail")
+	}
+	if err := CreateKeyRotation(db, &ApiKeyRotation{
+		PlantID: 1, AppID: app.ID, RotateNo: "ROT-Z0", Reason: "原因",
+		Proposer: "申请人", ProposerUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateKeyRotation with ProposerUserID=0 must fail")
+	}
+	if err := CreateBreachEvent(db, &ApiBreachEvent{
+		PlantID: 1, AppID: app.ID, BreachNo: "BRC-Z0", BreachType: BreachRateBurst, Detail: "详情",
+		Reporter: "上报人", ReporterUserID: 0,
+	}); err == nil {
+		t.Fatal("CreateBreachEvent with ReporterUserID=0 must fail")
+	}
 }
