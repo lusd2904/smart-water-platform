@@ -125,7 +125,38 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/files?bizType=gb5749&bizId=1
 /api/biz/t45-mobile/field-targets
 /api/open/quality
-/api/open/t44/service-stats'
+/api/open/t44/service-stats
+/api/cockpit/panorama/business
+/api/cockpit/panorama/safety
+/api/cockpit/panorama/project
+/api/cockpit/panorama/governance
+/api/cockpit/sector/supply-deep
+/api/cockpit/sector/wwtp-deep
+/api/cockpit/sector/drainage-deep
+/api/cockpit/sector/hydro-deep
+/api/open/t58/sec-clean
+/api/biz/iot/dispatch-commands
+/api/biz/system/microservices
+/api/biz/t60-supply-model/overview
+/api/biz/t60-supply-model/dq/overview
+/api/biz/t60-cis-fin/overview
+/api/biz/t60-drain-mpc/gas
+/api/biz/t60-wwtp-mpc/mpc
+/api/biz/t60-hydro-model/three-line-runs
+/api/biz/t60-hydro-model/water-trades
+/api/biz/t60-rural-county/service-areas
+/api/biz/t60-treasury/accounts
+/api/biz/t60-hazchem/lots
+/api/biz/t60-compliance/summary
+/api/biz/t60-data-asset/assets
+/api/biz/t60-openapi/consumers
+/api/biz/t60-ai-ops/models
+/api/biz/t61-supply-deep/raw
+/api/biz/t61-supply-deep/dma
+/api/biz/t61-eam-pro/cbm
+/api/biz/t61-eam-pro/bids
+/api/biz/t61-site-hse/projects
+/api/biz/t61-site-hse/assessments'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

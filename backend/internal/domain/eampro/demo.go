@@ -6,25 +6,12 @@ func EnsureSchema(db *gorm.DB) error {
 	if db == nil {
 		return gorm.ErrInvalidDB
 	}
-	if !db.Migrator().HasTable("plants") {
-		return nil
-	}
-	var ids []uint
-	if err := db.Raw("SELECT id FROM plants ORDER BY id LIMIT 4").Scan(&ids).Error; err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		return nil
-	}
 	return db.AutoMigrate(&CbmRecord{}, &SpareStock{}, &VMISettlement{}, &Supplier{}, &Bid{}, &LCCRecord{}, &ScrapApproval{})
 }
 func PolishDemoData(db *gorm.DB) error {
 	if db == nil {
 		return gorm.ErrInvalidDB
 	}
-	if err := EnsureSchema(db); err != nil {
-		return err
-	}
 	if !db.Migrator().HasTable("plants") {
 		return nil
 	}
@@ -34,6 +21,9 @@ func PolishDemoData(db *gorm.DB) error {
 	}
 	if len(ids) == 0 {
 		return nil
+	}
+	if err := EnsureSchema(db); err != nil {
+		return err
 	}
 	for _, id := range ids {
 		var n int64

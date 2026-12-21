@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"swplatform/internal/ai"
 	"swplatform/internal/middleware"
 	"swplatform/internal/testutil"
 )
@@ -106,6 +109,26 @@ func TestT58EnterpriseAskMissingTablesAndPlantScope(t *testing.T) {
 	for _, row := range r.Rows {
 		if strings.Contains(row["指标"].(string), "预算") && row["数值"].(float64) != 0 {
 			t.Fatalf("PlantIDs scope leaked: %+v", row)
+		}
+	}
+}
+
+func TestT58EnterpriseAskAllFollowUpsMatched(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &H{DB: nil, AI: &ai.Engine{}}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Set("sw.scope", &middleware.Scope{PlantIDs: []uint{1}})
+	topics := []string{"budget", "carbon", "permit", "cis", "ppp", "hse", "wwtp", "supply", "hydro", "platform"}
+	for _, topic := range topics {
+		fups := t58AiFollowUps(topic)
+		if len(fups) == 0 {
+			t.Fatalf("topic %s has no follow-ups", topic)
+		}
+		for _, q := range fups {
+			if _, matched := h.aiTryEnterpriseAsk(c, q); !matched {
+				t.Fatalf("topic %s follow-up %q failed to match any enterprise topic", topic, q)
+			}
 		}
 	}
 }

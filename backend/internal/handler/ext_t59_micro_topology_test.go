@@ -16,6 +16,8 @@ import (
 
 func t59MicroRouter(t *testing.T, menus string) (*gin.Engine, string) {
 	t.Helper()
+	mw.SetCache(nil)
+	t.Cleanup(func() { mw.SetCache(nil) })
 	db := testutil.OpenMemorySQLite(t)
 	fx := testutil.SeedBasicFixture(t, db)
 	role := model.Role{Code: "t59_reader", Name: "拓扑测试角色"}

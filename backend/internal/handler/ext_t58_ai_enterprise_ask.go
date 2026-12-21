@@ -42,17 +42,17 @@ func (h *H) aiTryEnterpriseAsk(c *gin.Context, msg string) (gin.H, bool) {
 		topic = "permit"
 	case strings.Contains(s, "CIS营收") || strings.Contains(s, "应收账龄催收") || strings.Contains(s, "大表强检"):
 		topic = "cis"
-	case strings.Contains(s, "PPP特许经营") || strings.Contains(s, "集团合同防超付") || strings.Contains(s, "保底调价"):
+	case strings.Contains(s, "PPP特许经营") || strings.Contains(s, "集团合同防超付") || strings.Contains(s, "保底调价") || strings.Contains(s, "集团合同") || strings.Contains(s, "防超付"):
 		topic = "ppp"
 	case strings.Contains(s, "红线阻塞") || strings.Contains(s, "八大作业票") || strings.Contains(s, "四色风险点") || strings.Contains(s, "电气两票执行"):
 		topic = "hse"
-	case strings.Contains(s, "生化镜检") || strings.Contains(s, "膜系统TMP") || strings.Contains(s, "工业废水加价") || strings.Contains(s, "再生水回用供水量"):
+	case strings.Contains(s, "生化镜检") || strings.Contains(s, "膜系统TMP") || strings.Contains(s, "工业废水加价") || strings.Contains(s, "再生水回用供水量") || strings.Contains(s, "工业废水超标加价") || strings.Contains(s, "待CIP") || strings.Contains(s, "再生水回用量"):
 		topic = "wwtp"
-	case strings.Contains(s, "反冲洗") || strings.Contains(s, "消毒CT") || strings.Contains(s, "GB5749全分析") || strings.Contains(s, "爆管仿真最大"):
+	case strings.Contains(s, "反冲洗") || strings.Contains(s, "消毒CT") || strings.Contains(s, "GB5749全分析") || strings.Contains(s, "爆管仿真最大") || strings.Contains(s, "二供洗消") || strings.Contains(s, "爆管仿真"):
 		topic = "supply"
-	case strings.Contains(s, "大坝渗压位移") || strings.Contains(s, "水库群联合调度") || strings.Contains(s, "灌区配水完成率"):
+	case strings.Contains(s, "大坝渗压位移") || strings.Contains(s, "水库群联合调度") || strings.Contains(s, "灌区配水完成率") || strings.Contains(s, "大坝测点") || strings.Contains(s, "联合调度") || strings.Contains(s, "生态流量"):
 		topic = "hydro"
-	case strings.Contains(s, "物理数仓表行数") || strings.Contains(s, "最近ELT汇算") || strings.Contains(s, "质量评分均值") || strings.Contains(s, "SQL迁移版本"):
+	case strings.Contains(s, "物理数仓表行数") || strings.Contains(s, "最近ELT汇算") || strings.Contains(s, "质量评分均值") || strings.Contains(s, "SQL迁移版本") || strings.Contains(s, "最近ELT") || strings.Contains(s, "数据质量评分") || strings.Contains(s, "物理数仓"):
 		topic = "platform"
 	default:
 		return nil, false
@@ -76,7 +76,7 @@ func (h *H) t58AiAggregate(topic string, sc *mw.Scope) *dsl.Result {
 	q := dsl.Query{GroupBy: "none", Chart: "bar", Title: map[string]string{"budget": "全面预算执行与吨水全成本", "carbon": "双碳与ESG", "permit": "排污许可与监管上报", "cis": "供水CIS营收与强检", "ppp": "PPP与集团合同", "hse": "安全风险与作业票", "wwtp": "污水深度处理与再生水", "supply": "供水消毒与爆管仿真", "hydro": "大坝监测与联合调度", "platform": "数据中台运行摘要"}[topic]}
 	rows := []map[string]any{}
 	add := func(label, unit, dimension string, value float64) {
-		rows = append(rows, map[string]any{"指标": label, "数值": value, "单位": unit, "维度": dimension})
+		rows = append(rows, map[string]any{"指标": label, "数值": httputil.Round2(value), "单位": unit, "维度": dimension})
 	}
 	// 聚合 SQL 只使用已核对的实体字段；Scoped tables always use fail-closed plant filtering.
 	var agg struct {
