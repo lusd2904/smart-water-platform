@@ -41,20 +41,22 @@ func (LeveePatrol) TableName() string { return "t77_lv_patrols" }
 // LeveeHazard 险情处置与闭环复核销警单。
 type LeveeHazard struct {
 	model.Base
-	PlantID        uint       `gorm:"index" json:"plantId"`
-	SectionID      uint       `gorm:"index" json:"sectionId"`
-	PatrolID       uint       `gorm:"index" json:"patrolId"`
-	HazardNo       string     `gorm:"size:64;uniqueIndex" json:"hazardNo"`
-	DefectType     string     `gorm:"size:16" json:"defectType"`
-	Severity       string     `gorm:"size:16;index" json:"severity"` // 黄警/橙警/红警
-	MeasureDesc    string     `gorm:"type:text" json:"measureDesc"`
-	Creator        string     `gorm:"size:64" json:"creator"`
-	CreatorUserID  uint       `gorm:"index" json:"creatorUserId"`
-	Reviewer       string     `gorm:"size:64" json:"reviewer"`
-	ReviewerUserID uint       `gorm:"index" json:"reviewerUserId"`
-	Status         string     `gorm:"size:24;index" json:"status"` // 处置中/待复核销警/已销警
-	SubmittedAt    *time.Time `json:"submittedAt"`
-	ClosedAt       *time.Time `json:"closedAt"`
+	PlantID         uint       `gorm:"index" json:"plantId"`
+	SectionID       uint       `gorm:"index" json:"sectionId"`
+	PatrolID        uint       `gorm:"index" json:"patrolId"`
+	HazardNo        string     `gorm:"size:64;uniqueIndex" json:"hazardNo"`
+	DefectType      string     `gorm:"size:16" json:"defectType"`
+	Severity        string     `gorm:"size:16;index" json:"severity"` // 黄警/橙警/红警
+	MeasureDesc     string     `gorm:"type:text" json:"measureDesc"`
+	Creator         string     `gorm:"size:64" json:"creator"`
+	CreatorUserID   uint       `gorm:"index" json:"creatorUserId"`
+	Submitter       string     `gorm:"size:64" json:"submitter"`
+	SubmitterUserID uint       `gorm:"index" json:"submitterUserId"`
+	Reviewer        string     `gorm:"size:64" json:"reviewer"`
+	ReviewerUserID  uint       `gorm:"index" json:"reviewerUserId"`
+	Status          string     `gorm:"size:24;index" json:"status"` // 处置中/待复核销警/已销警
+	SubmittedAt     *time.Time `json:"submittedAt"`
+	ClosedAt        *time.Time `json:"closedAt"`
 }
 
 func (LeveeHazard) TableName() string { return "t77_lv_hazards" }

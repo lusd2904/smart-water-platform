@@ -142,6 +142,8 @@ func fail(c *gin.Context, e error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(e, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isUniqueConstraintErr(e) {
+		code, msg = http.StatusConflict, "数据编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -179,13 +181,14 @@ func (h *Handler) rectifies(c *gin.Context)   { list[MisconnectRectify](h, c, &M
 func (h *Handler) rechecks(c *gin.Context)    { list[MisconnectRecheck](h, c, &MisconnectRecheck{}) }
 func (h *Handler) protections(c *gin.Context) { list[ThirdPartyProtect](h, c, &ThirdPartyProtect{}) }
 
-// reload 在当前授权范围内回读最新记录。
-func reload[T any](h *Handler, c *gin.Context, m any, id uint) {
-	q, e := h.query(c, m)
-	var out T
-	if e == nil {
-		e = q.First(&out, id).Error
+// reload 直接基于已鉴权厂站范围回读最新记录，不解析 URL query 参数。
+func reload[T any](h *Handler, c *gin.Context, m any, id uint, ids []uint) {
+	if len(ids) == 0 {
+		fail(c, forbidden())
+		return
 	}
+	var out T
+	e := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids).First(&out, id).Error
 	if e != nil {
 		fail(c, e)
 		return
@@ -254,11 +257,12 @@ func (h *Handler) finishRectify(c *gin.Context) {
 	if _, _, ok := h.guard(c, 0); !ok {
 		return
 	}
-	if e = finishRectify(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), time.Now()); e != nil {
+	ids := h.plantIDs(c)
+	if e = finishRectify(h.DB.WithContext(c.Request.Context()), id, ids, time.Now()); e != nil {
 		fail(c, e)
 		return
 	}
-	reload[MisconnectRectify](h, c, &MisconnectRectify{}, id)
+	reload[MisconnectRectify](h, c, &MisconnectRectify{}, id, ids)
 }
 func (h *Handler) createRecheck(c *gin.Context) {
 	var in recheckIn
@@ -288,11 +292,12 @@ func (h *Handler) closeRecheck(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if e = closeRecheck(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); e != nil {
+	ids := h.plantIDs(c)
+	if e = closeRecheck(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); e != nil {
 		fail(c, e)
 		return
 	}
-	reload[MisconnectRecheck](h, c, &MisconnectRecheck{}, id)
+	reload[MisconnectRecheck](h, c, &MisconnectRecheck{}, id, ids)
 }
 func (h *Handler) createProtection(c *gin.Context) {
 	var in protectionIn
@@ -319,16 +324,21 @@ func (h *Handler) briefProtection(c *gin.Context) {
 	if _, _, ok := h.guard(c, 0); !ok {
 		return
 	}
-	if e = briefProtection(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c)); e != nil {
+	ids := h.plantIDs(c)
+	if e = briefProtection(h.DB.WithContext(c.Request.Context()), id, ids); e != nil {
 		fail(c, e)
 		return
 	}
-	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id)
+	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id, ids)
 }
 func (h *Handler) monitorProtection(c *gin.Context) {
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
+		return
+	}
+	uid, name, ok := h.guard(c, 0)
+	if !ok {
 		return
 	}
 	var in monitorIn
@@ -339,14 +349,12 @@ func (h *Handler) monitorProtection(c *gin.Context) {
 		fail(c, invalid("沉降监测值不能为空"))
 		return
 	}
-	if _, _, ok := h.guard(c, 0); !ok {
-		return
-	}
-	if e = monitorProtection(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), *in.SettlementMm, time.Now()); e != nil {
+	ids := h.plantIDs(c)
+	if e = monitorProtection(h.DB.WithContext(c.Request.Context()), id, ids, *in.SettlementMm, name, uid, time.Now()); e != nil {
 		fail(c, e)
 		return
 	}
-	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id)
+	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id, ids)
 }
 func (h *Handler) resumeProtection(c *gin.Context) {
 	id, e := parseID(c)
@@ -358,9 +366,10 @@ func (h *Handler) resumeProtection(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if e = resumeProtection(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid); e != nil {
+	ids := h.plantIDs(c)
+	if e = resumeProtection(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
-	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id)
+	reload[ThirdPartyProtect](h, c, &ThirdPartyProtect{}, id, ids)
 }

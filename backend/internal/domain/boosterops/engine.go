@@ -1,6 +1,7 @@
 package boosterops
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -22,6 +23,17 @@ func (e requestError) Error() string { return e.message }
 func invalid(s string) error         { return requestError{code: 400, message: s} }
 func forbidden(s string) error       { return requestError{code: 403, message: s} }
 func finite(v float64) bool          { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+func isUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "unique") || strings.Contains(s, "duplicate")
+}
 
 func sameActor(id, other uint, name, otherName string) bool {
 	if id > 0 && other > 0 && id == other {
@@ -386,6 +398,9 @@ func ApproveFreqPlan(db *gorm.DB, id uint, plantIDs []uint, approver string, act
 		}
 		if room.Status == "已锁停" {
 			return invalid("已锁停泵房禁止启用错峰变频节能方案")
+		}
+		if room.BackflowDueAt != nil && (room.BackflowDueAt.Before(time.Now()) || room.BackflowDueAt.Before(at)) {
+			return invalid("该泵房倒流防止器年检已超期，禁止启用错峰变频节能方案")
 		}
 
 		res := httputil.ApplyPlantScope(tx.Model(&FreqSavePlan{}), "plant_id", plantIDs).

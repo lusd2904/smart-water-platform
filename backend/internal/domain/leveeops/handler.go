@@ -2,6 +2,7 @@ package leveeops
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -94,6 +95,8 @@ func fail(c *gin.Context, e error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(e, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isUniqueConstraintErr(e) {
+		code, msg = http.StatusConflict, "数据编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -128,11 +131,20 @@ func (h *Handler) list(c *gin.Context, m, out any) {
 	}
 	resp.OK(c, gin.H{"list": out})
 }
-func (h *Handler) sections(c *gin.Context) { var x []LeveeSection; h.list(c, &LeveeSection{}, &x) }
-func (h *Handler) patrols(c *gin.Context)  { var x []LeveePatrol; h.list(c, &LeveePatrol{}, &x) }
-func (h *Handler) hazards(c *gin.Context)  { var x []LeveeHazard; h.list(c, &LeveeHazard{}, &x) }
+func (h *Handler) sections(c *gin.Context) {
+	x := make([]LeveeSection, 0)
+	h.list(c, &LeveeSection{}, &x)
+}
+func (h *Handler) patrols(c *gin.Context) {
+	x := make([]LeveePatrol, 0)
+	h.list(c, &LeveePatrol{}, &x)
+}
+func (h *Handler) hazards(c *gin.Context) {
+	x := make([]LeveeHazard, 0)
+	h.list(c, &LeveeHazard{}, &x)
+}
 func (h *Handler) materials(c *gin.Context) {
-	var x []FloodMaterial
+	x := make([]FloodMaterial, 0)
 	h.list(c, &FloodMaterial{}, &x)
 }
 
@@ -207,15 +219,30 @@ func (h *Handler) submitHazard(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var body struct {
 		MeasureDesc string `json:"measureDesc"`
 	}
-	_ = c.ShouldBindJSON(&body)
-	if e = submitHazard(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), body.MeasureDesc); e != nil {
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, invalid("请求参数格式错误"))
+			return
+		}
+	}
+	uid, name := h.actor(c)
+	if name == "" || uid == 0 {
+		fail(c, invalid("无法识别处置提交人"))
+		return
+	}
+	if e = submitHazard(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, body.MeasureDesc); e != nil {
 		fail(c, e)
 		return
 	}
-	h.respondOne(c, &LeveeHazard{}, id)
+	h.respondOne(c, &LeveeHazard{}, id, ids)
 }
 
 func (h *Handler) closeHazard(c *gin.Context) {
@@ -224,12 +251,17 @@ func (h *Handler) closeHazard(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
-	if e = closeHazard(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid); e != nil {
+	if e = closeHazard(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
-	h.respondOne(c, &LeveeHazard{}, id)
+	h.respondOne(c, &LeveeHazard{}, id, ids)
 }
 
 func (h *Handler) createMaterial(c *gin.Context) {
@@ -256,6 +288,11 @@ func (h *Handler) dispatchMaterial(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var body struct {
 		Qty        float64 `json:"qty"`
 		DispatchNo string  `json:"dispatchNo"`
@@ -264,17 +301,22 @@ func (h *Handler) dispatchMaterial(c *gin.Context) {
 		return
 	}
 	_, name := h.actor(c)
-	if e = dispatchMaterial(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), body.Qty, body.DispatchNo, name); e != nil {
+	if e = dispatchMaterial(h.DB.WithContext(c.Request.Context()), id, ids, body.Qty, body.DispatchNo, name); e != nil {
 		fail(c, e)
 		return
 	}
-	h.respondOne(c, &FloodMaterial{}, id)
+	h.respondOne(c, &FloodMaterial{}, id, ids)
 }
 
 func (h *Handler) restockMaterial(c *gin.Context) {
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
+		return
+	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	var body struct {
@@ -284,20 +326,21 @@ func (h *Handler) restockMaterial(c *gin.Context) {
 		return
 	}
 	_, name := h.actor(c)
-	if e = restockMaterial(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), body.Qty, name); e != nil {
+	if e = restockMaterial(h.DB.WithContext(c.Request.Context()), id, ids, body.Qty, name); e != nil {
 		fail(c, e)
 		return
 	}
-	h.respondOne(c, &FloodMaterial{}, id)
+	h.respondOne(c, &FloodMaterial{}, id, ids)
 }
 
-// respondOne 在厂站范围内回读单条记录。
-func (h *Handler) respondOne(c *gin.Context, m any, id uint) {
-	q, e := h.query(c, m)
-	if e != nil {
-		fail(c, e)
+// respondOne 直接基于已鉴权厂站范围回读单条记录，不解析 URL query 参数。
+func (h *Handler) respondOne(c *gin.Context, m any, id uint, ids []uint) {
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
+	q := plantQuery(h.DB.WithContext(c.Request.Context()), m, ids)
+	var e error
 	switch v := m.(type) {
 	case *LeveeHazard:
 		var x LeveeHazard

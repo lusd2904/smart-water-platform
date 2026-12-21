@@ -148,7 +148,7 @@ func TestFutureTimestampsRejected(t *testing.T) {
 	if e := createProtection(db, &pr, onlyPlant1); e != nil {
 		t.Fatal(e)
 	}
-	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, future); e == nil {
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, "Mon", 7, future); e == nil {
 		t.Fatal("未来监测时间被接受")
 	}
 }
@@ -258,11 +258,12 @@ func TestProtectionBriefLimitAndDoubleSignResume(t *testing.T) {
 		t.Fatalf("初始状态被伪造: %+v", x)
 	}
 	// 未交底监测：自动停工。
-	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, time.Now()); e != nil {
+	t1 := time.Now().Add(-3 * time.Minute)
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, "MonA", 7, t1); e != nil {
 		t.Fatal(e)
 	}
-	if x := load(); x.Status != ProtStopped || x.UpdatedCheckAt == nil {
-		t.Fatalf("未交底未停工: %s", x.Status)
+	if x := load(); x.Status != ProtStopped || x.UpdatedCheckAt == nil || x.LastStopAt == nil {
+		t.Fatalf("未交底未停工: %+v", x)
 	}
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "Bob", 9); e == nil {
 		t.Fatal("未交底复工被接受")
@@ -276,11 +277,26 @@ func TestProtectionBriefLimitAndDoubleSignResume(t *testing.T) {
 	if x := load(); !x.Briefed || x.Status != ProtStopped {
 		t.Fatalf("交底后状态 %s", x.Status)
 	}
+	// 停工后未提交晚于停工时间的新合规沉降监测，禁止复工。
+	if e := resumeProtection(db, pr.ID, onlyPlant1, "Bob", 9); e == nil {
+		t.Fatal("停工后未重新监测即复工被接受")
+	}
+	// 提交晚于停工时间的合规沉降监测（监测人 MonA / 7）。
+	t2 := time.Now().Add(-2 * time.Minute)
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, "MonA", 7, t2); e != nil {
+		t.Fatal(e)
+	}
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "carol", 8); e == nil {
 		t.Fatal("登记人同名复工被接受")
 	}
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "Zed", 3); e == nil {
 		t.Fatal("登记人同ID复工被接受")
+	}
+	if e := resumeProtection(db, pr.ID, onlyPlant1, " mona ", 8); e == nil {
+		t.Fatal("最新监测人同名复工被接受")
+	}
+	if e := resumeProtection(db, pr.ID, onlyPlant1, "Zed", 7); e == nil {
+		t.Fatal("最新监测人同ID复工被接受")
 	}
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "Bob", 0); e == nil {
 		t.Fatal("无ID复工被接受")
@@ -292,7 +308,8 @@ func TestProtectionBriefLimitAndDoubleSignResume(t *testing.T) {
 		t.Fatalf("复工结果异常 %+v", x)
 	}
 	// 超限再次停工并清除签批；超限期间禁止复工。
-	if e := monitorProtection(db, pr.ID, onlyPlant1, 31, time.Now()); e != nil {
+	t3 := time.Now().Add(-90 * time.Second)
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 31, "MonB", 11, t3); e != nil {
 		t.Fatal(e)
 	}
 	if x := load(); x.Status != ProtStopped || x.ResumeApprover != "" || x.ResumeApproverUserID != 0 {
@@ -301,17 +318,21 @@ func TestProtectionBriefLimitAndDoubleSignResume(t *testing.T) {
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "Dave", 10); e == nil {
 		t.Fatal("超限复工被接受")
 	}
-	if e := monitorProtection(db, pr.ID, onlyPlant1, 12, time.Now()); e != nil {
+	t4 := time.Now().Add(-30 * time.Second)
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 12, "MonB", 11, t4); e != nil {
 		t.Fatal(e)
 	}
 	if x := load(); x.Status != ProtStopped {
 		t.Fatalf("回落后应仍需双签复工，实际 %s", x.Status)
 	}
+	if e := resumeProtection(db, pr.ID, onlyPlant1, "MonB", 11); e == nil {
+		t.Fatal("自报回落沉降自批复工被接受")
+	}
 	if e := resumeProtection(db, pr.ID, onlyPlant1, "Dave", 10); e != nil {
 		t.Fatal(e)
 	}
 	for _, v := range []float64{-1, math.NaN(), math.Inf(1)} {
-		if e := monitorProtection(db, pr.ID, onlyPlant1, v, time.Now()); e == nil {
+		if e := monitorProtection(db, pr.ID, onlyPlant1, v, "MonB", 11, time.Now()); e == nil {
 			t.Fatalf("非法监测值 %v 被接受", v)
 		}
 	}
@@ -328,7 +349,7 @@ func TestProtectionBriefLimitAndDoubleSignResume(t *testing.T) {
 		t.Fatal(e)
 	}
 	_ = briefProtection(db, ok.ID, onlyPlant1)
-	_ = monitorProtection(db, ok.ID, onlyPlant1, 29.9, time.Now())
+	_ = monitorProtection(db, ok.ID, onlyPlant1, 29.9, "MonC", 12, time.Now())
 	var x ThirdPartyProtect
 	_ = db.First(&x, ok.ID).Error
 	if x.Status != ProtControl {
@@ -347,10 +368,13 @@ func TestConcurrentCloseAndResume(t *testing.T) {
 	if e := createProtection(db, &pr, onlyPlant1); e != nil {
 		t.Fatal(e)
 	}
-	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, time.Now()); e != nil {
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, "MonA", 7, time.Now().Add(-2*time.Minute)); e != nil {
 		t.Fatal(e)
 	}
 	_ = briefProtection(db, pr.ID, onlyPlant1)
+	if e := monitorProtection(db, pr.ID, onlyPlant1, 1, "MonA", 7, time.Now().Add(-time.Minute)); e != nil {
+		t.Fatal(e)
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	closed, resumed := 0, 0
@@ -382,11 +406,12 @@ func TestConcurrentCloseAndResume(t *testing.T) {
 	if e := createProtection(db, &pr2, onlyPlant1); e != nil {
 		t.Fatal(e)
 	}
-	_ = monitorProtection(db, pr2.ID, onlyPlant1, 1, time.Now())
+	_ = monitorProtection(db, pr2.ID, onlyPlant1, 1, "MonA", 7, time.Now().Add(-2*time.Minute))
 	_ = briefProtection(db, pr2.ID, onlyPlant1)
+	_ = monitorProtection(db, pr2.ID, onlyPlant1, 1, "MonA", 7, time.Now().Add(-time.Minute))
 	wg.Add(2)
 	go func() { defer wg.Done(); _ = resumeProtection(db, pr2.ID, onlyPlant1, "Bob", 9) }()
-	go func() { defer wg.Done(); _ = monitorProtection(db, pr2.ID, onlyPlant1, 50, time.Now()) }()
+	go func() { defer wg.Done(); _ = monitorProtection(db, pr2.ID, onlyPlant1, 50, "MonB", 8, time.Now()) }()
 	wg.Wait()
 	var x ThirdPartyProtect
 	_ = db.First(&x, pr2.ID).Error
@@ -485,3 +510,107 @@ func TestDemoIdempotent(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestT77AuditRegressions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if e := db.AutoMigrate(&model.User{}); e != nil {
+		t.Fatal(e)
+	}
+	for _, u := range []model.User{
+		{Base: model.Base{ID: 501}, Username: "u501", Name: "登记甲"},
+		{Base: model.Base{ID: 502}, Username: "u502", Name: "监测乙"},
+		{Base: model.Base{ID: 503}, Username: "u503", Name: "审批丙"},
+	} {
+		if e := db.Create(&u).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	mkRouter := func(uid uint) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("sw.scope", &mw.Scope{UserID: uid, Role: "operator", PlantIDs: []uint{1}})
+		})
+		Register(r.Group("/m"), db)
+		return r
+	}
+	r1, r2, r3 := mkRouter(501), mkRouter(502), mkRouter(503)
+	call := func(r *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/m"+path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. 唯一键冲突返回 409
+	if w := call(r1, http.MethodPost, "/points", `{"plantId":1,"pointCode":"MC-409","location":"路口","mixType":"污入雨","severity":"一般","sourceUnit":"单位"}`); w.Code != 200 {
+		t.Fatalf("创建点位失败: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(r1, http.MethodPost, "/points", `{"plantId":1,"pointCode":"MC-409","location":"路口","mixType":"污入雨","severity":"一般","sourceUnit":"单位"}`); w.Code != http.StatusConflict {
+		t.Fatalf("重复点位编号期望 409，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. PUT 回读严禁解析 ?plantId=abc，且拦截自报沉降自批复工
+	if w := call(r1, http.MethodPost, "/protections", `{"plantId":1,"projectCode":"PR-QRY","projectName":"基坑","pipeZone":"DN800","limitMm":30}`); w.Code != 200 {
+		t.Fatalf("创建施工项目失败: %d %s", w.Code, w.Body.String())
+	}
+	var pr ThirdPartyProtect
+	db.Where("project_code = ?", "PR-QRY").First(&pr)
+	if w := call(r2, http.MethodPut, "/protections/"+strconv.Itoa(int(pr.ID))+"/monitor?plantId=abc", `{"settlementMm":5}`); w.Code != 200 {
+		t.Fatalf("monitorProtection 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	if w := call(r1, http.MethodPut, "/protections/"+strconv.Itoa(int(pr.ID))+"/brief?plantId=abc", `{}`); w.Code != 200 {
+		t.Fatalf("briefProtection 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	time.Sleep(5 * time.Millisecond)
+	if w := call(r2, http.MethodPut, "/protections/"+strconv.Itoa(int(pr.ID))+"/monitor?plantId=abc", `{"settlementMm":10}`); w.Code != 200 {
+		t.Fatalf("合规复测带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	if w := call(r2, http.MethodPut, "/protections/"+strconv.Itoa(int(pr.ID))+"/resume?plantId=abc", `{}`); w.Code != 400 {
+		t.Fatalf("自报沉降自批复工期望 400，实际 %d %s", w.Code, w.Body.String())
+	}
+	if w := call(r3, http.MethodPut, "/protections/"+strconv.Itoa(int(pr.ID))+"/resume?plantId=abc", `{}`); w.Code != 200 {
+		t.Fatalf("异人复工带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. finishRectify 与 closeRecheck 带 ?plantId=abc 回读成功，且与 createRecheck 同锁序并发无死锁
+	p, r := seedFlow(t, db, "LOCKORD")
+	rc := recheckAt(p, r, "RC-LOCKORD-1", true, time.Minute)
+	if e := createRecheck(db, &rc, onlyPlant1); e != nil {
+		t.Fatal(e)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		dup := recheckAt(p, r, "RC-LOCKORD-2", false, 30*time.Second)
+		_ = createRecheck(db, &dup, onlyPlant1)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = closeRecheck(db, rc.ID, onlyPlant1, "审批丙", 503, time.Now())
+	}()
+	wg.Wait()
+
+	p2 := MisconnectPoint{PlantID: 1, PointCode: "P-QRY2", Location: "位置", MixType: "污入雨", Severity: "一般", SourceUnit: "单位", FoundAt: ptrTime(time.Now().Add(-2 * time.Hour)), Reporter: "登记甲", ReporterUserID: 501}
+	if e := createPoint(db, &p2, onlyPlant1); e != nil {
+		t.Fatal(e)
+	}
+	rf2 := MisconnectRectify{PlantID: 1, PointID: p2.ID, OrderNo: "R-QRY2", PlanDesc: "方案", Contractor: "施工队", Creator: "登记甲", CreatorUserID: 501}
+	if e := createRectify(db, &rf2, onlyPlant1); e != nil {
+		t.Fatal(e)
+	}
+	if w := call(r1, http.MethodPut, "/rectifies/"+strconv.Itoa(int(rf2.ID))+"/finish?plantId=abc", `{}`); w.Code != 200 {
+		t.Fatalf("finishRectify 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	rc2 := recheckAt(p2, rf2, "RC-QRY2", true, time.Minute)
+	if e := createRecheck(db, &rc2, onlyPlant1); e != nil {
+		t.Fatal(e)
+	}
+	if w := call(r3, http.MethodPut, "/rechecks/"+strconv.Itoa(int(rc2.ID))+"/close?plantId=abc", `{}`); w.Code != 200 {
+		t.Fatalf("closeRecheck 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

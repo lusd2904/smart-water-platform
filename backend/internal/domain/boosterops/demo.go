@@ -2,6 +2,7 @@ package boosterops
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -25,7 +26,7 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		now := time.Now()
 		for i, p := range plants {
-			code := []string{"BP-RM-001", "BP-RM-002"}[i]
+			code := fmt.Sprintf("BP-RM-P%d-%03d", p.ID, i+1)
 			roomSeed := BoosterRoom{
 				PlantID:           p.ID,
 				RoomCode:          code,
@@ -37,7 +38,7 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:            []string{"运行中", "已锁停"}[i],
 			}
 			var room BoosterRoom
-			if err := tx.Unscoped().Where("plant_id = ? AND room_code = ?", p.ID, code).Attrs(roomSeed).FirstOrCreate(&room).Error; err != nil {
+			if err := tx.Unscoped().Where("room_code = ?", code).Attrs(roomSeed).FirstOrCreate(&room).Error; err != nil {
 				return err
 			}
 
@@ -57,7 +58,7 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:         []string{"超基准红牌", "正常"}[i],
 			}
 			var energyLog BoosterEnergyLog
-			if err := tx.Unscoped().Where("plant_id = ? AND log_no = ?", p.ID, logNo).Attrs(logSeed).FirstOrCreate(&energyLog).Error; err != nil {
+			if err := tx.Unscoped().Where("log_no = ?", logNo).Attrs(logSeed).FirstOrCreate(&energyLog).Error; err != nil {
 				return err
 			}
 
@@ -74,7 +75,7 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:           []string{"合格", "不合格锁停"}[i],
 			}
 			var bfTest BackflowTest
-			if err := tx.Unscoped().Where("plant_id = ? AND test_no = ?", p.ID, testNo).Attrs(testSeed).FirstOrCreate(&bfTest).Error; err != nil {
+			if err := tx.Unscoped().Where("test_no = ?", testNo).Attrs(testSeed).FirstOrCreate(&bfTest).Error; err != nil {
 				return err
 			}
 
@@ -92,7 +93,7 @@ func PolishDemoData(db *gorm.DB) error {
 					Status:           "合格",
 				}
 				var retest BackflowTest
-				if err := tx.Unscoped().Where("plant_id = ? AND test_no = ?", p.ID, retestNo).Attrs(retestSeed).FirstOrCreate(&retest).Error; err != nil {
+				if err := tx.Unscoped().Where("test_no = ?", retestNo).Attrs(retestSeed).FirstOrCreate(&retest).Error; err != nil {
 					return err
 				}
 			}
@@ -111,7 +112,7 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:            "待批准",
 			}
 			var plan FreqSavePlan
-			if err := tx.Unscoped().Where("plant_id = ? AND plan_no = ?", p.ID, planNo).Attrs(planSeed).FirstOrCreate(&plan).Error; err != nil {
+			if err := tx.Unscoped().Where("plan_no = ?", planNo).Attrs(planSeed).FirstOrCreate(&plan).Error; err != nil {
 				return err
 			}
 		}

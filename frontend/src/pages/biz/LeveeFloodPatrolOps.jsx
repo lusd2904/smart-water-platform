@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Btn, Field, Input, Area, Select, Modal, Tag } from './kit'
+import { biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Btn, Field, Input, Area, Select, Modal, Tag, fmtT, toast } from './kit'
 
 const API = '/t77-levee-ops'
 const tabs = [{ k: 'sections', n: '险工险段台账' }, { k: 'patrols', n: '汛期巡堤查险' }, { k: 'hazards', n: '险情闭环销警' }, { k: 'materials', n: '抢险物料调运' }]
@@ -11,8 +11,21 @@ const riskLevels = ['一般', '重点', '极高']
 const defects = ['无异常', '渗漏', '管涌', '滑坡', '漫溢']
 const show = v => (v == null || v === '' ? '—' : v)
 const stateTag = s => <Tag c={stateColor[s] || 'gray'}>{stateName[s] || '其他状态'}</Tag>
-const fmtTime = v => (v ? String(v).slice(0, 16).replace('T', ' ') : '—')
 const qtyText = v => (v == null || v === '' || isNaN(v) ? '—' : Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 }))
+
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}格式无效`)
+    return null
+  }
+  return n
+}
 
 const blank = (tab, plantId) => {
   const base = { plantId: plantId ? Number(plantId) : '' }
@@ -20,11 +33,38 @@ const blank = (tab, plantId) => {
   if (tab === 'patrols') return { ...base, sectionId: '', patrolNo: '', waterLevelM: '', defectType: '无异常', note: '' }
   return { ...base, itemCode: '', itemName: '', unit: '', stockQty: '', minReserveQty: '' }
 }
-const payload = (tab, f) => {
+const buildPayload = (tab, f) => {
+  if (!Number(f.plantId)) {
+    toast.err('请选择归属厂站')
+    return null
+  }
   const out = { ...f, plantId: Number(f.plantId) }
-  if (tab === 'sections') { out.crestElevM = Number(f.crestElevM); out.warnLevelM = Number(f.warnLevelM) }
-  if (tab === 'patrols') { out.sectionId = Number(f.sectionId); out.waterLevelM = Number(f.waterLevelM) }
-  if (tab === 'materials') { out.stockQty = Number(f.stockQty); out.minReserveQty = Number(f.minReserveQty) }
+  if (tab === 'sections') {
+    const crestElevM = parseRequiredNum(f.crestElevM, '堤顶高程(m)')
+    if (crestElevM === null) return null
+    const warnLevelM = parseRequiredNum(f.warnLevelM, '警戒水位(m)')
+    if (warnLevelM === null) return null
+    out.crestElevM = crestElevM
+    out.warnLevelM = warnLevelM
+  }
+  if (tab === 'patrols') {
+    if (!Number(f.sectionId)) {
+      toast.err('请选择巡查堤段')
+      return null
+    }
+    const waterLevelM = parseRequiredNum(f.waterLevelM, '当前水位(m)')
+    if (waterLevelM === null) return null
+    out.sectionId = Number(f.sectionId)
+    out.waterLevelM = waterLevelM
+  }
+  if (tab === 'materials') {
+    const stockQty = parseRequiredNum(f.stockQty, '当前库存')
+    if (stockQty === null) return null
+    const minReserveQty = parseRequiredNum(f.minReserveQty, '最低储备量')
+    if (minReserveQty === null) return null
+    out.stockQty = stockQty
+    out.minReserveQty = minReserveQty
+  }
   return out
 }
 
@@ -50,15 +90,23 @@ export default function LeveeFloodPatrolOps() {
   const sectionOptions = rows.sections.filter(s => form && Number(form.plantId) === s.plantId).map(s => ({ v: String(s.id), n: String(s.sectionCode) + ' · ' + String(s.riverName) }))
 
   const save = async () => {
-    if (await run(() => biz.post(API + '/' + tab, payload(tab, form)), tab === 'patrols' ? '巡查记录已提交，超警/险情将自动生成险情单' : '记录已提交')) { setForm(null); reload() }
+    const body = buildPayload(tab, form)
+    if (!body) return
+    if (await run(() => biz.post(API + '/' + tab, body), tab === 'patrols' ? '巡查记录已提交，超警/险情将自动生成险情单' : '记录已提交')) { setForm(null); reload() }
   }
   const submitHazard = async () => {
     if (await run(() => biz.put(API + '/hazards/' + submitting.id + '/submit', { measureDesc: measure }), '险情已提交复核')) { setSubmitting(null); setMeasure(''); reload() }
   }
   const closeHazard = async r => { if (await run(() => biz.put(API + '/hazards/' + r.id + '/close', {}), '险情已异人复核销警')) reload() }
   const doMove = async () => {
+    const qty = parseRequiredNum(moveQty, moving.kind === 'dispatch' ? '调运数量' : '补库数量')
+    if (qty === null) return
+    if (moving.kind === 'dispatch' && !String(dispatchNo || '').trim()) {
+      toast.err('请填写调运单号')
+      return
+    }
     const path = API + '/materials/' + moving.row.id + '/' + moving.kind
-    const body = moving.kind === 'dispatch' ? { qty: Number(moveQty), dispatchNo } : { qty: Number(moveQty) }
+    const body = moving.kind === 'dispatch' ? { qty, dispatchNo: String(dispatchNo).trim() } : { qty }
     if (await run(() => biz.put(path, body), moving.kind === 'dispatch' ? '物料已调运' : '物料已补库')) { setMoving(null); setMoveQty(''); setDispatchNo(''); reload() }
   }
   const set = (key, v) => setForm(x => ({ ...x, [key]: v }))
@@ -74,7 +122,7 @@ export default function LeveeFloodPatrolOps() {
     ],
     patrols: [
       { k: 'patrolNo', t: '巡查编号', r: r => show(r.patrolNo) }, { k: 'sectionId', t: '堤段', r: r => sectionName(r.sectionId) }, { k: 'waterLevelM', t: '水位(m)', num: true, r: r => qtyText(r.waterLevelM) },
-      { k: 'defectType', t: '险情类型', r: r => show(r.defectType) }, { k: 'patroller', t: '巡查人', r: r => show(r.patroller) }, { k: 'patrolledAt', t: '巡查时间', r: r => fmtTime(r.patrolledAt) },
+      { k: 'defectType', t: '险情类型', r: r => show(r.defectType) }, { k: 'patroller', t: '巡查人', r: r => show(r.patroller) }, { k: 'patrolledAt', t: '巡查时间', r: r => fmtT(r.patrolledAt) },
       { k: 'alertTriggered', t: '告警', r: r => (r.alertTriggered ? <Tag c="red">已触发红警</Tag> : <Tag c="green">无告警</Tag>) },
     ],
     hazards: [
@@ -103,7 +151,7 @@ export default function LeveeFloodPatrolOps() {
     </Card>
     {form && <Modal title={'新增' + labels[tab]} onClose={() => !busy && setForm(null)} footer={<><Btn onClick={() => setForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>提交</Btn></>}>
       <div className="biz-grid">
-        <Field label="所属厂站" req><PlantSelect plants={plants} all={false} value={form.plantId ? String(form.plantId) : ''} onChange={v => setForm(x => ({ ...x, plantId: Number(v), sectionId: '' }))} /></Field>
+        <Field label="所属厂站" req><PlantSelect plants={plants} all="请选择归属厂站" value={form.plantId ? String(form.plantId) : ''} onChange={v => setForm(x => ({ ...x, plantId: v ? Number(v) : '', sectionId: '' }))} /></Field>
         {tab === 'sections' && <>
           {text('sectionCode', '堤段编号')}{text('riverName', '河流名称')}{text('stakeRange', '桩号范围')}{pick('riskLevel', '险段等级', riskLevels)}{num('crestElevM', '堤顶高程(m)')}{num('warnLevelM', '警戒水位(m)')}
         </>}

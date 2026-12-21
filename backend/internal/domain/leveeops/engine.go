@@ -3,6 +3,7 @@ package leveeops
 import (
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,19 @@ type requestError struct {
 }
 
 func (e requestError) Error() string { return e.message }
-func invalid(s string) error         { return requestError{400, s} }
+func invalid(s string) error         { return requestError{http.StatusBadRequest, s} }
+func forbidden(s string) error       { return requestError{http.StatusForbidden, s} }
+
+func isUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "unique") || strings.Contains(s, "duplicate")
+}
 
 const (
 	secNormal = "正常"
@@ -181,7 +194,14 @@ func createPatrol(db *gorm.DB, row *LeveePatrol) (*LeveeHazard, error) {
 
 // ---------------------------------------------------------------- 险情闭环
 
-func submitHazard(db *gorm.DB, id uint, ids []uint, measure string) error {
+func submitHazard(db *gorm.DB, id uint, ids []uint, submitter string, submitterID uint, measure string) error {
+	if len(ids) == 0 {
+		return forbidden("无权访问该厂站数据")
+	}
+	submitter = strings.TrimSpace(submitter)
+	if submitter == "" || submitterID == 0 {
+		return invalid("无法识别处置提交人")
+	}
 	measure = strings.TrimSpace(measure)
 	writeMu.Lock()
 	defer writeMu.Unlock()
@@ -193,7 +213,12 @@ func submitHazard(db *gorm.DB, id uint, ids []uint, measure string) error {
 		if row.Status != hzDealing {
 			return invalid("险情单状态已变化")
 		}
-		upd := map[string]any{"status": hzPending, "submitted_at": time.Now()}
+		upd := map[string]any{
+			"status":            hzPending,
+			"submitter":         submitter,
+			"submitter_user_id": submitterID,
+			"submitted_at":      time.Now(),
+		}
 		if measure != "" {
 			upd["measure_desc"] = measure
 		}
@@ -210,6 +235,9 @@ func submitHazard(db *gorm.DB, id uint, ids []uint, measure string) error {
 
 // closeHazard 异人复核销警；仅当堤段再无未销警险情时才恢复正常。
 func closeHazard(db *gorm.DB, id uint, ids []uint, reviewer string, reviewerID uint) error {
+	if len(ids) == 0 {
+		return forbidden("无权访问该厂站数据")
+	}
 	reviewer = strings.TrimSpace(reviewer)
 	if reviewer == "" || reviewerID == 0 {
 		return invalid("无法识别复核人")
@@ -226,6 +254,9 @@ func closeHazard(db *gorm.DB, id uint, ids []uint, reviewer string, reviewerID u
 		}
 		if sameActor(reviewerID, row.CreatorUserID, reviewer, row.Creator) {
 			return invalid("销警复核人必须与险情创建人不同")
+		}
+		if sameActor(reviewerID, row.SubmitterUserID, reviewer, row.Submitter) {
+			return invalid("销警复核人必须与处置提交人不同")
 		}
 		var sec LeveeSection
 		if e := tx.Clauses(clauseLock()).Where("id = ? AND plant_id = ?", row.SectionID, row.PlantID).First(&sec).Error; e != nil {
@@ -273,6 +304,8 @@ func createMaterial(db *gorm.DB, row *FloodMaterial, operator string) error {
 	if !finite(row.StockQty) || !finite(row.MinReserveQty) || row.StockQty < 0 || row.MinReserveQty < 0 || row.StockQty > 1e9 || row.MinReserveQty > 1e9 {
 		return invalid("库存数量无效")
 	}
+	row.StockQty = httputil.Round4(row.StockQty)
+	row.MinReserveQty = httputil.Round4(row.MinReserveQty)
 	row.LastDispatchNo = ""
 	row.UpdatedBy = strings.TrimSpace(operator)
 	row.Status = materialStatus(row.StockQty, row.MinReserveQty)
@@ -281,19 +314,17 @@ func createMaterial(db *gorm.DB, row *FloodMaterial, operator string) error {
 
 func validQty(q float64) bool { return finite(q) && q > 0 && q <= 1e9 }
 
-// refreshMaterialStatus 事务内按行锁后的最新库存回算状态。
-func refreshMaterialStatus(tx *gorm.DB, id uint) error {
-	var cur FloodMaterial
-	if e := tx.Clauses(clauseLock()).First(&cur, id).Error; e != nil {
-		return e
-	}
-	return tx.Model(&FloodMaterial{}).Where("id = ? AND plant_id = ?", cur.ID, cur.PlantID).Update("status", materialStatus(cur.StockQty, cur.MinReserveQty)).Error
-}
-
-// dispatchMaterial 条件更新原子扣减库存，防超发：库存不足时 RowsAffected == 0。
+// dispatchMaterial 条件更新原子扣减库存，防超发与浮点残留：库存不足时 RowsAffected == 0。
 func dispatchMaterial(db *gorm.DB, id uint, ids []uint, qty float64, dispatchNo, operator string) error {
+	if len(ids) == 0 {
+		return forbidden("无权访问该厂站数据")
+	}
 	dispatchNo = strings.TrimSpace(dispatchNo)
 	operator = strings.TrimSpace(operator)
+	if !validQty(qty) {
+		return invalid("调运数量、调运单号或经办人无效")
+	}
+	qty = httputil.Round4(qty)
 	if !validQty(qty) || dispatchNo == "" || len(dispatchNo) > maxNoLen || operator == "" {
 		return invalid("调运数量、调运单号或经办人无效")
 	}
@@ -304,20 +335,41 @@ func dispatchMaterial(db *gorm.DB, id uint, ids []uint, qty float64, dispatchNo,
 		if e := plantQuery(tx, &FloodMaterial{}, ids).Clauses(clauseLock()).First(&row, id).Error; e != nil {
 			return e
 		}
-		res := plantQuery(tx, &FloodMaterial{}, ids).Where("id = ? AND plant_id = ? AND stock_qty >= ?", id, row.PlantID, qty).
-			Updates(map[string]any{"stock_qty": gorm.Expr("stock_qty - ?", qty), "last_dispatch_no": dispatchNo, "updated_by": operator})
+		if row.StockQty+1e-9 < qty {
+			return invalid("库存不足，禁止超发调运")
+		}
+		newStock := httputil.Round4(row.StockQty - qty)
+		if newStock < 0 {
+			newStock = 0
+		}
+		newStatus := materialStatus(newStock, row.MinReserveQty)
+		res := plantQuery(tx, &FloodMaterial{}, ids).
+			Where("id = ? AND plant_id = ? AND stock_qty + 1e-9 >= ?", id, row.PlantID, qty).
+			Updates(map[string]any{
+				"stock_qty":        newStock,
+				"status":           newStatus,
+				"last_dispatch_no": dispatchNo,
+				"updated_by":       operator,
+			})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
 			return invalid("库存不足，禁止超发调运")
 		}
-		return refreshMaterialStatus(tx, id)
+		return nil
 	})
 }
 
 func restockMaterial(db *gorm.DB, id uint, ids []uint, qty float64, operator string) error {
+	if len(ids) == 0 {
+		return forbidden("无权访问该厂站数据")
+	}
 	operator = strings.TrimSpace(operator)
+	if !validQty(qty) {
+		return invalid("补库数量或经办人无效")
+	}
+	qty = httputil.Round4(qty)
 	if !validQty(qty) || operator == "" {
 		return invalid("补库数量或经办人无效")
 	}
@@ -328,17 +380,19 @@ func restockMaterial(db *gorm.DB, id uint, ids []uint, qty float64, operator str
 		if e := plantQuery(tx, &FloodMaterial{}, ids).Clauses(clauseLock()).First(&row, id).Error; e != nil {
 			return e
 		}
-		if row.StockQty+qty > 1e9 {
+		newStock := httputil.Round4(row.StockQty + qty)
+		if !finite(newStock) || newStock > 1e9 {
 			return invalid("补库后库存超出上限")
 		}
+		newStatus := materialStatus(newStock, row.MinReserveQty)
 		res := plantQuery(tx, &FloodMaterial{}, ids).Where("id = ? AND plant_id = ?", id, row.PlantID).
-			Updates(map[string]any{"stock_qty": gorm.Expr("stock_qty + ?", qty), "updated_by": operator})
+			Updates(map[string]any{"stock_qty": newStock, "status": newStatus, "updated_by": operator})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
 			return invalid("物料状态已变化，请刷新后重试")
 		}
-		return refreshMaterialStatus(tx, id)
+		return nil
 	})
 }

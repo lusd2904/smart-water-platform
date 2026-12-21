@@ -649,3 +649,127 @@ func countAllTables(t *testing.T, db *gorm.DB) [4]int64 {
 	db.Model(&ChemMonthAudit{}).Count(&c[3])
 	return c
 }
+
+// 10. T77 红队整改回归：0.001 除零拦截、超基准极大目标拦截、刷新月报不覆写创建人、409 冲突与空列表 []
+func TestT77AuditRegressions(t *testing.T) {
+	db := openTestDB(t)
+	p1, _, u1, u2, _ := seedBase(t, db)
+	r1 := newTestRouter(db, &mw.Scope{UserID: u1.ID, Role: "operator", PlantIDs: []uint{p1.ID}})
+	r2 := newTestRouter(db, &mw.Scope{UserID: u2.ID, Role: "manager", PlantIDs: []uint{p1.ID}})
+
+	// 空列表必须返回 JSON 数组 [] 而非 null
+	for _, path := range []string{"/batches", "/dosages", "/benchmarks", "/audits"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/biz/t77-carbon-chem"+path, nil)
+		rec := httptest.NewRecorder()
+		r1.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s 失败: %d %s", path, rec.Code, rec.Body.String())
+		}
+		if !bytes.Contains(rec.Body.Bytes(), []byte(`"list":[]`)) {
+			t.Fatalf("GET %s 空结果期望 list:[], 实际 %s", path, rec.Body.String())
+		}
+	}
+
+	// 创建合格批次，重复批次号返回 409
+	code, res := doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/batches", map[string]any{
+		"plantId": p1.ID, "batchNo": "CC-T77-001", "chemType": ChemTypeSodiumAcetate,
+		"minPurityPct": 25, "actualPurityPct": 26.5, "stockTon": 10,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("创建批次失败: %d %+v", code, res)
+	}
+	var batch ChemBatch
+	_ = json.Unmarshal(res.Data, &batch)
+
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/batches", map[string]any{
+		"plantId": p1.ID, "batchNo": "CC-T77-001", "chemType": ChemTypeSodiumAcetate,
+		"minPurityPct": 25, "actualPurityPct": 26.5, "stockTon": 10,
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("重复批次号应返回 409，实际 %d", code)
+	}
+
+	// 0.001 舍入为 0 的除零场景必须拦截返回 400（无论 targetDoseMgL / inflowM3 / actualKg）
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"targetDoseMgL=0.001", map[string]any{"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-Z1", "periodMonth": "2026-12", "inflowM3": 10000, "targetDoseMgL": 0.001, "actualKg": 500}},
+		{"inflowM3=0.001", map[string]any{"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-Z2", "periodMonth": "2026-12", "inflowM3": 0.001, "targetDoseMgL": 50, "actualKg": 500}},
+		{"actualKg=0.001", map[string]any{"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-Z3", "periodMonth": "2026-12", "inflowM3": 10000, "targetDoseMgL": 50, "actualKg": 0.001}},
+	} {
+		code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/dosages", tc.body)
+		if code != http.StatusBadRequest {
+			t.Fatalf("%s 应返回 400，实际 %d", tc.name, code)
+		}
+	}
+
+	// 配置生效基准 50 mg/L 后，传入极大目标单耗（如 9999）必须拦截，防止规避超耗告警；即使有生效基准，0.001 也不得落入自动填基准分支
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/benchmarks", map[string]any{
+		"plantId": p1.ID, "chemType": ChemTypeSodiumAcetate, "stdDoseMgL": 50, "maxOverPct": 15, "status": StatusBenchmarkActive,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("创建生效基准失败: %d", code)
+	}
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/dosages", map[string]any{
+		"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-HUGE-T", "periodMonth": "2026-12",
+		"inflowM3": 10000, "targetDoseMgL": 9999, "actualKg": 900,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("超生效基准目标单耗应返回 400，实际 %d", code)
+	}
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/dosages", map[string]any{
+		"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-TINY-BM", "periodMonth": "2026-12",
+		"inflowM3": 10000, "targetDoseMgL": 0.001, "actualKg": 500,
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("生效基准下 targetDoseMgL=0.001 仍应返回 400，实际 %d", code)
+	}
+
+	// 正常投加触发月报占位行（创建人为 u1）
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/dosages", map[string]any{
+		"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-OK-REF", "periodMonth": "2026-12",
+		"inflowM3": 10000, "targetDoseMgL": 50, "actualKg": 500,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("正常投加失败: %d", code)
+	}
+	// 重复投加单号返回 409
+	code, _ = doReq(t, r1, http.MethodPost, "/api/biz/t77-carbon-chem/dosages", map[string]any{
+		"plantId": p1.ID, "batchId": batch.ID, "dosageNo": "DS-OK-REF", "periodMonth": "2026-12",
+		"inflowM3": 10000, "targetDoseMgL": 50, "actualKg": 500,
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("重复投加单号应返回 409，实际 %d", code)
+	}
+
+	// 异人 u2 刷新月报草稿时严禁覆写原创建人 u1，原创建人 u1 仍不得自锁月报
+	code, res = doReq(t, r2, http.MethodPost, "/api/biz/t77-carbon-chem/audits", map[string]any{
+		"plantId": p1.ID, "periodMonth": "2026-12",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("刷新月报失败: %d %+v", code, res)
+	}
+	var refreshed ChemMonthAudit
+	_ = json.Unmarshal(res.Data, &refreshed)
+	if refreshed.CreatorUserID != u1.ID || refreshed.Creator != u1.Name {
+		t.Fatalf("刷新月报不得覆写原创建人: got=(%d,%s) want=(%d,%s)", refreshed.CreatorUserID, refreshed.Creator, u1.ID, u1.Name)
+	}
+	code, _ = doReq(t, r1, http.MethodPut, fmt.Sprintf("/api/biz/t77-carbon-chem/audits/%d/lock", refreshed.ID), map[string]any{})
+	if code != http.StatusBadRequest {
+		t.Fatalf("刷新月报后原创建人自锁仍应被拒返回 400，实际 %d", code)
+	}
+
+	// 若历史草稿 creator 与 creator_user_id 均为空/0，刷新时可补填
+	emptyAudit := ChemMonthAudit{PlantID: p1.ID, PeriodMonth: "2026-07", Status: StatusAuditDraft}
+	if err := db.Create(&emptyAudit).Error; err != nil {
+		t.Fatalf("构造空创建人月报失败: %v", err)
+	}
+	backfilled, err := createOrRefreshAudit(db, p1.ID, "2026-07", u2.Name, u2.ID)
+	if err != nil {
+		t.Fatalf("补填创建人失败: %v", err)
+	}
+	if backfilled.CreatorUserID != u2.ID || backfilled.Creator != u2.Name {
+		t.Fatalf("空创建人月报刷新未补填创建人: %+v", backfilled)
+	}
+}

@@ -3,6 +3,7 @@ package misconnect
 import (
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -37,8 +38,20 @@ type requestError struct {
 }
 
 func (e requestError) Error() string { return e.message }
-func invalid(s string) error         { return requestError{400, s} }
-func forbidden() error               { return requestError{403, "无权访问该厂站数据"} }
+func invalid(s string) error         { return requestError{http.StatusBadRequest, s} }
+func forbidden() error               { return requestError{http.StatusForbidden, "无权访问该厂站数据"} }
+func conflict(s string) error        { return requestError{http.StatusConflict, s} }
+
+func isUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "unique") || strings.Contains(s, "duplicate")
+}
 
 // writeMu 串行化本包全部写事务，配合事务内条件更新实现原子门禁。
 var writeMu sync.Mutex
@@ -99,7 +112,7 @@ func notDuplicate(tx *gorm.DB, m any, col, val, label string) error {
 		return e
 	}
 	if n > 0 {
-		return invalid(label + "已存在")
+		return conflict(label + "已存在")
 	}
 	return nil
 }
@@ -252,22 +265,23 @@ func createRecheck(db *gorm.DB, row *MisconnectRecheck, plantIDs []uint) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
-		var r MisconnectRectify
-		if e := lockScoped(tx, plantIDs, &r, row.RectifyID); e != nil {
-			return e
-		}
-		if r.PlantID != row.PlantID || r.PointID != row.PointID {
-			return invalid("整改单与点位或厂站不一致")
-		}
-		if r.Status != RectRecheck {
-			return invalid("整改单尚未完工待复检")
-		}
+		// 统一事务行锁顺序：Point -> Rectify -> Recheck，消除多实例 AB-BA 死锁。
 		var p MisconnectPoint
 		if e := lockScoped(tx, plantIDs, &p, row.PointID); e != nil {
 			return e
 		}
 		if p.PlantID != row.PlantID || p.Status != PointWorking {
 			return invalid("点位状态不允许复检")
+		}
+		var r MisconnectRectify
+		if e := lockScoped(tx, plantIDs, &r, row.RectifyID); e != nil {
+			return e
+		}
+		if r.PlantID != row.PlantID || r.PointID != p.ID {
+			return invalid("整改单与点位或厂站不一致")
+		}
+		if r.Status != RectRecheck {
+			return invalid("整改单尚未完工待复检")
 		}
 		var open int64
 		if e := tx.Model(&MisconnectRecheck{}).Where("rectify_id = ? AND status = ?", r.ID, CheckPending).Count(&open).Error; e != nil {
@@ -298,6 +312,9 @@ func createRecheck(db *gorm.DB, row *MisconnectRecheck, plantIDs []uint) error {
 
 // closeRecheck 销号：合格 + 晚于最近失败/发现 + 异人核销 + 事务内条件更新。
 func closeRecheck(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewerID uint, now time.Time) error {
+	if len(plantIDs) == 0 {
+		return forbidden()
+	}
 	reviewer = strings.TrimSpace(reviewer)
 	if reviewer == "" || reviewerID == 0 {
 		return invalid("无法识别当前核销人")
@@ -308,6 +325,19 @@ func closeRecheck(db *gorm.DB, id uint, plantIDs []uint, reviewer string, review
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
+		// 先无锁定位关联主键，再按统一行锁顺序 Point -> Rectify -> Recheck 加锁，避免多实例 AB-BA 死锁。
+		var refCheck MisconnectRecheck
+		if e := httputil.ApplyPlantScope(tx.Model(&MisconnectRecheck{}), "plant_id", plantIDs).First(&refCheck, id).Error; e != nil {
+			return e
+		}
+		var p MisconnectPoint
+		if e := lockScoped(tx, plantIDs, &p, refCheck.PointID); e != nil {
+			return e
+		}
+		var r MisconnectRectify
+		if e := lockScoped(tx, plantIDs, &r, refCheck.RectifyID); e != nil {
+			return e
+		}
 		var c MisconnectRecheck
 		if e := lockScoped(tx, plantIDs, &c, id); e != nil {
 			return e
@@ -318,15 +348,7 @@ func closeRecheck(db *gorm.DB, id uint, plantIDs []uint, reviewer string, review
 		if !c.Passed {
 			return invalid("复检不合格，禁止销号")
 		}
-		var p MisconnectPoint
-		if e := lockScoped(tx, plantIDs, &p, c.PointID); e != nil {
-			return e
-		}
-		var r MisconnectRectify
-		if e := lockScoped(tx, plantIDs, &r, c.RectifyID); e != nil {
-			return e
-		}
-		if p.PlantID != c.PlantID || r.PlantID != c.PlantID || r.PointID != p.ID {
+		if c.PointID != p.ID || c.RectifyID != r.ID || p.PlantID != c.PlantID || r.PlantID != c.PlantID || r.PointID != p.ID {
 			return invalid("复检、整改单与点位厂站或关联不一致")
 		}
 		if p.Status != PointWorking || r.Status != RectRecheck {
@@ -401,6 +423,7 @@ func createProtection(db *gorm.DB, row *ThirdPartyProtect, plantIDs []uint) erro
 	row.ID = 0
 	row.Briefed = false
 	row.SettlementMm = 0
+	row.LastMonitor, row.LastMonitorUserID, row.LastStopAt = "", 0, nil
 	row.ResumeApprover, row.ResumeApproverUserID = "", 0
 	row.UpdatedCheckAt = nil
 	row.Status = ProtBrief
@@ -435,8 +458,15 @@ func briefProtection(db *gorm.DB, id uint, plantIDs []uint) error {
 	})
 }
 
-// monitorProtection 登记沉降监测；未交底或超限自动停工整改并清除既有复工签批。
-func monitorProtection(db *gorm.DB, id uint, plantIDs []uint, settlement float64, now time.Time) error {
+// monitorProtection 登记沉降监测；记录监测上报人，未交底或超限自动停工整改并记录最近停工时间与清除既有复工签批。
+func monitorProtection(db *gorm.DB, id uint, plantIDs []uint, settlement float64, monitor string, monitorID uint, now time.Time) error {
+	if len(plantIDs) == 0 {
+		return forbidden()
+	}
+	monitor = strings.TrimSpace(monitor)
+	if monitor == "" || monitorID == 0 {
+		return invalid("无法识别当前监测上报人")
+	}
 	if !finite(settlement) || settlement < 0 || settlement > maxSettlement {
 		return invalid("沉降监测值无效")
 	}
@@ -450,19 +480,28 @@ func monitorProtection(db *gorm.DB, id uint, plantIDs []uint, settlement float64
 		if e := lockScoped(tx, plantIDs, &r, id); e != nil {
 			return e
 		}
-		updates := map[string]any{"settlement_mm": settlement, "updated_check_at": now}
+		updates := map[string]any{
+			"settlement_mm":        settlement,
+			"updated_check_at":     now,
+			"last_monitor":         monitor,
+			"last_monitor_user_id": monitorID,
+		}
 		if !r.Briefed || settlement > r.LimitMm {
 			updates["status"] = ProtStopped
 			updates["resume_approver"] = ""
 			updates["resume_approver_user_id"] = 0
+			updates["last_stop_at"] = now
 		}
 		return expectOne(httputil.ApplyPlantScope(tx.Model(&ThirdPartyProtect{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ?", r.ID, r.PlantID, r.Status).Updates(updates), "项目状态已变化")
 	})
 }
 
-// resumeProtection 复工：已交底、最新沉降不超限、异人双签，条件更新停工整改 -> 已恢复。
+// resumeProtection 复工：已交底、停工后已有最新合规沉降监测、审批人异于登记人与最新监测上报人，条件更新停工整改 -> 已恢复。
 func resumeProtection(db *gorm.DB, id uint, plantIDs []uint, approver string, approverID uint) error {
+	if len(plantIDs) == 0 {
+		return forbidden()
+	}
 	approver = strings.TrimSpace(approver)
 	if approver == "" || approverID == 0 {
 		return invalid("无法识别当前复工审批人")
@@ -483,8 +522,14 @@ func resumeProtection(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		if r.SettlementMm > r.LimitMm {
 			return invalid("最新沉降超限，禁止复工")
 		}
+		if r.UpdatedCheckAt == nil || (r.LastStopAt != nil && !r.UpdatedCheckAt.After(*r.LastStopAt)) {
+			return invalid("停工后须重新提交晚于停工时间的合规沉降监测方可复工")
+		}
 		if sameActor(approverID, r.CreatorUserID, approver, r.Creator) {
 			return invalid("复工审批人与登记人必须为不同人员")
+		}
+		if sameActor(approverID, r.LastMonitorUserID, approver, r.LastMonitor) {
+			return invalid("复工审批人与最新沉降监测上报人必须为不同人员")
 		}
 		return expectOne(httputil.ApplyPlantScope(tx.Model(&ThirdPartyProtect{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ? AND briefed = ? AND settlement_mm <= limit_mm", r.ID, r.PlantID, ProtStopped, true).

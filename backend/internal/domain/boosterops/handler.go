@@ -121,6 +121,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isUniqueConstraintErr(err) {
+		code, msg = http.StatusConflict, "数据编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -182,22 +184,22 @@ func (h *Handler) list(c *gin.Context, m, out any) {
 }
 
 func (h *Handler) rooms(c *gin.Context) {
-	var rows []BoosterRoom
+	rows := make([]BoosterRoom, 0)
 	h.list(c, &BoosterRoom{}, &rows)
 }
 
 func (h *Handler) energyLogs(c *gin.Context) {
-	var rows []BoosterEnergyLog
+	rows := make([]BoosterEnergyLog, 0)
 	h.list(c, &BoosterEnergyLog{}, &rows)
 }
 
 func (h *Handler) backflowTests(c *gin.Context) {
-	var rows []BackflowTest
+	rows := make([]BackflowTest, 0)
 	h.list(c, &BackflowTest{}, &rows)
 }
 
 func (h *Handler) freqPlans(c *gin.Context) {
-	var rows []FreqSavePlan
+	rows := make([]FreqSavePlan, 0)
 	h.list(c, &FreqSavePlan{}, &rows)
 }
 
@@ -265,6 +267,11 @@ func (h *Handler) reviewEnergyLog(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	var in reviewEnergyLogInput
 	if !bindJSON(c, &in) {
 		return
@@ -274,16 +281,12 @@ func (h *Handler) reviewEnergyLog(c *gin.Context) {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if err = ReviewEnergyLog(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, in.ReviewNote, time.Now()); err != nil {
+	if err = ReviewEnergyLog(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, in.ReviewNote, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row BoosterEnergyLog
-	q, err := h.scopedQuery(c, &BoosterEnergyLog{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BoosterEnergyLog{}), "plant_id", ids).First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -328,21 +331,22 @@ func (h *Handler) unlockBackflowTest(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if err = UnlockBackflowTest(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); err != nil {
+	if err = UnlockBackflowTest(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row BackflowTest
-	q, err := h.scopedQuery(c, &BackflowTest{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BackflowTest{}), "plant_id", ids).First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -387,21 +391,22 @@ func (h *Handler) approveFreqPlan(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前批准人"))
 		return
 	}
-	if err = ApproveFreqPlan(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); err != nil {
+	if err = ApproveFreqPlan(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row FreqSavePlan
-	q, err := h.scopedQuery(c, &FreqSavePlan{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&FreqSavePlan{}), "plant_id", ids).First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

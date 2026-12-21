@@ -123,6 +123,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isUniqueConstraintErr(err) {
+		code, msg = http.StatusConflict, "数据编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -179,7 +181,7 @@ func (h *Handler) listBatches(c *gin.Context) {
 	if chemType := strings.TrimSpace(c.Query("chemType")); chemType != "" {
 		q = q.Where("chem_type = ?", chemType)
 	}
-	var rows []ChemBatch
+	rows := make([]ChemBatch, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
@@ -229,7 +231,7 @@ func (h *Handler) listDosages(c *gin.Context) {
 	if pm := strings.TrimSpace(c.Query("periodMonth")); pm != "" {
 		q = q.Where("period_month = ?", pm)
 	}
-	var rows []ChemDosage
+	rows := make([]ChemDosage, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
@@ -308,7 +310,7 @@ func (h *Handler) listBenchmarks(c *gin.Context) {
 	if chemType := strings.TrimSpace(c.Query("chemType")); chemType != "" {
 		q = q.Where("chem_type = ?", chemType)
 	}
-	var rows []ChemBenchmark
+	rows := make([]ChemBenchmark, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
@@ -354,7 +356,7 @@ func (h *Handler) listAudits(c *gin.Context) {
 	if pm := strings.TrimSpace(c.Query("periodMonth")); pm != "" {
 		q = q.Where("period_month = ?", pm)
 	}
-	var rows []ChemMonthAudit
+	rows := make([]ChemMonthAudit, 0)
 	if err := q.Order("period_month DESC, id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return

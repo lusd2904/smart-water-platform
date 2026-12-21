@@ -20,10 +20,13 @@ import (
 
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "file:boosterops_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	dsn := fmt.Sprintf("file:boosterops_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), time.Now().UnixNano())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	if err = db.AutoMigrate(&model.User{}); err != nil {
 		t.Fatal(err)
@@ -508,5 +511,118 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		if count != ex.want {
 			t.Fatalf("demo idempotency mismatch for %T: got=%d want=%d", ex.model, count, ex.want)
 		}
+	}
+}
+
+func TestT77AuditRegressions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	seedUser(t, db, 81, "op81", "提议甲")
+	seedUser(t, db, 82, "op82", "复核乙")
+	seedUser(t, db, 83, "op83", "检定丙")
+
+	mkRouter := func(sc *mw.Scope) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			if sc != nil {
+				c.Set("sw.scope", sc)
+			}
+			c.Next()
+		})
+		Register(r.Group("/t77"), db)
+		return r
+	}
+	do := func(r *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/t77"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	r1 := mkRouter(&mw.Scope{UserID: 81, Role: "operator", PlantIDs: []uint{1}})
+	r2 := mkRouter(&mw.Scope{UserID: 82, Role: "manager", PlantIDs: []uint{1}})
+	rEmptyNoUser := mkRouter(&mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{}})
+
+	// 1. 列表空结果返回 [] 而非 null
+	for _, p := range []string{"/rooms", "/energy-logs", "/backflow-tests", "/freq-plans"} {
+		w := do(r1, http.MethodGet, p, "")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"list":[]`) {
+			t.Fatalf("GET %s 期望 list:[], code=%d body=%s", p, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. 唯一键冲突返回 409
+	pastDue := time.Now().Add(-24 * time.Hour)
+	expiredRoom := BoosterRoom{
+		PlantID: 1, RoomCode: "RM-EXP", RoomName: "超期年检泵房", BoostMode: "无负压",
+		BenchmarkKwh: 0.4, DesignPressureMpa: 0.5, BackflowDueAt: &pastDue,
+	}
+	if err := CreateRoom(db, &expiredRoom); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(r1, http.MethodPost, "/rooms", `{"plantId":1,"roomCode":"RM-EXP","roomName":"重复泵房","boostMode":"无负压","benchmarkKwh":0.4,"designPressureMpa":0.5}`); w.Code != http.StatusConflict {
+		t.Fatalf("重复泵房编号期望 409，实际 %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. 超期年检禁批节能方案
+	expPlan := FreqSavePlan{
+		PlantID: 1, RoomID: expiredRoom.ID, PlanNo: "FQ-EXP", PeakStart: "08:00", PeakEnd: "20:00",
+		TargetPressureMpa: 0.45, ExpectedSavePct: 10, Proposer: "提议甲", ProposerUserID: 81,
+	}
+	if err := CreateFreqPlan(db, &expPlan); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveFreqPlan(db, expPlan.ID, []uint{1}, "复核乙", 82, time.Now()); err == nil {
+		t.Fatal("倒流防止器年检已超期的泵房禁止启用错峰变频节能方案")
+	}
+
+	// 4. 3 个 PUT 空权限优先返回 403（即使无有效 actor 也不得先返 400）
+	futureDue := time.Now().AddDate(0, 6, 0)
+	okRoom := BoosterRoom{
+		PlantID: 1, RoomCode: "RM-QRY", RoomName: "正常泵房", BoostMode: "箱式加压",
+		BenchmarkKwh: 0.35, DesignPressureMpa: 0.5, BackflowDueAt: &futureDue,
+	}
+	if err := CreateRoom(db, &okRoom); err != nil {
+		t.Fatal(err)
+	}
+	enLog := BoosterEnergyLog{PlantID: 1, RoomID: okRoom.ID, LogNo: "EN-QRY", SupplyM3: 100, PowerKwh: 30, LiftMpa: 0.5, Operator: "提议甲", OperatorUserID: 81}
+	if err := CreateEnergyLog(db, &enLog); err != nil {
+		t.Fatal(err)
+	}
+	failAt := time.Now().Add(-10 * time.Minute)
+	bfFail := BackflowTest{PlantID: 1, RoomID: okRoom.ID, TestNo: "BF-QRY-F", CheckPressureMpa: 0.01, Passed: false, TestedAt: &failAt, Inspector: "提议甲", InspectorUserID: 81}
+	if err := CreateBackflowTest(db, &bfFail); err != nil {
+		t.Fatal(err)
+	}
+	retestAt := time.Now().Add(-2 * time.Minute)
+	bfPass := BackflowTest{PlantID: 1, RoomID: okRoom.ID, TestNo: "BF-QRY-P", CheckPressureMpa: 0.06, Passed: true, TestedAt: &retestAt, Inspector: "检定丙", InspectorUserID: 83}
+	if err := CreateBackflowTest(db, &bfPass); err != nil {
+		t.Fatal(err)
+	}
+	okPlan := FreqSavePlan{PlantID: 1, RoomID: okRoom.ID, PlanNo: "FQ-QRY", PeakStart: "08:00", PeakEnd: "20:00", TargetPressureMpa: 0.45, ExpectedSavePct: 12, Proposer: "提议甲", ProposerUserID: 81}
+	if err := CreateFreqPlan(db, &okPlan); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ path, body string }{
+		{fmt.Sprintf("/energy-logs/%d/review", enLog.ID), `{"reviewNote":"核查"}`},
+		{fmt.Sprintf("/backflow-tests/%d/unlock", bfFail.ID), `{}`},
+		{fmt.Sprintf("/freq-plans/%d/approve", okPlan.ID), `{}`},
+	} {
+		if w := do(rEmptyNoUser, http.MethodPut, tc.path, tc.body); w.Code != http.StatusForbidden {
+			t.Fatalf("PUT %s 空权限期望 403，实际 %d %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 5. 3 个 PUT 带 ?plantId=abc 写后回读成功返回 200
+	if w := do(r2, http.MethodPut, fmt.Sprintf("/energy-logs/%d/review?plantId=abc", enLog.ID), `{"reviewNote":"工艺核查"}`); w.Code != http.StatusOK {
+		t.Fatalf("reviewEnergyLog 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	if w := do(r2, http.MethodPut, fmt.Sprintf("/backflow-tests/%d/unlock?plantId=abc", bfFail.ID), `{}`); w.Code != http.StatusOK {
+		t.Fatalf("unlockBackflowTest 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
+	}
+	if w := do(r2, http.MethodPut, fmt.Sprintf("/freq-plans/%d/approve?plantId=abc", okPlan.ID), `{}`); w.Code != http.StatusOK {
+		t.Fatalf("approveFreqPlan 带 ?plantId=abc 期望 200，实际 %d %s", w.Code, w.Body.String())
 	}
 }

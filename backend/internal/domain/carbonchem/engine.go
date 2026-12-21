@@ -105,6 +105,9 @@ func createBatch(db *gorm.DB, row *ChemBatch) error {
 		row.TestedAt = &now
 	}
 	row.MinPurityPct = httputil.Round2(row.MinPurityPct)
+	if !finite(row.MinPurityPct) || row.MinPurityPct <= 0 || row.MinPurityPct > 100 {
+		return invalid("最低合格纯度须位于 (0, 100] 范围内")
+	}
 	row.ActualPurityPct = httputil.Round2(row.ActualPurityPct)
 	row.StockTon = httputil.Round4(row.StockTon)
 
@@ -119,7 +122,7 @@ func createBatch(db *gorm.DB, row *ChemBatch) error {
 
 	if err := db.Create(row).Error; err != nil {
 		if isUniqueConstraintErr(err) {
-			return invalid("药剂批次号已存在")
+			return requestError{code: http.StatusConflict, message: "药剂批次号已存在"}
 		}
 		return err
 	}
@@ -154,6 +157,12 @@ func upsertBenchmark(db *gorm.DB, row *ChemBenchmark) error {
 	}
 	row.StdDoseMgL = httputil.Round2(row.StdDoseMgL)
 	row.MaxOverPct = httputil.Round2(row.MaxOverPct)
+	if !finite(row.StdDoseMgL) || row.StdDoseMgL <= 0 {
+		return invalid("标准投加单耗须大于0")
+	}
+	if !finite(row.MaxOverPct) || row.MaxOverPct <= 0 || row.MaxOverPct > 200 {
+		return invalid("超耗告警阈值须位于 (0, 200] 范围内")
+	}
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
@@ -275,11 +284,25 @@ func createDosage(db *gorm.DB, row *ChemDosage) error {
 	if !finite(row.InflowM3) || row.InflowM3 <= 0 {
 		return invalid("进水处理量须大于0")
 	}
+	row.InflowM3 = httputil.Round2(row.InflowM3)
+	if !finite(row.InflowM3) || row.InflowM3 <= 0 {
+		return invalid("进水处理量须大于0")
+	}
+	if !finite(row.ActualKg) || row.ActualKg <= 0 {
+		return invalid("实际投加量须大于0")
+	}
+	row.ActualKg = httputil.Round2(row.ActualKg)
 	if !finite(row.ActualKg) || row.ActualKg <= 0 {
 		return invalid("实际投加量须大于0")
 	}
 	if !finite(row.TargetDoseMgL) || row.TargetDoseMgL < 0 {
 		return invalid("目标投加单耗无效")
+	}
+	if row.TargetDoseMgL > 0 {
+		row.TargetDoseMgL = httputil.Round2(row.TargetDoseMgL)
+		if !finite(row.TargetDoseMgL) || row.TargetDoseMgL <= 0 {
+			return invalid("目标投加单耗须大于0")
+		}
 	}
 	if row.Operator == "" {
 		return invalid("无法识别当前投加操作人")
@@ -335,14 +358,17 @@ func createDosage(db *gorm.DB, row *ChemDosage) error {
 			return invalid("药剂批次可用库存不足")
 		}
 
-		// 3. 查询当前厂站该药剂的生效基准（若存在则联动默认单耗与超耗阈值）。
+		// 3. 查询当前厂站该药剂的生效基准（若存在则联动默认单耗与超耗阈值，并拦截超基准目标值规避告警）。
 		maxOverPct := defaultMaxOverPct
 		var bm ChemBenchmark
 		bmErr := tx.Where("plant_id = ? AND chem_type = ? AND status = ?", row.PlantID, batch.ChemType, StatusBenchmarkActive).
 			First(&bm).Error
 		if bmErr == nil {
-			if row.TargetDoseMgL == 0 && bm.StdDoseMgL > 0 {
-				row.TargetDoseMgL = bm.StdDoseMgL
+			bmStd := httputil.Round2(bm.StdDoseMgL)
+			if row.TargetDoseMgL == 0 && bmStd > 0 {
+				row.TargetDoseMgL = bmStd
+			} else if bmStd > 0 && row.TargetDoseMgL > bmStd {
+				return invalid("目标投加单耗不得高于当前生效单耗基准")
 			}
 			if bm.MaxOverPct > 0 {
 				maxOverPct = bm.MaxOverPct
@@ -350,11 +376,30 @@ func createDosage(db *gorm.DB, row *ChemDosage) error {
 		} else if !errors.Is(bmErr, gorm.ErrRecordNotFound) {
 			return bmErr
 		}
-		if row.TargetDoseMgL <= 0 {
+		row.TargetDoseMgL = httputil.Round2(row.TargetDoseMgL)
+		if !finite(row.TargetDoseMgL) || row.TargetDoseMgL <= 0 {
 			return invalid("目标投加单耗须大于0")
 		}
 
-		// 4. 条件原子扣减批次库存。
+		// 4. 自动计算并严格校验实测单耗与偏差率为有限数，杜绝舍入归零导致 +Inf 静默归零。
+		rawActualDose := row.ActualKg * 1000.0 / row.InflowM3
+		if !finite(rawActualDose) || rawActualDose <= 0 {
+			return invalid("实测投加单耗计算异常")
+		}
+		dev := (rawActualDose - row.TargetDoseMgL) / row.TargetDoseMgL * 100.0
+		if !finite(dev) {
+			return invalid("单耗偏差率计算异常")
+		}
+		row.ActualDoseMgL = httputil.Round2(rawActualDose)
+		row.DeviationPct = httputil.Round2(dev)
+		row.OverAlert = row.DeviationPct > maxOverPct
+		if row.OverAlert {
+			row.Status = StatusDosagePendingReview
+		} else {
+			row.Status = StatusDosageNormal
+		}
+
+		// 5. 条件原子扣减批次库存（对齐浮点容差 1e-9）。
 		newStock := httputil.Round4(batch.StockTon - consumeTon)
 		if newStock < 0 {
 			newStock = 0
@@ -364,7 +409,7 @@ func createDosage(db *gorm.DB, row *ChemDosage) error {
 			newBatchStatus = StatusBatchDepleted
 		}
 		res := httputil.ApplyPlantScope(tx.Model(&ChemBatch{}), "plant_id", []uint{row.PlantID}).
-			Where("id = ? AND plant_id = ? AND status = ? AND stock_ton >= ?", batch.ID, row.PlantID, StatusBatchQualified, consumeTon).
+			Where("id = ? AND plant_id = ? AND status = ? AND stock_ton + 1e-9 >= ?", batch.ID, row.PlantID, StatusBatchQualified, consumeTon).
 			Updates(map[string]any{
 				"stock_ton": newStock,
 				"status":    newBatchStatus,
@@ -376,23 +421,9 @@ func createDosage(db *gorm.DB, row *ChemDosage) error {
 			return invalid("药剂批次库存不足或状态已变化")
 		}
 
-		// 5. 自动计算实测单耗、偏差率与超耗告警。
-		rawActualDose := row.ActualKg * 1000.0 / row.InflowM3
-		row.InflowM3 = httputil.Round2(row.InflowM3)
-		row.TargetDoseMgL = httputil.Round2(row.TargetDoseMgL)
-		row.ActualKg = httputil.Round2(row.ActualKg)
-		row.ActualDoseMgL = httputil.Round2(rawActualDose)
-		row.DeviationPct = httputil.Round2((rawActualDose - row.TargetDoseMgL) / row.TargetDoseMgL * 100.0)
-		row.OverAlert = row.DeviationPct > maxOverPct
-		if row.OverAlert {
-			row.Status = StatusDosagePendingReview
-		} else {
-			row.Status = StatusDosageNormal
-		}
-
 		if err := tx.Create(row).Error; err != nil {
 			if isUniqueConstraintErr(err) {
-				return invalid("投加单号已存在")
+				return requestError{code: http.StatusConflict, message: "投加单号已存在"}
 			}
 			return err
 		}
@@ -530,15 +561,18 @@ func createOrRefreshAudit(db *gorm.DB, plantID uint, periodMonth, creator string
 		if err != nil {
 			return err
 		}
+		upd := map[string]any{
+			"total_ton":         totalTon,
+			"avg_deviation_pct": avgDev,
+			"open_alert_count":  openAlerts,
+		}
+		if strings.TrimSpace(audit.Creator) == "" && audit.CreatorUserID == 0 {
+			upd["creator"] = creator
+			upd["creator_user_id"] = creatorID
+		}
 		res := tx.Model(&ChemMonthAudit{}).
 			Where("id = ? AND plant_id = ? AND status = ?", audit.ID, plantID, StatusAuditDraft).
-			Updates(map[string]any{
-				"total_ton":         totalTon,
-				"avg_deviation_pct": avgDev,
-				"open_alert_count":  openAlerts,
-				"creator":           creator,
-				"creator_user_id":   creatorID,
-			})
+			Updates(upd)
 		if res.Error != nil {
 			return res.Error
 		}

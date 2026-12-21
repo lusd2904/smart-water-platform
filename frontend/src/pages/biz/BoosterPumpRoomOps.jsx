@@ -59,6 +59,20 @@ const renderStatus = status => (
   <Tag c={STATUS_TONE[status] || 'gray'}>{STATUS_LABEL[status] || '其他状态'}</Tag>
 )
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}格式无效`)
+    return null
+  }
+  return n
+}
+
 const initRoom = plantId => ({
   plantId: plantId || '',
   roomCode: '',
@@ -158,13 +172,17 @@ export default function BoosterPumpRoomOps() {
 
   const submitRoom = async () => {
     if (!Number(roomForm.plantId)) { toast.err('请选择归属厂站'); return }
+    const benchmarkKwh = parseRequiredNum(roomForm.benchmarkKwh, '单位能耗基准(kWh/m³·MPa)')
+    if (benchmarkKwh === null) return
+    const designPressureMpa = parseRequiredNum(roomForm.designPressureMpa, '设计压力(MPa)')
+    if (designPressureMpa === null) return
     const payload = {
       plantId: Number(roomForm.plantId),
       roomCode: roomForm.roomCode.trim(),
       roomName: roomForm.roomName.trim(),
       boostMode: roomForm.boostMode,
-      benchmarkKwh: Number(roomForm.benchmarkKwh),
-      designPressureMpa: Number(roomForm.designPressureMpa),
+      benchmarkKwh,
+      designPressureMpa,
       backflowDueAt: roomForm.backflowDueAt ? new Date(roomForm.backflowDueAt).toISOString() : null,
     }
     const ok = await run(() => biz.post(ROOT + '/rooms', payload), '加压泵房台账已建档')
@@ -179,13 +197,19 @@ export default function BoosterPumpRoomOps() {
       toast.err('请选择归属厂站与加压泵房')
       return
     }
+    const supplyM3 = parseRequiredNum(energyForm.supplyM3, '供水量(m³)')
+    if (supplyM3 === null) return
+    const powerKwh = parseRequiredNum(energyForm.powerKwh, '耗电量(kWh)')
+    if (powerKwh === null) return
+    const liftMpa = parseRequiredNum(energyForm.liftMpa, '增压扬程(MPa)')
+    if (liftMpa === null) return
     const payload = {
       plantId: Number(energyForm.plantId),
       roomId: Number(energyForm.roomId),
       logNo: energyForm.logNo.trim(),
-      supplyM3: Number(energyForm.supplyM3),
-      powerKwh: Number(energyForm.powerKwh),
-      liftMpa: Number(energyForm.liftMpa),
+      supplyM3,
+      powerKwh,
+      liftMpa,
     }
     const ok = await run(() => biz.post(ROOT + '/energy-logs', payload), '能耗核算记录已提交')
     if (ok) {
@@ -212,11 +236,13 @@ export default function BoosterPumpRoomOps() {
       toast.err('请选择归属厂站与加压泵房')
       return
     }
+    const checkPressureMpa = parseRequiredNum(backflowForm.checkPressureMpa, '校验压差(MPa)')
+    if (checkPressureMpa === null) return
     const payload = {
       plantId: Number(backflowForm.plantId),
       roomId: Number(backflowForm.roomId),
       testNo: backflowForm.testNo.trim(),
-      checkPressureMpa: Number(backflowForm.checkPressureMpa),
+      checkPressureMpa,
       passed: backflowForm.passed === 'true',
     }
     const ok = await run(() => biz.post(ROOT + '/backflow-tests', payload), '倒流防止器检测记录已保存')
@@ -239,14 +265,18 @@ export default function BoosterPumpRoomOps() {
       toast.err('请选择归属厂站与加压泵房')
       return
     }
+    const targetPressureMpa = parseRequiredNum(planForm.targetPressureMpa, '目标出水压力(MPa)')
+    if (targetPressureMpa === null) return
+    const expectedSavePct = parseRequiredNum(planForm.expectedSavePct, '预计节能率(%)')
+    if (expectedSavePct === null) return
     const payload = {
       plantId: Number(planForm.plantId),
       roomId: Number(planForm.roomId),
       planNo: planForm.planNo.trim(),
       peakStart: planForm.peakStart.trim(),
       peakEnd: planForm.peakEnd.trim(),
-      targetPressureMpa: Number(planForm.targetPressureMpa),
-      expectedSavePct: Number(planForm.expectedSavePct),
+      targetPressureMpa,
+      expectedSavePct,
     }
     const ok = await run(() => biz.post(ROOT + '/freq-plans', payload), '错峰变频方案已提交双签审批')
     if (ok) {
@@ -385,7 +415,7 @@ export default function BoosterPumpRoomOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={roomForm.plantId} onChange={v => setRoomForm(x => ({ ...x, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={roomForm.plantId} onChange={v => setRoomForm(x => ({ ...x, plantId: v }))} />
             </Field>
             <Field label="泵房编号" req>
               <Input value={roomForm.roomCode} onChange={v => setRoomForm(x => ({ ...x, roomCode: v }))} placeholder="如 BP-RM-003" />
@@ -422,7 +452,7 @@ export default function BoosterPumpRoomOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={energyForm.plantId} onChange={v => setEnergyForm(x => ({ ...x, plantId: v, roomId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={energyForm.plantId} onChange={v => setEnergyForm(x => ({ ...x, plantId: v, roomId: '' }))} />
             </Field>
             <Field label="加压泵房" req>
               <Select value={energyForm.roomId} onChange={v => setEnergyForm(x => ({ ...x, roomId: v }))} options={roomOptions(energyForm.plantId)} />
@@ -456,7 +486,7 @@ export default function BoosterPumpRoomOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={backflowForm.plantId} onChange={v => setBackflowForm(x => ({ ...x, plantId: v, roomId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={backflowForm.plantId} onChange={v => setBackflowForm(x => ({ ...x, plantId: v, roomId: '' }))} />
             </Field>
             <Field label="加压泵房" req>
               <Select value={backflowForm.roomId} onChange={v => setBackflowForm(x => ({ ...x, roomId: v }))} options={roomOptions(backflowForm.plantId)} />
@@ -487,7 +517,7 @@ export default function BoosterPumpRoomOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={planForm.plantId} onChange={v => setPlanForm(x => ({ ...x, plantId: v, roomId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={planForm.plantId} onChange={v => setPlanForm(x => ({ ...x, plantId: v, roomId: '' }))} />
             </Field>
             <Field label="加压泵房" req>
               <Select value={planForm.roomId} onChange={v => setPlanForm(x => ({ ...x, roomId: v }))} options={roomOptions(planForm.plantId)} />

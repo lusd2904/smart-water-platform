@@ -71,6 +71,9 @@ type ThirdPartyProtect struct {
 	LimitMm              float64    `json:"limitMm"`
 	Creator              string     `gorm:"size:64" json:"creator"`
 	CreatorUserID        uint       `gorm:"index" json:"creatorUserId"`
+	LastMonitor          string     `gorm:"size:64" json:"lastMonitor"`
+	LastMonitorUserID    uint       `gorm:"index" json:"lastMonitorUserId"`
+	LastStopAt           *time.Time `json:"lastStopAt"`
 	ResumeApprover       string     `gorm:"size:64" json:"resumeApprover"`
 	ResumeApproverUserID uint       `gorm:"index" json:"resumeApproverUserId"`
 	Status               string     `gorm:"size:24;index" json:"status"`

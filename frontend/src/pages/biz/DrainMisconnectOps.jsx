@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Btn, Field, Input, Select, Modal, FilterBar, fmtT } from './kit'
+import { biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Btn, Field, Input, Select, Modal, FilterBar, fmtT, toast } from './kit'
 
 const ROOT = '/t77-misconnect'
 const statusNames = {
@@ -10,6 +10,19 @@ const showStatus = v => statusNames[v] || '其他状态'
 const mixTypes = ['雨入污', '污入雨', '错接合流']
 const severities = ['一般', '严重', '重大']
 const list = x => x.data?.list || []
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}格式无效`)
+    return null
+  }
+  return n
+}
 const empty = () => ({
   plantId: '', pointCode: '', location: '', mixType: '雨入污', severity: '一般', sourceUnit: '',
   pointId: '', orderNo: '', planDesc: '', contractor: '',
@@ -45,15 +58,26 @@ export default function DrainMisconnectOps() {
   const rectifyOptions = [{ v: '', n: '请选择待复检整改单' }, ...rs.filter(x => sameScope(x) && x.status === '待复检').map(x => ({ v: String(x.id), n: x.orderNo + ' · ' + pointName(x.pointId) }))]
 
   const save = () => {
+    if (modal !== 'monitor' && !Number(form.plantId)) return toast.err('请选择归属厂站')
     const base = { plantId: Number(form.plantId) }
     if (modal === 'point') return submit(() => biz.post(ROOT + '/points', { ...base, pointCode: form.pointCode, location: form.location, mixType: form.mixType, severity: form.severity, sourceUnit: form.sourceUnit }), '点位已登记')
     if (modal === 'rectify') return submit(() => biz.post(ROOT + '/rectifies', { ...base, pointId: Number(form.pointId), orderNo: form.orderNo, planDesc: form.planDesc, contractor: form.contractor }), '整改单已开立')
     if (modal === 'recheck') {
+      const turbidityNtu = parseRequiredNum(form.turbidityNtu, '浊度（NTU）')
+      if (turbidityNtu === null) return
+      const codMgL = parseRequiredNum(form.codMgL, 'COD（mg/L）')
+      if (codMgL === null) return
       const r = rs.find(x => x.id === Number(form.rectifyId))
-      return submit(() => biz.post(ROOT + '/rechecks', { ...base, pointId: Number(r?.pointId || 0), rectifyId: Number(form.rectifyId), recheckNo: form.recheckNo, passed: form.passed === 'true', turbidityNtu: Number(form.turbidityNtu), codMgL: Number(form.codMgL) }), '复检结果已登记')
+      return submit(() => biz.post(ROOT + '/rechecks', { ...base, pointId: Number(r?.pointId || 0), rectifyId: Number(form.rectifyId), recheckNo: form.recheckNo, passed: form.passed === 'true', turbidityNtu, codMgL }), '复检结果已登记')
     }
-    if (modal === 'protection') return submit(() => biz.post(ROOT + '/protections', { ...base, projectCode: form.projectCode, projectName: form.projectName, pipeZone: form.pipeZone, limitMm: Number(form.limitMm) }), '施工项目已登记')
-    return submit(() => biz.put(ROOT + '/protections/' + form.targetId + '/monitor', { settlementMm: Number(form.settlementMm) }), '沉降监测已登记')
+    if (modal === 'protection') {
+      const limitMm = parseRequiredNum(form.limitMm, '沉降限值（mm）')
+      if (limitMm === null) return
+      return submit(() => biz.post(ROOT + '/protections', { ...base, projectCode: form.projectCode, projectName: form.projectName, pipeZone: form.pipeZone, limitMm }), '施工项目已登记')
+    }
+    const settlementMm = parseRequiredNum(form.settlementMm, '最新沉降（mm）')
+    if (settlementMm === null) return
+    return submit(() => biz.put(ROOT + '/protections/' + form.targetId + '/monitor', { settlementMm }), '沉降监测已登记')
   }
 
   const pointCols = [
@@ -96,7 +120,7 @@ export default function DrainMisconnectOps() {
     <Card flush><Table rows={view[1]} columns={view[0]} empty={view[2]} /></Card>
     {modal && <Modal title={titles[modal]} onClose={close} footer={<><Btn onClick={close}>取消</Btn><Btn kind="pri" loading={busy} onClick={save}>提交</Btn></>}>
       <div className="biz-grid">
-        {modal !== 'monitor' && <Field label="归属厂站" req><PlantSelect plants={plants} all={false} value={form.plantId} onChange={v => set({ plantId: v, pointId: '', rectifyId: '' })} /></Field>}
+        {modal !== 'monitor' && <Field label="归属厂站" req><PlantSelect plants={plants} all="请选择归属厂站" value={form.plantId} onChange={v => set({ plantId: v, pointId: '', rectifyId: '' })} /></Field>}
         {modal === 'point' && <>
           <Field label="点位编号" req><Input value={form.pointCode} onChange={v => set({ pointCode: v })} /></Field>
           <Field label="点位位置" req><Input value={form.location} onChange={v => set({ location: v })} /></Field>

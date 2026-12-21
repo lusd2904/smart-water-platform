@@ -46,6 +46,20 @@ const STATUS_TONE = {
 
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}格式无效`)
+    return null
+  }
+  return n
+}
+
 export default function WwtpCarbonChemOps() {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -133,8 +147,13 @@ export default function WwtpCarbonChemOps() {
     return { actualDose, dev }
   }, [form.inflowM3, form.actualKg, form.targetDoseMgL])
 
+  const wwtpPlants = useMemo(
+    () => plants.filter(p => ((p.bizType || '').trim() || 'wwtp') === 'wwtp'),
+    [plants],
+  )
+
   const openModal = kind => {
-    const defaultPlant = String(plantId || plants[0]?.id || '')
+    const defaultPlant = String(plantId || wwtpPlants[0]?.id || '')
     const defaultBatches = batches.filter(b => b.status === '合格在库' && Number(b.stockTon) > 0 && (!defaultPlant || Number(b.plantId) === Number(defaultPlant)))
     const nowSeq = String(Date.now()).slice(-6)
     setForm({
@@ -169,13 +188,19 @@ export default function WwtpCarbonChemOps() {
   const submitBatch = async () => {
     if (!Number(form.plantId)) return toast.err('请选择所属污水厂')
     if (!String(form.batchNo || '').trim()) return toast.err('请填写药剂批次号')
+    const minPurityPct = parseRequiredNum(form.minPurityPct, '最低合格纯度(%)')
+    if (minPurityPct === null) return
+    const actualPurityPct = parseRequiredNum(form.actualPurityPct, '实测有效纯度(%)')
+    if (actualPurityPct === null) return
+    const stockTon = parseRequiredNum(form.stockTon, '入库重量(吨)')
+    if (stockTon === null) return
     const ok = await run(() => biz.post(`${BASE}/batches`, {
       plantId: Number(form.plantId),
       batchNo: String(form.batchNo).trim(),
       chemType: form.chemType,
-      minPurityPct: Number(form.minPurityPct),
-      actualPurityPct: Number(form.actualPurityPct),
-      stockTon: Number(form.stockTon),
+      minPurityPct,
+      actualPurityPct,
+      stockTon,
     }), '药剂批次化验台账已登记')
     if (ok) {
       setModal('')
@@ -187,14 +212,20 @@ export default function WwtpCarbonChemOps() {
     if (!Number(form.plantId)) return toast.err('请选择所属污水厂')
     if (!Number(form.batchId)) return toast.err('请选择合格在库的药剂批次')
     if (!String(form.dosageNo || '').trim()) return toast.err('请填写投加单号')
+    const inflowM3 = parseRequiredNum(form.inflowM3, '进水处理量(m³)')
+    if (inflowM3 === null) return
+    const targetDoseMgL = parseRequiredNum(form.targetDoseMgL, '基准/目标单耗(mg/L)')
+    if (targetDoseMgL === null) return
+    const actualKg = parseRequiredNum(form.actualKg, '实际投加重量(kg)')
+    if (actualKg === null) return
     const ok = await run(() => biz.post(`${BASE}/dosages`, {
       plantId: Number(form.plantId),
       batchId: Number(form.batchId),
       dosageNo: String(form.dosageNo).trim(),
       periodMonth: String(form.periodMonth || '').trim(),
-      inflowM3: Number(form.inflowM3),
-      targetDoseMgL: Number(form.targetDoseMgL),
-      actualKg: Number(form.actualKg),
+      inflowM3,
+      targetDoseMgL,
+      actualKg,
     }), '精准投加记录已提交并扣减库存')
     if (ok) {
       setModal('')
@@ -204,11 +235,15 @@ export default function WwtpCarbonChemOps() {
 
   const submitBenchmark = async () => {
     if (!Number(form.plantId)) return toast.err('请选择所属污水厂')
+    const stdDoseMgL = parseRequiredNum(form.stdDoseMgL, '标准投加单耗(mg/L)')
+    if (stdDoseMgL === null) return
+    const maxOverPct = parseRequiredNum(form.maxOverPct, '超耗告警上限(%)')
+    if (maxOverPct === null) return
     const ok = await run(() => biz.post(`${BASE}/benchmarks`, {
       plantId: Number(form.plantId),
       chemType: form.chemType,
-      stdDoseMgL: Number(form.stdDoseMgL),
-      maxOverPct: Number(form.maxOverPct),
+      stdDoseMgL,
+      maxOverPct,
       status: form.status,
     }), '单耗基准配置已保存')
     if (ok) {
@@ -354,7 +389,7 @@ export default function WwtpCarbonChemOps() {
       </>}
     >
       <FilterBar>
-        <PlantSelect value={plantId} onChange={setPlantId} bizType="wwtp" />
+        <PlantSelect plants={plants} value={plantId} onChange={setPlantId} bizType="wwtp" />
         <Input
           style={{ width: 150 }}
           placeholder="月份如 2026-12"
@@ -392,7 +427,7 @@ export default function WwtpCarbonChemOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
+            <PlantSelect plants={plants} all="请选择所属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
           </Field>
           <Field label="批次号" req>
             <Input value={form.batchNo} onChange={v => setField('batchNo', v)} placeholder="如 CC-BT-202612-01" />
@@ -424,7 +459,7 @@ export default function WwtpCarbonChemOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={handlePlantChangeInModal} bizType="wwtp" />
+            <PlantSelect plants={plants} all="请选择所属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} bizType="wwtp" />
           </Field>
           <Field label="投加单号" req>
             <Input value={form.dosageNo} onChange={v => setField('dosageNo', v)} placeholder="如 CC-DS-202612-01" />
@@ -472,7 +507,7 @@ export default function WwtpCarbonChemOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
+            <PlantSelect plants={plants} all="请选择所属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
           </Field>
           <Field label="药剂类型" req>
             <Select value={form.chemType} onChange={v => setField('chemType', v)} options={CHEM_TYPE_OPTIONS} />
@@ -501,7 +536,7 @@ export default function WwtpCarbonChemOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
+            <PlantSelect plants={plants} all="请选择所属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
           </Field>
           <Field label="考核月份(YYYY-MM)" req hint="仅汇总未锁定月份；定稿锁定需由异人双签且当月无待复核超耗告警">
             <Input value={form.periodMonth} onChange={v => setField('periodMonth', v)} placeholder="2026-12" />

@@ -41,7 +41,7 @@ func PolishDemoData(db *gorm.DB) error {
 		prevMonth := now.AddDate(0, -1, 0).Format("2006-01")
 
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", i+1)
+			tag := fmt.Sprintf("P%d", p.ID)
 
 			// 1. 单耗基准配置
 			bmSeeds := []ChemBenchmark{
@@ -87,7 +87,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var batchQualified ChemBatch
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND batch_no = ?", p.ID, batchQualifiedSeed.BatchNo).
+				Where("batch_no = ?", batchQualifiedSeed.BatchNo).
 				Attrs(batchQualifiedSeed).
 				FirstOrCreate(&batchQualified).Error; err != nil {
 				return err
@@ -107,7 +107,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var batchRejected ChemBatch
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND batch_no = ?", p.ID, batchRejectedSeed.BatchNo).
+				Where("batch_no = ?", batchRejectedSeed.BatchNo).
 				Attrs(batchRejectedSeed).
 				FirstOrCreate(&batchRejected).Error; err != nil {
 				return err
@@ -127,7 +127,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var batchPac ChemBatch
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND batch_no = ?", p.ID, batchPacSeed.BatchNo).
+				Where("batch_no = ?", batchPacSeed.BatchNo).
 				Attrs(batchPacSeed).
 				FirstOrCreate(&batchPac).Error; err != nil {
 				return err
@@ -190,7 +190,7 @@ func PolishDemoData(db *gorm.DB) error {
 			for _, seed := range dosageSeeds {
 				var row ChemDosage
 				if err := tx.Unscoped().
-					Where("plant_id = ? AND dosage_no = ?", seed.PlantID, seed.DosageNo).
+					Where("dosage_no = ?", seed.DosageNo).
 					Attrs(seed).
 					FirstOrCreate(&row).Error; err != nil {
 					return err
