@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import fs from 'node:fs';
+const routes = ['/biz/work/command-hub','/biz/supply/hydraulic-dq','/biz/supply/water-quality-deep','/biz/supply/burst-dma-takeover','/biz/cis/einvoice-clearing','/biz/wwtp/mpc-shock','/biz/drainage/gas-cso','/biz/drainage/sponge-carbon','/biz/hydro/three-lines','/biz/hydro/water-right','/biz/hydro/basin-enforce','/biz/hydro/eco-dispatch-rural','/biz/safety/site-hse-std','/biz/equip/cbm-lcc','/biz/material/pipe-asset','/biz/assess/hr-talent','/biz/public/citizen-engage','/biz/finance/treasury-site','/biz/finance/group-audit','/biz/finance/energy-vpp','/biz/data/data-asset-openapi','/biz/config/ai-model-edge-kg','/biz/system/security-compliance','/biz/system/microservices','/sys/supply','/sys/drainage','/sys/hydro','/open/service'];
+if (process.argv.includes('--dry-run')) { console.log('待巡检路由（' + routes.length + ' 个）：'); routes.forEach((r, i) => console.log(String(i + 1).padStart(2, '0') + '. ' + r)); process.exit(0); }
+const baseURL = (process.env.BASE_URL || 'http://127.0.0.1:8088').replace(/\/$/, '');
+const modulePath = process.env.PLAYWRIGHT_MODULE || '/Users/lusd/smart-finance-platform/ruoyi-fastapi-frontend/node_modules/playwright';
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require(modulePath)); } catch (e) { console.error('无法加载 Playwright 模块 ' + modulePath + ': ' + e.message); process.exit(2); }
+function findChrome() {
+  if (process.env.CHROME_EXEC) return process.env.CHROME_EXEC;
+  try { return fs.readdirSync(path.join(os.homedir(), 'Library/Caches/ms-playwright')).filter(n => /^chromium_headless_shell-/.test(n)).sort((a,b) => b.localeCompare(a, undefined, {numeric:true})).map(n => path.join(os.homedir(), 'Library/Caches/ms-playwright', n, 'chrome-headless-shell-mac-arm64/chrome-headless-shell')).find(fs.existsSync); } catch { return undefined; }
+}
+const routesResult = [];
+let browser;
+try {
+  const exe = findChrome();
+  browser = await chromium.launch({headless:true, ...(exe ? {executablePath:exe} : {})});
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(baseURL + '/login', {waitUntil:'domcontentloaded', timeout:30000});
+  await page.locator('input[autocomplete="username"]').fill(process.env.SW_USER || 'admin');
+  await page.locator('input[autocomplete="current-password"]').fill(process.env.SW_PASS || 'Sw@2026');
+  await page.locator('form.lg-card button.lg-submit').click();
+  await page.waitForURL(url => !url.pathname.endsWith('/login'), {timeout:20000});
+  const cookies = await context.cookies();
+  if (!cookies.some(c => c.name && c.value)) throw new Error('登录成功后未发现会话 Cookie');
+  console.log('登录成功，已建立 Cookie 会话（' + cookies.length + ' 个 Cookie）');
+  for (const route of routes) {
+    const started = Date.now(), errors = [];
+    const onPageError = e => errors.push('pageerror: ' + e.message);
+    const onConsole = m => { const t=m.text(); if(m.type()==='error' && !/favicon(?:\.ico)?[^\n]*404/i.test(t)) errors.push('console.error: '+t); };
+    const onResponse = r => { const u=new URL(r.url()); if(r.status()>=400 && u.pathname.startsWith('/api/')) errors.push('API HTTP '+r.status()+': '+u.pathname); };
+    page.on('pageerror',onPageError); page.on('console',onConsole); page.on('response',onResponse);
+    try {
+      await page.goto(baseURL + route, {waitUntil:'domcontentloaded',timeout:30000});
+      try { await page.waitForLoadState('networkidle',{timeout:12000}); } catch { await page.waitForTimeout(800); }
+      if(route==='/open/service') {
+        const initial=await page.locator('body').innerText();
+        if(!initial.includes('停水公告') || !initial.includes('便民服务')) errors.push('公众门户缺少停水公告或便民服务文案');
+        const before=await page.evaluate(()=>localStorage.getItem('sw_open_a11y'));
+        await page.getByRole('button',{name:'切换长辈关怀与无障碍模式'}).click();
+        const after=await page.evaluate(()=>localStorage.getItem('sw_open_a11y'));
+        if(after!=='1' || after===before) errors.push('无障碍模式未切换：前='+before+'，后='+after);
+      }
+      const body=await page.locator('body').innerText();
+      if(body.trim().length<=30) errors.push('正文过短（'+body.trim().length+' 字符），疑似白屏');
+      if(/\bNaN\b/.test(body)) errors.push('正文包含 NaN');
+      if(body.includes('[object Object]')) errors.push('正文包含 [object Object]');
+      if(/\bundefined\b/.test(body)) errors.push('正文包含裸 undefined');
+    } catch(e) { errors.push('巡检异常: '+e.message); }
+    finally { page.off('pageerror',onPageError); page.off('console',onConsole); page.off('response',onResponse); }
+    routesResult.push({route,elapsed:Date.now()-started,errors});
+  }
+} catch(e) { routesResult.push({route:'登录/浏览器初始化',elapsed:0,errors:[e.message]}); }
+finally { if(browser) await browser.close(); }
+console.log('\n全站浏览器巡检汇总'); console.log('路由 | 耗时 | 状态 | 异常明细');
+for(const r of routesResult) console.log(r.route+' | '+r.elapsed+'ms | '+(r.errors.length?'失败':'通过')+' | '+(r.errors.length?r.errors.join('；'):'无'));
+const failed=routesResult.filter(r=>r.errors.length).length; console.log('合计 '+routesResult.length+' 项，失败 '+failed+' 项'); process.exit(failed?1:0);
