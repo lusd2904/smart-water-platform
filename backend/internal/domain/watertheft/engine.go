@@ -97,11 +97,17 @@ func calcAssessmentMetrics(diameterMm, velocityMs, durationHours, unitPriceYuan,
 		return 0, 0, invalid("违约水量计算结果无效")
 	}
 	vol := httputil.Round2(rawVol)
+	if !validPositive(vol) {
+		return 0, 0, invalid("违约水量计算结果无效")
+	}
 	rawPenalty := vol * unitPriceYuan * penaltyRate
 	if !validPositive(rawPenalty) {
 		return 0, 0, invalid("违约金计算结果无效")
 	}
 	penalty := httputil.Round2(rawPenalty)
+	if !validPositive(penalty) {
+		return 0, 0, invalid("违约金计算结果无效")
+	}
 	return vol, penalty, nil
 }
 
@@ -298,11 +304,14 @@ func CreateRecovery(db *gorm.DB, row *TheftRecovery, plantIDs []uint) error {
 	if !validPositive(row.AmountYuan) {
 		return invalid("追缴实收金额必须大于 0")
 	}
+	row.AmountYuan = httputil.Round2(row.AmountYuan)
+	if !validPositive(row.AmountYuan) {
+		return invalid("追缴实收金额必须大于 0")
+	}
 	if row.Creator == "" {
 		return invalid("无法识别当前登记人")
 	}
 	row.ID = 0
-	row.AmountYuan = httputil.Round2(row.AmountYuan)
 	row.Reviewer = ""
 	row.ReviewerUserID = 0
 	row.Status = RecoveryStatusPending
@@ -332,6 +341,16 @@ func CreateRecovery(db *gorm.DB, row *TheftRecovery, plantIDs []uint) error {
 		}
 		if c.Status != CaseStatusPending {
 			return invalid("关联案件当前非待追缴状态，无法登记追缴回单")
+		}
+		var verifiedSum float64
+		if err := httputil.ApplyPlantScope(tx.Model(&TheftRecovery{}), "plant_id", plantIDs).
+			Where("plant_id = ? AND assessment_id = ? AND status = ?", row.PlantID, row.AssessmentID, RecoveryStatusVerified).
+			Select("COALESCE(SUM(amount_yuan), 0)").
+			Scan(&verifiedSum).Error; err != nil {
+			return err
+		}
+		if httputil.Round2(verifiedSum+row.AmountYuan) > httputil.Round2(a.PenaltyYuan)+1e-6 {
+			return invalid("追缴金额超过核定违约金剩余待缴总额，禁止超额登记")
 		}
 		if err := tx.Create(row).Error; err != nil {
 			if isDuplicateErr(err) {
@@ -391,6 +410,16 @@ func VerifyRecovery(db *gorm.DB, id uint, plantIDs []uint, reviewer string, revi
 		}
 		if c.Status != CaseStatusPending {
 			return invalid("关联案件当前非待追缴状态，无法核销")
+		}
+		var verifiedBefore float64
+		if err := httputil.ApplyPlantScope(tx.Model(&TheftRecovery{}), "plant_id", plantIDs).
+			Where("plant_id = ? AND assessment_id = ? AND status = ?", r.PlantID, r.AssessmentID, RecoveryStatusVerified).
+			Select("COALESCE(SUM(amount_yuan), 0)").
+			Scan(&verifiedBefore).Error; err != nil {
+			return err
+		}
+		if httputil.Round2(verifiedBefore+r.AmountYuan) > httputil.Round2(a.PenaltyYuan)+1e-6 {
+			return invalid("累计核销金额超过核定违约金总额，禁止超额核销")
 		}
 		res := httputil.ApplyPlantScope(tx.Model(&TheftRecovery{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ?", r.ID, r.PlantID, RecoveryStatusPending).

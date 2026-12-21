@@ -81,8 +81,16 @@ func isDuplicateErr(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "unique constraint") || strings.Contains(s, "duplicate entry")
+	return strings.Contains(s, "unique constraint") ||
+		strings.Contains(s, "duplicate entry") ||
+		strings.Contains(s, "duplicate key") ||
+		strings.Contains(s, "duplicated key") ||
+		strings.Contains(s, "error 1062") ||
+		strings.Contains(s, "1062")
 }
 
 func fail(c *gin.Context, err error) {
@@ -94,7 +102,7 @@ func fail(c *gin.Context, err error) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		code, msg = http.StatusNotFound, "记录不存在"
 	case isDuplicateErr(err):
-		code, msg = http.StatusBadRequest, "编号或批号已存在"
+		code, msg = http.StatusConflict, "编号或批号已存在"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -134,37 +142,26 @@ func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, error) {
 	return q, nil
 }
 
-func (h *Handler) list(c *gin.Context, m, out any) {
+func listRows[T any](h *Handler, c *gin.Context, m any) {
 	q, err := h.query(c, m)
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": out})
+	if rows == nil {
+		rows = make([]T, 0)
+	}
+	resp.OK(c, gin.H{"list": rows})
 }
 
-func (h *Handler) meters(c *gin.Context) {
-	var rows []OnlineMeter
-	h.list(c, &OnlineMeter{}, &rows)
-}
-
-func (h *Handler) solutions(c *gin.Context) {
-	var rows []CalibSolution
-	h.list(c, &CalibSolution{}, &rows)
-}
-
-func (h *Handler) compares(c *gin.Context) {
-	var rows []CompareRecord
-	h.list(c, &CompareRecord{}, &rows)
-}
-
-func (h *Handler) unlocks(c *gin.Context) {
-	var rows []MeterUnlock
-	h.list(c, &MeterUnlock{}, &rows)
-}
+func (h *Handler) meters(c *gin.Context)    { listRows[OnlineMeter](h, c, &OnlineMeter{}) }
+func (h *Handler) solutions(c *gin.Context) { listRows[CalibSolution](h, c, &CalibSolution{}) }
+func (h *Handler) compares(c *gin.Context)  { listRows[CompareRecord](h, c, &CompareRecord{}) }
+func (h *Handler) unlocks(c *gin.Context)   { listRows[MeterUnlock](h, c, &MeterUnlock{}) }
 
 type createMeterInput struct {
 	PlantID    uint       `json:"plantId"`
@@ -256,11 +253,8 @@ func (h *Handler) consumeSolution(c *gin.Context) {
 		return
 	}
 	var row CalibSolution
-	q, err := h.query(c, &CalibSolution{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&CalibSolution{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -364,11 +358,8 @@ func (h *Handler) approveUnlock(c *gin.Context) {
 		return
 	}
 	var row MeterUnlock
-	q, err := h.query(c, &MeterUnlock{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&MeterUnlock{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

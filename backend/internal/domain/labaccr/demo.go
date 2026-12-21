@@ -28,8 +28,9 @@ func PolishDemoData(db *gorm.DB) error {
 		now := time.Now()
 		for i, p := range plants {
 			idx := i + 1
+			tag := fmt.Sprintf("P%02d", p.ID)
 			// 1. 处于“盲样暂停签发”状态的认可项目（含不满意暂停盲样 + 暂停后满意复测盲样 + 待双签恢复申请）
-			suspCode := fmt.Sprintf("LA-CMA-%02dA", idx)
+			suspCode := fmt.Sprintf("LA-CMA-%sA", tag)
 			suspScopeSeed := AccrScope{
 				PlantID:   p.ID,
 				ScopeCode: suspCode,
@@ -38,12 +39,12 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:    ScopeStatusSuspended,
 			}
 			var suspScope AccrScope
-			if err := tx.Unscoped().Where("plant_id = ? AND scope_code = ?", p.ID, suspCode).Attrs(suspScopeSeed).FirstOrCreate(&suspScope).Error; err != nil {
+			if err := tx.Unscoped().Where("scope_code = ?", suspCode).Attrs(suspScopeSeed).FirstOrCreate(&suspScope).Error; err != nil {
 				return err
 			}
 
 			failAt := now.Add(-48 * time.Hour)
-			failTestNo := fmt.Sprintf("BT-FAIL-%02d", idx)
+			failTestNo := fmt.Sprintf("BT-FAIL-%s", tag)
 			failTestSeed := BlindTest{
 				PlantID:      p.ID,
 				ScopeID:      suspScope.ID,
@@ -55,7 +56,7 @@ func PolishDemoData(db *gorm.DB) error {
 				TesterUserID: uint(7810 + idx),
 			}
 			var failTest BlindTest
-			if err := tx.Unscoped().Where("plant_id = ? AND test_no = ?", p.ID, failTestNo).Attrs(failTestSeed).FirstOrCreate(&failTest).Error; err != nil {
+			if err := tx.Unscoped().Where("test_no = ?", failTestNo).Attrs(failTestSeed).FirstOrCreate(&failTest).Error; err != nil {
 				return err
 			}
 
@@ -71,7 +72,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			retestAt := now.Add(-6 * time.Hour)
-			retestNo := fmt.Sprintf("BT-RETEST-%02d", idx)
+			retestNo := fmt.Sprintf("BT-RETEST-%s", tag)
 			retestSeed := BlindTest{
 				PlantID:      p.ID,
 				ScopeID:      suspScope.ID,
@@ -83,11 +84,11 @@ func PolishDemoData(db *gorm.DB) error {
 				TesterUserID: uint(7820 + idx),
 			}
 			var retest BlindTest
-			if err := tx.Unscoped().Where("plant_id = ? AND test_no = ?", p.ID, retestNo).Attrs(retestSeed).FirstOrCreate(&retest).Error; err != nil {
+			if err := tx.Unscoped().Where("test_no = ?", retestNo).Attrs(retestSeed).FirstOrCreate(&retest).Error; err != nil {
 				return err
 			}
 
-			resumeNo := fmt.Sprintf("RS-ACCR-%02d", idx)
+			resumeNo := fmt.Sprintf("RS-ACCR-%s", tag)
 			resumeSeed := ResumeRequest{
 				PlantID:         p.ID,
 				ScopeID:         suspScope.ID,
@@ -98,12 +99,12 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:          ResumeStatusPending,
 			}
 			var resume ResumeRequest
-			if err := tx.Unscoped().Where("plant_id = ? AND resume_no = ?", p.ID, resumeNo).Attrs(resumeSeed).FirstOrCreate(&resume).Error; err != nil {
+			if err := tx.Unscoped().Where("resume_no = ?", resumeNo).Attrs(resumeSeed).FirstOrCreate(&resume).Error; err != nil {
 				return err
 			}
 
 			// 2. 处于“认可有效”状态的认可项目（含满意盲样 + 待批准方法偏离申请）
-			validCode := fmt.Sprintf("LA-CMA-%02dB", idx)
+			validCode := fmt.Sprintf("LA-CMA-%sB", tag)
 			validScopeSeed := AccrScope{
 				PlantID:   p.ID,
 				ScopeCode: validCode,
@@ -112,12 +113,12 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:    ScopeStatusValid,
 			}
 			var validScope AccrScope
-			if err := tx.Unscoped().Where("plant_id = ? AND scope_code = ?", p.ID, validCode).Attrs(validScopeSeed).FirstOrCreate(&validScope).Error; err != nil {
+			if err := tx.Unscoped().Where("scope_code = ?", validCode).Attrs(validScopeSeed).FirstOrCreate(&validScope).Error; err != nil {
 				return err
 			}
 
 			okAt := now.Add(-24 * time.Hour)
-			okTestNo := fmt.Sprintf("BT-OK-%02d", idx)
+			okTestNo := fmt.Sprintf("BT-OK-%s", tag)
 			okTestSeed := BlindTest{
 				PlantID:      p.ID,
 				ScopeID:      validScope.ID,
@@ -129,11 +130,11 @@ func PolishDemoData(db *gorm.DB) error {
 				TesterUserID: uint(7840 + idx),
 			}
 			var okTest BlindTest
-			if err := tx.Unscoped().Where("plant_id = ? AND test_no = ?", p.ID, okTestNo).Attrs(okTestSeed).FirstOrCreate(&okTest).Error; err != nil {
+			if err := tx.Unscoped().Where("test_no = ?", okTestNo).Attrs(okTestSeed).FirstOrCreate(&okTest).Error; err != nil {
 				return err
 			}
 
-			devNo := fmt.Sprintf("MD-DEV-%02d", idx)
+			devNo := fmt.Sprintf("MD-DEV-%s", tag)
 			devSeed := MethodDeviation{
 				PlantID:        p.ID,
 				ScopeID:        validScope.ID,
@@ -145,7 +146,7 @@ func PolishDemoData(db *gorm.DB) error {
 				Status:         DeviationStatusPending,
 			}
 			var dev MethodDeviation
-			if err := tx.Unscoped().Where("plant_id = ? AND dev_no = ?", p.ID, devNo).Attrs(devSeed).FirstOrCreate(&dev).Error; err != nil {
+			if err := tx.Unscoped().Where("dev_no = ?", devNo).Attrs(devSeed).FirstOrCreate(&dev).Error; err != nil {
 				return err
 			}
 		}

@@ -20,13 +20,21 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	name := strings.ReplaceAll(t.Name(), "/", "_")
-	db, err := gorm.Open(sqlite.Open("file:equipcalib_"+name+"?mode=memory&cache=shared"), &gorm.Config{})
+	seq := testDBSeq.Add(1)
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:equipcalib_%s_%d?mode=memory&cache=shared", name, seq)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -491,5 +499,144 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		if c != counts1[i] {
 			t.Fatalf("non-idempotent %T: first=%d second=%d", m, counts1[i], c)
 		}
+	}
+}
+
+func TestRegressionT78AuditEquipCalib(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.Create(&model.User{Base: model.Base{ID: 71}, Username: "u71", Name: "化验员甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 72}, Username: "u72", Name: "主管乙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var curScope *mw.Scope
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if curScope != nil {
+			c.Set("sw.scope", curScope)
+		}
+		c.Next()
+	})
+	Register(r.Group(""), db)
+	curScope = &mw.Scope{UserID: 72, Role: "operator", PlantIDs: []uint{1}}
+
+	// 1. 列表空结果返回 [] 而非 null
+	for _, ep := range []string{"/meters", "/solutions", "/compares", "/unlocks"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, ep, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("empty list %s status=%d body=%s", ep, w.Code, w.Body.String())
+		}
+		var out struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if string(out.Data["list"]) != "[]" {
+			t.Fatalf("empty list %s got %s, want []", ep, string(out.Data["list"]))
+		}
+	}
+
+	// 2. CreateSolution 强制 ExpiryAt != nil
+	solNoExp := CalibSolution{
+		PlantID: 1, LotNo: "LOT-NO-EXP", SolutionName: "无有效期标液", ParamType: "浊度", StockMl: 100,
+	}
+	if err := CreateSolution(db, &solNoExp); err == nil {
+		t.Fatal("CreateSolution accepted nil ExpiryAt")
+	}
+
+	// 3. 标液精确扣减（非归零保持在库，精准归零置耗尽）与 PUT ?plantId=abc 写后回读
+	future := time.Now().Add(48 * time.Hour)
+	sol := CalibSolution{
+		PlantID: 1, LotNo: "LOT-EXACT-01", SolutionName: "精密标液", ParamType: "浊度", StockMl: 10.1, ExpiryAt: &future,
+	}
+	if err := CreateSolution(db, &sol); err != nil {
+		t.Fatal(err)
+	}
+	// PUT 带脏查询参数 ?plantId=abc，仍必须返回 200 及扣减后实体
+	wConsume := httptest.NewRecorder()
+	reqConsume := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/solutions/%d/consume?plantId=abc", sol.ID), strings.NewReader(`{"useMl":3.3}`))
+	reqConsume.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wConsume, reqConsume)
+	if wConsume.Code != http.StatusOK {
+		t.Fatalf("consume with ?plantId=abc status=%d body=%s", wConsume.Code, wConsume.Body.String())
+	}
+	var gotSol CalibSolution
+	db.First(&gotSol, sol.ID)
+	if gotSol.StockMl != 6.8 || gotSol.Status != StatusSolInStock {
+		t.Fatalf("after 10.1-3.3 want stock=6.8 status=在库, got stock=%v status=%s", gotSol.StockMl, gotSol.Status)
+	}
+	if err := ConsumeSolution(db, sol.ID, []uint{1}, 3.4); err != nil {
+		t.Fatal(err)
+	}
+	db.First(&gotSol, sol.ID)
+	if gotSol.StockMl != 3.4 || gotSol.Status != StatusSolInStock {
+		t.Fatalf("after 6.8-3.4 want stock=3.4 status=在库, got stock=%v status=%s", gotSol.StockMl, gotSol.Status)
+	}
+	if err := ConsumeSolution(db, sol.ID, []uint{1}, 3.4); err != nil {
+		t.Fatal(err)
+	}
+	db.First(&gotSol, sol.ID)
+	if gotSol.StockMl != 0 || gotSol.Status != StatusSolDepleted {
+		t.Fatalf("after 3.4-3.4 want stock=0 status=耗尽, got stock=%v status=%s", gotSol.StockMl, gotSol.Status)
+	}
+
+	// 4. CreateCompare 二次锁数时 last_lock_at 单调不减
+	m := seedMeter(t, db, 1, "M-MONO-01", 5)
+	tLater := time.Now().Add(-5 * time.Minute)
+	c1 := CompareRecord{
+		PlantID: 1, MeterID: m.ID, CompareNo: "CMP-MONO-1",
+		OnlineVal: 12, LabVal: 10, ComparedAt: &tLater, Operator: "操作员A", OperatorUserID: 81,
+	}
+	if err := CreateCompare(db, &c1); err != nil {
+		t.Fatal(err)
+	}
+	tEarlier := time.Now().Add(-20 * time.Minute)
+	c2 := CompareRecord{
+		PlantID: 1, MeterID: m.ID, CompareNo: "CMP-MONO-2",
+		OnlineVal: 13, LabVal: 10, ComparedAt: &tEarlier, Operator: "操作员A", OperatorUserID: 81,
+	}
+	if err := CreateCompare(db, &c2); err != nil {
+		t.Fatal(err)
+	}
+	var gotMeter OnlineMeter
+	db.First(&gotMeter, m.ID)
+	if gotMeter.LastLockAt == nil || gotMeter.LastLockAt.Before(tLater.Add(-time.Second)) {
+		t.Fatalf("last_lock_at regressed: got=%v want>=%v", gotMeter.LastLockAt, tLater)
+	}
+
+	// 5. approveUnlock 带 ?plantId=abc 写后回读返回 200
+	tPass := time.Now().Add(-1 * time.Minute)
+	cPass := CompareRecord{
+		PlantID: 1, MeterID: m.ID, CompareNo: "CMP-MONO-PASS",
+		OnlineVal: 10.1, LabVal: 10, ComparedAt: &tPass, Operator: "化验员甲", OperatorUserID: 71,
+	}
+	if err := CreateCompare(db, &cPass); err != nil {
+		t.Fatal(err)
+	}
+	ulk := MeterUnlock{
+		PlantID: 1, MeterID: m.ID, UnlockNo: "ULK-Q-01", RectifyNote: "复测合格", Applicant: "申请人丁", ApplicantUserID: 73,
+	}
+	if err := CreateUnlock(db, &ulk); err != nil {
+		t.Fatal(err)
+	}
+	wApprove := httptest.NewRecorder()
+	reqApprove := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/unlocks/%d/approve?plantId=abc", ulk.ID), nil)
+	r.ServeHTTP(wApprove, reqApprove)
+	if wApprove.Code != http.StatusOK {
+		t.Fatalf("approveUnlock with ?plantId=abc status=%d body=%s", wApprove.Code, wApprove.Body.String())
+	}
+
+	// 6. 唯一键冲突返回 409
+	wDup := httptest.NewRecorder()
+	reqDup := httptest.NewRequest(http.MethodPost, "/meters", strings.NewReader(`{"plantId":1,"meterCode":"M-MONO-01","meterName":"重复仪","paramType":"浊度","maxErrPct":5}`))
+	reqDup.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wDup, reqDup)
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate meter status=%d want 409 body=%s", wDup.Code, wDup.Body.String())
 	}
 }

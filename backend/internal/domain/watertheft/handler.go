@@ -103,6 +103,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isDuplicateErr(err) {
+		code, msg = http.StatusConflict, "单号或回单号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -129,10 +131,13 @@ func listRecords[T any](h *Handler, c *gin.Context, m any) {
 		fail(c, err)
 		return
 	}
-	var out []T
+	out := make([]T, 0)
 	if err := q.Order("id DESC").Find(&out).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if out == nil {
+		out = make([]T, 0)
 	}
 	resp.OK(c, gin.H{"list": out})
 }
@@ -238,22 +243,23 @@ func (h *Handler) approveAssessment(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if err := ApproveAssessment(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); err != nil {
-		fail(c, err)
-		return
-	}
-	q, err := h.query(c, &TheftAssessment{})
-	if err != nil {
+	if err := ApproveAssessment(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row TheftAssessment
-	if err := q.First(&row, id).Error; err != nil {
+	if err := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TheftAssessment{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -304,22 +310,23 @@ func (h *Handler) verifyRecovery(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前核销复核人"))
 		return
 	}
-	if err := VerifyRecovery(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); err != nil {
-		fail(c, err)
-		return
-	}
-	q, err := h.query(c, &TheftRecovery{})
-	if err != nil {
+	if err := VerifyRecovery(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row TheftRecovery
-	if err := q.First(&row, id).Error; err != nil {
+	if err := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TheftRecovery{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -370,22 +377,23 @@ func (h *Handler) approveReferral(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		fail(c, denied("无权访问该厂站数据"))
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前批准人"))
 		return
 	}
-	if err := ApproveReferral(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now()); err != nil {
-		fail(c, err)
-		return
-	}
-	q, err := h.query(c, &TheftReferral{})
-	if err != nil {
+	if err := ApproveReferral(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row TheftReferral
-	if err := q.First(&row, id).Error; err != nil {
+	if err := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TheftReferral{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

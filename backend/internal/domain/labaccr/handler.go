@@ -84,6 +84,19 @@ func (h *Handler) actor(c *gin.Context) (uint, string) {
 	return a.UserID, name
 }
 
+func isDuplicateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "unique") ||
+		strings.Contains(s, "duplicate") ||
+		strings.Contains(s, "1062")
+}
+
 func fail(c *gin.Context, err error) {
 	code, msg := http.StatusInternalServerError, "数据库操作失败"
 	var re requestError
@@ -91,8 +104,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
-	} else if err != nil && (strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate")) {
-		code, msg = http.StatusBadRequest, "编号已存在，请勿重复提交"
+	} else if isDuplicateErr(err) {
+		code, msg = http.StatusConflict, "编号已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -153,10 +166,13 @@ func (h *Handler) listScopes(c *gin.Context) {
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		q = q.Where("status = ?", status)
 	}
-	var rows []AccrScope
+	rows := make([]AccrScope, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if rows == nil {
+		rows = make([]AccrScope, 0)
 	}
 	resp.OK(c, gin.H{"list": rows})
 }
@@ -202,10 +218,13 @@ func (h *Handler) listBlindTests(c *gin.Context) {
 	if verdict := strings.TrimSpace(c.Query("verdict")); verdict != "" {
 		q = q.Where("verdict = ?", verdict)
 	}
-	var rows []BlindTest
+	rows := make([]BlindTest, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if rows == nil {
+		rows = make([]BlindTest, 0)
 	}
 	resp.OK(c, gin.H{"list": rows})
 }
@@ -260,10 +279,13 @@ func (h *Handler) listDeviations(c *gin.Context) {
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		q = q.Where("status = ?", status)
 	}
-	var rows []MethodDeviation
+	rows := make([]MethodDeviation, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if rows == nil {
+		rows = make([]MethodDeviation, 0)
 	}
 	resp.OK(c, gin.H{"list": rows})
 }
@@ -337,13 +359,9 @@ func (h *Handler) approveDeviation(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	q, err := h.query(c, &MethodDeviation{})
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	var row MethodDeviation
-	if err := q.First(&row, id).Error; err != nil {
+	if err := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&MethodDeviation{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -362,10 +380,13 @@ func (h *Handler) listResumes(c *gin.Context) {
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		q = q.Where("status = ?", status)
 	}
-	var rows []ResumeRequest
+	rows := make([]ResumeRequest, 0)
 	if err := q.Order("id DESC").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if rows == nil {
+		rows = make([]ResumeRequest, 0)
 	}
 	resp.OK(c, gin.H{"list": rows})
 }
@@ -426,13 +447,9 @@ func (h *Handler) approveResume(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	q, err := h.query(c, &ResumeRequest{})
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	var row ResumeRequest
-	if err := q.First(&row, id).Error; err != nil {
+	if err := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ResumeRequest{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

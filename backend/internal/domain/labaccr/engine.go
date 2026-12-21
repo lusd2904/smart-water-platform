@@ -1,6 +1,7 @@
 package labaccr
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strings"
@@ -112,12 +113,20 @@ func CreateBlindTest(db *gorm.DB, plantIDs []uint, row *BlindTest) error {
 			return err
 		}
 		if math.Abs(row.ZScore) >= 3 {
+			suspendAt := *row.TestedAt
+			if scope.LastSuspendAt != nil && scope.LastSuspendAt.After(suspendAt) {
+				suspendAt = *scope.LastSuspendAt
+			}
+			suspendID := row.ID
+			if scope.LastSuspendID > suspendID {
+				suspendID = scope.LastSuspendID
+			}
 			res := httputil.ApplyPlantScope(tx.Model(&AccrScope{}), "plant_id", plantIDs).
 				Where("id = ? AND plant_id = ? AND status <> ?", scope.ID, row.PlantID, ScopeStatusRevoked).
 				Updates(map[string]any{
 					"status":          ScopeStatusSuspended,
-					"last_suspend_id": row.ID,
-					"last_suspend_at": row.TestedAt,
+					"last_suspend_id": suspendID,
+					"last_suspend_at": &suspendAt,
 				})
 			if res.Error != nil {
 				return res.Error
@@ -204,11 +213,15 @@ func ApproveDeviation(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			First(&scope, "id = ? AND plant_id = ?", dev.ScopeID, dev.PlantID).Error; err != nil {
 			return err
 		}
-		if scope.Status == ScopeStatusSuspended {
-			return invalid("盲样暂停签发项目禁止审批方法偏离")
-		}
-		if scope.Status != ScopeStatusValid {
-			return invalid("仅认可有效项目允许审批方法偏离")
+		if !reject {
+			if scope.Status == ScopeStatusSuspended {
+				return invalid("盲样暂停签发项目禁止批准方法偏离生效")
+			}
+			if scope.Status != ScopeStatusValid {
+				return invalid("仅认可有效项目允许批准方法偏离生效")
+			}
+		} else if scope.Status != ScopeStatusValid && scope.Status != ScopeStatusSuspended {
+			return invalid("仅认可有效或暂停签发项目允许驳回待批方法偏离")
 		}
 		nextStatus := DeviationStatusActive
 		if reject {
@@ -316,22 +329,25 @@ func ApproveResume(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			return invalid("缺少有效的盲样暂停锁证基准，禁止恢复签发")
 		}
 
-		var retest BlindTest
+		var latestRetest BlindTest
 		err := httputil.ApplyPlantScope(tx.Model(&BlindTest{}), "plant_id", plantIDs).
-			Where("scope_id = ? AND plant_id = ? AND verdict = ? AND tested_at > ? AND id > ?",
-				scope.ID, req.PlantID, VerdictSatisfactory, *scope.LastSuspendAt, scope.LastSuspendID).
-			Order("id DESC").
-			First(&retest).Error
+			Where("scope_id = ? AND plant_id = ? AND tested_at > ? AND id > ?",
+				scope.ID, req.PlantID, *scope.LastSuspendAt, scope.LastSuspendID).
+			Order("tested_at DESC, id DESC").
+			First(&latestRetest).Error
 		if err != nil {
-			if err == gorm.ErrRecordNotFound {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return invalid("未找到暂停后合格复测盲样记录，禁止恢复签发")
 			}
 			return err
 		}
-		if retest.TestedAt == nil || !retest.TestedAt.After(*scope.LastSuspendAt) || retest.ID <= scope.LastSuspendID {
+		if latestRetest.TestedAt == nil || !latestRetest.TestedAt.After(*scope.LastSuspendAt) || latestRetest.ID <= scope.LastSuspendID {
 			return invalid("复测盲样不满足暂停后严格单调复测要求，禁止恢复签发")
 		}
-		if sameActor(approverID, retest.TesterUserID, approver, retest.Tester) {
+		if latestRetest.Verdict != VerdictSatisfactory {
+			return invalid("暂停后最新一次盲样考核结论非满意，禁止恢复签发")
+		}
+		if sameActor(approverID, latestRetest.TesterUserID, approver, latestRetest.Tester) {
 			return invalid("审批人与复测盲样检测人必须为不同人员")
 		}
 

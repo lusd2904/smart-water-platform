@@ -167,25 +167,26 @@ func (h *Handler) scopedQuery(c *gin.Context, m any) (*gorm.DB, error) {
 	return q, nil
 }
 
-func listRows[T any](h *Handler, c *gin.Context, m any, out *[]T) {
+func listRows[T any](h *Handler, c *gin.Context, m any) {
 	q, err := h.scopedQuery(c, m)
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": *out})
+	if rows == nil {
+		rows = make([]T, 0)
+	}
+	resp.OK(c, gin.H{"list": rows})
 }
 
-func (h *Handler) courses(c *gin.Context) {
-	var rows []TrainCourse
-	listRows(h, c, &TrainCourse{}, &rows)
-}
-func (h *Handler) certs(c *gin.Context) { var rows []PostCert; listRows(h, c, &PostCert{}, &rows) }
-func (h *Handler) exams(c *gin.Context) { var rows []TrainExam; listRows(h, c, &TrainExam{}, &rows) }
-func (h *Handler) fees(c *gin.Context)  { var rows []TeacherFee; listRows(h, c, &TeacherFee{}, &rows) }
+func (h *Handler) courses(c *gin.Context) { listRows[TrainCourse](h, c, &TrainCourse{}) }
+func (h *Handler) certs(c *gin.Context)   { listRows[PostCert](h, c, &PostCert{}) }
+func (h *Handler) exams(c *gin.Context)   { listRows[TrainExam](h, c, &TrainExam{}) }
+func (h *Handler) fees(c *gin.Context)    { listRows[TeacherFee](h, c, &TeacherFee{}) }
 
 func (h *Handler) createCourse(c *gin.Context) {
 	var in createCourseInput
@@ -249,7 +250,7 @@ func (h *Handler) lockCert(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" && uid == 0 {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前锁岗操作人"))
 		return
 	}
@@ -273,7 +274,7 @@ func (h *Handler) unlockCert(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" && uid == 0 {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前解锁复核人"))
 		return
 	}
@@ -296,7 +297,7 @@ func (h *Handler) createExam(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" && uid == 0 {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前考官身份"))
 		return
 	}
@@ -329,7 +330,7 @@ func (h *Handler) createFee(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" && uid == 0 {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前申报人身份"))
 		return
 	}
@@ -363,7 +364,7 @@ func (h *Handler) approveFee(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" && uid == 0 {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前审批人身份"))
 		return
 	}

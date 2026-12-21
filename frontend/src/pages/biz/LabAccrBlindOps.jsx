@@ -89,6 +89,14 @@ function StatusTag({ value }) {
   return <Tag c={STATUS_TONE[value] || 'gray'}>{STATUS_LABEL[value] || '其他状态'}</Tag>
 }
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) throw new Error(`请输入${label}`)
+  const n = Number(s)
+  if (!Number.isFinite(n)) throw new Error(`${label}必须为有效数字`)
+  return n
+}
+
 export default function LabAccrBlindOps() {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -98,7 +106,10 @@ export default function LabAccrBlindOps() {
   const [run, busy] = useAct()
 
   const scopesSt = useLoad(() => biz.get('/t78-lab-accr/scopes', { plantId }), [plantId])
-  const listSt = useLoad(() => biz.get(ENDPOINT[tab], { plantId }), [tab, plantId])
+  const listSt = useLoad(
+    () => (tab === 'scopes' ? Promise.resolve(null) : biz.get(ENDPOINT[tab], { plantId })),
+    [tab, plantId]
+  )
 
   const scopes = scopesSt.data?.list || []
   const rows = tab === 'scopes' ? scopes : (listSt.data?.list || [])
@@ -201,9 +212,11 @@ export default function LabAccrBlindOps() {
         toast.err('请选择关联认可项目')
         return
       }
-      const z = Number(form.zScore)
-      if (Number.isNaN(z)) {
-        toast.err('请输入有效的 Z 比分数')
+      let z
+      try {
+        z = parseRequiredNum(form.zScore, 'Z 比分数')
+      } catch (e) {
+        toast.err(e.message)
         return
       }
       ok = await run(
@@ -288,7 +301,7 @@ export default function LabAccrBlindOps() {
       return [
         { k: 'testNo', t: '盲样考核号', r: r => r.testNo },
         { k: 'scopeId', t: '认可项目', r: r => scopeMap[r.scopeId] || `项目#${r.scopeId}` },
-        { k: 'zScore', t: 'Z比分数', num: true, r: r => Number(r.zScore).toFixed(2) },
+        { k: 'zScore', t: 'Z比分数', num: true, r: r => Number(r.zScore ?? 0).toFixed(2) },
         { k: 'verdict', t: '考核结论', r: r => <StatusTag value={r.verdict} /> },
         { k: 'tester', t: '检测人', r: r => r.tester || '--' },
         { k: 'testedAt', t: '考核时间', r: r => fmtT(r.testedAt) },
@@ -402,7 +415,7 @@ export default function LabAccrBlindOps() {
           <Field label="归属厂站" req>
             <PlantSelect
               plants={plants}
-              all={false}
+              all="请选择归属厂站"
               value={form.plantId}
               onChange={handlePlantChangeInModal}
             />

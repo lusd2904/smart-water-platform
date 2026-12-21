@@ -50,6 +50,14 @@ const statusText = v => STATUS_MAP[v] || '其他状态'
 const statusTag = v => <Tag c={STATUS_COLOR[v] || 'gray'} dot>{statusText(v)}</Tag>
 const listOf = st => st.data?.list || []
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) throw new Error(`请输入${label}`)
+  const n = Number(s)
+  if (!Number.isFinite(n)) throw new Error(`${label}必须为有效数字`)
+  return n
+}
+
 const initCaseForm = plantId => ({
   plantId,
   caseNo: '',
@@ -279,15 +287,15 @@ export default function WaterTheftAuditOps() {
   )
 
   const submitAssessment = () => execAction(
-    () => biz.post(`${ROOT}/assessments`, {
+    async () => biz.post(`${ROOT}/assessments`, {
       plantId: Number(assessForm.plantId),
       caseId: Number(assessForm.caseId),
       assessNo: assessForm.assessNo.trim(),
-      diameterMm: Number(assessForm.diameterMm),
-      flowVelocityMs: Number(assessForm.flowVelocityMs),
-      durationHours: Number(assessForm.durationHours),
-      unitPriceYuan: Number(assessForm.unitPriceYuan),
-      penaltyRate: Number(assessForm.penaltyRate),
+      diameterMm: parseRequiredNum(assessForm.diameterMm, '窃水管径'),
+      flowVelocityMs: parseRequiredNum(assessForm.flowVelocityMs, '核算流速'),
+      durationHours: parseRequiredNum(assessForm.durationHours, '窃水时长'),
+      unitPriceYuan: parseRequiredNum(assessForm.unitPriceYuan, '执行水价'),
+      penaltyRate: parseRequiredNum(assessForm.penaltyRate, '违约金倍率'),
     }),
     '违约水量与金额核定单已创建',
     true,
@@ -296,12 +304,12 @@ export default function WaterTheftAuditOps() {
   const submitRecovery = () => {
     const selectedAssess = assessMap.get(Number(recoveryForm.assessmentId))
     return execAction(
-      () => biz.post(`${ROOT}/recoveries`, {
+      async () => biz.post(`${ROOT}/recoveries`, {
         plantId: Number(recoveryForm.plantId),
         caseId: Number(selectedAssess?.caseId || recoveryForm.caseId),
         assessmentId: Number(recoveryForm.assessmentId),
         bankReceiptNo: recoveryForm.bankReceiptNo.trim(),
-        amountYuan: Number(recoveryForm.amountYuan),
+        amountYuan: parseRequiredNum(recoveryForm.amountYuan, '实缴金额'),
       }),
       '银行回单追缴记录已登记',
       true,
@@ -396,7 +404,7 @@ export default function WaterTheftAuditOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={caseForm.plantId} onChange={v => setCaseForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={caseForm.plantId} onChange={v => setCaseForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="案件编号" req>
               <Input placeholder="例如 WT-CASE-202601" value={caseForm.caseNo} onChange={v => setCaseForm(s => ({ ...s, caseNo: v }))} />
@@ -435,7 +443,7 @@ export default function WaterTheftAuditOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={assessForm.plantId} onChange={v => setAssessForm(s => ({ ...s, plantId: v, caseId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={assessForm.plantId} onChange={v => setAssessForm(s => ({ ...s, plantId: v, caseId: '' }))} />
             </Field>
             <Field label="关联立案案件" req>
               <Select value={assessForm.caseId} onChange={v => setAssessForm(s => ({ ...s, caseId: v }))} options={filedCaseOptions} />
@@ -475,7 +483,7 @@ export default function WaterTheftAuditOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={recoveryForm.plantId} onChange={v => setRecoveryForm(s => ({ ...s, plantId: v, assessmentId: '', caseId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={recoveryForm.plantId} onChange={v => setRecoveryForm(s => ({ ...s, plantId: v, assessmentId: '', caseId: '' }))} />
             </Field>
             <Field label="已核定核定单" req>
               <Select
@@ -510,7 +518,7 @@ export default function WaterTheftAuditOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={referralForm.plantId} onChange={v => setReferralForm(s => ({ ...s, plantId: v, caseId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={referralForm.plantId} onChange={v => setReferralForm(s => ({ ...s, plantId: v, caseId: '' }))} />
             </Field>
             <Field label="关联窃水案件" req>
               <Select value={referralForm.caseId} onChange={v => setReferralForm(s => ({ ...s, caseId: v }))} options={referralCaseOptions} />

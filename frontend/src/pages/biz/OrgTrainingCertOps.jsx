@@ -31,6 +31,14 @@ const renderStatus = value => {
   return <Tag c={item ? item.tone : 'gray'}>{item ? item.label : '其他状态'}</Tag>
 }
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) throw new Error(`请输入${label}`)
+  const n = Number(s)
+  if (!Number.isFinite(n)) throw new Error(`${label}必须为有效数字`)
+  return n
+}
+
 export default function OrgTrainingCertOps() {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -90,8 +98,8 @@ export default function OrgTrainingCertOps() {
           courseCode: (form.courseCode || '').trim(),
           courseName: (form.courseName || '').trim(),
           category: form.category,
-          creditHours: Number(form.creditHours),
-          passScore: Number(form.passScore),
+          creditHours: parseRequiredNum(form.creditHours, '学时'),
+          passScore: parseRequiredNum(form.passScore, '及格分数'),
         })
       } else if (modal === 'certs') {
         if (!form.validUntil) throw new Error('请选择证书有效期截止时间')
@@ -109,7 +117,7 @@ export default function OrgTrainingCertOps() {
           plantId: Number(form.plantId),
           certId: Number(form.certId),
           examNo: (form.examNo || '').trim(),
-          score: Number(form.score),
+          score: parseRequiredNum(form.score, '考核成绩'),
         })
       } else if (modal === 'fees') {
         await biz.post(ROOT + '/fees', {
@@ -118,8 +126,8 @@ export default function OrgTrainingCertOps() {
           teacherCode: (form.teacherCode || '').trim(),
           teacherName: (form.teacherName || '').trim(),
           periodMonth: (form.periodMonth || '').trim(),
-          hours: Number(form.hours),
-          hourlyRateYuan: Number(form.hourlyRateYuan),
+          hours: parseRequiredNum(form.hours, '授课课时'),
+          hourlyRateYuan: parseRequiredNum(form.hourlyRateYuan, '课时单价'),
         })
       }
     }, '保存成功')
@@ -261,7 +269,7 @@ export default function OrgTrainingCertOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId || ''}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, courseId: '', certId: '' }))}

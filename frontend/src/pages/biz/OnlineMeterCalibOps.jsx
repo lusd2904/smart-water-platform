@@ -39,6 +39,14 @@ const toIsoOrNull = v => {
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) throw new Error(`请输入${label}`)
+  const n = Number(s)
+  if (!Number.isFinite(n)) throw new Error(`${label}必须为有效数字`)
+  return n
+}
+
 const emptyMeter = (plantId = '') => ({
   plantId, meterCode: '', meterName: '', paramType: '浊度', maxErrPct: '5', calibDueAt: '',
 })
@@ -192,12 +200,12 @@ export default function OnlineMeterCalibOps() {
   const submitMeter = async () => {
     if (!Number(meterForm.plantId)) { toast.err('请选择归属厂站'); return }
     await submitAndRefresh(
-      () => biz.post(ROOT + '/meters', {
+      async () => biz.post(ROOT + '/meters', {
         plantId: Number(meterForm.plantId),
         meterCode: meterForm.meterCode.trim(),
         meterName: meterForm.meterName.trim(),
         paramType: meterForm.paramType,
-        maxErrPct: Number(meterForm.maxErrPct),
+        maxErrPct: parseRequiredNum(meterForm.maxErrPct, '允许最大偏差(%)'),
         calibDueAt: toIsoOrNull(meterForm.calibDueAt),
       }),
       '在线仪表台账已保存',
@@ -207,21 +215,28 @@ export default function OnlineMeterCalibOps() {
   const submitSolution = async () => {
     if (!Number(solForm.plantId)) { toast.err('请选择归属厂站'); return }
     await submitAndRefresh(
-      () => biz.post(ROOT + '/solutions', {
-        plantId: Number(solForm.plantId),
-        lotNo: solForm.lotNo.trim(),
-        solutionName: solForm.solutionName.trim(),
-        paramType: solForm.paramType,
-        stockMl: Number(solForm.stockMl),
-        expiryAt: toIsoOrNull(solForm.expiryAt),
-      }),
+      async () => {
+        const stockMl = parseRequiredNum(solForm.stockMl, '初始库存(mL)')
+        const expiryAt = toIsoOrNull(solForm.expiryAt)
+        if (!expiryAt) throw new Error('请选择有效期截止时间')
+        return biz.post(ROOT + '/solutions', {
+          plantId: Number(solForm.plantId),
+          lotNo: solForm.lotNo.trim(),
+          solutionName: solForm.solutionName.trim(),
+          paramType: solForm.paramType,
+          stockMl,
+          expiryAt,
+        })
+      },
       '标液参比溶液台账已登记',
     )
   }
 
   const submitConsume = async () => {
     await submitAndRefresh(
-      () => biz.put(`${ROOT}/solutions/${consumeForm.id}/consume`, { useMl: Number(consumeForm.useMl) }),
+      async () => biz.put(`${ROOT}/solutions/${consumeForm.id}/consume`, {
+        useMl: parseRequiredNum(consumeForm.useMl, '领用核销量(mL)'),
+      }),
       '标液领用核销已完成',
     )
   }
@@ -229,12 +244,12 @@ export default function OnlineMeterCalibOps() {
   const submitCompare = async () => {
     if (!Number(cmpForm.plantId) || !Number(cmpForm.meterId)) { toast.err('请选择归属厂站与在线仪表'); return }
     await submitAndRefresh(
-      () => biz.post(ROOT + '/compares', {
+      async () => biz.post(ROOT + '/compares', {
         plantId: Number(cmpForm.plantId),
         meterId: Number(cmpForm.meterId),
         compareNo: cmpForm.compareNo.trim(),
-        onlineVal: Number(cmpForm.onlineVal),
-        labVal: Number(cmpForm.labVal),
+        onlineVal: parseRequiredNum(cmpForm.onlineVal, '在线仪表读数'),
+        labVal: parseRequiredNum(cmpForm.labVal, '实验室参比值'),
       }),
       '比对记录已保存并完成偏差判定',
     )
@@ -337,7 +352,7 @@ export default function OnlineMeterCalibOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={meterForm.plantId} onChange={v => setMeterForm(f => ({ ...f, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={meterForm.plantId} onChange={v => setMeterForm(f => ({ ...f, plantId: v }))} />
             </Field>
             <Field label="仪表编号" req>
               <Input value={meterForm.meterCode} onChange={v => setMeterForm(f => ({ ...f, meterCode: v }))} placeholder="如 EC-MT-01" />
@@ -371,7 +386,7 @@ export default function OnlineMeterCalibOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={solForm.plantId} onChange={v => setSolForm(f => ({ ...f, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={solForm.plantId} onChange={v => setSolForm(f => ({ ...f, plantId: v }))} />
             </Field>
             <Field label="标液批号" req>
               <Input value={solForm.lotNo} onChange={v => setSolForm(f => ({ ...f, lotNo: v }))} placeholder="如 EC-LOT-202601" />
@@ -423,7 +438,7 @@ export default function OnlineMeterCalibOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={cmpForm.plantId} onChange={v => setCmpForm(f => ({ ...f, plantId: v, meterId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={cmpForm.plantId} onChange={v => setCmpForm(f => ({ ...f, plantId: v, meterId: '' }))} />
             </Field>
             <Field label="在线仪表" req>
               <Select value={cmpForm.meterId} onChange={v => setCmpForm(f => ({ ...f, meterId: v }))} all="请选择仪表" options={plantMeters(cmpForm.plantId, false)} />
@@ -454,7 +469,7 @@ export default function OnlineMeterCalibOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={ulkForm.plantId} onChange={v => setUlkForm(f => ({ ...f, plantId: v, meterId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={ulkForm.plantId} onChange={v => setUlkForm(f => ({ ...f, plantId: v, meterId: '' }))} />
             </Field>
             <Field label="锁数仪表" req>
               <Select value={ulkForm.meterId} onChange={v => setUlkForm(f => ({ ...f, meterId: v }))} all="请选择偏差锁数仪表" options={plantMeters(ulkForm.plantId, true)} />

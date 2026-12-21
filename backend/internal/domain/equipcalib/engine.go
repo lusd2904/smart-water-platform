@@ -114,8 +114,8 @@ func CreateSolution(db *gorm.DB, row *CalibSolution) error {
 	if !finite(row.StockMl) || row.StockMl < 0 {
 		return invalid("标液库存量不能为负数")
 	}
-	if row.ExpiryAt != nil && row.ExpiryAt.IsZero() {
-		row.ExpiryAt = nil
+	if row.ExpiryAt == nil || row.ExpiryAt.IsZero() {
+		return invalid("标液有效期截止时间不能为空")
 	}
 	row.ID = 0
 	row.StockMl = httputil.Round3(row.StockMl)
@@ -171,12 +171,18 @@ func ConsumeSolution(db *gorm.DB, id uint, plantIDs []uint, useMl float64) error
 		if sol.StockMl+1e-9 < useMl {
 			return invalid("标液库存不足，禁止负库存核销")
 		}
+		newStock := httputil.Round3(sol.StockMl - useMl)
+		nextStatus := StatusSolInStock
+		if newStock <= 1e-9 {
+			newStock = 0
+			nextStatus = StatusSolDepleted
+		}
 
 		res := httputil.ApplyPlantScope(tx.Model(&CalibSolution{}), "plant_id", plantIDs).
-			Where("id = ? AND plant_id = ? AND status = ? AND stock_ml >= ?", sol.ID, sol.PlantID, StatusSolInStock, useMl).
+			Where("id = ? AND plant_id = ? AND status = ? AND stock_ml + 1e-9 >= ?", sol.ID, sol.PlantID, StatusSolInStock, useMl).
 			Updates(map[string]any{
-				"stock_ml": gorm.Expr("CASE WHEN stock_ml - ? <= 1e-9 THEN 0 ELSE ROUND(stock_ml - ?, 3) END", useMl, useMl),
-				"status":   gorm.Expr("CASE WHEN stock_ml - ? <= 1e-9 THEN ? ELSE ? END", useMl, StatusSolDepleted, StatusSolInStock),
+				"stock_ml": newStock,
+				"status":   nextStatus,
 			})
 		if res.Error != nil {
 			return res.Error
@@ -236,12 +242,20 @@ func CreateCompare(db *gorm.DB, row *CompareRecord) error {
 			return e
 		}
 		if !row.Passed {
+			lockAt := *row.ComparedAt
+			if meter.LastLockAt != nil && meter.LastLockAt.After(lockAt) {
+				lockAt = *meter.LastLockAt
+			}
+			lockID := row.ID
+			if meter.LastLockID > lockID {
+				lockID = meter.LastLockID
+			}
 			res := httputil.ApplyPlantScope(tx.Model(&OnlineMeter{}), "plant_id", []uint{row.PlantID}).
 				Where("id = ? AND plant_id = ? AND status <> ?", meter.ID, row.PlantID, StatusMeterDisabled).
 				Updates(map[string]any{
 					"status":       StatusMeterLocked,
-					"last_lock_id": row.ID,
-					"last_lock_at": row.ComparedAt,
+					"last_lock_id": lockID,
+					"last_lock_at": &lockAt,
 				})
 			if res.Error != nil {
 				return res.Error

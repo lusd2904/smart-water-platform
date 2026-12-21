@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,12 +22,20 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	seq := testDBSeq.Add(1)
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), seq)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -382,5 +393,151 @@ func TestDemoIdempotent(t *testing.T) {
 		if cnt != item.n {
 			t.Fatalf("%T count=%d, want %d", item.m, cnt, item.n)
 		}
+	}
+}
+
+func TestRegressionT78AuditWaterTheft(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "第一水厂"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 501}, Username: "u501", Name: "稽查员A"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 502}, Username: "u502", Name: "复核员B"}).Error
+
+	var curScope *mw.Scope
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		if curScope != nil {
+			c.Set("sw.scope", curScope)
+		}
+		c.Next()
+	})
+	Register(r.Group("/api/biz/t78-water-theft"), db)
+
+	// 1. 列表空结果返回 [] 而非 null
+	curScope = &mw.Scope{UserID: 502, Role: "operator", PlantIDs: []uint{1}}
+	for _, ep := range []string{"/cases", "/assessments", "/recoveries", "/referrals"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t78-water-theft"+ep, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("empty list %s status=%d body=%s", ep, w.Code, w.Body.String())
+		}
+		var out struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if string(out.Data["list"]) != "[]" {
+			t.Fatalf("empty list %s got %s, want []", ep, string(out.Data["list"]))
+		}
+	}
+
+	// 2. PUT 入口无权/空范围优先返回 403（而非因无 actor 返回 400）
+	curScope = nil
+	for _, ep := range []string{"/assessments/1/approve", "/recoveries/1/verify", "/referrals/1/approve"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/biz/t78-water-theft"+ep, nil))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("PUT %s with nil scope status=%d want 403 body=%s", ep, w.Code, w.Body.String())
+		}
+	}
+
+	// 3. Round2 后为 0 的水量/金额必须拦截
+	if _, _, err := calcAssessmentMetrics(1, 0.0001, 0.01, 1, 1); err == nil {
+		t.Fatal("calcAssessmentMetrics accepted volume rounding to 0")
+	}
+
+	// 4. 分次追缴总额上限保护（单笔超额、累计超额、两笔并发待核销超额）+ 3 个 PUT 带 ?plantId=abc 写后回读
+	curScope = &mw.Scope{UserID: 502, Role: "operator", PlantIDs: []uint{1}}
+	tc := seedCase(t, db, 1, "C-OVERPAY", true, CaseStatusFiled)
+	a := TheftAssessment{
+		PlantID: 1, CaseID: tc.ID, AssessNo: "AS-OVERPAY",
+		DiameterMm: 50, FlowVelocityMs: 1.0, DurationHours: 10, UnitPriceYuan: 4, PenaltyRate: 2,
+		Creator: "稽查员A", CreatorUserID: 501,
+	}
+	if err := CreateAssessment(db, &a, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	// PUT approveAssessment 带 ?plantId=abc
+	wA := httptest.NewRecorder()
+	r.ServeHTTP(wA, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t78-water-theft/assessments/%d/approve?plantId=abc", a.ID), nil))
+	if wA.Code != http.StatusOK {
+		t.Fatalf("approveAssessment ?plantId=abc status=%d body=%s", wA.Code, wA.Body.String())
+	}
+
+	// Round2 为 0 的回单金额被拒
+	rTiny := TheftRecovery{
+		PlantID: 1, CaseID: tc.ID, AssessmentID: a.ID, BankReceiptNo: "RCPT-TINY",
+		AmountYuan: 0.001, Creator: "稽查员A", CreatorUserID: 501,
+	}
+	if err := CreateRecovery(db, &rTiny, []uint{1}); err == nil {
+		t.Fatal("CreateRecovery accepted amount rounding to 0")
+	}
+
+	// 单笔超过核定违约金被拒
+	rOverSingle := TheftRecovery{
+		PlantID: 1, CaseID: tc.ID, AssessmentID: a.ID, BankReceiptNo: "RCPT-OVER-1",
+		AmountYuan: a.PenaltyYuan + 1, Creator: "稽查员A", CreatorUserID: 501,
+	}
+	if err := CreateRecovery(db, &rOverSingle, []uint{1}); err == nil {
+		t.Fatal("CreateRecovery accepted single amount > penalty")
+	}
+
+	// 同时创建两笔各占 60% 的待核销回单，第一笔核销成功，第二笔核销必须因累计超额被拦截
+	sixty := httputil.Round2(a.PenaltyYuan * 0.6)
+	rec1 := TheftRecovery{
+		PlantID: 1, CaseID: tc.ID, AssessmentID: a.ID, BankReceiptNo: "RCPT-60-1",
+		AmountYuan: sixty, Creator: "稽查员A", CreatorUserID: 501,
+	}
+	rec2 := TheftRecovery{
+		PlantID: 1, CaseID: tc.ID, AssessmentID: a.ID, BankReceiptNo: "RCPT-60-2",
+		AmountYuan: sixty, Creator: "稽查员A", CreatorUserID: 501,
+	}
+	if err := CreateRecovery(db, &rec1, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateRecovery(db, &rec2, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	// 第一笔带 ?plantId=abc 核销成功
+	wR1 := httptest.NewRecorder()
+	r.ServeHTTP(wR1, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t78-water-theft/recoveries/%d/verify?plantId=abc", rec1.ID), nil))
+	if wR1.Code != http.StatusOK {
+		t.Fatalf("verifyRecovery ?plantId=abc status=%d body=%s", wR1.Code, wR1.Body.String())
+	}
+	// 第二笔累计 120% > 100%，VerifyRecovery 必须拦截
+	if err := VerifyRecovery(db, rec2.ID, []uint{1}, "复核员B", 502, time.Now()); err == nil {
+		t.Fatal("VerifyRecovery allowed cumulative verified amount > penalty")
+	}
+	var gotRec2 TheftRecovery
+	db.First(&gotRec2, rec2.ID)
+	if gotRec2.Status != RecoveryStatusPending {
+		t.Fatalf("rec2 status=%s want %s", gotRec2.Status, RecoveryStatusPending)
+	}
+
+	// PUT approveReferral 带 ?plantId=abc
+	rf := TheftReferral{
+		PlantID: 1, CaseID: tc.ID, ReferralNo: "RF-Q-01",
+		AgencyName: "水务执法支队", LegalBasis: "拒不整改", Proposer: "稽查员A", ProposerUserID: 501,
+	}
+	if err := CreateReferral(db, &rf, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	wRef := httptest.NewRecorder()
+	r.ServeHTTP(wRef, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t78-water-theft/referrals/%d/approve?plantId=abc", rf.ID), nil))
+	if wRef.Code != http.StatusOK {
+		t.Fatalf("approveReferral ?plantId=abc status=%d body=%s", wRef.Code, wRef.Body.String())
+	}
+
+	// 5. 唯一键冲突返回 409
+	wDup := httptest.NewRecorder()
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/biz/t78-water-theft/cases", strings.NewReader(`{"plantId":1,"caseNo":"C-OVERPAY","accountNo":"ACC-DUP","suspectName":"重复案","theftMethod":"私接旁通"}`))
+	reqDup.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wDup, reqDup)
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate case status=%d want 409 body=%s", wDup.Code, wDup.Body.String())
 	}
 }

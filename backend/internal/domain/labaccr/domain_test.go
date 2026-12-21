@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,13 +19,21 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "file:labaccr_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	seq := testDBSeq.Add(1)
+	dsn := fmt.Sprintf("file:labaccr_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), seq)
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := EnsureSchema(db); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
@@ -452,5 +461,120 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		if cnt != tc.want {
 			t.Fatalf("non-idempotent count for %T: got %d want %d", tc.model, cnt, tc.want)
 		}
+	}
+}
+
+func TestRegressionT78AuditLabAccr(t *testing.T) {
+	db := testDB(t)
+	seedPlantsAndUsers(t, db)
+
+	r := newTestRouter(db, &mw.Scope{UserID: 103, Role: "operator", PlantIDs: []uint{1}})
+
+	// 1. 列表空结果必须返回 [] 而非 null
+	for _, ep := range []string{"/scopes", "/blind-tests", "/deviations", "/resumes"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t78-lab-accr"+ep, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("empty list %s status=%d body=%s", ep, w.Code, w.Body.String())
+		}
+		var out struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if string(out.Data["list"]) != "[]" {
+			t.Fatalf("empty list %s got %s, want []", ep, string(out.Data["list"]))
+		}
+	}
+
+	// 2. 二次触发锁证时 last_suspend_at 单调不减
+	s := AccrScope{PlantID: 1, ScopeCode: "SC-REG-01", ItemName: "总氰化物", MethodStd: "HJ 484-2009"}
+	if err := CreateScope(db, []uint{1}, &s); err != nil {
+		t.Fatal(err)
+	}
+	tLater := time.Now().Add(-30 * time.Minute)
+	bt1 := BlindTest{PlantID: 1, ScopeID: s.ID, TestNo: "BT-REG-L1", ZScore: 3.5, TestedAt: &tLater, Tester: "Alice", TesterUserID: 101}
+	if err := CreateBlindTest(db, []uint{1}, &bt1); err != nil {
+		t.Fatal(err)
+	}
+	tEarlier := time.Now().Add(-2 * time.Hour)
+	bt2 := BlindTest{PlantID: 1, ScopeID: s.ID, TestNo: "BT-REG-L2", ZScore: -4.0, TestedAt: &tEarlier, Tester: "Alice", TesterUserID: 101}
+	if err := CreateBlindTest(db, []uint{1}, &bt2); err != nil {
+		t.Fatal(err)
+	}
+	var gotScope AccrScope
+	db.First(&gotScope, s.ID)
+	if gotScope.LastSuspendAt == nil || gotScope.LastSuspendAt.Before(tLater.Add(-time.Second)) {
+		t.Fatalf("last_suspend_at regressed: got=%v want>=%v", gotScope.LastSuspendAt, tLater)
+	}
+
+	// 3. 暂停期允许驳回待批方法偏离单（且支持 ?plantId=abc 写后回读）
+	dev := MethodDeviation{
+		PlantID: 1, ScopeID: s.ID, DevNo: "DEV-SUSP-REJ",
+		Reason: "备用试剂", TempMeasure: "双平行样", Proposer: "Alice", ProposerUserID: 101,
+	}
+	if err := CreateDeviation(db, []uint{1}, &dev); err != nil {
+		t.Fatal(err)
+	}
+	// 批准生效仍必须拦截
+	if err := ApproveDeviation(db, dev.ID, []uint{1}, "Charlie", 103, false, time.Now()); err == nil {
+		t.Fatal("approving deviation on suspended scope should be rejected")
+	}
+	// 驳回允许执行，且 URL 携带 ?plantId=abc 不影响写后回读
+	wRej := httptest.NewRecorder()
+	reqRej := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t78-lab-accr/deviations/%d/approve?plantId=abc", dev.ID), strings.NewReader(`{"reject":true}`))
+	reqRej.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wRej, reqRej)
+	if wRej.Code != http.StatusOK {
+		t.Fatalf("reject deviation on suspended scope with ?plantId=abc status=%d body=%s", wRej.Code, wRej.Body.String())
+	}
+	var gotDev MethodDeviation
+	db.First(&gotDev, dev.ID)
+	if gotDev.Status != DeviationStatusRejected {
+		t.Fatalf("deviation status=%s want %s", gotDev.Status, DeviationStatusRejected)
+	}
+
+	// 4. 暂停后先满意、再出现可疑考核 -> 禁止恢复签发
+	reqResume := ResumeRequest{
+		PlantID: 1, ScopeID: s.ID, ResumeNo: "RS-REG-01",
+		RectifyDesc: "整改复测", Applicant: "Bob", ApplicantUserID: 102,
+	}
+	if err := CreateResume(db, []uint{1}, &reqResume); err != nil {
+		t.Fatal(err)
+	}
+	tSat := time.Now().Add(-15 * time.Minute)
+	btSat := BlindTest{PlantID: 1, ScopeID: s.ID, TestNo: "BT-REG-SAT", ZScore: 0.5, TestedAt: &tSat, Tester: "Alice", TesterUserID: 101}
+	if err := CreateBlindTest(db, []uint{1}, &btSat); err != nil {
+		t.Fatal(err)
+	}
+	tWarn := time.Now().Add(-10 * time.Minute)
+	btWarn := BlindTest{PlantID: 1, ScopeID: s.ID, TestNo: "BT-REG-WARN", ZScore: 2.5, TestedAt: &tWarn, Tester: "Alice", TesterUserID: 101}
+	if err := CreateBlindTest(db, []uint{1}, &btWarn); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveResume(db, reqResume.ID, []uint{1}, "Charlie", 103, time.Now()); err == nil {
+		t.Fatal("resume approved despite latest blind test being questionable")
+	}
+
+	// 再次满意复测后，带 ?plantId=abc 审批恢复签发成功返回 200
+	tSat2 := time.Now().Add(-2 * time.Minute)
+	btSat2 := BlindTest{PlantID: 1, ScopeID: s.ID, TestNo: "BT-REG-SAT2", ZScore: -0.4, TestedAt: &tSat2, Tester: "Alice", TesterUserID: 101}
+	if err := CreateBlindTest(db, []uint{1}, &btSat2); err != nil {
+		t.Fatal(err)
+	}
+	wRes := httptest.NewRecorder()
+	r.ServeHTTP(wRes, httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t78-lab-accr/resumes/%d/approve?plantId=abc", reqResume.ID), nil))
+	if wRes.Code != http.StatusOK {
+		t.Fatalf("approveResume with ?plantId=abc status=%d body=%s", wRes.Code, wRes.Body.String())
+	}
+
+	// 5. 唯一键冲突返回 409
+	wDup := httptest.NewRecorder()
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/biz/t78-lab-accr/scopes", strings.NewReader(`{"plantId":1,"scopeCode":"SC-REG-01","itemName":"重复项目","methodStd":"HJ"}`))
+	reqDup.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wDup, reqDup)
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate scope status=%d want 409 body=%s", wDup.Code, wDup.Body.String())
 	}
 }

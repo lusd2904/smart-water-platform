@@ -59,7 +59,8 @@ func isUniqueErr(err error) bool {
 	return strings.Contains(s, "unique constraint") ||
 		strings.Contains(s, "duplicate entry") ||
 		strings.Contains(s, "duplicate key") ||
-		strings.Contains(s, "duplicated key")
+		strings.Contains(s, "duplicated key") ||
+		strings.Contains(s, "1062")
 }
 
 func createCourse(db *gorm.DB, plantIDs []uint, row *TrainCourse) error {
@@ -81,15 +82,21 @@ func createCourse(db *gorm.DB, plantIDs []uint, row *TrainCourse) error {
 	if !oneOf(row.Category, "有限空间", "危化品", "电气高压", "工艺运维") {
 		return invalid("课程类别仅支持：有限空间、危化品、电气高压、工艺运维")
 	}
-	if !finite(row.CreditHours) || row.CreditHours <= 0 || row.CreditHours > 500 {
+	if !finite(row.CreditHours) {
 		return invalid("学时必须为大于 0 且不超过 500 的有效数值")
 	}
-	if !finite(row.PassScore) || row.PassScore < 60 || row.PassScore > 100 {
+	row.CreditHours = httputil.Round2(row.CreditHours)
+	if row.CreditHours <= 0 || row.CreditHours > 500 {
+		return invalid("学时必须为大于 0 且不超过 500 的有效数值")
+	}
+	if !finite(row.PassScore) {
+		return invalid("及格分数必须在 60 到 100 之间")
+	}
+	row.PassScore = httputil.Round2(row.PassScore)
+	if row.PassScore < 60 || row.PassScore > 100 {
 		return invalid("及格分数必须在 60 到 100 之间")
 	}
 	row.ID = 0
-	row.CreditHours = math.Round(row.CreditHours*100) / 100
-	row.PassScore = math.Round(row.PassScore*100) / 100
 	row.Status = "生效中"
 
 	writeMu.Lock()
@@ -129,6 +136,7 @@ func createCert(db *gorm.DB, plantIDs []uint, row *PostCert) error {
 		return invalid("证书有效期截止时间不能为空")
 	}
 
+	now := time.Now()
 	row.ID = 0
 	row.LastLockID = 0
 	row.LastLockAt = nil
@@ -136,7 +144,13 @@ func createCert(db *gorm.DB, plantIDs []uint, row *PostCert) error {
 	row.LockerUserID = 0
 	row.Unlocker = ""
 	row.UnlockerUserID = 0
-	row.Status = "在岗有效"
+	if !row.ValidUntil.After(now) {
+		lockAt := now
+		row.LastLockAt = &lockAt
+		row.Status = "超期锁岗"
+	} else {
+		row.Status = "在岗有效"
+	}
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
@@ -172,7 +186,7 @@ func lockCert(db *gorm.DB, id uint, plantIDs []uint, locker string, lockerID uin
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	locker = strings.TrimSpace(locker)
-	if locker == "" && lockerID == 0 {
+	if locker == "" || lockerID == 0 {
 		return nil, invalid("无法识别当前锁岗操作人")
 	}
 
@@ -191,7 +205,10 @@ func lockCert(db *gorm.DB, id uint, plantIDs []uint, locker string, lockerID uin
 			return conflict("岗位证书未处于在岗有效状态，无法执行锁岗")
 		}
 		var maxExamID uint
-		if err := tx.Model(&TrainExam{}).Select("COALESCE(MAX(id), 0)").Scan(&maxExamID).Error; err != nil {
+		if err := httputil.ApplyPlantScope(tx.Model(&TrainExam{}), "plant_id", plantIDs).
+			Where("cert_id = ? AND plant_id = ?", cert.ID, cert.PlantID).
+			Select("COALESCE(MAX(id), 0)").
+			Scan(&maxExamID).Error; err != nil {
 			return err
 		}
 		nextLockID := maxExamID
@@ -199,6 +216,9 @@ func lockCert(db *gorm.DB, id uint, plantIDs []uint, locker string, lockerID uin
 			nextLockID = cert.LastLockID
 		}
 		lockAt := now
+		if cert.LastLockAt != nil && cert.LastLockAt.After(lockAt) {
+			lockAt = *cert.LastLockAt
+		}
 		res := httputil.ApplyPlantScope(tx.Model(&PostCert{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ?", cert.ID, cert.PlantID, "在岗有效").
 			Updates(map[string]any{
@@ -240,7 +260,7 @@ func createExam(db *gorm.DB, plantIDs []uint, row *TrainExam, now time.Time) err
 	if row.ExamNo == "" || len(row.ExamNo) > 64 {
 		return invalid("考核单号不能为空且不超过64个字符")
 	}
-	if row.Examiner == "" && row.ExaminerUserID == 0 {
+	if row.Examiner == "" || row.ExaminerUserID == 0 {
 		return invalid("无法识别当前考官身份")
 	}
 	if !finite(row.Score) || row.Score < 0 || row.Score > 100 {
@@ -310,7 +330,7 @@ func unlockCert(db *gorm.DB, id uint, plantIDs []uint, unlocker string, unlocker
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	unlocker = strings.TrimSpace(unlocker)
-	if unlocker == "" && unlockerID == 0 {
+	if unlocker == "" || unlockerID == 0 {
 		return nil, invalid("无法识别当前解锁复核人")
 	}
 
@@ -335,21 +355,24 @@ func unlockCert(db *gorm.DB, id uint, plantIDs []uint, unlocker string, unlocker
 			return invalid("解锁复核人与锁岗执行人必须为不同人员")
 		}
 
-		var exam TrainExam
+		var latestExam TrainExam
 		err = httputil.ApplyPlantScope(tx.Model(&TrainExam{}), "plant_id", plantIDs).
-			Where("cert_id = ? AND plant_id = ? AND passed = ? AND id > ? AND tested_at > ?", cert.ID, cert.PlantID, true, cert.LastLockID, *cert.LastLockAt).
-			Order("id DESC").
-			First(&exam).Error
+			Where("cert_id = ? AND plant_id = ? AND id > ? AND tested_at > ?", cert.ID, cert.PlantID, cert.LastLockID, *cert.LastLockAt).
+			Order("tested_at DESC, id DESC").
+			First(&latestExam).Error
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return invalid("缺少锁岗后的合格复训考核记录，禁止解锁")
 			}
 			return err
 		}
-		if exam.TestedAt == nil || !exam.TestedAt.After(*cert.LastLockAt) || exam.ID <= cert.LastLockID {
+		if latestExam.TestedAt == nil || !latestExam.TestedAt.After(*cert.LastLockAt) || latestExam.ID <= cert.LastLockID {
 			return invalid("复训考核记录早于本次锁岗，禁止解锁")
 		}
-		if sameActor(unlockerID, exam.ExaminerUserID, unlocker, exam.Examiner) {
+		if !latestExam.Passed {
+			return invalid("锁岗后最新一次复训考核不合格，禁止解锁")
+		}
+		if sameActor(unlockerID, latestExam.ExaminerUserID, unlocker, latestExam.Examiner) {
 			return invalid("解锁复核人与复训考官必须为不同人员")
 		}
 
@@ -408,20 +431,29 @@ func createFee(db *gorm.DB, plantIDs []uint, row *TeacherFee) error {
 	if _, err := time.Parse("2006-01", row.PeriodMonth); err != nil {
 		return invalid("结算月份格式须为 YYYY-MM")
 	}
-	if !finite(row.Hours) || row.Hours <= 0 || row.Hours > 500 {
+	if !finite(row.Hours) {
 		return invalid("授课课时必须为大于 0 且不超过 500 的有效数值")
 	}
-	if !finite(row.HourlyRateYuan) || row.HourlyRateYuan <= 0 || row.HourlyRateYuan > 50000 {
+	row.Hours = httputil.Round2(row.Hours)
+	if row.Hours <= 0 || row.Hours > 500 {
+		return invalid("授课课时必须为大于 0 且不超过 500 的有效数值")
+	}
+	if !finite(row.HourlyRateYuan) {
 		return invalid("课时单价必须为大于 0 且不超过 50000 元的有效数值")
 	}
-	if row.Applicant == "" && row.ApplicantUserID == 0 {
+	row.HourlyRateYuan = httputil.Round2(row.HourlyRateYuan)
+	if row.HourlyRateYuan <= 0 || row.HourlyRateYuan > 50000 {
+		return invalid("课时单价必须为大于 0 且不超过 50000 元的有效数值")
+	}
+	if row.Applicant == "" || row.ApplicantUserID == 0 {
 		return invalid("无法识别当前申报人身份")
 	}
 
 	row.ID = 0
-	row.Hours = math.Round(row.Hours*100) / 100
-	row.HourlyRateYuan = math.Round(row.HourlyRateYuan*100) / 100
-	row.TotalYuan = math.Round(row.Hours*row.HourlyRateYuan*100) / 100
+	row.TotalYuan = httputil.Round2(row.Hours * row.HourlyRateYuan)
+	if !finite(row.TotalYuan) || row.TotalYuan <= 0 {
+		return invalid("课时费合计金额必须大于 0")
+	}
 	row.Approver = ""
 	row.ApproverUserID = 0
 	row.ApprovedAt = nil
@@ -446,7 +478,7 @@ func approveFee(db *gorm.DB, id uint, plantIDs []uint, approver string, approver
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" && approverID == 0 {
+	if approver == "" || approverID == 0 {
 		return nil, invalid("无法识别当前审批人身份")
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -19,12 +20,20 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Int64
+
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	seq := testDBSeq.Add(1)
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), seq)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -434,5 +443,136 @@ func TestDemoDataIdempotent(t *testing.T) {
 		if n != tc.want {
 			t.Fatalf("%T count=%d, want %d", tc.model, n, tc.want)
 		}
+	}
+}
+
+func TestRegressionT78AuditOrgTraining(t *testing.T) {
+	db := openTestDB(t)
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "一厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 2}, OrgID: 2, Name: "二厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 列表空结果必须返回 [] 而非 null
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 101, Role: "operator", PlantIDs: []uint{1}})
+	for _, ep := range []string{"/courses", "/certs", "/exams", "/fees"} {
+		w := doJSON(t, rEmpty, http.MethodGet, "/api/biz/t78-org-training"+ep, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("empty list %s status=%d body=%s", ep, w.Code, w.Body.String())
+		}
+		var body struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if string(body.Data["list"]) != "[]" {
+			t.Fatalf("empty list %s got %s, want []", ep, string(body.Data["list"]))
+		}
+	}
+
+	// 2. 复训合格后再次不合格，严禁凭历史合格单解锁
+	c1, cert := seedCourseAndCert(t, db, 1, "REEXAM")
+	t0 := time.Now().Add(-20 * time.Minute)
+	if _, err := lockCert(db, cert.ID, []uint{1}, "安全员甲", 501, t0); err != nil {
+		t.Fatal(err)
+	}
+	tPass := t0.Add(5 * time.Minute)
+	passExam := TrainExam{
+		PlantID: 1, CertID: cert.ID, ExamNo: "EX-PASS-THEN-FAIL-1",
+		Score: 90, TestedAt: &tPass, Examiner: "考官乙", ExaminerUserID: 502,
+	}
+	if err := createExam(db, []uint{1}, &passExam, tPass); err != nil {
+		t.Fatal(err)
+	}
+	tFail := tPass.Add(5 * time.Minute)
+	failExam := TrainExam{
+		PlantID: 1, CertID: cert.ID, ExamNo: "EX-PASS-THEN-FAIL-2",
+		Score: 55, TestedAt: &tFail, Examiner: "考官乙", ExaminerUserID: 502,
+	}
+	if err := createExam(db, []uint{1}, &failExam, tFail); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unlockCert(db, cert.ID, []uint{1}, "复核人丙", 503, tFail.Add(time.Minute)); err == nil {
+		t.Fatal("cert unlocked despite latest post-lock exam being failed")
+	}
+
+	// 3. uid == 0 或 name == "" 全部写入口拒绝
+	if _, err := lockCert(db, cert.ID, []uint{1}, "无ID人员", 0, time.Now()); err == nil {
+		t.Fatal("lockCert accepted uid == 0")
+	}
+	if _, err := unlockCert(db, cert.ID, []uint{1}, "无ID复核", 0, time.Now()); err == nil {
+		t.Fatal("unlockCert accepted uid == 0")
+	}
+	exZero := TrainExam{PlantID: 1, CertID: cert.ID, ExamNo: "EX-UID0", Score: 90, Examiner: "无ID考官", ExaminerUserID: 0}
+	if err := createExam(db, []uint{1}, &exZero, time.Now()); err == nil {
+		t.Fatal("createExam accepted uid == 0")
+	}
+	feeZero := TeacherFee{
+		PlantID: 1, FeeNo: "FEE-UID0", TeacherCode: "TCH-Z", TeacherName: "张讲师",
+		PeriodMonth: "2026-10", Hours: 4, HourlyRateYuan: 200, Applicant: "无ID申报", ApplicantUserID: 0,
+	}
+	if err := createFee(db, []uint{1}, &feeZero); err == nil {
+		t.Fatal("createFee accepted uid == 0")
+	}
+	feeTiny := TeacherFee{
+		PlantID: 1, FeeNo: "FEE-TINY", TeacherCode: "TCH-T", TeacherName: "小额讲师",
+		PeriodMonth: "2026-10", Hours: 0.001, HourlyRateYuan: 200, Applicant: "申报甲", ApplicantUserID: 601,
+	}
+	if err := createFee(db, []uint{1}, &feeTiny); err == nil {
+		t.Fatal("createFee accepted hours that round2 to 0")
+	}
+	feeValid := TeacherFee{
+		PlantID: 1, FeeNo: "FEE-OK-UID", TeacherCode: "TCH-OK", TeacherName: "王讲师",
+		PeriodMonth: "2026-10", Hours: 4, HourlyRateYuan: 200, Applicant: "申报甲", ApplicantUserID: 601,
+	}
+	if err := createFee(db, []uint{1}, &feeValid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approveFee(db, feeValid.ID, []uint{1}, "无ID审批", 0, time.Now()); err == nil {
+		t.Fatal("approveFee accepted uid == 0")
+	}
+
+	// 4. 新建已过期证书不得置在岗有效
+	past := time.Now().Add(-24 * time.Hour)
+	expiredCert := PostCert{
+		PlantID: 1, CertNo: "CERT-EXPIRED-NEW", StaffName: "过期员", StaffCode: "EMP-EXP",
+		CourseID: c1.ID, ValidUntil: &past,
+	}
+	if err := createCert(db, []uint{1}, &expiredCert); err != nil {
+		t.Fatal(err)
+	}
+	if expiredCert.Status != "超期锁岗" || expiredCert.LastLockAt == nil {
+		t.Fatalf("expired new cert should be locked, got status=%s lastLockAt=%v", expiredCert.Status, expiredCert.LastLockAt)
+	}
+
+	// 5. 唯一键冲突返回 409
+	wDup := doJSON(t, rEmpty, http.MethodPost, "/api/biz/t78-org-training/courses", map[string]any{
+		"plantId": 1, "courseCode": c1.CourseCode, "courseName": "重复课程", "category": "有限空间", "creditHours": 4, "passScore": 80,
+	})
+	if wDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate course status=%d want 409 body=%s", wDup.Code, wDup.Body.String())
+	}
+
+	// 6. 跨自然月 PolishDemoData 幂等不撞唯一索引
+	m1 := time.Date(2026, 11, 15, 10, 0, 0, 0, time.Local)
+	m2 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+	if err := polishDemoDataAt(db, m1); err != nil {
+		t.Fatalf("month1 polish failed: %v", err)
+	}
+	if err := polishDemoDataAt(db, m2); err != nil {
+		t.Fatalf("month2 polish failed: %v", err)
+	}
+	if err := polishDemoDataAt(db, m2); err != nil {
+		t.Fatalf("month2 repeat polish failed: %v", err)
+	}
+	var feeCount int64
+	if err := db.Model(&TeacherFee{}).Where("fee_no LIKE ?", "OT-FEE-%").Count(&feeCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if feeCount != 4 {
+		t.Fatalf("cross-month demo fee count=%d, want 4", feeCount)
 	}
 }
