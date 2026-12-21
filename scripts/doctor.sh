@@ -190,7 +190,10 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t63-fleet/fuel-logs
 /api/biz/t63-water-loss/pmz-zones
 /api/biz/t63-water-loss/prv-schedules
-/api/biz/t63-water-loss/mnf-alerts'
+/api/biz/t63-water-loss/mnf-alerts
+/api/biz/t63-scada-ctrl/rules
+/api/biz/t63-scada-ctrl/tickets
+/api/biz/t63-scada-ctrl/audits'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

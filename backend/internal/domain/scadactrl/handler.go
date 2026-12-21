@@ -75,7 +75,7 @@ func (h *Handler) createRule(c *gin.Context) {
 	if !h.bind(c, &x) {
 		return
 	}
-	if !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
+	if x.PlantID == 0 || !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
@@ -143,7 +143,7 @@ func (h *Handler) createTicket(c *gin.Context) {
 	if !h.bind(c, &x) {
 		return
 	}
-	if !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
+	if x.PlantID == 0 || !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
@@ -268,7 +268,7 @@ func (h *Handler) createAudit(c *gin.Context) {
 	if !h.bind(c, &x) {
 		return
 	}
-	if !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
+	if x.PlantID == 0 || !httputil.ContainsPlant(mw.Get(c).PlantIDs, x.PlantID) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
