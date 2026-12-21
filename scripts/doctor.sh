@@ -460,7 +460,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t85-ppp-avail/payments
 /api/biz/t85-ai-voice/scripts
 /api/biz/t85-ai-voice/tasks
-/api/biz/t85-ai-voice/complaints'
+/api/biz/t85-ai-voice/complaints
+/api/biz/t86-pipe-disinf/sections
+/api/biz/t86-pipe-disinf/tests
+/api/biz/t86-pipe-disinf/samples
+/api/biz/t86-mbr-maint/trains
+/api/biz/t86-mbr-maint/logs
+/api/biz/t86-mbr-maint/cips
+/api/biz/t86-canal-quota/quotas
+/api/biz/t86-canal-quota/releases
+/api/biz/t86-canal-quota/rebates
+/api/biz/t86-data-export/datasets
+/api/biz/t86-data-export/orders
+/api/biz/t86-data-export/incidents'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

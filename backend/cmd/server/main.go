@@ -25,6 +25,7 @@ import (
 	"swplatform/internal/domain/biosolids"
 	"swplatform/internal/domain/boosterops"
 	"swplatform/internal/domain/budgetcap"
+	"swplatform/internal/domain/canalquota"
 	"swplatform/internal/domain/carbonchem"
 	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/ciscredit"
@@ -37,6 +38,7 @@ import (
 	"swplatform/internal/domain/customerbi"
 	"swplatform/internal/domain/damtelemetry"
 	"swplatform/internal/domain/dataarch"
+	"swplatform/internal/domain/dataexport"
 	"swplatform/internal/domain/dataops"
 	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
@@ -74,6 +76,7 @@ import (
 	"swplatform/internal/domain/labwaste"
 	"swplatform/internal/domain/leveeops"
 	"swplatform/internal/domain/limsqc"
+	"swplatform/internal/domain/mbrmaint"
 	"swplatform/internal/domain/meterverify"
 	"swplatform/internal/domain/misconnect"
 	"swplatform/internal/domain/occhealth"
@@ -82,6 +85,7 @@ import (
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/orgtraining"
 	"swplatform/internal/domain/pipeasset"
+	"swplatform/internal/domain/pipedisinf"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
 	"swplatform/internal/domain/pppavail"
@@ -252,6 +256,7 @@ func main() {
 		{"biosolids", biosolids.EnsureSchema},
 		{"boosterops", boosterops.EnsureSchema},
 		{"budgetcap", budgetcap.EnsureSchema},
+		{"canalquota", canalquota.EnsureSchema},
 		{"carbonchem", carbonchem.EnsureSchema},
 		{"chemstock", chemstock.EnsureSchema},
 		{"ciscredit", ciscredit.EnsureSchema},
@@ -264,6 +269,7 @@ func main() {
 		{"customerbi", customerbi.EnsureSchema},
 		{"damtelemetry", damtelemetry.EnsureSchema},
 		{"dataarch", dataarch.EnsureSchema},
+		{"dataexport", dataexport.EnsureSchema},
 		{"dataops", dataops.EnsureSchema},
 		{"dataprivacy", dataprivacy.EnsureSchema},
 		{"directdrink", directdrink.EnsureSchema},
@@ -301,6 +307,7 @@ func main() {
 		{"labwaste", labwaste.EnsureSchema},
 		{"leveeops", leveeops.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
+		{"mbrmaint", mbrmaint.EnsureSchema},
 		{"meterverify", meterverify.EnsureSchema},
 		{"misconnect", misconnect.EnsureSchema},
 		{"occhealth", occhealth.EnsureSchema},
@@ -309,6 +316,7 @@ func main() {
 		{"openplatform", openplatform.EnsureSchema},
 		{"orgtraining", orgtraining.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
+		{"pipedisinf", pipedisinf.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
 		{"pppavail", pppavail.EnsureSchema},
@@ -612,6 +620,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T85农村水源地围网巡查停取切备与复检复取双签", ruralsource.PolishDemoData},
 		{"T85水务PPP可用性付费季度考核红牌停付与财政双签", pppavail.PolishDemoData},
 		{"T85AI语音外呼话术双签防扰民配额与投诉熔断", aivoiceops.PolishDemoData},
+		{"T86供水管网试压消毒连续双检与并网双签", pipedisinf.PolishDemoData},
+		{"T86污水厂MBR膜组TMP锁列CIP通量核验与复运双签", mbrmaint.PolishDemoData},
+		{"T86数字灌区用水定额原子核销超流锁闸与节水回购", canalquota.PolishDemoData},
+		{"T86政务涉敏数据导出水印门禁原子下载与外泄熔断", dataexport.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
