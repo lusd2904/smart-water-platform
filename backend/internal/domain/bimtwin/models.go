@@ -44,7 +44,7 @@ type AssetLink struct {
 	model.Base
 	PlantID        uint       `gorm:"uniqueIndex:ux_bt_asset_element,priority:1" json:"plantId"`
 	ModelID        uint       `gorm:"uniqueIndex:ux_bt_asset_element,priority:2" json:"modelId"`
-	ElementCode    string     `gorm:"size:64;index:ux_bt_asset_element,priority:3;uniqueIndex:ux_bt_asset_element,priority:3" json:"elementCode"`
+	ElementCode    string     `gorm:"size:64;uniqueIndex:ux_bt_asset_element,priority:3" json:"elementCode"`
 	AssetCode      string     `gorm:"size:64" json:"assetCode"`
 	AssetType      string     `gorm:"size:16" json:"assetType"`
 	Creator        string     `gorm:"size:64" json:"creator"`
