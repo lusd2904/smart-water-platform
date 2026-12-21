@@ -105,8 +105,14 @@ func (h *Handler) plantIDs(c *gin.Context) []uint {
 	return sc.PlantIDs
 }
 
-func (h *Handler) allowed(c *gin.Context, plantID uint) bool {
-	return bizScope(c) != nil && plantID > 0 && httputil.ContainsPlant(h.plantIDs(c), plantID)
+func (h *Handler) requireWriteScope(c *gin.Context) ([]uint, bool) {
+	sc := bizScope(c)
+	ids := h.plantIDs(c)
+	if sc == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return nil, false
+	}
+	return ids, true
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -194,11 +200,15 @@ func (h *Handler) listUnits(c *gin.Context) {
 }
 
 func (h *Handler) createUnit(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createUnitReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -210,7 +220,7 @@ func (h *Handler) createUnit(c *gin.Context) {
 		BenchKwhPerM3: in.BenchKwhPerM3,
 		Status:        in.Status,
 	}
-	if err := CreateUnit(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateUnit(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -247,11 +257,15 @@ func (h *Handler) listLogs(c *gin.Context) {
 }
 
 func (h *Handler) createLog(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createPowerLogReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -273,7 +287,7 @@ func (h *Handler) createLog(c *gin.Context) {
 		Operator:       name,
 		OperatorUserID: uid,
 	}
-	if err := CreatePowerLog(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreatePowerLog(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -281,14 +295,13 @@ func (h *Handler) createLog(c *gin.Context) {
 }
 
 func (h *Handler) reviewLog(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids := h.plantIDs(c)
-	if bizScope(c) == nil || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	var in reviewPowerLogReq
@@ -331,11 +344,15 @@ func (h *Handler) listPlans(c *gin.Context) {
 }
 
 func (h *Handler) createPlan(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createPeakShiftPlanReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -354,7 +371,7 @@ func (h *Handler) createPlan(c *gin.Context) {
 		Proposer:        name,
 		ProposerUserID:  uid,
 	}
-	if err := CreatePeakShiftPlan(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreatePeakShiftPlan(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -362,14 +379,13 @@ func (h *Handler) createPlan(c *gin.Context) {
 }
 
 func (h *Handler) approvePlan(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids := h.plantIDs(c)
-	if bizScope(c) == nil || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -407,11 +423,15 @@ func (h *Handler) listLocks(c *gin.Context) {
 }
 
 func (h *Handler) createLock(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createMonthLockReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowed(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -427,7 +447,7 @@ func (h *Handler) createLock(c *gin.Context) {
 		Creator:       name,
 		CreatorUserID: uid,
 	}
-	if err := CreateMonthLock(h.DB.WithContext(c.Request.Context()), h.plantIDs(c), &row); err != nil {
+	if err := CreateMonthLock(h.DB.WithContext(c.Request.Context()), ids, &row); err != nil {
 		fail(c, err)
 		return
 	}
@@ -435,14 +455,13 @@ func (h *Handler) createLock(c *gin.Context) {
 }
 
 func (h *Handler) finalizeLock(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids := h.plantIDs(c)
-	if bizScope(c) == nil || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)

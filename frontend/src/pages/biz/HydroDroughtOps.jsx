@@ -32,6 +32,28 @@ const USE_OPTIONS = [
   { v: '工业生产', n: '工业生产（红色特旱锁工业期禁批）' },
 ]
 
+const parseRequiredNum = (raw, label, { min = null, allowZero = false, integer = false } = {}) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  if (integer && !Number.isInteger(n)) {
+    toast.err(`${label}必须为整数`)
+    return null
+  }
+  if (min != null && (allowZero ? n < min : n <= min)) {
+    toast.err(`${label}必须${allowZero ? '大于等于' : '大于'} ${min}`)
+    return null
+  }
+  return n
+}
+
 export default function HydroDroughtOps() {
   const plants = usePlants()
   const [plantId, setPlantId] = useState('')
@@ -141,13 +163,19 @@ export default function HydroDroughtOps() {
     }
     let ok
     if (modal === 'source') {
+      const deadLevelM = parseRequiredNum(form.deadLevelM, '死水位红线（m）', { min: 0 })
+      if (deadLevelM == null) return
+      const currentLevelM = parseRequiredNum(form.currentLevelM, '当前实时水位（m）', { min: 0, allowZero: true })
+      if (currentLevelM == null) return
+      const availableWanM3 = parseRequiredNum(form.availableWanM3, '可用抗旱库容（万m³）', { min: 0, allowZero: true })
+      if (availableWanM3 == null) return
       ok = await run(() => biz.post(`${BASE}/sources`, {
         plantId: p,
         sourceCode: form.sourceCode.trim(),
         sourceName: form.sourceName.trim(),
-        deadLevelM: Number(form.deadLevelM),
-        currentLevelM: Number(form.currentLevelM),
-        availableWanM3: Number(form.availableWanM3),
+        deadLevelM,
+        currentLevelM,
+        availableWanM3,
       }), '抗旱水源水库已登记并自动定级')
     } else if (modal === 'alloc') {
       const sid = Number(form.sourceId)
@@ -155,12 +183,14 @@ export default function HydroDroughtOps() {
         toast.err('请选择放水水源')
         return
       }
+      const requestWanM3 = parseRequiredNum(form.requestWanM3, '申请核销水量（万m³）', { min: 0 })
+      if (requestWanM3 == null) return
       ok = await run(() => biz.post(`${BASE}/allocs`, {
         plantId: p,
         sourceId: sid,
         allocNo: form.allocNo.trim(),
         useCategory: form.useCategory,
-        requestWanM3: Number(form.requestWanM3),
+        requestWanM3,
       }), '分档供水配额已原子扣减并核销放水')
     } else if (modal === 'tanker') {
       const sid = Number(form.sourceId)
@@ -168,13 +198,17 @@ export default function HydroDroughtOps() {
         toast.err('请选择取水水源')
         return
       }
+      const truckCount = parseRequiredNum(form.truckCount, '拉水车次（辆）', { min: 0, integer: true })
+      if (truckCount == null) return
+      const volumeM3 = parseRequiredNum(form.volumeM3, '预计送水方量（m³）', { min: 0 })
+      if (volumeM3 == null) return
       ok = await run(() => biz.post(`${BASE}/tankers`, {
         plantId: p,
         sourceId: sid,
         orderNo: form.orderNo.trim(),
         targetTown: form.targetTown.trim(),
-        truckCount: Number(form.truckCount),
-        volumeM3: Number(form.volumeM3),
+        truckCount,
+        volumeM3,
       }), '应急拉水车队派遣申请已提交')
     } else if (modal === 'lift') {
       const sid = Number(form.sourceId)
@@ -182,11 +216,13 @@ export default function HydroDroughtOps() {
         toast.err('请选择申请解警的水源')
         return
       }
+      const observedLevelM = parseRequiredNum(form.observedLevelM, '实测复核水位（m）', { min: 0 })
+      if (observedLevelM == null) return
       ok = await run(() => biz.post(`${BASE}/lifts`, {
         plantId: p,
         sourceId: sid,
         liftNo: form.liftNo.trim(),
-        observedLevelM: Number(form.observedLevelM),
+        observedLevelM,
         replenishNote: form.replenishNote.trim(),
       }), '旱情解除复核申请已提交')
     }
@@ -346,7 +382,7 @@ export default function HydroDroughtOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, sourceId: '' }))}

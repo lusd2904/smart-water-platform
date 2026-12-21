@@ -770,4 +770,144 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 			t.Fatalf("non-idempotent demo data for %T: first=%d second=%d", m, counts1[i], c)
 		}
 	}
+
+	// 删除首厂并新增厂站后重跑，验证按真实 p.ID 构造单号且不撞 1062
+	if err := db.Exec("DELETE FROM plants WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO plants(id) VALUES (3)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+	var batchCnt int64
+	db.Model(&ArchiveBatch{}).Count(&batchCnt)
+	if batchCnt != 12 {
+		t.Fatalf("expected 12 batches (plants 1,2,3), got %d", batchCnt)
+	}
+}
+
+func TestAuditRegressions_ReleaseRestoresPendingDestroy_FailClosed_RuneLen_Priority403(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC()
+
+	// 1. P1-01：空 PlantIDs 传坏 JSON / 非法 ID 仍最优先返 403
+	rEmpty := newRouter(db, func() *mw.Scope {
+		return &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{}}
+	})
+	for _, tc := range []struct {
+		method string
+		url    string
+	}{
+		{http.MethodPost, "/batches"},
+		{http.MethodPost, "/holds"},
+		{http.MethodPost, "/destroys"},
+		{http.MethodPut, "/holds/bad/release"},
+		{http.MethodPut, "/destroys/0/approve"},
+		{http.MethodPut, "/destroys/bad/reject"},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(`{bad-json`))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty PlantIDs %s %s expected 403, got %d body=%s", tc.method, tc.url, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. P2-03：存在待审销毁单时施加冻结再解冻，批次必须恢复为「待销毁」而非「留存保护中」
+	b := seedExpiredBatch(t, db, 1, "BAT-RESTORE-PD")
+	dr := DestroyRequest{
+		PlantID: 1, BatchID: b.ID, ReqNo: "REQ-RESTORE-PD", Method: MethodCryptoErase,
+		Creator: "申请人甲", CreatorUserID: 901,
+	}
+	if err := CreateDestroyRequest(db, &dr, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	hold := LegalHold{
+		PlantID: 1, BatchID: b.ID, HoldNo: "HOLD-RESTORE-PD", CaseNo: "CASE-R1", Reason: "待审期临时保全",
+		Issuer: "法务员甲", IssuerUserID: 902,
+	}
+	if err := CreateLegalHold(db, &hold, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	var gotB ArchiveBatch
+	db.First(&gotB, b.ID)
+	if gotB.Status != BatchStatusFrozen {
+		t.Fatalf("expected frozen after hold, got %s", gotB.Status)
+	}
+	if _, err := ReleaseLegalHold(db, hold.ID, []uint{1}, "法务主管乙", 903, "核验无异常解冻", now); err != nil {
+		t.Fatalf("release hold failed: %v", err)
+	}
+	db.First(&gotB, b.ID)
+	if gotB.Status != BatchStatusPendingDestroy {
+		t.Fatalf("batch with pending destroy request must restore to %s after release, got %s", BatchStatusPendingDestroy, gotB.Status)
+	}
+	// 解冻恢复待销毁后，原待审销毁单仍可正常被异人审批核准
+	if _, cert, err := ApproveDestroyRequest(db, dr.ID, []uint{1}, "安全主管丙", 904, "核准销毁", now); err != nil || cert == nil {
+		t.Fatalf("approve pending destroy after unfreeze failed: err=%v cert=%v", err, cert)
+	}
+
+	// 3. P1-03：sameActor 双侧 uid==0 fail-closed（包括历史脏数据 IssuerUserID==0 / CreatorUserID==0）
+	if !sameActor(0, 903, "甲", "乙") || !sameActor(903, 0, "甲", "乙") || !sameActor(0, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed when either uid == 0")
+	}
+	bLegacy := seedExpiredBatch(t, db, 1, "BAT-LEGACY-0")
+	legacyHold := LegalHold{
+		PlantID: 1, BatchID: bLegacy.ID, HoldNo: "HOLD-LEGACY-0", CaseNo: "CASE-L0", Reason: "历史导入冻结",
+		Status: HoldStatusActive, Issuer: "历史人", IssuerUserID: 0,
+	}
+	if err := db.Create(&legacyHold).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReleaseLegalHold(db, legacyHold.ID, []uint{1}, "合规审批人", 905, "尝试解冻脏数据", now); err == nil {
+		t.Fatal("ReleaseLegalHold must fail-closed when IssuerUserID == 0")
+	}
+
+	// 4. P1-08：中文满字长（64 / 128 汉字）放行，超长（65 / 129 汉字）返 400
+	full64 := strings.Repeat("档", 64)
+	full128 := strings.Repeat("案", 128)
+	over65 := strings.Repeat("档", 65)
+	over129 := strings.Repeat("案", 129)
+	arch := now.AddDate(-2, 0, 0)
+	ret := arch.Add(time.Duration(MinDaysInternal+10) * 24 * time.Hour)
+
+	cnBatch := ArchiveBatch{
+		PlantID: 1, BatchNo: full64, DatasetName: full128,
+		DataDomain: DomainGovReport, SecLevel: SecLevelInternal,
+		RecordCount: 100, SizeMB: 12.5, ArchivedAt: &arch, RetainUntil: &ret,
+		Creator: "归档员", CreatorUserID: 910,
+	}
+	if err := CreateBatch(db, &cnBatch, []uint{1}, now); err != nil {
+		t.Fatalf("64/128 Chinese runes ArchiveBatch should pass, got %v", err)
+	}
+	if err := CreateBatch(db, &ArchiveBatch{
+		PlantID: 1, BatchNo: over65, DatasetName: "正常名",
+		DataDomain: DomainGovReport, SecLevel: SecLevelInternal,
+		RecordCount: 100, SizeMB: 12.5, ArchivedAt: &arch, RetainUntil: &ret,
+		Creator: "归档员", CreatorUserID: 910,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("65 Chinese runes BatchNo must be rejected")
+	}
+	if err := CreateBatch(db, &ArchiveBatch{
+		PlantID: 1, BatchNo: "BAT-LEN-OK", DatasetName: over129,
+		DataDomain: DomainGovReport, SecLevel: SecLevelInternal,
+		RecordCount: 100, SizeMB: 12.5, ArchivedAt: &arch, RetainUntil: &ret,
+		Creator: "归档员", CreatorUserID: 910,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("129 Chinese runes DatasetName must be rejected")
+	}
+	if err := CreateLegalHold(db, &LegalHold{
+		PlantID: 1, BatchID: cnBatch.ID, HoldNo: full64, CaseNo: full64,
+		Reason: "中文满字长冻结单", Issuer: "法务员", IssuerUserID: 911,
+	}, []uint{1}, now); err != nil {
+		t.Fatalf("64 Chinese runes HoldNo/CaseNo should pass, got %v", err)
+	}
+	if err := CreateLegalHold(db, &LegalHold{
+		PlantID: 1, BatchID: cnBatch.ID, HoldNo: over65, CaseNo: "C-OK",
+		Reason: "超长冻结单", Issuer: "法务员", IssuerUserID: 911,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("65 Chinese runes HoldNo must be rejected")
+	}
 }

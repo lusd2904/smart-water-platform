@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -111,7 +112,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -166,10 +170,10 @@ func CreateBatch(db *gorm.DB, row *ArchiveBatch, plantIDs []uint, now time.Time)
 	row.SecLevel = strings.TrimSpace(row.SecLevel)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.BatchNo == "" || len(row.BatchNo) > 64 {
+	if row.BatchNo == "" || utf8.RuneCountInString(row.BatchNo) > 64 {
 		return invalid("归档批次号不能为空且不超过64个字符")
 	}
-	if len(row.DatasetName) > 128 {
+	if utf8.RuneCountInString(row.DatasetName) > 128 {
 		return invalid("数据集名称长度不能超过128个字符")
 	}
 	if !validDataDomain(row.DataDomain) {
@@ -189,8 +193,8 @@ func CreateBatch(db *gorm.DB, row *ArchiveBatch, plantIDs []uint, now time.Time)
 	if !validFinitePositive(roundedSize) {
 		return invalid("归档数据体量(MB)四舍五入后必须大于 0")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前归档登记人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前归档登记人身份或姓名长度超限")
 	}
 
 	if now.IsZero() {
@@ -249,17 +253,17 @@ func CreateLegalHold(db *gorm.DB, row *LegalHold, plantIDs []uint, now time.Time
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Issuer = strings.TrimSpace(row.Issuer)
 
-	if row.BatchID == 0 || row.HoldNo == "" || len(row.HoldNo) > 64 {
+	if row.BatchID == 0 || row.HoldNo == "" || utf8.RuneCountInString(row.HoldNo) > 64 {
 		return invalid("关联归档批次与冻结单号不能为空且单号不超过64个字符")
 	}
-	if row.CaseNo == "" || len(row.CaseNo) > 64 {
+	if row.CaseNo == "" || utf8.RuneCountInString(row.CaseNo) > 64 {
 		return invalid("案件号或审计文号不能为空且不超过64个字符")
 	}
 	if row.Reason == "" {
 		return invalid("司法保全冻结事由不能为空")
 	}
-	if row.IssuerUserID == 0 || row.Issuer == "" {
-		return invalid("无法识别当前冻结下达人身份")
+	if row.IssuerUserID == 0 || row.Issuer == "" || utf8.RuneCountInString(row.Issuer) > 64 {
+		return invalid("无法识别当前冻结下达人身份或姓名长度超限")
 	}
 
 	if now.IsZero() {
@@ -320,7 +324,7 @@ func CreateLegalHold(db *gorm.DB, row *LegalHold, plantIDs []uint, now time.Time
 	})
 }
 
-// ReleaseLegalHold 异人双签解除司法保全冻结；严格遵循 ArchiveBatch -> LegalHold 锁序，仅当该批次下无任何生效中冻结单时恢复为留存保护中。
+// ReleaseLegalHold 异人双签解除司法保全冻结；严格遵循 ArchiveBatch -> LegalHold -> DestroyRequest 锁序，无剩余生效冻结单时按待审销毁单恢复为待销毁或留存保护中。
 func ReleaseLegalHold(db *gorm.DB, id uint, plantIDs []uint, releaser string, releaserUserID uint, releaseNote string, now time.Time) (*LegalHold, error) {
 	if db == nil {
 		return nil, invalid("数据库不能为空")
@@ -333,8 +337,8 @@ func ReleaseLegalHold(db *gorm.DB, id uint, plantIDs []uint, releaser string, re
 	}
 	releaser = strings.TrimSpace(releaser)
 	releaseNote = strings.TrimSpace(releaseNote)
-	if releaserUserID == 0 || releaser == "" {
-		return nil, invalid("无法识别当前解除冻结审批人身份")
+	if releaserUserID == 0 || releaser == "" || utf8.RuneCountInString(releaser) > 64 {
+		return nil, invalid("无法识别当前解除冻结审批人身份或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -344,15 +348,16 @@ func ReleaseLegalHold(db *gorm.DB, id uint, plantIDs []uint, releaser string, re
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外只读预查 batch_id，避免事务内非加锁首查过早固化 ReadView；事务内严格按 ArchiveBatch -> LegalHold -> DestroyRequest 顺序加行锁。
+	var probe LegalHold
+	if err := httputil.ApplyPlantScope(db.Model(&LegalHold{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated LegalHold
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁探测获取 batch_id，再严格按 ArchiveBatch -> LegalHold 顺序加行锁，杜绝 AB-BA 死锁。
-		var probe LegalHold
-		if err := httputil.ApplyPlantScope(tx.Model(&LegalHold{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var batch ArchiveBatch
 		if err := httputil.ApplyPlantScope(tx.Model(&ArchiveBatch{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -392,21 +397,37 @@ func ReleaseLegalHold(db *gorm.DB, id uint, plantIDs []uint, releaser string, re
 			return conflict("司法保全冻结单状态已变化，请刷新后重试")
 		}
 
-		var activeCount int64
+		// 以 FOR UPDATE 当前读统计剩余生效冻结单，杜绝 REPEATABLE READ 快照读漏见并发冻结单。
+		var remainingHolds []LegalHold
 		if err := httputil.ApplyPlantScope(tx.Model(&LegalHold{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND batch_id = ? AND status = ?", hold.PlantID, batch.ID, HoldStatusActive).
-			Count(&activeCount).Error; err != nil {
+			Find(&remainingHolds).Error; err != nil {
 			return err
 		}
-		if activeCount == 0 && batch.Status == BatchStatusFrozen {
+		if len(remainingHolds) == 0 && batch.Status == BatchStatusFrozen {
+			// 检查该批次是否存在待审批销毁申请：存在则恢复为「待销毁」，否则恢复为「留存保护中」。
+			var pendingReqs []DestroyRequest
+			if err := httputil.ApplyPlantScope(tx.Model(&DestroyRequest{}), "plant_id", plantIDs).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").
+				Where("plant_id = ? AND batch_id = ? AND status = ?", hold.PlantID, batch.ID, DestroyStatusPending).
+				Find(&pendingReqs).Error; err != nil {
+				return err
+			}
+			nextStatus := BatchStatusProtected
+			if len(pendingReqs) > 0 {
+				nextStatus = BatchStatusPendingDestroy
+			}
 			resBatch := httputil.ApplyPlantScope(tx.Model(&ArchiveBatch{}), "plant_id", plantIDs).
 				Where("id = ? AND plant_id = ? AND status = ?", batch.ID, batch.PlantID, BatchStatusFrozen).
-				Update("status", BatchStatusProtected)
+				Update("status", nextStatus)
 			if resBatch.Error != nil {
 				return resBatch.Error
 			}
 			if resBatch.RowsAffected != 1 {
-				return conflict("归档批次状态已变化，无法恢复为留存保护中")
+				return conflict("归档批次状态已变化，无法恢复解冻后状态")
 			}
 		}
 
@@ -432,14 +453,14 @@ func CreateDestroyRequest(db *gorm.DB, row *DestroyRequest, plantIDs []uint, now
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.BatchID == 0 || row.ReqNo == "" || len(row.ReqNo) > 64 {
+	if row.BatchID == 0 || row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
 		return invalid("关联归档批次与销毁申请单号不能为空且单号不超过64个字符")
 	}
 	if !validDestroyMethod(row.Method) {
 		return invalid("销毁方式无效，须为物理消磁、密码擦除或受控覆写")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前销毁申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前销毁申请人身份或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -497,13 +518,15 @@ func CreateDestroyRequest(db *gorm.DB, row *DestroyRequest, plantIDs []uint, now
 			return conflict("该归档批次已存在待审批的销毁申请单，禁止重复提交")
 		}
 
-		var certCount int64
+		var existingCerts []DestroyCert
 		if err := httputil.ApplyPlantScope(tx.Model(&DestroyCert{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND batch_id = ?", row.PlantID, batch.ID).
-			Count(&certCount).Error; err != nil {
+			Find(&existingCerts).Error; err != nil {
 			return err
 		}
-		if certCount > 0 {
+		if len(existingCerts) > 0 {
 			return conflict("该归档批次已颁发销毁电子存证，禁止重复申请")
 		}
 
@@ -542,8 +565,8 @@ func ApproveDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver strin
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUserID == 0 || approver == "" {
-		return nil, nil, invalid("无法识别当前双签审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, nil, invalid("无法识别当前双签审批人身份或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -553,16 +576,17 @@ func ApproveDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver strin
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外只读预查 batch_id，避免事务内非加锁首查过早固化 ReadView；事务内严格按 ArchiveBatch -> LegalHold -> DestroyRequest 顺序加行锁。
+	var probe DestroyRequest
+	if err := httputil.ApplyPlantScope(db.Model(&DestroyRequest{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, nil, err
+	}
+
 	var updated DestroyRequest
 	var issuedCert DestroyCert
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁探测 batch_id，再严格按 ArchiveBatch -> LegalHold -> DestroyRequest 顺序加行锁，杜绝 AB-BA 死锁。
-		var probe DestroyRequest
-		if err := httputil.ApplyPlantScope(tx.Model(&DestroyRequest{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var batch ArchiveBatch
 		if err := httputil.ApplyPlantScope(tx.Model(&ArchiveBatch{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -679,8 +703,8 @@ func RejectDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver string
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前审批人身份或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -690,14 +714,16 @@ func RejectDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver string
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外只读预查 batch_id，避免事务内非加锁首查过早固化 ReadView；事务内严格按 ArchiveBatch -> LegalHold -> DestroyRequest 顺序加行锁。
+	var probe DestroyRequest
+	if err := httputil.ApplyPlantScope(db.Model(&DestroyRequest{}), "plant_id", plantIDs).
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated DestroyRequest
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe DestroyRequest
-		if err := httputil.ApplyPlantScope(tx.Model(&DestroyRequest{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var batch ArchiveBatch
 		if err := httputil.ApplyPlantScope(tx.Model(&ArchiveBatch{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -705,10 +731,12 @@ func RejectDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver string
 			return err
 		}
 
-		var activeHoldCount int64
+		var activeHolds []LegalHold
 		if err := httputil.ApplyPlantScope(tx.Model(&LegalHold{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("plant_id = ? AND batch_id = ? AND status = ?", probe.PlantID, batch.ID, HoldStatusActive).
-			Count(&activeHoldCount).Error; err != nil {
+			Find(&activeHolds).Error; err != nil {
 			return err
 		}
 
@@ -744,14 +772,16 @@ func RejectDestroyRequest(db *gorm.DB, id uint, plantIDs []uint, approver string
 			return conflict("销毁申请单状态已变化，请刷新后重试")
 		}
 
-		if batch.Status == BatchStatusPendingDestroy && activeHoldCount == 0 {
-			var pendingCount int64
+		if batch.Status == BatchStatusPendingDestroy && len(activeHolds) == 0 {
+			var pendingReqs []DestroyRequest
 			if err := httputil.ApplyPlantScope(tx.Model(&DestroyRequest{}), "plant_id", plantIDs).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").
 				Where("plant_id = ? AND batch_id = ? AND status = ?", req.PlantID, batch.ID, DestroyStatusPending).
-				Count(&pendingCount).Error; err != nil {
+				Find(&pendingReqs).Error; err != nil {
 				return err
 			}
-			if pendingCount == 0 {
+			if len(pendingReqs) == 0 {
 				resBatch := httputil.ApplyPlantScope(tx.Model(&ArchiveBatch{}), "plant_id", plantIDs).
 					Where("id = ? AND plant_id = ? AND status = ?", batch.ID, batch.PlantID, BatchStatusPendingDestroy).
 					Update("status", BatchStatusProtected)

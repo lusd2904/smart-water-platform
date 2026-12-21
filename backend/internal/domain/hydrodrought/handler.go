@@ -38,12 +38,12 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 
 // 专用输入 DTO：严防客户端伪造 ID/DroughtGrade/Status/AllocatedAt/ObservedAt/Operator/Proposer/Applicant/Approver 等受控字段。
 type createSourceReq struct {
-	PlantID        uint    `json:"plantId"`
-	SourceCode     string  `json:"sourceCode"`
-	SourceName     string  `json:"sourceName"`
-	DeadLevelM     float64 `json:"deadLevelM"`
-	CurrentLevelM  float64 `json:"currentLevelM"`
-	AvailableWanM3 float64 `json:"availableWanM3"`
+	PlantID        uint     `json:"plantId"`
+	SourceCode     string   `json:"sourceCode"`
+	SourceName     string   `json:"sourceName"`
+	DeadLevelM     *float64 `json:"deadLevelM"`
+	CurrentLevelM  *float64 `json:"currentLevelM"`
+	AvailableWanM3 *float64 `json:"availableWanM3"`
 }
 
 type createAllocReq struct {
@@ -104,9 +104,13 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
+func (h *Handler) requireWriteScope(c *gin.Context) ([]uint, bool) {
 	ids, ok := h.plantIDs(c)
-	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return nil, false
+	}
+	return ids, true
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -251,21 +255,37 @@ func (h *Handler) listLifts(c *gin.Context) {
 }
 
 func (h *Handler) createSource(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createSourceReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	if in.DeadLevelM == nil {
+		fail(c, invalid("水库死水位不能为空"))
+		return
+	}
+	if in.CurrentLevelM == nil {
+		fail(c, invalid("当前实时水位不能为空"))
+		return
+	}
+	if in.AvailableWanM3 == nil {
+		fail(c, invalid("可用抗旱库容不能为空"))
 		return
 	}
 	row := DroughtSource{
 		PlantID:        in.PlantID,
 		SourceCode:     in.SourceCode,
 		SourceName:     in.SourceName,
-		DeadLevelM:     in.DeadLevelM,
-		CurrentLevelM:  in.CurrentLevelM,
-		AvailableWanM3: in.AvailableWanM3,
+		DeadLevelM:     *in.DeadLevelM,
+		CurrentLevelM:  *in.CurrentLevelM,
+		AvailableWanM3: *in.AvailableWanM3,
 	}
 	if err := CreateSource(h.DB.WithContext(c.Request.Context()), &row); err != nil {
 		fail(c, err)
@@ -275,16 +295,20 @@ func (h *Handler) createSource(c *gin.Context) {
 }
 
 func (h *Handler) createAlloc(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createAllocReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前配额核销经办人"))
 		return
 	}
@@ -307,16 +331,20 @@ func (h *Handler) createAlloc(c *gin.Context) {
 }
 
 func (h *Handler) createTanker(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createTankerReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前派遣申请人"))
 		return
 	}
@@ -338,14 +366,13 @@ func (h *Handler) createTanker(c *gin.Context) {
 }
 
 func (h *Handler) approveTanker(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -362,16 +389,20 @@ func (h *Handler) approveTanker(c *gin.Context) {
 }
 
 func (h *Handler) createLift(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createLiftReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
-	if name == "" {
+	if name == "" || uid == 0 {
 		fail(c, invalid("无法识别当前旱情解除申请人"))
 		return
 	}
@@ -394,14 +425,13 @@ func (h *Handler) createLift(c *gin.Context) {
 }
 
 func (h *Handler) approveLift(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)

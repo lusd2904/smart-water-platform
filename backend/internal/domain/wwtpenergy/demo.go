@@ -3,6 +3,7 @@ package wwtpenergy
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -45,9 +46,12 @@ func PolishDemoData(db *gorm.DB) error {
 		now := time.Now().UTC()
 		curMonth := now.Format("2006-01")
 		prevMonth := now.AddDate(0, -1, 0).Format("2006-01")
+		curTag := strings.ReplaceAll(curMonth, "-", "")
+		prevTag := strings.ReplaceAll(prevMonth, "-", "")
 
-		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", i+1)
+		for _, p := range plants {
+			tag := fmt.Sprintf("P%d", p.ID)
+			baseUID := uint(8300) + p.ID*10
 
 			// 1. 高耗能工艺单元台账（鼓风曝气运行监控 + 进水提升运行监控 + 污泥脱水检修停运）
 			unitAerSeed := EnergyUnit{
@@ -98,12 +102,12 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
-			// 2. 吨水电耗监测与红牌超耗归因样例
+			// 2. 吨水电耗监测与红牌超耗归因样例（单号含真实 p.ID + 动态月份后缀，跨月/删厂重跑均幂等）
 			logSeeds := []UnitPowerLog{
 				{
 					PlantID:        p.ID,
 					UnitID:         unitLift.ID,
-					LogNo:          fmt.Sprintf("WE-LOG-%s-001", tag),
+					LogNo:          fmt.Sprintf("WE-LOG-%s-%s-001", tag, curTag),
 					PeriodMonth:    curMonth,
 					TreatedM3:      25000.00,
 					PowerKwh:       2100.00,
@@ -112,13 +116,13 @@ func PolishDemoData(db *gorm.DB) error {
 					OverAlert:      false,
 					LoggedAt:       ptrTime(now.Add(-18 * time.Hour)),
 					Operator:       "运行值长陈凯",
-					OperatorUserID: uint(8301 + i*10),
+					OperatorUserID: baseUID + 1,
 					Status:         StatusLogNormal,
 				},
 				{
 					PlantID:        p.ID,
 					UnitID:         unitAer.ID,
-					LogNo:          fmt.Sprintf("WE-LOG-%s-002", tag),
+					LogNo:          fmt.Sprintf("WE-LOG-%s-%s-002", tag, curTag),
 					PeriodMonth:    curMonth,
 					TreatedM3:      20000.00,
 					PowerKwh:       3920.00,
@@ -127,13 +131,13 @@ func PolishDemoData(db *gorm.DB) error {
 					OverAlert:      true,
 					LoggedAt:       ptrTime(now.Add(-6 * time.Hour)),
 					Operator:       "运行值长陈凯",
-					OperatorUserID: uint(8301 + i*10),
+					OperatorUserID: baseUID + 1,
 					Status:         StatusLogOverPending,
 				},
 				{
 					PlantID:        p.ID,
 					UnitID:         unitAer.ID,
-					LogNo:          fmt.Sprintf("WE-LOG-%s-003", tag),
+					LogNo:          fmt.Sprintf("WE-LOG-%s-%s-003", tag, prevTag),
 					PeriodMonth:    prevMonth,
 					TreatedM3:      30000.00,
 					PowerKwh:       5760.00,
@@ -142,9 +146,9 @@ func PolishDemoData(db *gorm.DB) error {
 					OverAlert:      true,
 					LoggedAt:       ptrTime(now.AddDate(0, -1, 0)),
 					Operator:       "运行值长陈凯",
-					OperatorUserID: uint(8301 + i*10),
+					OperatorUserID: baseUID + 1,
 					Reviewer:       "工艺主管林岚",
-					ReviewerUserID: uint(8302 + i*10),
+					ReviewerUserID: baseUID + 2,
 					ReviewNote:     "工业园区夜间高氨氮来水冲击，经溶解氧在线仪表校核后上调鼓风机风量以保出水氨氮稳定达标",
 					Status:         StatusLogReviewed,
 					ReviewedAt:     ptrTime(now.AddDate(0, -1, 1)),
@@ -170,9 +174,9 @@ func PolishDemoData(db *gorm.DB) error {
 					DoLowerBoundMgL: 2.00,
 					StrategyDesc:    "23:00-07:00 低谷电价时段提高好氧池 DO 至 2.8 mg/L 蓄存硝化余量，高峰电价时段按 DO 下限 2.0 mg/L 闭环降频供风",
 					Proposer:        "能效专工周航",
-					ProposerUserID:  uint(8303 + i*10),
+					ProposerUserID:  baseUID + 3,
 					Approver:        "总工程师许明",
-					ApproverUserID:  uint(8304 + i*10),
+					ApproverUserID:  baseUID + 4,
 					Status:          StatusPlanEnabled,
 					ApprovedAt:      ptrTime(now.Add(-72 * time.Hour)),
 				},
@@ -184,7 +188,7 @@ func PolishDemoData(db *gorm.DB) error {
 					DoLowerBoundMgL: 1.80,
 					StrategyDesc:    "结合进水调蓄池安全液位实施峰谷错峰抽升，保障后端生化池溶解氧不低于 1.8 mg/L 红线",
 					Proposer:        "能效专工周航",
-					ProposerUserID:  uint(8303 + i*10),
+					ProposerUserID:  baseUID + 3,
 					Status:          StatusPlanPending,
 				},
 			}
@@ -198,7 +202,7 @@ func PolishDemoData(db *gorm.DB) error {
 				}
 			}
 
-			// 4. 月度能效定稿锁（当月待双签锁定 + 上月已定稿锁定）
+			// 4. 月度能效定稿锁（当月待双签锁定 + 上月已定稿锁定；同时检查 lock_no 与 (plant_id, period_month) 双唯一键防撞 1062）
 			lockSeeds := []EnergyMonthLock{
 				{
 					PlantID:        p.ID,
@@ -208,7 +212,7 @@ func PolishDemoData(db *gorm.DB) error {
 					TotalPowerKwh:  6020.00,
 					AvgKwhPerM3:    0.1338,
 					Creator:        "运行值长陈凯",
-					CreatorUserID:  uint(8301 + i*10),
+					CreatorUserID:  baseUID + 1,
 					Status:         StatusLockPending,
 				},
 				{
@@ -219,19 +223,26 @@ func PolishDemoData(db *gorm.DB) error {
 					TotalPowerKwh:  5760.00,
 					AvgKwhPerM3:    0.1920,
 					Creator:        "运行值长陈凯",
-					CreatorUserID:  uint(8301 + i*10),
+					CreatorUserID:  baseUID + 1,
 					Approver:       "厂长助理吴浩",
-					ApproverUserID: uint(8305 + i*10),
+					ApproverUserID: baseUID + 5,
 					Status:         StatusLockFinalized,
 					LockedAt:       ptrTime(now.AddDate(0, 0, -5)),
 				},
 			}
 			for _, seed := range lockSeeds {
-				var row EnergyMonthLock
-				if err := tx.Unscoped().
-					Where("plant_id = ? AND period_month = ?", seed.PlantID, seed.PeriodMonth).
-					Attrs(seed).
-					FirstOrCreate(&row).Error; err != nil {
+				var existing EnergyMonthLock
+				findErr := tx.Unscoped().
+					Where("lock_no = ? OR (plant_id = ? AND period_month = ?)", seed.LockNo, seed.PlantID, seed.PeriodMonth).
+					First(&existing).Error
+				if findErr == nil {
+					continue
+				}
+				if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+					return findErr
+				}
+				toCreate := seed
+				if err := tx.Create(&toCreate).Error; err != nil {
 					return err
 				}
 			}

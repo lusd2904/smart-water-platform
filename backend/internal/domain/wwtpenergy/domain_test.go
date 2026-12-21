@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -813,6 +815,146 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	c2 := countAllTables(t, db)
 	if c1 != c2 {
 		t.Fatalf("演示数据灌入不幂等: first=%v second=%v", c1, c2)
+	}
+
+	// 删除首厂并新增污水厂后重跑，验证按真实 p.ID 与唯一键列查重不撞 1062
+	var plants []model.Plant
+	if err := db.Order("id").Find(&plants).Error; err != nil || len(plants) < 2 {
+		t.Fatalf("查询厂站失败: %v", err)
+	}
+	if err := db.Unscoped().Delete(&model.Plant{}, plants[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	org3 := model.Org{Path: "/1/833/", Code: "ORG-WE-3", Name: "城北污水厂", Type: "plant"}
+	if err := db.Create(&org3).Error; err != nil {
+		t.Fatal(err)
+	}
+	p3 := model.Plant{OrgID: org3.ID, BizType: "wwtp", Name: "城北污水处理厂", ShortName: "城北污水厂"}
+	if err := db.Create(&p3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("删首厂后重跑 PolishDemoData 不应撞 1062，实际失败: %v", err)
+	}
+	c3 := countAllTables(t, db)
+	if c3[0] != 9 {
+		t.Fatalf("删首厂并新增厂站后期望累计 9 个单元，实际 %v", c3)
+	}
+}
+
+// 8. T83 红队深审回归：优先403、+Inf 防归零绕过红牌、uid==0 双签 fail-closed、中文满字长放行/超长400
+func TestAuditRegressions_Priority403_InfOverflow_FailClosed_RuneLen(t *testing.T) {
+	db := openTestDB(t)
+	p1, _, u1, u2, _ := seedBase(t, db)
+
+	// 1. P1-01：空 PlantIDs 传坏 JSON / 非法 ID / uid==0 全部 7 个写入口优先返回 403
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{}})
+	badWriteCases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/biz/t83-wwtp-energy/units", `{bad-json`},
+		{http.MethodPost, "/api/biz/t83-wwtp-energy/logs", `{bad-json`},
+		{http.MethodPut, "/api/biz/t83-wwtp-energy/logs/bad-id/review", `{bad-json`},
+		{http.MethodPost, "/api/biz/t83-wwtp-energy/plans", `{bad-json`},
+		{http.MethodPut, "/api/biz/t83-wwtp-energy/plans/0/approve", `{bad-json`},
+		{http.MethodPost, "/api/biz/t83-wwtp-energy/locks", `{bad-json`},
+		{http.MethodPut, "/api/biz/t83-wwtp-energy/locks/abc/lock", `{bad-json`},
+	}
+	for _, tc := range badWriteCases {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		rEmpty.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("空 PlantIDs %s %s 应最优先返回 403，实际 %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. P0-05：极端大数导致 +Inf 溢出必须返回 400，绝不能经 Round 静默归零绕过 15% 红牌
+	tinyBenchUnit := EnergyUnit{
+		PlantID: p1.ID, UnitCode: "WE-INF-U1", UnitName: "溢出测试单元",
+		ProcessStage: StageAeration, BenchKwhPerM3: 0.0001, Status: StatusUnitMonitoring,
+	}
+	if err := CreateUnit(db, []uint{p1.ID}, &tinyBenchUnit); err != nil {
+		t.Fatalf("创建极小基准单元失败: %v", err)
+	}
+	overflowCases := []struct {
+		name      string
+		treatedM3 float64
+		powerKwh  float64
+	}{
+		{"PowerKwh=+Inf除法溢出", 0.01, 1e307},
+		{"OverPct=+Inf除法溢出", 0.01, 1e305},
+		{"超业务上限PowerKwh", 1000, 1e12},
+		{"超业务上限TreatedM3", 1e12, 1000},
+		{"NaN耗电量", 1000, math.NaN()},
+		{"+Inf耗电量", 1000, math.Inf(1)},
+	}
+	for i, tc := range overflowCases {
+		err := CreatePowerLog(db, []uint{p1.ID}, &UnitPowerLog{
+			PlantID: p1.ID, UnitID: tinyBenchUnit.ID, LogNo: fmt.Sprintf("WE-INF-%d", i),
+			PeriodMonth: "2026-10", TreatedM3: tc.treatedM3, PowerKwh: tc.powerKwh,
+			Operator: u1.Name, OperatorUserID: u1.ID,
+		})
+		if err == nil {
+			t.Fatalf("用例 %s 必须返回错误拦截，绝不可归零落库", tc.name)
+		}
+	}
+
+	// 3. P1-03：sameActor 双侧 uid==0 fail-closed，历史脏数据（OperatorUserID==0）不得被通过
+	if !sameActor(0, u2.ID, "历史人", u2.Name) || !sameActor(u2.ID, 0, u2.Name, "历史人") || !sameActor(0, 0, "甲", "乙") {
+		t.Fatal("sameActor 对任一侧 uid==0 必须 fail-closed")
+	}
+	legacyLog := UnitPowerLog{
+		PlantID: p1.ID, UnitID: tinyBenchUnit.ID, LogNo: "WE-LEGACY-0", PeriodMonth: "2026-10",
+		TreatedM3: 1000, PowerKwh: 500, UnitKwhPerM3: 0.5, OverPct: 100, OverAlert: true,
+		Operator: "历史导入员", OperatorUserID: 0, Status: StatusLogOverPending,
+	}
+	if err := db.Create(&legacyLog).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReviewPowerLog(db, legacyLog.ID, []uint{p1.ID}, u2.Name, u2.ID, "尝试复核脏数据", time.Now().UTC()); err == nil {
+		t.Fatal("OperatorUserID==0 的历史红牌记录在双签复核时必须 fail-closed 阻断")
+	}
+
+	// 4. P1-08：中文满字长（64 / 128 汉字）放行，超长（65 / 129 汉字）返回 400
+	full64 := strings.Repeat("电", 64)
+	full128 := strings.Repeat("能", 128)
+	over65 := strings.Repeat("电", 65)
+	over129 := strings.Repeat("能", 129)
+
+	okUnit := EnergyUnit{
+		PlantID: p1.ID, UnitCode: full64, UnitName: full128,
+		ProcessStage: StageAeration, BenchKwhPerM3: 0.16, Status: StatusUnitMonitoring,
+	}
+	if err := CreateUnit(db, []uint{p1.ID}, &okUnit); err != nil {
+		t.Fatalf("64/128 中文字符应放行，实际失败: %v", err)
+	}
+	if err := CreateUnit(db, []uint{p1.ID}, &EnergyUnit{
+		PlantID: p1.ID, UnitCode: over65, UnitName: "正常单元",
+		ProcessStage: StageAeration, BenchKwhPerM3: 0.16, Status: StatusUnitMonitoring,
+	}); err == nil {
+		t.Fatal("65 汉字 UnitCode 必须被拒")
+	}
+	if err := CreateUnit(db, []uint{p1.ID}, &EnergyUnit{
+		PlantID: p1.ID, UnitCode: "WE-LEN-OK", UnitName: over129,
+		ProcessStage: StageAeration, BenchKwhPerM3: 0.16, Status: StatusUnitMonitoring,
+	}); err == nil {
+		t.Fatal("129 汉字 UnitName 必须被拒")
+	}
+	if err := CreatePowerLog(db, []uint{p1.ID}, &UnitPowerLog{
+		PlantID: p1.ID, UnitID: okUnit.ID, LogNo: full64, PeriodMonth: "2026-10",
+		TreatedM3: 1000, PowerKwh: 160, Operator: u1.Name, OperatorUserID: u1.ID,
+	}); err != nil {
+		t.Fatalf("64 汉字 LogNo 应放行，实际失败: %v", err)
+	}
+	if err := CreatePowerLog(db, []uint{p1.ID}, &UnitPowerLog{
+		PlantID: p1.ID, UnitID: okUnit.ID, LogNo: over65, PeriodMonth: "2026-10",
+		TreatedM3: 1000, PowerKwh: 160, Operator: u1.Name, OperatorUserID: u1.ID,
+	}); err == nil {
+		t.Fatal("65 汉字 LogNo 必须被拒")
 	}
 }
 

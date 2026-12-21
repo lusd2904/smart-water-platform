@@ -44,8 +44,27 @@ const STATUS_TONE = {
 
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
 
+const parseRequiredNum = (raw, label, { min = null, allowZero = false } = {}) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  if (min != null && (allowZero ? n < min : n <= min)) {
+    toast.err(`${label}必须${allowZero ? '大于等于' : '大于'} ${min}`)
+    return null
+  }
+  return n
+}
+
 export default function WwtpEnergyBenchOps() {
   const plants = usePlants()
+  const wwtpPlants = useMemo(() => plants.filter(p => p.bizType === 'wwtp'), [plants])
   const [plantId, setPlantId] = useState('')
   const [periodMonth, setPeriodMonth] = useState('')
   const [tab, setTab] = useState('units')
@@ -84,6 +103,7 @@ export default function WwtpEnergyBenchOps() {
   const logs = logsSt.data?.list || []
   const plans = plansSt.data?.list || []
   const locks = locksSt.data?.list || []
+  const loadError = [unitsSt, logsSt, plansSt, locksSt].find(s => s.error)?.error
 
   const plantNameMap = useMemo(() => {
     const m = new Map()
@@ -128,9 +148,12 @@ export default function WwtpEnergyBenchOps() {
   )
 
   const logPreview = useMemo(() => {
-    const m3 = Number(form.treatedM3)
-    const kwh = Number(form.powerKwh)
-    if (!m3 || m3 <= 0 || !kwh || kwh <= 0) return null
+    const m3Str = String(form.treatedM3 ?? '').trim()
+    const kwhStr = String(form.powerKwh ?? '').trim()
+    if (!m3Str || !kwhStr) return null
+    const m3 = Number(m3Str)
+    const kwh = Number(kwhStr)
+    if (!Number.isFinite(m3) || m3 <= 0 || !Number.isFinite(kwh) || kwh <= 0) return null
     const unitKwh = kwh / m3
     const bench = Number(selectedUnitForForm?.benchKwhPerM3 || 0)
     const overPct = bench > 0 ? ((unitKwh - bench) / bench) * 100 : null
@@ -138,7 +161,7 @@ export default function WwtpEnergyBenchOps() {
   }, [form.treatedM3, form.powerKwh, selectedUnitForForm])
 
   const openModal = kind => {
-    const defaultPlant = String(plantId || plants[0]?.id || '')
+    const defaultPlant = String(plantId || wwtpPlants[0]?.id || '')
     const defaultUnits = units.filter(u => u.status === '运行监控' && (!defaultPlant || Number(u.plantId) === Number(defaultPlant)))
     const nowSeq = String(Date.now()).slice(-6)
     const pm = periodMonth || thisMonth()
@@ -176,12 +199,14 @@ export default function WwtpEnergyBenchOps() {
     if (!Number(form.plantId)) return toast.err('请选择所属污水厂')
     if (!String(form.unitCode || '').trim()) return toast.err('请填写高耗能单元编码')
     if (!String(form.unitName || '').trim()) return toast.err('请填写高耗能单元名称')
+    const benchKwhPerM3 = parseRequiredNum(form.benchKwhPerM3, '基准吨水电耗(kWh/m³)', { min: 0 })
+    if (benchKwhPerM3 == null) return
     const ok = await run(() => biz.post(`${BASE}/units`, {
       plantId: Number(form.plantId),
       unitCode: String(form.unitCode).trim(),
       unitName: String(form.unitName).trim(),
       processStage: form.processStage,
-      benchKwhPerM3: Number(form.benchKwhPerM3),
+      benchKwhPerM3,
       status: form.unitStatus,
     }), '高耗能单元台账已登记')
     if (ok) {
@@ -194,13 +219,17 @@ export default function WwtpEnergyBenchOps() {
     if (!Number(form.plantId)) return toast.err('请选择所属污水厂')
     if (!Number(form.unitId)) return toast.err('请选择运行监控中的高耗能单元')
     if (!String(form.logNo || '').trim()) return toast.err('请填写电耗监测单号')
+    const treatedM3 = parseRequiredNum(form.treatedM3, '处理水量(m³)', { min: 0 })
+    if (treatedM3 == null) return
+    const powerKwh = parseRequiredNum(form.powerKwh, '耗电量(kWh)', { min: 0 })
+    if (powerKwh == null) return
     const ok = await run(() => biz.post(`${BASE}/logs`, {
       plantId: Number(form.plantId),
       unitId: Number(form.unitId),
       logNo: String(form.logNo).trim(),
       periodMonth: String(form.periodMonth || '').trim(),
-      treatedM3: Number(form.treatedM3),
-      powerKwh: Number(form.powerKwh),
+      treatedM3,
+      powerKwh,
     }), '吨水电耗记录已核算落库')
     if (ok) {
       setModal('')
@@ -213,13 +242,17 @@ export default function WwtpEnergyBenchOps() {
     if (!Number(form.unitId)) return toast.err('请选择运行监控中的高耗能单元')
     if (!String(form.planNo || '').trim()) return toast.err('请填写错峰曝气方案编号')
     if (!String(form.strategyDesc || '').trim()) return toast.err('请填写错峰曝气优化策略说明')
-    if (Number(form.doLowerBoundMgL) < 1.5) return toast.err('溶解氧 DO 控制下限不得低于 1.5 mg/L 安全红线')
+    const targetSavePct = parseRequiredNum(form.targetSavePct, '目标节电率(%)', { min: 0 })
+    if (targetSavePct == null) return
+    const doLowerBoundMgL = parseRequiredNum(form.doLowerBoundMgL, 'DO安全下限(mg/L)', { min: 0, allowZero: true })
+    if (doLowerBoundMgL == null) return
+    if (doLowerBoundMgL < 1.5) return toast.err('溶解氧 DO 控制下限不得低于 1.5 mg/L 安全红线')
     const ok = await run(() => biz.post(`${BASE}/plans`, {
       plantId: Number(form.plantId),
       unitId: Number(form.unitId),
       planNo: String(form.planNo).trim(),
-      targetSavePct: Number(form.targetSavePct),
-      doLowerBoundMgL: Number(form.doLowerBoundMgL),
+      targetSavePct,
+      doLowerBoundMgL,
       strategyDesc: String(form.strategyDesc).trim(),
     }), '低谷错峰曝气优化方案已提交，等待异人双签')
     if (ok) {
@@ -394,8 +427,10 @@ export default function WwtpEnergyBenchOps() {
         <Btn sm onClick={() => openModal('lock')}>+ 生成月度定稿</Btn>
       </>}
     >
+      {loadError && <div className="biz-alert biz-err">加载失败：{loadError}</div>}
+
       <FilterBar>
-        <PlantSelect value={plantId} onChange={setPlantId} bizType="wwtp" />
+        <PlantSelect plants={wwtpPlants} value={plantId} onChange={setPlantId} />
         <Input
           style={{ width: 150 }}
           placeholder="月份如 2026-12"
@@ -433,7 +468,7 @@ export default function WwtpEnergyBenchOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
+            <PlantSelect plants={wwtpPlants} all="请选择归属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} />
           </Field>
           <Field label="单元编码" req>
             <Input value={form.unitCode} onChange={v => setField('unitCode', v)} placeholder="如 WE-UNIT-01" />
@@ -465,7 +500,7 @@ export default function WwtpEnergyBenchOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={handlePlantChangeInModal} bizType="wwtp" />
+            <PlantSelect plants={wwtpPlants} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
           </Field>
           <Field label="监测单号" req>
             <Input value={form.logNo} onChange={v => setField('logNo', v)} placeholder="如 WE-LOG-202612-01" />
@@ -510,7 +545,7 @@ export default function WwtpEnergyBenchOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={handlePlantChangeInModal} bizType="wwtp" />
+            <PlantSelect plants={wwtpPlants} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
           </Field>
           <Field label="方案编号" req>
             <Input value={form.planNo} onChange={v => setField('planNo', v)} placeholder="如 WE-PLAN-202612-01" />
@@ -552,7 +587,7 @@ export default function WwtpEnergyBenchOps() {
       >
         <div className="biz-form">
           <Field label="所属污水厂" req>
-            <PlantSelect all={false} value={form.plantId} onChange={v => setField('plantId', v)} bizType="wwtp" />
+            <PlantSelect plants={wwtpPlants} all="请选择归属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} />
           </Field>
           <Field label="核算月份(YYYY-MM)" req hint="同厂站同月份仅允许生成一份月度定稿单">
             <Input value={form.periodMonth} onChange={v => setField('periodMonth', v)} placeholder="2026-12" />

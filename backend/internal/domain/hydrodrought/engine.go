@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -41,7 +42,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -91,10 +95,24 @@ func CreateSource(db *gorm.DB, row *DroughtSource) error {
 	if row.PlantID == 0 || row.SourceCode == "" || row.SourceName == "" {
 		return invalid("归属厂站、水源编码与水源名称均为必填")
 	}
-	if !isFinite(row.DeadLevelM) || row.DeadLevelM <= 0 {
-		return invalid("水库死水位必须大于 0")
+	if utf8.RuneCountInString(row.SourceCode) > 64 {
+		return invalid("水源编码长度不能超过 64 个字符")
+	}
+	if utf8.RuneCountInString(row.SourceName) > 128 {
+		return invalid("水源名称长度不能超过 128 个字符")
+	}
+	if !isFinite(row.DeadLevelM) {
+		return invalid("水库死水位必须为有限数值")
+	}
+	deadLevel := httputil.Round2(row.DeadLevelM)
+	if deadLevel <= 0 {
+		return invalid("水库死水位必须大于 0（保留两位小数后不得为 0）")
 	}
 	if !isFinite(row.CurrentLevelM) || row.CurrentLevelM < 0 {
+		return invalid("当前实时水位必须为大于等于 0 的有效数值")
+	}
+	curLevel := httputil.Round2(row.CurrentLevelM)
+	if curLevel < 0 {
 		return invalid("当前实时水位必须为大于等于 0 的有效数值")
 	}
 	if !isFinite(row.AvailableWanM3) || row.AvailableWanM3 < 0 {
@@ -102,6 +120,8 @@ func CreateSource(db *gorm.DB, row *DroughtSource) error {
 	}
 
 	row.ID = 0
+	row.DeadLevelM = deadLevel
+	row.CurrentLevelM = curLevel
 	row.AvailableWanM3 = httputil.Round4(row.AvailableWanM3)
 	row.DroughtGrade = calcDroughtGrade(row.CurrentLevelM, row.DeadLevelM)
 
@@ -132,11 +152,17 @@ func CreateAlloc(db *gorm.DB, row *WaterQuotaAlloc, now time.Time) error {
 	if row.PlantID == 0 || row.SourceID == 0 || row.AllocNo == "" {
 		return invalid("归属厂站、抗旱水源与核销单号均为必填")
 	}
+	if utf8.RuneCountInString(row.AllocNo) > 64 {
+		return invalid("核销单号长度不能超过 64 个字符")
+	}
 	if !validUseCategory(row.UseCategory) {
 		return invalid("用水类别必须为城乡生活保供、农业灌溉或工业生产")
 	}
-	if row.Operator == "" {
+	if row.Operator == "" || row.OperatorUserID == 0 {
 		return invalid("无法识别当前配额核销经办人")
+	}
+	if utf8.RuneCountInString(row.Operator) > 64 {
+		return invalid("经办人姓名长度不能超过 64 个字符")
 	}
 	if !isFinite(row.RequestWanM3) || row.RequestWanM3 <= 0 {
 		return invalid("申请放水配额必须大于 0")
@@ -215,14 +241,28 @@ func CreateTanker(db *gorm.DB, row *DroughtTankerOrder) error {
 	if row.PlantID == 0 || row.SourceID == 0 || row.OrderNo == "" || row.TargetTown == "" {
 		return invalid("归属厂站、取水水源、派遣单号与受旱乡镇均为必填")
 	}
+	if utf8.RuneCountInString(row.OrderNo) > 64 {
+		return invalid("派遣单号长度不能超过 64 个字符")
+	}
+	if utf8.RuneCountInString(row.TargetTown) > 128 {
+		return invalid("受旱乡镇长度不能超过 128 个字符")
+	}
 	if row.TruckCount <= 0 {
 		return invalid("应急拉水车次必须大于 0")
 	}
-	if !isFinite(row.VolumeM3) || row.VolumeM3 <= 0 {
-		return invalid("应急送水方量必须大于 0")
+	if !isFinite(row.VolumeM3) {
+		return invalid("应急送水方量必须为有限数值")
 	}
-	if row.Proposer == "" {
+	vol := httputil.Round2(row.VolumeM3)
+	if vol <= 0 {
+		return invalid("应急送水方量必须大于 0（保留两位小数后不得为 0）")
+	}
+	row.VolumeM3 = vol
+	if row.Proposer == "" || row.ProposerUserID == 0 {
 		return invalid("无法识别当前派遣申请人")
+	}
+	if utf8.RuneCountInString(row.Proposer) > 64 {
+		return invalid("派遣申请人姓名长度不能超过 64 个字符")
 	}
 
 	writeMu.Lock()
@@ -236,7 +276,6 @@ func CreateTanker(db *gorm.DB, row *DroughtTankerOrder) error {
 		}
 
 		row.ID = 0
-		row.VolumeM3 = httputil.Round2(row.VolumeM3)
 		row.Approver = ""
 		row.ApproverUserID = 0
 		row.Status = StatusTankerPending
@@ -266,6 +305,9 @@ func ApproveTanker(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 	approver = strings.TrimSpace(approver)
 	if approver == "" || approverID == 0 {
 		return nil, invalid("无法识别当前双签审批人身份")
+	}
+	if utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("审批人姓名长度不能超过 64 个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -333,11 +375,22 @@ func CreateLift(db *gorm.DB, row *DroughtLiftReq, now time.Time) error {
 	if row.PlantID == 0 || row.SourceID == 0 || row.LiftNo == "" || row.ReplenishNote == "" {
 		return invalid("归属厂站、抗旱水源、解警单号与补水复核说明均为必填")
 	}
-	if !isFinite(row.ObservedLevelM) || row.ObservedLevelM <= 0 {
-		return invalid("实测复核水位必须大于 0")
+	if utf8.RuneCountInString(row.LiftNo) > 64 {
+		return invalid("解警单号长度不能超过 64 个字符")
 	}
-	if row.Applicant == "" {
+	if !isFinite(row.ObservedLevelM) {
+		return invalid("实测复核水位必须为有限数值")
+	}
+	obsLevel := httputil.Round2(row.ObservedLevelM)
+	if obsLevel <= 0 {
+		return invalid("实测复核水位必须大于 0（保留两位小数后不得为 0）")
+	}
+	row.ObservedLevelM = obsLevel
+	if row.Applicant == "" || row.ApplicantUserID == 0 {
 		return invalid("无法识别当前旱情解除申请人")
+	}
+	if utf8.RuneCountInString(row.Applicant) > 64 {
+		return invalid("申请人姓名长度不能超过 64 个字符")
 	}
 	if row.ObservedAt == nil || row.ObservedAt.IsZero() {
 		t := now
@@ -394,6 +447,9 @@ func ApproveLift(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	if approver == "" || approverID == 0 {
 		return nil, invalid("无法识别当前双签审批人身份")
 	}
+	if utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("审批人姓名长度不能超过 64 个字符")
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -402,26 +458,37 @@ func ApproveLift(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外只读预查父表外键，避免事务内先锁子表或过早固化 ReadView；事务内严格遵循 DroughtSource -> DroughtLiftReq -> DroughtTankerOrder 锁序。
+	var probe DroughtLiftReq
+	if err := httputil.ApplyPlantScope(db.Model(&DroughtLiftReq{}), "plant_id", plantIDs).
+		First(&probe, id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated DroughtLiftReq
 	err := db.Transaction(func(tx *gorm.DB) error {
+		var source DroughtSource
+		if err := httputil.ApplyPlantScope(tx.Model(&DroughtSource{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&source, "id = ? AND plant_id = ?", probe.SourceID, probe.PlantID).Error; err != nil {
+			return err
+		}
+
 		var req DroughtLiftReq
 		if err := httputil.ApplyPlantScope(tx.Model(&DroughtLiftReq{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&req, id).Error; err != nil {
+			First(&req, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
+		}
+		if req.SourceID != source.ID {
+			return conflict("旱情解除申请单与水源归属关系不一致")
 		}
 		if req.Status != StatusLiftPending {
 			return conflict("旱情解除申请单状态已变化，无法重复审批")
 		}
 		if sameActor(approverID, req.ApplicantUserID, approver, req.Applicant) {
 			return invalid("旱情解除双签审批人与申请人必须为不同人员")
-		}
-
-		var source DroughtSource
-		if err := httputil.ApplyPlantScope(tx.Model(&DroughtSource{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&source, "id = ? AND plant_id = ?", req.SourceID, req.PlantID).Error; err != nil {
-			return err
 		}
 		if source.DroughtGrade == GradeNormal {
 			return invalid("水源已处于常态，无需重复解除旱警")
@@ -430,13 +497,15 @@ func ApproveLift(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 			return invalid("复核水位未超过死水位以上 3.0m 安全线，禁止解除旱警")
 		}
 
-		var pendingTankers int64
+		var pendingTankers []DroughtTankerOrder
 		if err := httputil.ApplyPlantScope(tx.Model(&DroughtTankerOrder{}), "plant_id", []uint{req.PlantID}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
 			Where("source_id = ? AND plant_id = ? AND status = ?", source.ID, req.PlantID, StatusTankerPending).
-			Count(&pendingTankers).Error; err != nil {
+			Find(&pendingTankers).Error; err != nil {
 			return err
 		}
-		if pendingTankers > 0 {
+		if len(pendingTankers) > 0 {
 			return invalid("该水源下存在未闭环的待双签派遣应急拉水单，禁止解除旱警")
 		}
 

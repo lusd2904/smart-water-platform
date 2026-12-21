@@ -109,6 +109,7 @@ export default function SupplyCoagDoseOps() {
   const logs = logsSt.data?.list || []
   const boosts = boostsSt.data?.list || []
   const monthLocks = locksSt.data?.list || []
+  const loadError = [linesSt, logsSt, boostsSt, locksSt].find(s => s.error)?.error
 
   const plantNameMap = useMemo(() => {
     const m = new Map()
@@ -508,6 +509,8 @@ export default function SupplyCoagDoseOps() {
           </>
         )}
       >
+        {loadError && <div className="biz-alert biz-err">加载失败：{loadError}</div>}
+
         <FilterBar>
           <PlantSelect plants={selectablePlants} value={plantId} onChange={setPlantId} />
           <Input

@@ -659,4 +659,149 @@ func TestPolishDemoDataCrossMonthIdempotent(t *testing.T) {
 	if err := PolishDemoData(db); err != nil {
 		t.Fatalf("PolishDemoData failed: %v", err)
 	}
+
+	// 删除首厂并新增厂站后重跑，验证按真实 p.ID 构造单号且不撞 1062
+	var plants []model.Plant
+	if err := db.Order("id").Find(&plants).Error; err != nil || len(plants) < 2 {
+		t.Fatalf("find plants failed: %v", err)
+	}
+	if err := db.Unscoped().Delete(&model.Plant{}, plants[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	p3 := model.Plant{OrgID: 103, BizType: "supply", Name: "城北供水厂", ShortName: "城北水厂", Status: "running"}
+	if err := db.Create(&p3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+}
+
+func TestAuditRegressions_LatestLogUnlockGate_RuneLen_Priority403(t *testing.T) {
+	db := setupTestDB(t)
+	p1, _ := seedPlantAndUsers(t, db)
+	now := time.Now().UTC()
+
+	// 1. P1-01：空 PlantIDs 传坏 JSON / 非法 ID 仍最优先返 403
+	rEmpty := newTestRouter(db, func() *mw.Scope {
+		return &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{}}
+	})
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/biz/t83-supply-chem/lines"},
+		{http.MethodPost, "/api/biz/t83-supply-chem/logs"},
+		{http.MethodPost, "/api/biz/t83-supply-chem/boosts"},
+		{http.MethodPost, "/api/biz/t83-supply-chem/month-locks"},
+		{http.MethodPut, "/api/biz/t83-supply-chem/lines/bad/unlock"},
+		{http.MethodPut, "/api/biz/t83-supply-chem/boosts/0/approve"},
+		{http.MethodPut, "/api/biz/t83-supply-chem/boosts/bad/reject"},
+		{http.MethodPut, "/api/biz/t83-supply-chem/boosts/bad/close"},
+		{http.MethodPut, "/api/biz/t83-supply-chem/month-locks/bad/lock"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(`{bad-json`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty PlantIDs %s %s expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. P0-06：锁后先有一条合格正常记录，再有一条超标/异常记录，最新一条不合格仍必须拒绝解锁
+	line := DoseLine{
+		PlantID: p1.ID, LineCode: "SC-LATEST-01", LineName: "PAC复核防绕过线",
+		ChemType: ChemTypePAC, StdDoseMgL: 20, MaxDoseMgL: 30,
+	}
+	if err := CreateDoseLine(db, []uint{p1.ID}, &line); err != nil {
+		t.Fatal(err)
+	}
+	tLock := now.Add(-10 * time.Minute)
+	lockLog := DoseLog{
+		PlantID: p1.ID, LineID: line.ID, LogNo: "SC-LT-LOCK",
+		InflowM3: 1000, ActualKg: 40, DosedAt: &tLock,
+		Operator: "Alice", OperatorUserID: 11,
+	}
+	if err := CreateDoseLog(db, []uint{p1.ID}, &lockLog, now); err != nil {
+		t.Fatal(err)
+	}
+	// 锁后第一条：合格正常记录（Bob/12）
+	tPass := now.Add(-6 * time.Minute)
+	passLog := DoseLog{
+		PlantID: p1.ID, LineID: line.ID, LogNo: "SC-LT-PASS",
+		InflowM3: 1000, ActualKg: 22, DosedAt: &tPass,
+		Operator: "Bob", OperatorUserID: 12,
+	}
+	if err := CreateDoseLog(db, []uint{p1.ID}, &passLog, now); err != nil {
+		t.Fatal(err)
+	}
+	// 锁后最新一条：再次超标（或非正常状态），哪怕直接落库未推进 last_lock_id，也绝不可凭旧的 passLog 绕过解锁！
+	tBad := now.Add(-2 * time.Minute)
+	badLatest := DoseLog{
+		PlantID: p1.ID, LineID: line.ID, LogNo: "SC-LT-BAD", PeriodMonth: now.Format("2006-01"),
+		InflowM3: 1000, ActualKg: 38, ActualDoseMgL: 38, StdDoseMgL: 20, MaxDoseMgL: 30,
+		EffectiveLimitMgL: 30, DeviationPct: 90, OverRedline: true, Status: LogStatusOverRedline,
+		DosedAt: &tBad, Operator: "Bob", OperatorUserID: 12,
+	}
+	if err := db.Create(&badLatest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnlockDoseLine(db, line.ID, []uint{p1.ID}, "Carol", 13, now); err == nil {
+		t.Fatal("unlock must be rejected when latest post-lock log is over redline, even if an earlier post-lock log passed")
+	}
+
+	// 补录一条更新的合格正常记录（覆盖最新一条）后，方允许第三方 Carol/13 解锁
+	tRecover := now.Add(-1 * time.Minute)
+	recoverLog := DoseLog{
+		PlantID: p1.ID, LineID: line.ID, LogNo: "SC-LT-REC",
+		InflowM3: 1000, ActualKg: 21, DosedAt: &tRecover,
+		Operator: "Bob", OperatorUserID: 12,
+	}
+	if err := CreateDoseLog(db, []uint{p1.ID}, &recoverLog, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnlockDoseLine(db, line.ID, []uint{p1.ID}, "Carol", 13, now); err != nil {
+		t.Fatalf("unlock should pass once latest post-lock log is normal, got %v", err)
+	}
+
+	// 3. P1-08：中文满字长（64 / 128 汉字）放行，超长（65 / 129 汉字）返 400
+	full64 := strings.Repeat("药", 64)
+	full128 := strings.Repeat("剂", 128)
+	over65 := strings.Repeat("药", 65)
+	over129 := strings.Repeat("剂", 129)
+
+	cnLine := DoseLine{
+		PlantID: p1.ID, LineCode: full64, LineName: full128,
+		ChemType: ChemTypePAC, StdDoseMgL: 20, MaxDoseMgL: 30,
+	}
+	if err := CreateDoseLine(db, []uint{p1.ID}, &cnLine); err != nil {
+		t.Fatalf("64/128 Chinese runes DoseLine should pass, got %v", err)
+	}
+	if err := CreateDoseLine(db, []uint{p1.ID}, &DoseLine{
+		PlantID: p1.ID, LineCode: over65, LineName: "正常名",
+		ChemType: ChemTypePAC, StdDoseMgL: 20, MaxDoseMgL: 30,
+	}); err == nil {
+		t.Fatal("65 Chinese runes LineCode must be rejected")
+	}
+	if err := CreateDoseLine(db, []uint{p1.ID}, &DoseLine{
+		PlantID: p1.ID, LineCode: "SC-LEN-OK", LineName: over129,
+		ChemType: ChemTypePAC, StdDoseMgL: 20, MaxDoseMgL: 30,
+	}); err == nil {
+		t.Fatal("129 Chinese runes LineName must be rejected")
+	}
+	if err := CreateDoseLog(db, []uint{p1.ID}, &DoseLog{
+		PlantID: p1.ID, LineID: cnLine.ID, LogNo: full64,
+		InflowM3: 1000, ActualKg: 20, DosedAt: ptrTime(now),
+		Operator: "Alice", OperatorUserID: 11,
+	}, now); err != nil {
+		t.Fatalf("64 Chinese runes LogNo should pass, got %v", err)
+	}
+	if err := CreateDoseLog(db, []uint{p1.ID}, &DoseLog{
+		PlantID: p1.ID, LineID: cnLine.ID, LogNo: over65,
+		InflowM3: 1000, ActualKg: 20, DosedAt: ptrTime(now),
+		Operator: "Alice", OperatorUserID: 11,
+	}, now); err == nil {
+		t.Fatal("65 Chinese runes LogNo must be rejected")
+	}
 }

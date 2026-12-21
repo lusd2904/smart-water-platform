@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -99,7 +100,7 @@ func CreateDoseLine(db *gorm.DB, plantIDs []uint, row *DoseLine) error {
 	row.LineCode = strings.TrimSpace(row.LineCode)
 	row.LineName = strings.TrimSpace(row.LineName)
 	row.ChemType = strings.TrimSpace(row.ChemType)
-	if row.PlantID == 0 || row.LineCode == "" || len(row.LineCode) > 64 || row.LineName == "" || len(row.LineName) > 128 {
+	if row.PlantID == 0 || row.LineCode == "" || utf8.RuneCountInString(row.LineCode) > 64 || row.LineName == "" || utf8.RuneCountInString(row.LineName) > 128 {
 		return invalid("水厂、投加线编码与名称不能为空且长度需合法")
 	}
 	if !validChemType(row.ChemType) {
@@ -177,11 +178,11 @@ func CreateDoseLog(db *gorm.DB, plantIDs []uint, row *DoseLog, now time.Time) er
 	row.LogNo = strings.TrimSpace(row.LogNo)
 	row.PeriodMonth = strings.TrimSpace(row.PeriodMonth)
 	row.Operator = strings.TrimSpace(row.Operator)
-	if row.PlantID == 0 || row.LineID == 0 || row.LogNo == "" || len(row.LogNo) > 64 {
-		return invalid("水厂、投加线与投加单号不能为空")
+	if row.PlantID == 0 || row.LineID == 0 || row.LogNo == "" || utf8.RuneCountInString(row.LogNo) > 64 {
+		return invalid("水厂、投加线与投加单号不能为空且长度不超过64")
 	}
-	if row.Operator == "" || row.OperatorUserID == 0 {
-		return invalid("无法识别当前投加操作人")
+	if row.Operator == "" || row.OperatorUserID == 0 || utf8.RuneCountInString(row.Operator) > 64 {
+		return invalid("无法识别当前投加操作人或姓名长度超限")
 	}
 	if !finite(row.InflowM3) || !finite(row.ActualKg) {
 		return invalid("进水量与实际投加量必须为有限数值")
@@ -424,24 +425,25 @@ func UnlockDoseLine(db *gorm.DB, id uint, plantIDs []uint, actorName string, act
 			return invalid("解锁审批人不得等同于锁线人")
 		}
 
-		// 检查途径一：锁后最新合格正常投加记录（严格单调 id > last_lock_id && dosed_at > last_lock_at）
-		var passLog DoseLog
+		// 检查途径一：锁后最新一条投加记录（去除合格预过滤，先取最新一条再断言其满足 !OverRedline && Status == LogStatusNormal）
+		var latestLog DoseLog
 		hasPassLog := false
 		passLogActorConflict := false
 		nowPlus1m := now.Add(time.Minute)
 		logQ := httputil.ApplyPlantScope(tx.Model(&DoseLog{}), "plant_id", plantIDs).
-			Where("plant_id = ? AND line_id = ? AND over_redline = ? AND status = ? AND dosed_at IS NOT NULL AND dosed_at <= ?",
-				line.PlantID, line.ID, false, LogStatusNormal, nowPlus1m)
+			Where("plant_id = ? AND line_id = ? AND dosed_at IS NOT NULL AND dosed_at <= ?",
+				line.PlantID, line.ID, nowPlus1m)
 		if line.LastLockID > 0 {
 			if line.LastLockAt == nil || line.LastLockAt.IsZero() {
 				return invalid("缺少有效的锁线基准时间，禁止解锁")
 			}
 			logQ = logQ.Where("id > ? AND dosed_at > ?", line.LastLockID, line.LastLockAt.UTC())
 		}
-		if lErr := logQ.Order("dosed_at DESC, id DESC").First(&passLog).Error; lErr == nil {
-			if passLog.DosedAt != nil && !passLog.DosedAt.UTC().After(nowPlus1m) &&
-				(line.LastLockID == 0 || (passLog.ID > line.LastLockID && line.LastLockAt != nil && passLog.DosedAt.UTC().After(line.LastLockAt.UTC()))) {
-				if sameActor(actorID, passLog.OperatorUserID, actorName, passLog.Operator) {
+		if lErr := logQ.Order("dosed_at DESC, id DESC").First(&latestLog).Error; lErr == nil {
+			if !latestLog.OverRedline && latestLog.Status == LogStatusNormal &&
+				latestLog.DosedAt != nil && !latestLog.DosedAt.UTC().After(nowPlus1m) &&
+				(line.LastLockID == 0 || (latestLog.ID > line.LastLockID && line.LastLockAt != nil && latestLog.DosedAt.UTC().After(line.LastLockAt.UTC()))) {
+				if sameActor(actorID, latestLog.OperatorUserID, actorName, latestLog.Operator) {
 					passLogActorConflict = true
 				} else {
 					hasPassLog = true
@@ -512,11 +514,11 @@ func CreateEmergencyBoost(db *gorm.DB, plantIDs []uint, row *EmergencyBoost, now
 	row.BoostNo = strings.TrimSpace(row.BoostNo)
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.PlantID == 0 || row.LineID == 0 || row.BoostNo == "" || len(row.BoostNo) > 64 || row.Reason == "" {
-		return invalid("水厂、投加线、提量单号与高浊应急事由均不能为空")
+	if row.PlantID == 0 || row.LineID == 0 || row.BoostNo == "" || utf8.RuneCountInString(row.BoostNo) > 64 || row.Reason == "" {
+		return invalid("水厂、投加线、提量单号与高浊应急事由均不能为空且单号不超过64字符")
 	}
-	if row.Creator == "" || row.CreatorUserID == 0 {
-		return invalid("无法识别当前应急提量申请人")
+	if row.Creator == "" || row.CreatorUserID == 0 || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前应急提量申请人或姓名长度超限")
 	}
 	if !finite(row.TurbidityNtu) || !finite(row.RequestedDoseMgL) {
 		return invalid("原水浊度与申请投加率必须为有限数值")
@@ -592,8 +594,8 @@ func ApproveEmergencyBoost(db *gorm.DB, id uint, plantIDs []uint, approver strin
 	}
 	approver = strings.TrimSpace(approver)
 	note = strings.TrimSpace(note)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前双签审批人")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前双签审批人或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -604,15 +606,15 @@ func ApproveEmergencyBoost(db *gorm.DB, id uint, plantIDs []uint, approver strin
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
+	// 事务外只读探测提量单归属的 line_id，确保事务内首条 SQL 即父->子行锁（DoseLine -> EmergencyBoost），避免固化旧 ReadView 与死锁。
+	var pre EmergencyBoost
+	if err := httputil.ApplyPlantScope(db.Model(&EmergencyBoost{}), "plant_id", plantIDs).
+		First(&pre, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated EmergencyBoost
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先定位提量单的 line_id，再按 DoseLine -> EmergencyBoost 固定锁序加锁，防止死锁。
-		var pre EmergencyBoost
-		if err := httputil.ApplyPlantScope(tx.Model(&EmergencyBoost{}), "plant_id", plantIDs).
-			First(&pre, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var line DoseLine
 		if err := httputil.ApplyPlantScope(tx.Model(&DoseLine{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -623,8 +625,11 @@ func ApproveEmergencyBoost(db *gorm.DB, id uint, plantIDs []uint, approver strin
 		var boost EmergencyBoost
 		if err := httputil.ApplyPlantScope(tx.Model(&EmergencyBoost{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&boost, "id = ? AND plant_id = ?", id, pre.PlantID).Error; err != nil {
+			First(&boost, "id = ? AND plant_id = ?", pre.ID, pre.PlantID).Error; err != nil {
 			return err
+		}
+		if boost.LineID != line.ID {
+			return conflict("应急提量单与投加线归属关系不一致")
 		}
 		if boost.Status != BoostStatusPending {
 			return invalid("仅待审批状态的高浊应急提量单可执行双签审批")
@@ -677,8 +682,8 @@ func RejectEmergencyBoost(db *gorm.DB, id uint, plantIDs []uint, reviewer string
 	}
 	reviewer = strings.TrimSpace(reviewer)
 	note = strings.TrimSpace(note)
-	if reviewerID == 0 || reviewer == "" {
-		return nil, invalid("无法识别当前审批人")
+	if reviewerID == 0 || reviewer == "" || utf8.RuneCountInString(reviewer) > 64 {
+		return nil, invalid("无法识别当前审批人或姓名长度超限")
 	}
 	if note == "" {
 		return nil, invalid("驳回高浊应急提量申请须填写驳回说明")
@@ -739,8 +744,8 @@ func CloseEmergencyBoost(db *gorm.DB, id uint, plantIDs []uint, closer string, c
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	closer = strings.TrimSpace(closer)
-	if closerID == 0 || closer == "" {
-		return nil, invalid("无法识别当前关闭操作人")
+	if closerID == 0 || closer == "" || utf8.RuneCountInString(closer) > 64 {
+		return nil, invalid("无法识别当前关闭操作人或姓名长度超限")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -799,8 +804,8 @@ func CreateOrRefreshMonthLock(db *gorm.DB, plantIDs []uint, plantID uint, period
 	if !validPeriodMonth(periodMonth) {
 		return nil, invalid("考核月份格式须为 YYYY-MM")
 	}
-	if creatorID == 0 || creator == "" {
-		return nil, invalid("无法识别当前月度药耗发起人")
+	if creatorID == 0 || creator == "" || utf8.RuneCountInString(creator) > 64 {
+		return nil, invalid("无法识别当前月度药耗发起人或姓名长度超限")
 	}
 
 	writeMu.Lock()
@@ -889,8 +894,8 @@ func LockMonthChemLock(db *gorm.DB, id uint, plantIDs []uint, approver string, a
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前定稿审批人")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前定稿审批人或姓名长度超限")
 	}
 	now := time.Now().UTC()
 	if at.IsZero() {

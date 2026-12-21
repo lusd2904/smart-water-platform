@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -636,5 +637,190 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if _, err := ApproveLift(db, pendLift.ID, []uint{1}, "防汛抗旱总值班", 8901, time.Now().UTC()); err != nil {
 		t.Fatalf("demo pending lift should be legally approvable, got %v", err)
+	}
+
+	// 删除首厂并新增厂站后重跑 PolishDemoData，验证单号按真实 p.ID 构造且按唯一键列查重，不撞 1062
+	if err := db.Unscoped().Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 103, Name: "白鹤水库管理站"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant must not hit 1062, got %v", err)
+	}
+	var srcAfter int64
+	db.Model(&DroughtSource{}).Count(&srcAfter)
+	if srcAfter != 9 {
+		t.Fatalf("expected 9 sources (plants 1,2,3), got %d", srcAfter)
+	}
+}
+
+func TestAuditRegressions_Priority403_ZeroUID_Rounding_NilDTO_RuneLen(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC()
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 101, Name: "一厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 11}, Username: "op11", Name: "操作员甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P1-01：空 PlantIDs 传坏 JSON / 非法 ID / uid==0 全部 6 个写入口最优先返回 403
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{}})
+	badWriteCases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/sources", `{bad-json`},
+		{http.MethodPost, "/allocs", `{bad-json`},
+		{http.MethodPost, "/tankers", `{bad-json`},
+		{http.MethodPut, "/tankers/not-an-id/approve", `{bad-json`},
+		{http.MethodPost, "/lifts", `{bad-json`},
+		{http.MethodPut, "/lifts/0/approve", `{bad-json`},
+	}
+	for _, tc := range badWriteCases {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, "/api/biz/t83-hydro-drought"+tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty PlantIDs %s %s expected 403 priority, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. P0-07：createAlloc/createTanker/createLift 拒绝 uid==0（Handler & Engine 两层），且 sameActor 双侧 uid==0 fail-closed
+	sYel := seedSource(t, db, 1, "AUD-YEL-01", 100, 102, 50)
+	if err := CreateAlloc(db, &WaterQuotaAlloc{
+		PlantID: 1, SourceID: sYel.ID, AllocNo: "AUD-ALC-Z", UseCategory: UseCategoryDomestic,
+		RequestWanM3: 1, Operator: "匿名员", OperatorUserID: 0,
+	}, now); err == nil {
+		t.Fatal("Engine CreateAlloc must reject OperatorUserID == 0")
+	}
+	if err := CreateTanker(db, &DroughtTankerOrder{
+		PlantID: 1, SourceID: sYel.ID, OrderNo: "AUD-TNK-Z", TargetTown: "青云乡",
+		TruckCount: 2, VolumeM3: 20, Proposer: "匿名员", ProposerUserID: 0,
+	}); err == nil {
+		t.Fatal("Engine CreateTanker must reject ProposerUserID == 0")
+	}
+	if err := CreateLift(db, &DroughtLiftReq{
+		PlantID: 1, SourceID: sYel.ID, LiftNo: "AUD-LFT-Z", ObservedLevelM: 105,
+		ReplenishNote: "补水", Applicant: "匿名员", ApplicantUserID: 0,
+	}, now); err == nil {
+		t.Fatal("Engine CreateLift must reject ApplicantUserID == 0")
+	}
+
+	rZeroUID := newTestRouter(db, &mw.Scope{UserID: 0, Role: "operator", PlantIDs: []uint{1}})
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/allocs", fmt.Sprintf(`{"plantId":1,"sourceId":%d,"allocNo":"H-Z-1","useCategory":"城乡生活保供","requestWanM3":1}`, sYel.ID)},
+		{"/tankers", fmt.Sprintf(`{"plantId":1,"sourceId":%d,"orderNo":"H-Z-2","targetTown":"白沙镇","truckCount":1,"volumeM3":10}`, sYel.ID)},
+		{"/lifts", fmt.Sprintf(`{"plantId":1,"sourceId":%d,"liftNo":"H-Z-3","observedLevelM":105,"replenishNote":"补水"}`, sYel.ID)},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/biz/t83-hydro-drought"+tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rZeroUID.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("Handler uid==0 POST %s expected 400, got %d: %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 历史脏数据 ProposerUserID==0 / ApplicantUserID==0 在双签时 fail-closed 拦截
+	if !sameActor(11, 0, "甲", "乙") || !sameActor(0, 11, "甲", "乙") || !sameActor(0, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed when either uid == 0")
+	}
+	legacyTanker := DroughtTankerOrder{
+		PlantID: 1, SourceID: sYel.ID, OrderNo: "LEGACY-TNK-0", TargetTown: "老镇",
+		TruckCount: 1, VolumeM3: 10, Proposer: "历史申请人", ProposerUserID: 0, Status: StatusTankerPending,
+	}
+	if err := db.Create(&legacyTanker).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveTanker(db, legacyTanker.ID, []uint{1}, "合规审批人", 22, now); err == nil {
+		t.Fatal("ApproveTanker must fail-closed when ProposerUserID == 0")
+	}
+
+	// 3. P1-04：0.001 经 Round2 舍入归零拦截
+	if err := CreateTanker(db, &DroughtTankerOrder{
+		PlantID: 1, SourceID: sYel.ID, OrderNo: "AUD-TNK-TINY", TargetTown: "白沙镇",
+		TruckCount: 1, VolumeM3: 0.001, Proposer: "操作员甲", ProposerUserID: 11,
+	}); err == nil {
+		t.Fatal("CreateTanker VolumeM3=0.001 must be rejected after Round2")
+	}
+	if err := CreateSource(db, &DroughtSource{
+		PlantID: 1, SourceCode: "AUD-SRC-TINY", SourceName: "极小死水位",
+		DeadLevelM: 0.001, CurrentLevelM: 10, AvailableWanM3: 10,
+	}); err == nil {
+		t.Fatal("CreateSource DeadLevelM=0.001 must be rejected after Round2")
+	}
+	if err := CreateLift(db, &DroughtLiftReq{
+		PlantID: 1, SourceID: sYel.ID, LiftNo: "AUD-LFT-TINY", ObservedLevelM: 0.001,
+		ReplenishNote: "极小水位", Applicant: "操作员甲", ApplicantUserID: 11,
+	}, now); err == nil {
+		t.Fatal("CreateLift ObservedLevelM=0.001 must be rejected after Round2")
+	}
+
+	// 4. P1-05：水位/库容 DTO *float64 缺省/null 返回 400，显式 0 放行
+	rValid := newTestRouter(db, &mw.Scope{UserID: 11, Role: "operator", PlantIDs: []uint{1}})
+	for _, body := range []string{
+		`{"plantId":1,"sourceCode":"NIL-1","sourceName":"缺水位","deadLevelM":100,"availableWanM3":10}`,
+		`{"plantId":1,"sourceCode":"NIL-2","sourceName":"缺库容","deadLevelM":100,"currentLevelM":105}`,
+		`{"plantId":1,"sourceCode":"NIL-3","sourceName":"空死水位","deadLevelM":null,"currentLevelM":105,"availableWanM3":10}`,
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/biz/t83-hydro-drought/sources", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		rValid.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("missing/null numeric field expected 400, got %d: %s", w.Code, w.Body.String())
+		}
+	}
+	wZero := httptest.NewRecorder()
+	reqZero := httptest.NewRequest(http.MethodPost, "/api/biz/t83-hydro-drought/sources",
+		bytes.NewBufferString(`{"plantId":1,"sourceCode":"ZERO-OK","sourceName":"显式零水位库容","deadLevelM":100,"currentLevelM":0,"availableWanM3":0}`))
+	reqZero.Header.Set("Content-Type", "application/json")
+	rValid.ServeHTTP(wZero, reqZero)
+	if wZero.Code != http.StatusOK {
+		t.Fatalf("explicit 0 currentLevelM/availableWanM3 should succeed, got %d: %s", wZero.Code, wZero.Body.String())
+	}
+
+	// 5. P2-01：中文满字长（64 / 128 汉字）放行，超长（65 / 129 汉字）返 400
+	full64 := strings.Repeat("水", 64)
+	full128 := strings.Repeat("库", 128)
+	over65 := strings.Repeat("水", 65)
+	over129 := strings.Repeat("库", 129)
+	if err := CreateSource(db, &DroughtSource{
+		PlantID: 1, SourceCode: full64, SourceName: full128,
+		DeadLevelM: 100, CurrentLevelM: 105, AvailableWanM3: 10,
+	}); err != nil {
+		t.Fatalf("64/128 Chinese runes should be accepted, got %v", err)
+	}
+	if err := CreateSource(db, &DroughtSource{
+		PlantID: 1, SourceCode: over65, SourceName: "正常名",
+		DeadLevelM: 100, CurrentLevelM: 105, AvailableWanM3: 10,
+	}); err == nil {
+		t.Fatal("65 Chinese runes SourceCode must be rejected")
+	}
+	if err := CreateSource(db, &DroughtSource{
+		PlantID: 1, SourceCode: "OK-CODE-LEN", SourceName: over129,
+		DeadLevelM: 100, CurrentLevelM: 105, AvailableWanM3: 10,
+	}); err == nil {
+		t.Fatal("129 Chinese runes SourceName must be rejected")
+	}
+	if err := CreateTanker(db, &DroughtTankerOrder{
+		PlantID: 1, SourceID: sYel.ID, OrderNo: full64, TargetTown: full128,
+		TruckCount: 2, VolumeM3: 40, Proposer: "操作员甲", ProposerUserID: 11,
+	}); err != nil {
+		t.Fatalf("tanker 64/128 Chinese runes should pass, got %v", err)
+	}
+	if err := CreateTanker(db, &DroughtTankerOrder{
+		PlantID: 1, SourceID: sYel.ID, OrderNo: "TNK-LEN-BAD", TargetTown: over129,
+		TruckCount: 2, VolumeM3: 40, Proposer: "操作员甲", ProposerUserID: 11,
+	}); err == nil {
+		t.Fatal("tanker 129 Chinese runes TargetTown must be rejected")
 	}
 }
