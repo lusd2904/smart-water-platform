@@ -123,6 +123,7 @@ export const BIZ_MENUS = [
       s('chem-reconcile', '药剂四维核销与领料', { page: lazy(() => import('./ChemReconcile')) }),
       s('scm-bidding', '招采评分、供应商ABCD与VMI智补', { page: lazy(() => import('./ScmBiddingVmiOps')) }),
       s('vmi-bidding', '智能补货、VMI寄售与电子招采', { page: lazy(() => import('./ScmVmiBiddingOps')) }),
+      s('pipe-asset', '框架协议、涉水批件与管材召回', { page: lazy(() => import('./MaterialTraceContractOps')) }),
       s('purchase', '采购申请')] },
   { code: 'assess', name: '人员考核', icon: 'users', pic: 'user', section: 'asset_biz', desc: '人员档案、班组排班、证书、外委合同、月度考核',
     subs: [s('staff', '人员档案'), s('shifts', '班组排班'),

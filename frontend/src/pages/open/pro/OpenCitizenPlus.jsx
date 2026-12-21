@@ -16,6 +16,7 @@ function PlantSelect({ value, onChange, plants }) {
 export default function OpenCitizenPlus() {
   const [tab, setTab] = useState(0)
   const [outages, setOutages] = useState([])
+  const [metaPlants, setMetaPlants] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -30,13 +31,23 @@ export default function OpenCitizenPlus() {
   const [payMsg, setPayMsg] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const load = () => { setLoading(true); oapi.t61Outages().then(setOutages).catch(e => setError(e.message)).finally(() => setLoading(false)) }
+  const load = () => {
+    setLoading(true)
+    Promise.all([oapi.t61Outages(), oapi.meta().catch(() => null)])
+      .then(([rows, meta]) => {
+        setOutages(Array.isArray(rows) ? rows : [])
+        setMetaPlants(Array.isArray(meta?.plants) ? meta.plants : [])
+      })
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false))
+  }
   useEffect(load, [])
   const plants = useMemo(() => {
     const map = new Map()
+    metaPlants.forEach(p => { if (p?.id) map.set(p.id, { id: p.id, name: p.shortName || p.name || ('厂站 ' + p.id) }) })
     outages.forEach(x => { if (x.plantId && !map.has(x.plantId)) map.set(x.plantId, { id: x.plantId, name: '厂站 ' + x.plantId }) })
     return Array.from(map.values())
-  }, [outages])
+  }, [outages, metaPlants])
   const list = outages.filter(x => !keyword.trim() || String(x.areas || '').includes(keyword.trim()) || String(x.title || '').includes(keyword.trim()))
   const setSubField = (key, value) => setSub(v => ({ ...v, [key]: value }))
   const setHearingField = (key, value) => setHearing(v => ({ ...v, [key]: value }))

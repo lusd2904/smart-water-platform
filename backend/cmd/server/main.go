@@ -27,6 +27,7 @@ import (
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/openplatform"
+	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
@@ -156,6 +157,7 @@ func main() {
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
+		{"pipeasset", pipeasset.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
@@ -318,6 +320,7 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T61流域四乱执法灌区奖补水保水生态与村级补贴", hydrogov.PolishDemoData},
 		{"T61市民停水地图订阅电子账单听证与节水积分", citizenplus.PolishDemoData},
 		{"T62集团三重一大内审整改阳光招采与法务合规", grpaudit.PolishDemoData},
+		{"T62框架协议防超采涉水批件与管材召回处置", pipeasset.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

@@ -14,13 +14,16 @@ import (
 	"swplatform/internal/config"
 	"swplatform/internal/db"
 	"swplatform/internal/domain/cisfin"
+	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/groupgov"
+	"swplatform/internal/domain/grpaudit"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/openplatform"
+	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
@@ -160,6 +163,8 @@ func RunDomainService(ctx context.Context, self micro.ServiceID) error {
 func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	var ensure []func(*gorm.DB) error
 	switch self {
+	case micro.ServiceAuthWork:
+		ensure = []func(*gorm.DB) error{grpaudit.EnsureSchema}
 	case micro.ServiceSupply:
 		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema}
 	case micro.ServiceCIS:
@@ -167,7 +172,7 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceWWTP:
 		ensure = nil
 	case micro.ServiceDrainage:
-		ensure = []func(*gorm.DB) error{draincarbon.EnsureSchema, drainmpc.EnsureSchema}
+		ensure = []func(*gorm.DB) error{draincarbon.EnsureSchema, drainmpc.EnsureSchema, pipeasset.EnsureSchema}
 	case micro.ServiceHydro:
 		ensure = []func(*gorm.DB) error{hydrogov.EnsureSchema, hydromodel.EnsureSchema}
 	case micro.ServiceEAMSCM:
@@ -178,6 +183,8 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 		ensure = []func(*gorm.DB) error{groupgov.EnsureSchema}
 	case micro.ServiceDataPlatform:
 		ensure = []func(*gorm.DB) error{openplatform.EnsureSchema}
+	case micro.ServiceAIPublic:
+		ensure = []func(*gorm.DB) error{citizenplus.EnsureSchema}
 	default:
 		return nil
 	}
@@ -192,6 +199,8 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	var polish []func(*gorm.DB) error
 	switch self {
+	case micro.ServiceAuthWork:
+		polish = []func(*gorm.DB) error{grpaudit.PolishDemoData}
 	case micro.ServiceSupply:
 		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData}
 	case micro.ServiceCIS:
@@ -199,7 +208,7 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceWWTP:
 		polish = nil
 	case micro.ServiceDrainage:
-		polish = []func(*gorm.DB) error{draincarbon.PolishDemoData, drainmpc.PolishDemoData}
+		polish = []func(*gorm.DB) error{draincarbon.PolishDemoData, drainmpc.PolishDemoData, pipeasset.PolishDemoData}
 	case micro.ServiceHydro:
 		polish = []func(*gorm.DB) error{hydrogov.PolishDemoData, hydromodel.PolishDemoData}
 	case micro.ServiceEAMSCM:
@@ -210,6 +219,8 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 		polish = []func(*gorm.DB) error{groupgov.PolishDemoData}
 	case micro.ServiceDataPlatform:
 		polish = []func(*gorm.DB) error{openplatform.PolishDemoData}
+	case micro.ServiceAIPublic:
+		polish = []func(*gorm.DB) error{citizenplus.PolishDemoData}
 	default:
 		return nil
 	}

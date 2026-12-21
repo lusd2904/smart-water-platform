@@ -54,7 +54,7 @@ func PolishDemoData(db *gorm.DB) error {
 			return err
 		}
 		if err := seedIfEmpty(tx, &TraceItem{}, ids, func(i int, p uint) any {
-			return &TraceItem{PlantID: p, Code: fmt.Sprintf("物资码-苏水-%04d", i+1), Batch: []string{"批次-GX2601", "批次-SB2602", "批次-FM2603", "批次-GX2604"}[i], Supplier: []string{"华东市政管材有限公司", "清源计量设备有限公司", "安阀水务制造有限公司", "江南管网材料有限公司"}[i], QualityBatch: fmt.Sprintf("出厂检验-%03d", i+1), Project: []string{"东城供水改造工程", "南站智慧表務工程", "滨河管网提升工程", "科教园供水工程"}[i], Segment: []string{"东城路一标段", "南站片区二标段", "滨河路阀门段", "科教园主干管"}[i], Community: []string{"锦绣花园", "南站家园", "滨河新城", "科教园社区"}[i], RecallStatus: []string{"正常使用", "召回整改中", "正常使用", "正常使用"}[i]}
+			return &TraceItem{PlantID: p, Code: fmt.Sprintf("物资码-苏水-%04d", i+1), Batch: []string{"批次-GX2601", "批次-SB2602", "批次-FM2603", "批次-GX2604"}[i], Supplier: []string{"华东市政管材有限公司", "清源计量设备有限公司", "安阀水务制造有限公司", "江南管网材料有限公司"}[i], QualityBatch: fmt.Sprintf("出厂检验-%03d", i+1), Project: []string{"东城供水改造工程", "南站智慧表务工程", "滨河管网提升工程", "科教园供水工程"}[i], Segment: []string{"东城路一标段", "南站片区二标段", "滨河路阀门段", "科教园主干管"}[i], Community: []string{"锦绣花园", "南站家园", "滨河新城", "科教园社区"}[i], RecallStatus: []string{"正常使用", "召回整改中", "正常使用", "正常使用"}[i]}
 		}); err != nil {
 			return err
 		}
