@@ -40,10 +40,26 @@ func calculate(db *gorm.DB, r *PreReleaseCalc, now time.Time) error {
 	})
 }
 
+func actorDisplay(a httputil.Actor) string {
+	if s := strings.TrimSpace(a.Name); s != "" {
+		return s
+	}
+	return strings.TrimSpace(a.Username)
+}
+
 func issue(db *gorm.DB, id uint, reviewer string, now time.Time) error {
+	return issueWithActor(db, id, reviewer, httputil.Actor{}, now)
+}
+
+func issueWithActor(db *gorm.DB, id uint, clientReviewer string, actor httputil.Actor, now time.Time) error {
 	issueMu.Lock()
 	defer issueMu.Unlock()
-	reviewer = strings.TrimSpace(reviewer)
+	reviewer := strings.TrimSpace(clientReviewer)
+	if actor.UserID > 0 {
+		if n := actorDisplay(actor); n != "" {
+			reviewer = n
+		}
+	}
 	if reviewer == "" {
 		return invalid("复核人不能为空")
 	}
@@ -54,6 +70,9 @@ func issue(db *gorm.DB, id uint, reviewer string, now time.Time) error {
 		}
 		if o.Status != "待双签" {
 			return invalid("调度令状态已变化，无法签发")
+		}
+		if actor.UserID > 0 && o.DrafterUserID > 0 && actor.UserID == o.DrafterUserID {
+			return invalid("起草人与复核人不能为同一登录用户")
 		}
 		if strings.EqualFold(strings.TrimSpace(o.Drafter), reviewer) {
 			return invalid("起草人与复核人必须为不同人员")
@@ -70,7 +89,7 @@ func issue(db *gorm.DB, id uint, reviewer string, now time.Time) error {
 				return invalid("大流量泄洪须先完成全部下游乡镇叫应")
 			}
 		}
-		res := tx.Model(&DispatchOrder{}).Where("id = ? AND status = ?", id, "待双签").Updates(map[string]any{"reviewer": reviewer, "status": "已签发", "issued_at": now})
+		res := tx.Model(&DispatchOrder{}).Where("id = ? AND status = ?", id, "待双签").Updates(map[string]any{"reviewer": reviewer, "reviewer_user_id": actor.UserID, "status": "已签发", "issued_at": now})
 		if res.Error != nil {
 			return res.Error
 		}

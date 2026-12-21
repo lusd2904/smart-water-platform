@@ -19,6 +19,7 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 	g.GET("/instruments", h.listInstruments)
 	g.GET("/drawdowns", h.listDrawdowns)
 	g.POST("/drawdowns", h.createDrawdown)
+	g.PUT("/drawdowns/:id/approve", h.approveDrawdown)
 	g.GET("/repayments", h.listRepayments)
 	g.PUT("/repayments/:id/pay", h.payRepayment)
 	g.GET("/dscr-tests", h.listDscr)
@@ -130,11 +131,32 @@ func (h *Handler) createDrawdown(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	if e := createDrawdown(h.DB.WithContext(c.Request.Context()), &in); e != nil {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	if e := submitDrawdown(h.DB.WithContext(c.Request.Context()), &in, actor); e != nil {
 		fail(c, e)
 		return
 	}
 	resp.OK(c, in)
+}
+func (h *Handler) approveDrawdown(c *gin.Context) {
+	n, e := strconv.ParseUint(c.Param("id"), 10, 32)
+	if e != nil || n == 0 {
+		fail(c, invalid("拨付单编号无效"))
+		return
+	}
+	var in struct {
+		Approver string `json:"approver"`
+	}
+	if !bind(c, &in) {
+		return
+	}
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	row, e := approveDrawdown(h.DB.WithContext(c.Request.Context()), uint(n), h.plants(c), in.Approver, actor)
+	if e != nil {
+		fail(c, e)
+		return
+	}
+	resp.OK(c, row)
 }
 func (h *Handler) payRepayment(c *gin.Context) {
 	n, e := strconv.ParseUint(c.Param("id"), 10, 32)
@@ -142,7 +164,9 @@ func (h *Handler) payRepayment(c *gin.Context) {
 		fail(c, invalid("还款编号无效"))
 		return
 	}
-	var in struct{ Payer string }
+	var in struct {
+		Payer string `json:"payer"`
+	}
 	if !bind(c, &in) {
 		return
 	}
@@ -176,6 +200,7 @@ func (h *Handler) createDscr(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	in.ID = 0
 	row, e := buildDscr(in)
 	if e == nil {
 		e = h.DB.WithContext(c.Request.Context()).Create(&row).Error

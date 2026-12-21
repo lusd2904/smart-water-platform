@@ -128,22 +128,8 @@ func (h *Handler) restoreAssessment(c *gin.Context) {
 		apiFail(c, invalid("整改复核后方可恢复为合格"))
 		return
 	}
-	q, err := h.scoped(c, &GridSteward{})
+	row, err := RestoreAssessment(h.DB.WithContext(c.Request.Context()), uint(id), h.plantIDs(c))
 	if err != nil {
-		apiFail(c, err)
-		return
-	}
-	res := q.Where("id = ?", uint(id)).Update("assess_status", "合格")
-	if res.Error != nil {
-		apiFail(c, res.Error)
-		return
-	}
-	if res.RowsAffected != 1 {
-		resp.Fail(c, 404, "记录不存在")
-		return
-	}
-	var row GridSteward
-	if err = h.DB.WithContext(c.Request.Context()).First(&row, uint(id)).Error; err != nil {
 		apiFail(c, err)
 		return
 	}

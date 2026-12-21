@@ -45,6 +45,13 @@ export default function GroupCapitalReitsOps() {
     if (ok) { setForm(null); setTick(value => value + 1) }
   }
   const pay = row => setForm({ kind: 'pay', repaymentId: row.id, payer: '', plantId: row.plantId })
+  const openApprove = row => setForm({ kind: 'approve', drawdownId: row.id, drawdownNo: row.drawdownNo, amountWan: row.amountWan, approver: '' })
+  const submitApprove = async () => {
+    if (!form) return
+    const current = { ...form }
+    const ok = await run(() => biz.put(ROOT + '/drawdowns/' + current.drawdownId + '/approve', { approver: current.approver }), '审批拨付成功')
+    if (ok) { setForm(null); setTick(value => value + 1) }
+  }
   const submitPay = async () => {
     if (!form) return
     const current = { ...form }
@@ -53,7 +60,7 @@ export default function GroupCapitalReitsOps() {
   }
   const columns = {
     instruments: [col('instrumentNo', '工具编号'), col('name', '名称'), col('instrumentType', '类型'), col('totalAmountWan', '发行额（万元）', r => money(r.totalAmountWan), true), col('usedAmountWan', '已使用（万元）', r => money(r.usedAmountWan), true), col('couponRatePct', '票面利率（%）', r => money(r.couponRatePct), true), col('status', '状态', r => statusTag(r.status))],
-    drawdowns: [col('drawdownNo', '拨付编号'), col('purposeType', '用途'), col('amountWan', '金额（万元）', r => money(r.amountWan), true), col('auditDocNo', '审核单号'), col('applicant', '申请人'), col('approver', '审批人')],
+    drawdowns: [col('drawdownNo', '拨付编号'), col('purposeType', '用途'), col('amountWan', '金额（万元）', r => money(r.amountWan), true), col('auditDocNo', '审核单号'), col('applicant', '申请人'), col('approver', '审批人'), col('status', '状态', r => <Tag c={r.status === '已拨付' ? 'green' : 'orange'}>{r.status || '已拨付'}</Tag>), col('op', '操作', r => r.status === '待审批' ? <Btn sm kind="pri" onClick={() => openApprove(r)}>审批拨付</Btn> : '—')],
     repayments: [col('repayNo', '还款计划'), col('dueDate', '到期日', r => String(r.dueDate || '').slice(0, 10)), col('principalWan', '本金（万元）', r => money(r.principalWan), true), col('interestWan', '利息（万元）', r => money(r.interestWan), true), col('totalWan', '合计（万元）', r => money(r.totalWan), true), col('status', '状态', r => statusTag(r.status)), col('op', '操作', r => r.status === '待划款' ? <Btn sm onClick={() => pay(r)}>划款核销</Btn> : statusTag('已划款'))],
     'dscr-tests': [col('testNo', '测试编号'), col('scenarioName', '压力场景'), col('ebitdaWan', 'EBITDA（万元）', r => money(r.ebitdaWan), true), col('debtServiceWan', '偿债服务额（万元）', r => money(r.debtServiceWan), true), col('dscrRatio', 'DSCR', r => money(r.dscrRatio), true), col('riskLevel', '风险等级', r => statusTag(r.riskLevel))]
   }
@@ -69,8 +76,11 @@ export default function GroupCapitalReitsOps() {
       {state?.error && <div className="biz-alert">{state.error}</div>}
       <Table columns={columns[tab]} rows={rows(tab)} loading={state?.loading} empty="暂无记录" />
     </Card>
-    {form && <Modal title={form.kind === 'pay' ? '还本付息划款核销' : form.kind === 'drawdown' ? '新增募投拨付' : '新增DSCR压力测试'} onClose={() => !busy && setForm(null)} footer={<><Btn onClick={() => setForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={form.kind === 'pay' ? submitPay : submit}>提交</Btn></>}>
-      {form.kind === 'pay' ? <Field label="划款人" req><Input value={form.payer || ''} onChange={value => set('payer', value)} /></Field> : <>
+    {form && <Modal title={form.kind === 'pay' ? '还本付息划款核销' : form.kind === 'approve' ? '审批募投拨付：' + (form.drawdownNo || '') : form.kind === 'drawdown' ? '新增募投拨付' : '新增DSCR压力测试'} onClose={() => !busy && setForm(null)} footer={<><Btn onClick={() => setForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={form.kind === 'pay' ? submitPay : form.kind === 'approve' ? submitApprove : submit}>提交</Btn></>}>
+      {form.kind === 'pay' ? <Field label="划款人" req><Input value={form.payer || ''} onChange={value => set('payer', value)} /></Field> : form.kind === 'approve' ? <>
+        <div className="biz-muted" style={{ marginBottom: 8 }}>待审批金额：{money(form.amountWan)} 万元（审批身份以当前登录账号为准，不得与申请人为同一人）</div>
+        <Field label="复核备注/审批人"><Input value={form.approver || ''} onChange={value => set('approver', value)} placeholder="留空则默认取当前登录账号姓名" /></Field>
+      </> : <>
         <Field label="归属厂站" req><PlantSelect all={false} plants={plants} value={form.plantId || ''} onChange={value => set('plantId', value)} /></Field>
         {form.kind === 'drawdown' ? <>
           <Field label="融资工具" req><Select value={form.instrumentId || ''} onChange={value => set('instrumentId', value)} options={rows('instruments').filter(row => String(row.plantId) === String(form.plantId) && row.status === '有效').map(row => ({ v: String(row.id), n: row.name + ' · ' + row.instrumentNo }))} /></Field>
@@ -78,8 +88,7 @@ export default function GroupCapitalReitsOps() {
           <Field label="专款用途" req><Select value={form.purposeType || '涉水工程'} onChange={value => set('purposeType', value)} options={['涉水工程', '管网改造', '设备购置', '项目资本金', '其他支出'].map(value => ({ v: value, n: value }))} /></Field>
           <Field label="金额（万元）" req><Input type="number" value={form.amountWan ?? ''} onChange={value => set('amountWan', value)} /></Field>
           <Field label="审核单号" req><Input value={form.auditDocNo || ''} onChange={value => set('auditDocNo', value)} /></Field>
-          <Field label="申请人" req><Input value={form.applicant || ''} onChange={value => set('applicant', value)} /></Field>
-          <Field label="审批人" req><Input value={form.approver || ''} onChange={value => set('approver', value)} /></Field>
+          <Field label="申请人"><Input value={form.applicant || ''} onChange={value => set('applicant', value)} placeholder="默认取当前登录账号姓名" /></Field>
         </> : <>
           <Field label="融资工具" req><Select value={form.instrumentId || ''} onChange={value => set('instrumentId', value)} options={rows('instruments').filter(row => String(row.plantId) === String(form.plantId)).map(row => ({ v: String(row.id), n: row.name + ' · ' + row.instrumentNo }))} /></Field>
           <Field label="测试编号" req><Input value={form.testNo || ''} onChange={value => set('testNo', value)} /></Field>

@@ -21,15 +21,19 @@ func (CapInstrument) TableName() string { return "t66_cf_instruments" }
 
 type Drawdown struct {
 	model.Base
-	PlantID      uint      `gorm:"index" json:"plantId"`
-	InstrumentID uint      `gorm:"index" json:"instrumentId"`
-	DrawdownNo   string    `gorm:"size:64" json:"drawdownNo"`
-	PurposeType  string    `gorm:"size:32" json:"purposeType"`
-	AmountWan    float64   `json:"amountWan"`
-	AuditDocNo   string    `gorm:"size:64" json:"auditDocNo"`
-	Applicant    string    `gorm:"size:64" json:"applicant"`
-	Approver     string    `gorm:"size:64" json:"approver"`
-	CreatedAt    time.Time `json:"createdAt"`
+	PlantID         uint       `gorm:"index" json:"plantId"`
+	InstrumentID    uint       `gorm:"index" json:"instrumentId"`
+	DrawdownNo      string     `gorm:"size:64" json:"drawdownNo"`
+	PurposeType     string     `gorm:"size:32" json:"purposeType"`
+	AmountWan       float64    `json:"amountWan"`
+	AuditDocNo      string     `gorm:"size:64" json:"auditDocNo"`
+	Applicant       string     `gorm:"size:64" json:"applicant"`
+	ApplicantUserID uint       `gorm:"index" json:"applicantUserId"`
+	Approver        string     `gorm:"size:64" json:"approver"`
+	ApproverUserID  uint       `gorm:"index" json:"approverUserId"`
+	Status          string     `gorm:"size:24;index" json:"status"`
+	ApprovedAt      *time.Time `json:"approvedAt"`
+	CreatedAt       time.Time  `json:"createdAt"`
 }
 
 func (Drawdown) TableName() string { return "t66_cf_drawdowns" }

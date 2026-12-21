@@ -5,6 +5,7 @@ import (
 	"gorm.io/gorm/clause"
 	"math"
 	"strings"
+	"swplatform/internal/httputil"
 	"sync"
 	"time"
 )
@@ -113,4 +114,43 @@ func CreateQualityAudit(db *gorm.DB, row *QualityAudit) error {
 		}
 		return nil
 	})
+}
+
+func RestoreAssessment(db *gorm.DB, id uint, plantIDs []uint) (GridSteward, error) {
+	grantMu.Lock()
+	defer grantMu.Unlock()
+	var steward GridSteward
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&GridSteward{}), "plant_id", plantIDs).First(&steward, id).Error; err != nil {
+			return err
+		}
+		if steward.AssessStatus != "待整改" {
+			return invalid("当前管护员不处于待整改状态")
+		}
+		var latestFail QualityAudit
+		failErr := tx.Where("plant_id = ? AND steward_id = ? AND passed = ?", steward.PlantID, steward.ID, false).Order("audited_at DESC, id DESC").First(&latestFail).Error
+		var passedCount int64
+		q := tx.Model(&QualityAudit{}).Where("plant_id = ? AND steward_id = ? AND passed = ?", steward.PlantID, steward.ID, true)
+		if failErr == nil {
+			q = q.Where("audited_at > ? OR (audited_at = ? AND id > ?)", latestFail.AuditedAt, latestFail.AuditedAt, latestFail.ID)
+		} else if failErr != gorm.ErrRecordNotFound {
+			return failErr
+		}
+		if err := q.Count(&passedCount).Error; err != nil {
+			return err
+		}
+		if passedCount == 0 {
+			return invalid("缺少整改后合格末梢水质复检记录，禁止恢复为合格")
+		}
+		res := httputil.ApplyPlantScope(tx.Model(&GridSteward{}), "plant_id", plantIDs).Where("id = ? AND assess_status = ?", id, "待整改").Update("assess_status", "合格")
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return invalid("管护员状态已变化，请重试")
+		}
+		steward.AssessStatus = "合格"
+		return nil
+	})
+	return steward, err
 }

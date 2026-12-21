@@ -90,7 +90,18 @@ func CloseSalvage(db *gorm.DB, id uint, ids []uint, weight float64, way, verifie
 		return nil
 	})
 }
+func actorDisplay(actor httputil.Actor) string {
+	if s := strings.TrimSpace(actor.Name); s != "" {
+		return s
+	}
+	return strings.TrimSpace(actor.Username)
+}
+
 func ApproveReplenish(db *gorm.DB, id uint, ids []uint, approver string) error {
+	return ApproveReplenishWithActor(db, id, ids, approver, httputil.Actor{})
+}
+
+func ApproveReplenishWithActor(db *gorm.DB, id uint, ids []uint, clientApprover string, actor httputil.Actor) error {
 	opMu.Lock()
 	defer opMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -99,12 +110,20 @@ func ApproveReplenish(db *gorm.DB, id uint, ids []uint, approver string) error {
 		if e := q.Where("id = ? AND status = ?", id, "待审批").First(&row).Error; e != nil {
 			return e
 		}
-		approver = strings.TrimSpace(approver)
+		if actor.UserID > 0 && row.IssuerUserID > 0 && actor.UserID == row.IssuerUserID {
+			return ErrDenied
+		}
+		approver := strings.TrimSpace(clientApprover)
+		if actor.UserID > 0 {
+			if n := actorDisplay(actor); n != "" {
+				approver = n
+			}
+		}
 		if row.FlowM3S <= 0 || row.TargetLevelM <= 0 || math.IsNaN(row.FlowM3S) || math.IsInf(row.FlowM3S, 0) || strings.EqualFold(approver, strings.TrimSpace(row.Issuer)) || approver == "" {
 			return ErrDenied
 		}
 		now := time.Now()
-		res := httputil.ApplyPlantScope(tx.Model(&EcoReplenish{}), "plant_id", ids).Where("id = ? AND status = ?", id, "待审批").Updates(map[string]any{"approver": approver, "status": "已批复", "approved_at": now})
+		res := httputil.ApplyPlantScope(tx.Model(&EcoReplenish{}), "plant_id", ids).Where("id = ? AND status = ?", id, "待审批").Updates(map[string]any{"approver": approver, "approver_user_id": actor.UserID, "status": "已批复", "approved_at": now})
 		if res.Error != nil {
 			return res.Error
 		}

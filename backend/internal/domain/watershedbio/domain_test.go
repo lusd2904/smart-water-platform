@@ -1,9 +1,13 @@
 package watershedbio
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"net/http"
 	"net/http/httptest"
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
@@ -156,5 +160,60 @@ func TestAdminFallbackAndOrdinaryScope(t *testing.T) {
 	c.Set("sw.scope", &mw.Scope{Role: "user", PlantIDs: []uint{1}})
 	if ids := h.ids(c); len(ids) != 1 || ids[0] != 1 {
 		t.Fatalf("ordinary allowed ids=%v", ids)
+	}
+}
+
+func TestReplenishActorSeparationViaHTTP(t *testing.T) {
+	db := testDB(t)
+	s := BioStation{PlantID: 1, StationCode: "S1", Status: "在运"}
+	if e := db.Create(&s).Error; e != nil {
+		t.Fatal(e)
+	}
+	gin.SetMode(gin.TestMode)
+	g := gin.New()
+	var currentUID uint
+	g.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: currentUID, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(g.Group("/"), db)
+	currentUID = 10
+	body, _ := json.Marshal(map[string]any{"plantId": 1, "stationId": s.ID, "planNo": "BP-1", "flowM3S": 2.5, "targetLevelM": 3.2, "issuer": "张三"})
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/eco-replenish", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("create code=%d body=%s", w.Code, w.Body.String())
+	}
+	var created struct {
+		Data EcoReplenish `json:"data"`
+	}
+	if e := json.Unmarshal(w.Body.Bytes(), &created); e != nil {
+		t.Fatal(e)
+	}
+	appBody, _ := json.Marshal(map[string]any{"approver": "伪造审批人"})
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/eco-replenish/%d/approve", created.Data.ID), bytes.NewReader(appBody))
+	req2.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w2, req2)
+	if w2.Code != 400 {
+		t.Fatalf("same user spoofed approver code=%d body=%s", w2.Code, w2.Body.String())
+	}
+	currentUID = 11
+	appBody2, _ := json.Marshal(map[string]any{"approver": "李四"})
+	w3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/eco-replenish/%d/approve", created.Data.ID), bytes.NewReader(appBody2))
+	req3.Header.Set("Content-Type", "application/json")
+	g.ServeHTTP(w3, req3)
+	if w3.Code != 200 {
+		t.Fatalf("different user approve code=%d body=%s", w3.Code, w3.Body.String())
+	}
+	var got EcoReplenish
+	if e := db.First(&got, created.Data.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if got.ApproverUserID != 11 || got.Status != "已批复" {
+		t.Fatalf("unexpected row=%+v", got)
 	}
 }

@@ -33,12 +33,24 @@ func allowedPurpose(v string) bool {
 	}
 	return false
 }
-func createDrawdown(db *gorm.DB, in *Drawdown) error {
+func resolveActorName(actor httputil.Actor) string {
+	if s := strings.TrimSpace(actor.Name); s != "" {
+		return s
+	}
+	return strings.TrimSpace(actor.Username)
+}
+
+func submitDrawdown(db *gorm.DB, in *Drawdown, actor httputil.Actor) error {
 	in.DrawdownNo = strings.TrimSpace(in.DrawdownNo)
 	in.PurposeType = strings.TrimSpace(in.PurposeType)
 	in.AuditDocNo = strings.TrimSpace(in.AuditDocNo)
 	in.Applicant = strings.TrimSpace(in.Applicant)
-	in.Approver = strings.TrimSpace(in.Approver)
+	if actor.UserID > 0 {
+		in.ApplicantUserID = actor.UserID
+		if n := resolveActorName(actor); n != "" {
+			in.Applicant = n
+		}
+	}
 	if in.PlantID == 0 || in.InstrumentID == 0 {
 		return invalid("请指定厂站和融资工具")
 	}
@@ -51,8 +63,8 @@ func createDrawdown(db *gorm.DB, in *Drawdown) error {
 	if !finite(in.AmountWan) || in.AmountWan <= 0 {
 		return invalid("拨付金额须为有效正数")
 	}
-	if in.Applicant == "" || in.Approver == "" || strings.EqualFold(in.Applicant, in.Approver) {
-		return invalid("申请人与审批人须填写且不能为同一人")
+	if in.Applicant == "" {
+		return invalid("请填写申请人")
 	}
 	financeMu.Lock()
 	defer financeMu.Unlock()
@@ -67,17 +79,68 @@ func createDrawdown(db *gorm.DB, in *Drawdown) error {
 		if cap.UsedAmountWan+in.AmountWan > cap.TotalAmountWan {
 			return invalid("拨付金额超过剩余额度")
 		}
-		cap.UsedAmountWan = httputil.Round2(cap.UsedAmountWan + in.AmountWan)
+		in.ID = 0
+		in.Approver = ""
+		in.ApproverUserID = 0
+		in.ApprovedAt = nil
+		in.Status = "待审批"
+		in.CreatedAt = time.Now()
+		return tx.Create(in).Error
+	})
+}
+
+func approveDrawdown(db *gorm.DB, id uint, plantIDs []uint, clientApprover string, actor httputil.Actor) (Drawdown, error) {
+	approver := strings.TrimSpace(clientApprover)
+	if actor.UserID > 0 {
+		if n := resolveActorName(actor); n != "" {
+			approver = n
+		}
+	}
+	financeMu.Lock()
+	defer financeMu.Unlock()
+	var row Drawdown
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&Drawdown{}), "plant_id", plantIDs).First(&row, id).Error; err != nil {
+			return err
+		}
+		if row.Status != "待审批" {
+			return conflict()
+		}
+		if actor.UserID > 0 && row.ApplicantUserID > 0 && actor.UserID == row.ApplicantUserID {
+			return invalid("审批人不得与申请人为同一登录用户")
+		}
+		if approver == "" || strings.EqualFold(approver, strings.TrimSpace(row.Applicant)) {
+			return invalid("审批人须填写且不能与申请人为同一人")
+		}
+		var cap CapInstrument
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND plant_id = ?", row.InstrumentID, row.PlantID).First(&cap).Error; err != nil {
+			return err
+		}
+		if cap.Status != "有效" {
+			return invalid("融资工具非有效状态，禁止拨付")
+		}
+		if cap.UsedAmountWan+row.AmountWan > cap.TotalAmountWan {
+			return invalid("拨付金额超过剩余额度")
+		}
+		now := time.Now()
+		r := httputil.ApplyPlantScope(tx.Model(&Drawdown{}), "plant_id", plantIDs).Where("id = ? AND status = ?", id, "待审批").Updates(map[string]any{"status": "已拨付", "approver": approver, "approver_user_id": actor.UserID, "approved_at": now})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != 1 {
+			return conflict()
+		}
+		cap.UsedAmountWan = httputil.Round2(cap.UsedAmountWan + row.AmountWan)
 		if cap.UsedAmountWan >= cap.TotalAmountWan {
 			cap.Status = "已结清"
 		}
 		if err := tx.Model(&CapInstrument{}).Where("id = ? AND plant_id = ?", cap.ID, cap.PlantID).Updates(map[string]any{"used_amount_wan": cap.UsedAmountWan, "status": cap.Status}).Error; err != nil {
 			return err
 		}
-		in.ID = 0
-		in.CreatedAt = time.Now()
-		return tx.Create(in).Error
+		row.Status, row.Approver, row.ApproverUserID, row.ApprovedAt = "已拨付", approver, actor.UserID, &now
+		return nil
 	})
+	return row, err
 }
 func payRepayment(db *gorm.DB, id uint, payer string) (Repayment, error) {
 	payer = strings.TrimSpace(payer)
@@ -108,6 +171,7 @@ func payRepayment(db *gorm.DB, id uint, payer string) (Repayment, error) {
 	return row, err
 }
 func buildDscr(in DscrTest) (DscrTest, error) {
+	in.ID = 0
 	in.TestNo = strings.TrimSpace(in.TestNo)
 	in.ScenarioName = strings.TrimSpace(in.ScenarioName)
 	if in.PlantID == 0 || in.InstrumentID == 0 || in.TestNo == "" || in.ScenarioName == "" {

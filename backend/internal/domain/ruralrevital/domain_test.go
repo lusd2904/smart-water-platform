@@ -215,3 +215,26 @@ func Test演示数据幂等(t *testing.T) {
 		t.Fatalf("演示数据非幂等：%d -> %d", a, b)
 	}
 }
+
+func Test整改复核恢复必须先有合格复检(t *testing.T) {
+	db := testDB(t)
+	s := steward(t, db)
+	failAudit := QualityAudit{PlantID: 1, StewardID: s.ID, AuditNo: "抽检-败", ResidualClMgL: 0.02, TurbidityNTU: 1.5}
+	if err := CreateQualityAudit(db, &failAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreAssessment(db, s.ID, []uint{1}); err == nil {
+		t.Fatal("无整改后合格复检不应恢复为合格")
+	}
+	passAudit := QualityAudit{PlantID: 1, StewardID: s.ID, AuditNo: "抽检-胜", ResidualClMgL: 0.08, TurbidityNTU: 0.4}
+	if err := CreateQualityAudit(db, &passAudit); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RestoreAssessment(db, s.ID, []uint{1})
+	if err != nil || got.AssessStatus != "合格" {
+		t.Fatalf("有合格复检应恢复成功：got=%+v err=%v", got, err)
+	}
+	if _, err := RestoreAssessment(db, s.ID, []uint{1}); err == nil {
+		t.Fatal("重复恢复应被拒绝")
+	}
+}

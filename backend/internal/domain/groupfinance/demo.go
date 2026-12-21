@@ -40,13 +40,20 @@ func PolishDemoData(db *gorm.DB) error {
 		if len(caps) == 0 {
 			return nil
 		}
+		if err := tx.Model(&Drawdown{}).Where("status = '' OR status IS NULL").Update("status", "已拨付").Error; err != nil {
+			return err
+		}
 		count = 0
 		if e := tx.Model(&Drawdown{}).Count(&count).Error; e != nil {
 			return e
 		}
 		if count == 0 {
-			row := Drawdown{PlantID: caps[0].PlantID, InstrumentID: caps[0].ID, DrawdownNo: "拨付审核二〇二六〇一", PurposeType: "管网改造", AmountWan: 4200, AuditDocNo: "财审二〇二六〇〇八", Applicant: "陈立", Approver: "周敏", CreatedAt: time.Now().AddDate(0, 0, -18)}
-			if e := tx.Create(&row).Error; e != nil {
+			approvedAt := time.Now().AddDate(0, 0, -17)
+			rows := []Drawdown{
+				{PlantID: caps[0].PlantID, InstrumentID: caps[0].ID, DrawdownNo: "拨付审核二〇二六〇一", PurposeType: "管网改造", AmountWan: 4200, AuditDocNo: "财审二〇二六〇〇八", Applicant: "陈立", Approver: "周敏", Status: "已拨付", ApprovedAt: &approvedAt, CreatedAt: time.Now().AddDate(0, 0, -18)},
+				{PlantID: caps[0].PlantID, InstrumentID: caps[0].ID, DrawdownNo: "拨付审核二〇二六〇二", PurposeType: "涉水工程", AmountWan: 800, AuditDocNo: "财审二〇二六〇一二", Applicant: "林志强", Status: "待审批", CreatedAt: time.Now().AddDate(0, 0, -2)},
+			}
+			if e := tx.Create(&rows).Error; e != nil {
 				return e
 			}
 		}

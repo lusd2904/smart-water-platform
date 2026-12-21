@@ -46,15 +46,17 @@ func (SalvageTask) TableName() string { return "t66_ae_salvage_tasks" }
 
 type EcoReplenish struct {
 	model.Base
-	PlantID      uint       `gorm:"index" json:"plantId"`
-	StationID    uint       `gorm:"index" json:"stationId"`
-	PlanNo       string     `gorm:"size:64;index" json:"planNo"`
-	FlowM3S      float64    `json:"flowM3S"`
-	TargetLevelM float64    `json:"targetLevelM"`
-	Issuer       string     `gorm:"size:64" json:"issuer"`
-	Approver     string     `gorm:"size:64" json:"approver"`
-	Status       string     `gorm:"size:16;index" json:"status"`
-	ApprovedAt   *time.Time `json:"approvedAt"`
+	PlantID        uint       `gorm:"index" json:"plantId"`
+	StationID      uint       `gorm:"index" json:"stationId"`
+	PlanNo         string     `gorm:"size:64;index" json:"planNo"`
+	FlowM3S        float64    `json:"flowM3S"`
+	TargetLevelM   float64    `json:"targetLevelM"`
+	Issuer         string     `gorm:"size:64" json:"issuer"`
+	IssuerUserID   uint       `gorm:"index" json:"issuerUserId"`
+	Approver       string     `gorm:"size:64" json:"approver"`
+	ApproverUserID uint       `gorm:"index" json:"approverUserId"`
+	Status         string     `gorm:"size:16;index" json:"status"`
+	ApprovedAt     *time.Time `json:"approvedAt"`
 }
 
 func (EcoReplenish) TableName() string { return "t66_ae_eco_replenish" }

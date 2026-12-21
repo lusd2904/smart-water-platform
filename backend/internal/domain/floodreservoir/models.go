@@ -41,7 +41,9 @@ type DispatchOrder struct {
 	TargetOutflowM3S float64    `json:"targetOutflowM3S"`
 	Reason           string     `gorm:"type:text" json:"reason"`
 	Drafter          string     `gorm:"size:64" json:"drafter"`
+	DrafterUserID    uint       `gorm:"index" json:"drafterUserId"`
 	Reviewer         string     `gorm:"size:64" json:"reviewer"`
+	ReviewerUserID   uint       `gorm:"index" json:"reviewerUserId"`
 	Status           string     `gorm:"size:24;index" json:"status"`
 	IssuedAt         *time.Time `json:"issuedAt"`
 }

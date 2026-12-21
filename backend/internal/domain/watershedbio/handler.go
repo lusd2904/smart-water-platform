@@ -108,7 +108,8 @@ func (h *Handler) approve(c *gin.Context) {
 		resp.Fail(c, 400, "请求参数格式错误")
 		return
 	}
-	if e = ApproveReplenish(h.DB.WithContext(c.Request.Context()), uint(id), h.ids(c), in.Approver); e != nil {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	if e = ApproveReplenishWithActor(h.DB.WithContext(c.Request.Context()), uint(id), h.ids(c), in.Approver, actor); e != nil {
 		fail(c, e)
 		return
 	}
@@ -143,6 +144,13 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 			resp.Fail(c, 403, "无权访问该厂站数据")
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), mw.Get(c))
+		v.IssuerUserID = actor.UserID
+		if actor.UserID > 0 {
+			if n := actorDisplay(actor); n != "" {
+				v.Issuer = n
+			}
+		}
 		if v.StationID == 0 || math.IsNaN(v.FlowM3S) || math.IsInf(v.FlowM3S, 0) || math.IsNaN(v.TargetLevelM) || math.IsInf(v.TargetLevelM, 0) || v.FlowM3S <= 0 || v.TargetLevelM <= 0 || strings.TrimSpace(v.Issuer) == "" {
 			resp.Fail(c, 400, "补水方案参数无效")
 			return
@@ -154,6 +162,7 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 		}
 		v.ID = 0
 		v.Approver = ""
+		v.ApproverUserID = 0
 		v.ApprovedAt = nil
 		v.Status = "待审批"
 		if e := db.WithContext(c.Request.Context()).Create(&v).Error; e != nil {

@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"sync"
 	"testing"
@@ -173,5 +174,27 @@ func TestPolishDemoDataIdempotentWithPlants(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("reservoir count=%d", count)
+	}
+}
+
+func TestIssueBlocksSameUserSpoofedName(t *testing.T) {
+	db := testDB(t)
+	a := asset(t, db, 1)
+	o := DispatchOrder{PlantID: 1, ReservoirID: a.ID, OrderNo: "防伪造令", TargetOutflowM3S: 50, Drafter: "张工", DrafterUserID: 20, Status: "待双签"}
+	if e := db.Create(&o).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := issueWithActor(db, o.ID, "伪造李工", httputil.Actor{UserID: 20}, time.Now()); e == nil {
+		t.Fatal("同一登录用户伪造姓名签发被接受")
+	}
+	if e := issueWithActor(db, o.ID, "李工", httputil.Actor{UserID: 21}, time.Now()); e != nil {
+		t.Fatalf("异人签发失败: %v", e)
+	}
+	var got DispatchOrder
+	if e := db.First(&got, o.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if got.ReviewerUserID != 21 || got.Status != "已签发" {
+		t.Fatalf("unexpected order=%+v", got)
 	}
 }

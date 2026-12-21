@@ -8,7 +8,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"swplatform/internal/httputil"
 	"swplatform/internal/middleware"
+	"swplatform/internal/model"
 	"swplatform/internal/testutil"
 	"sync"
 	"testing"
@@ -29,37 +31,57 @@ func fixture(t *testing.T) (*gorm.DB, uint, uint) {
 }
 func TestDrawdownGates(t *testing.T) {
 	db, pid, cid := fixture(t)
-	base := Drawdown{PlantID: pid, InstrumentID: cid, DrawdownNo: "拨付一", PurposeType: "行政办公", AmountWan: 1, AuditDocNo: "审核一", Applicant: "甲", Approver: "乙"}
-	if e := createDrawdown(db, &base); e == nil {
+	base := Drawdown{PlantID: pid, InstrumentID: cid, DrawdownNo: "拨付一", PurposeType: "行政办公", AmountWan: 1, AuditDocNo: "审核一", Applicant: "甲"}
+	if e := submitDrawdown(db, &base, httputil.Actor{UserID: 10}); e == nil {
 		t.Fatal("违规用途被接受")
 	}
 	base.PurposeType = "涉水工程"
 	base.AuditDocNo = " "
-	if e := createDrawdown(db, &base); e == nil {
+	if e := submitDrawdown(db, &base, httputil.Actor{UserID: 10}); e == nil {
 		t.Fatal("缺少审核单号被接受")
 	}
 	base.AuditDocNo = "审核一"
-	base.Approver = " 甲 "
-	if e := createDrawdown(db, &base); e == nil {
-		t.Fatal("同人自批被接受")
+	base.Status = "已拨付"
+	base.Approver = "伪造审批"
+	if e := submitDrawdown(db, &base, httputil.Actor{UserID: 10}); e != nil {
+		t.Fatalf("合法申请提交失败: %v", e)
+	}
+	if base.Status != "待审批" || base.Approver != "" || base.ApplicantUserID != 10 {
+		t.Fatalf("受控字段未重置: %+v", base)
+	}
+	if _, e := approveDrawdown(db, base.ID, []uint{pid}, "伪造异名", httputil.Actor{UserID: 10}); e == nil {
+		t.Fatal("同一登录用户伪造姓名审批被接受")
+	}
+	if _, e := approveDrawdown(db, base.ID, []uint{pid}, " 甲 ", httputil.Actor{UserID: 11}); e == nil {
+		t.Fatal("同名自批被接受")
+	}
+	if row, e := approveDrawdown(db, base.ID, []uint{pid}, "乙", httputil.Actor{UserID: 11}); e != nil || row.Status != "已拨付" || row.ApproverUserID != 11 {
+		t.Fatalf("异人审批失败: row=%+v err=%v", row, e)
 	}
 }
 func TestConcurrentDrawdownsNeverOverdraw(t *testing.T) {
 	db, pid, cid := fixture(t)
+	ids := make([]uint, 8)
+	for i := 0; i < 8; i++ {
+		in := Drawdown{PlantID: pid, InstrumentID: cid, DrawdownNo: "并发拨付", PurposeType: "设备购置", AmountWan: 20, AuditDocNo: "审核单", Applicant: "申请人"}
+		if e := submitDrawdown(db, &in, httputil.Actor{UserID: 10}); e != nil {
+			t.Fatalf("提交第%d笔失败: %v", i, e)
+		}
+		ids[i] = in.ID
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	success := 0
-	for i := 0; i < 8; i++ {
+	for _, did := range ids {
 		wg.Add(1)
-		go func(i int) {
+		go func(id uint) {
 			defer wg.Done()
-			in := Drawdown{PlantID: pid, InstrumentID: cid, DrawdownNo: "并发拨付", PurposeType: "设备购置", AmountWan: 20, AuditDocNo: "审核单", Applicant: "申请人", Approver: "审批人"}
-			if createDrawdown(db, &in) == nil {
+			if _, e := approveDrawdown(db, id, []uint{pid}, "审批人", httputil.Actor{UserID: 11}); e == nil {
 				mu.Lock()
 				success++
 				mu.Unlock()
 			}
-		}(i)
+		}(did)
 	}
 	wg.Wait()
 	var cap CapInstrument
@@ -71,6 +93,31 @@ func TestConcurrentDrawdownsNeverOverdraw(t *testing.T) {
 	}
 	if success != 5 || cap.Status != "已结清" {
 		t.Fatalf("成功数=%d, 已用=%v 状态=%s", success, cap.UsedAmountWan, cap.Status)
+	}
+}
+func TestConcurrentApproveSameDrawdownOnlyOnce(t *testing.T) {
+	db, pid, cid := fixture(t)
+	in := Drawdown{PlantID: pid, InstrumentID: cid, DrawdownNo: "单笔并发", PurposeType: "设备购置", AmountWan: 20, AuditDocNo: "审核单", Applicant: "申请人"}
+	if e := submitDrawdown(db, &in, httputil.Actor{UserID: 10}); e != nil {
+		t.Fatal(e)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, e := approveDrawdown(db, in.ID, []uint{pid}, "审批人", httputil.Actor{UserID: 11}); e == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if ok != 1 {
+		t.Fatalf("重复审批成功次数=%d", ok)
 	}
 }
 func TestConcurrentRepaymentOnlyOnce(t *testing.T) {
@@ -105,8 +152,8 @@ func TestDscrBoundaries(t *testing.T) {
 		risk   string
 	}{{119, 1.19, "红色预警"}, {120, 1.2, "黄色关注"}, {149, 1.49, "黄色关注"}, {150, 1.5, "健康"}}
 	for _, tc := range cases {
-		row, e := buildDscr(DscrTest{PlantID: 1, InstrumentID: 1, TestNo: "压力测试", ScenarioName: "情景", EbitdaWan: tc.ebitda, DebtServiceWan: 100})
-		if e != nil || row.DscrRatio != tc.ratio || row.RiskLevel != tc.risk {
+		row, e := buildDscr(DscrTest{Base: model.Base{ID: 9999}, PlantID: 1, InstrumentID: 1, TestNo: "压力测试", ScenarioName: "情景", EbitdaWan: tc.ebitda, DebtServiceWan: 100})
+		if e != nil || row.ID != 0 || row.DscrRatio != tc.ratio || row.RiskLevel != tc.risk {
 			t.Errorf("ebitda=%v row=%+v err=%v", tc.ebitda, row, e)
 		}
 	}

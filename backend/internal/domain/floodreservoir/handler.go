@@ -130,6 +130,13 @@ func (h Handler) createOrder(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	x.DrafterUserID = actor.UserID
+	if actor.UserID > 0 {
+		if n := actorDisplay(actor); n != "" {
+			x.Drafter = n
+		}
+	}
 	if !finite(x.TargetOutflowM3S) || x.TargetOutflowM3S <= 0 || strings.TrimSpace(x.Drafter) == "" {
 		fail(c, invalid("泄洪流量须为有限正数且起草人不能为空"))
 		return
@@ -141,6 +148,7 @@ func (h Handler) createOrder(c *gin.Context) {
 	}
 	x.ID = 0
 	x.Reviewer = ""
+	x.ReviewerUserID = 0
 	x.Status = "待双签"
 	x.IssuedAt = nil
 	if e := h.DB.WithContext(c.Request.Context()).Create(&x).Error; e != nil {
@@ -169,7 +177,8 @@ func (h Handler) issueOrder(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
-	if e = issue(h.DB.WithContext(c.Request.Context()), uint(n), in.Reviewer, time.Now()); e != nil {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	if e = issueWithActor(h.DB.WithContext(c.Request.Context()), uint(n), in.Reviewer, actor, time.Now()); e != nil {
 		fail(c, e)
 		return
 	}
