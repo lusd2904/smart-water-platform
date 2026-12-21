@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import fs from 'node:fs';
-const routes = ['/biz/work/command-hub','/biz/report/lims-cma','/biz/supply/hydraulic-dq','/biz/supply/water-quality-deep','/biz/supply/burst-dma-takeover','/biz/cis/einvoice-clearing','/biz/wwtp/mpc-shock','/biz/drainage/gas-cso','/biz/drainage/sponge-carbon','/biz/hydro/three-lines','/biz/hydro/water-right','/biz/hydro/basin-enforce','/biz/hydro/eco-dispatch-rural','/biz/safety/site-hse-std','/biz/equip/cbm-lcc','/biz/material/pipe-asset','/biz/assess/hr-talent','/biz/public/citizen-engage','/biz/finance/treasury-site','/biz/finance/group-audit','/biz/finance/energy-vpp','/biz/data/data-asset-openapi','/biz/config/ai-model-edge-kg','/biz/system/security-compliance','/biz/system/microservices','/sys/supply','/sys/drainage','/sys/hydro','/open/service'];
+const routes = ['/biz/work/command-hub','/biz/report/lims-cma','/biz/supply/hydraulic-dq','/biz/supply/water-quality-deep','/biz/supply/burst-dma-takeover','/biz/cis/einvoice-clearing','/biz/cis/key-customer','/biz/wwtp/mpc-shock','/biz/drainage/gas-cso','/biz/drainage/sponge-carbon','/biz/hydro/three-lines','/biz/hydro/water-right','/biz/hydro/basin-enforce','/biz/hydro/eco-dispatch-rural','/biz/safety/site-hse-std','/biz/safety/emergency-cmd','/biz/equip/cbm-lcc','/biz/material/pipe-asset','/biz/assess/hr-talent','/biz/public/citizen-engage','/biz/finance/treasury-site','/biz/finance/group-audit','/biz/finance/energy-vpp','/biz/data/data-asset-openapi','/biz/config/ai-model-edge-kg','/biz/system/security-compliance','/biz/system/microservices','/sys/supply','/sys/drainage','/sys/hydro','/open/service'];
 if (process.argv.includes('--dry-run')) { console.log('待巡检路由（' + routes.length + ' 个）：'); routes.forEach((r, i) => console.log(String(i + 1).padStart(2, '0') + '. ' + r)); process.exit(0); }
 const baseURL = (process.env.BASE_URL || 'http://127.0.0.1:8088').replace(/\/$/, '');
 const modulePath = process.env.PLAYWRIGHT_MODULE || '/Users/lusd/smart-finance-platform/ruoyi-fastapi-frontend/node_modules/playwright';
@@ -37,7 +37,7 @@ try {
     page.on('pageerror',onPageError); page.on('console',onConsole); page.on('response',onResponse);
     try {
       await page.goto(baseURL + route, {waitUntil:'domcontentloaded',timeout:30000});
-      try { await page.waitForLoadState('networkidle',{timeout:12000}); } catch { await page.waitForTimeout(800); }
+      try { await page.waitForLoadState('networkidle',{timeout:2500}); } catch { await page.waitForTimeout(400); }
       if(route==='/open/service') {
         const initial=await page.locator('body').innerText();
         if(!initial.includes('停水公告') || !initial.includes('便民服务')) errors.push('公众门户缺少停水公告或便民服务文案');
@@ -53,7 +53,9 @@ try {
       if(/\bundefined\b/.test(body)) errors.push('正文包含裸 undefined');
     } catch(e) { errors.push('巡检异常: '+e.message); }
     finally { page.off('pageerror',onPageError); page.off('console',onConsole); page.off('response',onResponse); }
-    routesResult.push({route,elapsed:Date.now()-started,errors});
+    const rec = {route,elapsed:Date.now()-started,errors};
+    routesResult.push(rec);
+    console.log('[' + routesResult.length + '/' + routes.length + '] ' + route + ' | ' + rec.elapsed + 'ms | ' + (errors.length ? '失败' : '通过'));
   }
 } catch(e) { routesResult.push({route:'登录/浏览器初始化',elapsed:0,errors:[e.message]}); }
 finally { if(browser) await browser.close(); }

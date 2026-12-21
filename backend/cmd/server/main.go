@@ -19,9 +19,11 @@ import (
 	"swplatform/internal/db"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
+	"swplatform/internal/domain/customerbi"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
+	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
@@ -152,9 +154,11 @@ func main() {
 	}{
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
+		{"customerbi", customerbi.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
+		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
 		{"grpaudit", grpaudit.EnsureSchema},
@@ -330,6 +334,8 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T62能源管理错峰抽水最大需量与VPP", energymgt.PolishDemoData},
 		{"T62特种持证门禁防疲劳排班与计件津贴", hrtalent.PolishDemoData},
 		{"T62实验室CMA仪器锁标准曲线与质控三联", limsqc.PolishDemoData},
+		{"T63应急指挥与跨厂物资原子调拨", emergencycmd.PolishDemoData},
+		{"T63重点用水户累进加价与节水企业授牌", customerbi.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

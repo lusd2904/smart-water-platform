@@ -76,7 +76,7 @@ func (h *Handler) transfers(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	q = q.Where("to_plant_id IN ?", mw.Get(c).PlantIDs)
+	q = httputil.ApplyPlantScope(q, "to_plant_id", mw.Get(c).PlantIDs)
 	if err = q.Order("id DESC").Find(&v).Error; err != nil {
 		fail(c, err)
 		return

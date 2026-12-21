@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"swplatform/internal/httputil"
 )
 
 type requestError struct {
@@ -73,7 +74,7 @@ func ReturnTransfer(db *gorm.DB, id uint, plantIDs []uint) error {
 		if err := tx.First(&row, id).Error; err != nil {
 			return err
 		}
-		if !contains(plantIDs, row.PlantID) || !contains(plantIDs, row.ToPlantID) {
+		if !httputil.ContainsPlant(plantIDs, row.PlantID) || !httputil.ContainsPlant(plantIDs, row.ToPlantID) {
 			return requestError{403, "无权访问调拨涉及的厂站"}
 		}
 		res := tx.Model(&TransferOrder{}).Where("id = ? AND status = ?", id, "调拨中").Updates(map[string]any{"status": "已归还", "returned_at": time.Now()})
@@ -88,14 +89,6 @@ func ReturnTransfer(db *gorm.DB, id uint, plantIDs []uint) error {
 		}
 		return nil
 	})
-}
-func contains(ids []uint, id uint) bool {
-	for _, v := range ids {
-		if v == id {
-			return true
-		}
-	}
-	return false
 }
 
 func archiveAfterAction(db *gorm.DB, row *AfterAction) error {
