@@ -436,7 +436,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t83-supply-chem/month-locks
 /api/biz/t83-data-arch/batches
 /api/biz/t83-data-arch/holds
-/api/biz/t83-data-arch/certs'
+/api/biz/t83-data-arch/certs
+/api/biz/t84-cis-invoice/bills
+/api/biz/t84-cis-invoice/invoices
+/api/biz/t84-cis-invoice/tax-closes
+/api/biz/t84-env-discharge/quotas
+/api/biz/t84-env-discharge/samples
+/api/biz/t84-env-discharge/rectifies
+/api/biz/t84-eam-warranty/contracts
+/api/biz/t84-eam-warranty/defects
+/api/biz/t84-eam-warranty/deductions
+/api/biz/t84-priv-grant/roles
+/api/biz/t84-priv-grant/grants
+/api/biz/t84-priv-grant/alerts'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

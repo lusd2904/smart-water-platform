@@ -28,6 +28,7 @@ import (
 	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/ciscredit"
 	"swplatform/internal/domain/cisfin"
+	"swplatform/internal/domain/cisinvoice"
 	"swplatform/internal/domain/citizenopen"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/contractlaw"
@@ -44,8 +45,10 @@ import (
 	"swplatform/internal/domain/dredgesludge"
 	"swplatform/internal/domain/eamlease"
 	"swplatform/internal/domain/eampro"
+	"swplatform/internal/domain/eamwarranty"
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
+	"swplatform/internal/domain/envdischarge"
 	"swplatform/internal/domain/envdrill"
 	"swplatform/internal/domain/equipcalib"
 	"swplatform/internal/domain/esgcarbon"
@@ -80,6 +83,7 @@ import (
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
+	"swplatform/internal/domain/privgrant"
 	"swplatform/internal/domain/projbid"
 	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
@@ -247,6 +251,7 @@ func main() {
 		{"chemstock", chemstock.EnsureSchema},
 		{"ciscredit", ciscredit.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
+		{"cisinvoice", cisinvoice.EnsureSchema},
 		{"citizenopen", citizenopen.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"contractlaw", contractlaw.EnsureSchema},
@@ -263,8 +268,10 @@ func main() {
 		{"dredgesludge", dredgesludge.EnsureSchema},
 		{"eamlease", eamlease.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
+		{"eamwarranty", eamwarranty.EnsureSchema},
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
+		{"envdischarge", envdischarge.EnsureSchema},
 		{"envdrill", envdrill.EnsureSchema},
 		{"equipcalib", equipcalib.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
@@ -299,6 +306,7 @@ func main() {
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
+		{"privgrant", privgrant.EnsureSchema},
 		{"projbid", projbid.EnsureSchema},
 		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
@@ -588,6 +596,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T83污水厂吨水电耗红牌审计错峰曝气双签与定稿锁", wwtpenergy.PolishDemoData},
 		{"T83水厂混凝消毒投加红线锁高浊双签与药耗定稿", supplychem.PolishDemoData},
 		{"T83政务数据归档留存期禁删锁司法保全与销毁双签", dataarch.PolishDemoData},
+		{"T84水费数电专票防超开红冲双签与税控结账", cisinvoice.PolishDemoData},
+		{"T84厂站排污许可总量原子核销超标锁排与复测解锁", envdischarge.PolishDemoData},
+		{"T84水厂核心设备质保期锁赔扣款与期满双签解付", eamwarranty.PolishDemoData},
+		{"T84水务特权账号限时席位发放越权熔断与解封双签", privgrant.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

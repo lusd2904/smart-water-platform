@@ -88,7 +88,8 @@ export const BIZ_MENUS = [
       s('meter-verify', '大口径水表强检与退补水费', { page: lazy(() => import('./TradeMeterVerifyOps')) }),
       s('water-install', '获得用水报装与三零服务', { page: lazy(() => import('./WaterInstallBizOps')) }),
       s('water-theft', '反窃水稽查立案、追缴与移送', { page: lazy(() => import('./WaterTheftAuditOps')) }),
-      s('cis-credit', '欠费催缴、保供禁停锁与复水双签', { page: lazy(() => import('./CisArrearsGateOps')) })] },
+      s('cis-credit', '欠费催缴、保供禁停锁与复水双签', { page: lazy(() => import('./CisArrearsGateOps')) }),
+      s('cis-invoice', '水费数电专票防超开、红冲与税控结账', { page: lazy(() => import('./CisWaterInvoiceOps')) })] },
   // ---------------- 排水与污水（T48）
   { code: 'wwtp', name: '污水运营与再生水', icon: 'factory', pic: 'plant', section: 'drain_wwtp', desc: '污水月度生产计划、工艺变更、HJ 355 校准、工业纳管加价、膜系统 CIP、污泥资源化与再生水',
     subs: [s('process-plan', '生产计划、工艺变更与 HJ 355', { page: lazy(() => import('./WwtpProcessPlanOps')) }),
@@ -158,6 +159,7 @@ export const BIZ_MENUS = [
       s('spare-parts', '关键机电备件与以旧换新', { page: lazy(() => import('./CriticalSparePartsOps')) }),
       s('equip-calib', '在线仪表比对锁数与标液核销', { page: lazy(() => import('./OnlineMeterCalibOps')) }),
       s('eam-lease', '特检抢修装备共享借用与归还双签', { page: lazy(() => import('./EamSharedGearOps')) }),
+      s('eam-warranty', '核心设备质保锁赔、扣款与期满解付', { page: lazy(() => import('./EamWarrantyBondOps')) }),
       s('inspect', '巡检计划'), s('maint', '维保计划与报修', { page: lazy(() => import('./MaintPlanPanel')) }), s('bom', '设备 BOM')] },
   { code: 'safety', name: '安全应急', icon: 'shield', pic: 'shield', section: 'asset_biz', desc: '隐患排查治理、LEC四色双重预防、八大作业票、电气两票与应急演练、培训消防围栏SOS、危化品与防汛',
     subs: [s('hazards', '隐患排查治理'),
@@ -174,7 +176,8 @@ export const BIZ_MENUS = [
       s('env-drill', '突发水环境预案与演练评估', { page: lazy(() => import('./EnvEmergencyDrillOps')) }),
       s('occ-health', '职业危害监测与PPE防护', { page: lazy(() => import('./OccHealthSafetyOps')) }),
       s('contractor-hse', '承包商资质、三级教育与12分熔断', { page: lazy(() => import('./ContractorHseGateOps')) }),
-      s('hse-fire', '消防设施缺陷锁动火与复检解禁', { page: lazy(() => import('./PlantFireSafetyOps')) })] },
+      s('hse-fire', '消防设施缺陷锁动火与复检解禁', { page: lazy(() => import('./PlantFireSafetyOps')) }),
+      s('env-discharge', '排污许可总量核销、超标锁排与复测解锁', { page: lazy(() => import('./EnvDischargeQuotaOps')) })] },
   { code: 'archive', name: '档案台账', icon: 'folder', pic: 'house', section: 'asset_biz', desc: '排水户档案、工程图纸与数字化移交档案库',
     subs: [s('household', '排水户档案', { from: '排水 › 排水户' }),
       s('doc-handover', '工程图纸与数字化移交', { page: lazy(() => import('./DocHandoverOps')) })] },
@@ -255,6 +258,7 @@ export const BIZ_MENUS = [
     subs: [s('users', '用户管理'), s('roles', '角色权限'), s('audit', '安全审计'),
       s('security-compliance', '危化品监管、信创验收与等保密评', { page: lazy(() => import('./SecurityComplianceOps')) }),
       s('auth-seal', '集团电子签章双人保管与审计冻结', { page: lazy(() => import('./OrgSealGovOps')) }),
+      s('priv-grant', '特权账号限时席位、越权熔断与解封', { page: lazy(() => import('./SysPrivGrantOps')) }),
       s('microservices', '微服务拓扑', { page: lazy(() => import('./MicroservicesTopology')) })] },
 ]
 
