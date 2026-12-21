@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -60,10 +61,10 @@ func sameName(a, b string) bool {
 }
 
 func sameActorStrict(actorID, otherID uint, actorName, otherName string) bool {
-	if actorID == 0 || strings.TrimSpace(actorName) == "" {
+	if actorID == 0 || otherID == 0 || actorID == otherID {
 		return true
 	}
-	if otherID > 0 && actorID == otherID {
+	if strings.TrimSpace(actorName) == "" || strings.TrimSpace(otherName) == "" {
 		return true
 	}
 	return sameName(actorName, otherName)
@@ -97,13 +98,13 @@ func CreateRole(db *gorm.DB, plantIDs []uint, row *PrivRolePool) error {
 	row.SysDomain = strings.TrimSpace(row.SysDomain)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.RoleCode == "" || len(row.RoleCode) > 64 {
+	if row.RoleCode == "" || utf8.RuneCountInString(row.RoleCode) > 64 {
 		return invalid("特权岗位编码不能为空且不超过64个字符")
 	}
 	if row.RoleName == "" {
 		row.RoleName = row.RoleCode
 	}
-	if len(row.RoleName) > 128 {
+	if utf8.RuneCountInString(row.RoleName) > 128 {
 		return invalid("特权岗位名称不能超过128个字符")
 	}
 	if !oneOf(row.SysDomain, DomainSCADA, DomainProdDB, DomainTreasury, DomainGovData) {
@@ -115,8 +116,8 @@ func CreateRole(db *gorm.DB, plantIDs []uint, row *PrivRolePool) error {
 	if row.MaxConcurrent < MinMaxConcurrent || row.MaxConcurrent > MaxMaxConcurrent {
 		return invalid("最大并发席位数必须为大于等于 1 的合理整数")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前建档操作人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前建档操作人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -154,10 +155,10 @@ func CreateGrant(db *gorm.DB, plantIDs []uint, row *PrivGrantReq) error {
 	if row.RoleID == 0 {
 		return invalid("必须指定关联特权岗位")
 	}
-	if row.GrantNo == "" || len(row.GrantNo) > 64 {
+	if row.GrantNo == "" || utf8.RuneCountInString(row.GrantNo) > 64 {
 		return invalid("提权申请单号不能为空且不超过64个字符")
 	}
-	if row.GranteeName == "" || len(row.GranteeName) > 64 {
+	if row.GranteeName == "" || utf8.RuneCountInString(row.GranteeName) > 64 {
 		return invalid("被授权人姓名不能为空且不超过64个字符")
 	}
 	if row.GranteeUID == 0 {
@@ -169,8 +170,8 @@ func CreateGrant(db *gorm.DB, plantIDs []uint, row *PrivGrantReq) error {
 	if row.Reason == "" {
 		return invalid("提权申请事由不能为空")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前提权申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前提权申请人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -225,21 +226,27 @@ func ApproveGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 		return nil, invalid("提权申请单编号无效")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前双签审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前双签审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&PrivGrantReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated PrivGrantReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta PrivGrantReq
-		if err := httputil.ApplyPlantScope(tx.Model(&PrivGrantReq{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> PrivGrantReq
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -258,6 +265,9 @@ func ApproveGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&grant).Error; err != nil {
 			return err
+		}
+		if grant.PlantID != role.PlantID || grant.RoleID != role.ID {
+			return conflict("提权申请单归属特权岗位已变化，请刷新后重试")
 		}
 		if grant.Status != GrantStatusPending {
 			return conflict("该提权申请单状态已变化，无法重复审批")
@@ -333,21 +343,27 @@ func RejectGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 		return nil, invalid("提权申请单编号无效")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&PrivGrantReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated PrivGrantReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta PrivGrantReq
-		if err := httputil.ApplyPlantScope(tx.Model(&PrivGrantReq{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> PrivGrantReq
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -366,6 +382,9 @@ func RejectGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&grant).Error; err != nil {
 			return err
+		}
+		if grant.PlantID != role.PlantID || grant.RoleID != role.ID {
+			return conflict("提权申请单归属特权岗位已变化，请刷新后重试")
 		}
 		if grant.Status != GrantStatusPending {
 			return conflict("该提权申请单状态已变化，无法执行驳回")
@@ -411,21 +430,27 @@ func RevokeGrant(db *gorm.DB, id uint, plantIDs []uint, revoker string, revokerU
 		return nil, invalid("提权申请单编号无效")
 	}
 	revoker = strings.TrimSpace(revoker)
-	if revokerUID == 0 || revoker == "" {
-		return nil, invalid("无法识别当前回收操作人身份")
+	if revokerUID == 0 || revoker == "" || utf8.RuneCountInString(revoker) > 64 {
+		return nil, invalid("无法识别当前回收操作人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&PrivGrantReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated PrivGrantReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta PrivGrantReq
-		if err := httputil.ApplyPlantScope(tx.Model(&PrivGrantReq{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> PrivGrantReq
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -444,6 +469,9 @@ func RevokeGrant(db *gorm.DB, id uint, plantIDs []uint, revoker string, revokerU
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&grant).Error; err != nil {
 			return err
+		}
+		if grant.PlantID != role.PlantID || grant.RoleID != role.ID {
+			return conflict("提权申请单归属特权岗位已变化，请刷新后重试")
 		}
 		if grant.Status != GrantStatusActive {
 			return conflict("仅生效中的特权授权允许执行回收")
@@ -508,7 +536,7 @@ func CreateAlert(db *gorm.DB, plantIDs []uint, row *PrivAuditAlert, now time.Tim
 	if row.RoleID == 0 {
 		return invalid("必须指定关联特权岗位")
 	}
-	if row.AlertNo == "" || len(row.AlertNo) > 64 {
+	if row.AlertNo == "" || utf8.RuneCountInString(row.AlertNo) > 64 {
 		return invalid("审计告警单号不能为空且不超过64个字符")
 	}
 	if !oneOf(row.Severity, SeverityMinor, SeverityCritical) {
@@ -517,8 +545,8 @@ func CreateAlert(db *gorm.DB, plantIDs []uint, row *PrivAuditAlert, now time.Tim
 	if row.CmdSummary == "" {
 		return invalid("高危命令或违纪行为摘要不能为空")
 	}
-	if row.ReporterUserID == 0 || row.Reporter == "" {
-		return invalid("无法识别当前告警上报人身份")
+	if row.ReporterUserID == 0 || row.Reporter == "" || utf8.RuneCountInString(row.Reporter) > 64 {
+		return invalid("无法识别当前告警上报人身份或姓名超过64个字符")
 	}
 	if row.DetectedAt == nil || row.DetectedAt.IsZero() {
 		ts := now
@@ -651,21 +679,27 @@ func CloseAlert(db *gorm.DB, id uint, plantIDs []uint, closer string, closerUID 
 		return nil, invalid("审计告警编号无效")
 	}
 	closer = strings.TrimSpace(closer)
-	if closerUID == 0 || closer == "" {
-		return nil, invalid("无法识别当前告警核销人身份")
+	if closerUID == 0 || closer == "" || utf8.RuneCountInString(closer) > 64 {
+		return nil, invalid("无法识别当前告警核销人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&PrivAuditAlert{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated PrivAuditAlert
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta PrivAuditAlert
-		if err := httputil.ApplyPlantScope(tx.Model(&PrivAuditAlert{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> PrivAuditAlert
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -684,6 +718,9 @@ func CloseAlert(db *gorm.DB, id uint, plantIDs []uint, closer string, closerUID 
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&alert).Error; err != nil {
 			return err
+		}
+		if alert.PlantID != role.PlantID || alert.RoleID != role.ID {
+			return conflict("审计告警归属特权岗位已变化，请刷新后重试")
 		}
 		if alert.Status != AlertStatusOpen {
 			return conflict("该审计告警已核销闭环或状态已变化")
@@ -732,14 +769,14 @@ func CreateUnfreeze(db *gorm.DB, plantIDs []uint, row *RoleUnfreezeReq) error {
 	if row.RoleID == 0 {
 		return invalid("必须指定申请解封的特权岗位")
 	}
-	if row.ReqNo == "" || len(row.ReqNo) > 64 {
+	if row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
 		return invalid("解封审批单号不能为空且不超过64个字符")
 	}
-	if row.AuditReportNo == "" || len(row.AuditReportNo) > 64 {
+	if row.AuditReportNo == "" || utf8.RuneCountInString(row.AuditReportNo) > 64 {
 		return invalid("安全审计整改报告编号不能为空且不超过64个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前解封申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前解封申请人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -768,6 +805,7 @@ func CreateUnfreeze(db *gorm.DB, plantIDs []uint, row *RoleUnfreezeReq) error {
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&RoleUnfreezeReq{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("role_id = ? AND plant_id = ? AND status = ?", role.ID, role.PlantID, UnfreezeStatusPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -800,21 +838,27 @@ func ApproveUnfreeze(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 		return nil, invalid("解封审批单编号无效")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前解封审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前解封审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&RoleUnfreezeReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated RoleUnfreezeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta RoleUnfreezeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&RoleUnfreezeReq{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> PrivAuditAlert -> RoleUnfreezeReq
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -832,6 +876,7 @@ func ApproveUnfreeze(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 
 		var openAlerts int64
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivAuditAlert{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("role_id = ? AND plant_id = ? AND status = ?", role.ID, role.PlantID, AlertStatusOpen).
 			Count(&openAlerts).Error; err != nil {
 			return err
@@ -865,16 +910,17 @@ func ApproveUnfreeze(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 			First(&req).Error; err != nil {
 			return err
 		}
+		if req.PlantID != role.PlantID || req.RoleID != role.ID {
+			return conflict("解封审批单归属特权岗位已变化，请刷新后重试")
+		}
 		if req.Status != UnfreezeStatusPending {
 			return conflict("该解封审批单状态已变化，无法重复审批")
 		}
 		if sameActorStrict(approverUID, req.CreatorUserID, approver, req.Creator) {
 			return invalid("三方异人双签门禁：解封审批人与解封申请人必须为不同人员")
 		}
-		if role.LastLockerUserID > 0 || strings.TrimSpace(role.LastLocker) != "" {
-			if sameActorStrict(approverUID, role.LastLockerUserID, approver, role.LastLocker) {
-				return invalid("三方异人双签门禁：解封审批人与熔断触发人必须为不同人员")
-			}
+		if sameActorStrict(approverUID, role.LastLockerUserID, approver, role.LastLocker) {
+			return invalid("三方异人双签门禁：解封审批人与熔断触发人必须为不同人员")
 		}
 
 		approvedAt := now
@@ -925,21 +971,27 @@ func RejectUnfreeze(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		return nil, invalid("解封审批单编号无效")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var meta struct {
+		ID      uint
+		PlantID uint
+		RoleID  uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&RoleUnfreezeReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, role_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated RoleUnfreezeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta RoleUnfreezeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&RoleUnfreezeReq{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PrivRolePool -> RoleUnfreezeReq
 		var role PrivRolePool
 		if err := httputil.ApplyPlantScope(tx.Model(&PrivRolePool{}), "plant_id", plantIDs).
@@ -958,6 +1010,9 @@ func RejectUnfreeze(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			Where("id = ? AND plant_id = ?", meta.ID, meta.PlantID).
 			First(&req).Error; err != nil {
 			return err
+		}
+		if req.PlantID != role.PlantID || req.RoleID != role.ID {
+			return conflict("解封审批单归属特权岗位已变化，请刷新后重试")
 		}
 		if req.Status != UnfreezeStatusPending {
 			return conflict("该解封审批单状态已变化，无法执行驳回")

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 )
@@ -125,6 +127,15 @@ func TestEmptyPlantScopeWrite403AndEmptyListSlice(t *testing.T) {
 
 	now := time.Now().UTC()
 	seedContract(t, db, 1, "CON-P1", 1000000, 50000, now.Add(-48*time.Hour), now.Add(48*time.Hour))
+
+	// 缺失 scope（sc == nil）：所有读列表（含携带非法 query 参数）必须直接返 HTTP 403
+	rNil := setupRouter(db, nil)
+	for _, path := range []string{"/contracts", "/defects", "/deductions", "/releases", "/contracts?plantId=abc"} {
+		w := doJSONReq(rNil, http.MethodGet, "/biz/t84-eam-warranty"+path, nil)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("nil scope GET %s status=%d want 403 body=%s", path, w.Code, w.Body.String())
+		}
+	}
 
 	// 空 PlantIDs 权限：GET 返回空切片 [] 而非 null；全部 POST/PUT 一律 403
 	rEmpty := setupRouter(db, &mw.Scope{UserID: 301, Role: "operator", PlantIDs: nil})
@@ -666,4 +677,251 @@ func TestCrossPlantAndCrossContractIsolation(t *testing.T) {
 		AmountYuan: 500, Reason: "跨合同扣款", Creator: "甲", CreatorUserID: 11,
 	}
 	assertReqErrCode(t, CreateDeduction(db, &crossConDed, []uint{1}), http.StatusBadRequest)
+}
+
+func TestT84AuditUIDZeroFailClosedChineseLengthAndReleaseVsDeductionConcurrency(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC()
+	start := now.Add(-30 * 24 * time.Hour)
+	inWarExpire := now.Add(30 * 24 * time.Hour)
+	expiredAt := now.Add(-time.Hour)
+
+	// 1. sameActor 双侧 uid == 0 fail-closed
+	if !sameActor(0, 101, "甲", "乙") || !sameActor(101, 0, "甲", "乙") || !sameActor(0, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed whenever either uid == 0")
+	}
+
+	// 2. 中文满字长 VARCHAR(64)/VARCHAR(128) 放行与超长 400
+	zh64 := strings.Repeat("合", 64)
+	zh65 := strings.Repeat("合", 65)
+	zh128 := strings.Repeat("备", 128)
+	zh129 := strings.Repeat("备", 129)
+
+	assertReqErrCode(t, CreateContract(db, &WarrantyContract{
+		ContractNo: zh65, PlantID: 1, EquipName: "泵组", VendorName: "厂商",
+		ContractYuan: 100000, RetentionYuan: 5000, StartAt: &start, ExpireAt: &inWarExpire,
+		Creator: "设备专工甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+	assertReqErrCode(t, CreateContract(db, &WarrantyContract{
+		ContractNo: "CON-ZH-E129", PlantID: 1, EquipName: zh129, VendorName: "厂商",
+		ContractYuan: 100000, RetentionYuan: 5000, StartAt: &start, ExpireAt: &inWarExpire,
+		Creator: "设备专工甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+	assertReqErrCode(t, CreateContract(db, &WarrantyContract{
+		ContractNo: "CON-ZH-V129", PlantID: 1, EquipName: "泵组", VendorName: zh129,
+		ContractYuan: 100000, RetentionYuan: 5000, StartAt: &start, ExpireAt: &inWarExpire,
+		Creator: "设备专工甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+
+	conZh := WarrantyContract{
+		ContractNo: zh64, PlantID: 1, EquipName: zh128, VendorName: strings.Repeat("商", 128),
+		ContractYuan: 100000, RetentionYuan: 5000, StartAt: &start, ExpireAt: &inWarExpire,
+		Creator: "设备专工甲", CreatorUserID: 101,
+	}
+	if err := CreateContract(db, &conZh, []uint{1}); err != nil {
+		t.Fatalf("full Chinese rune length contract should succeed, got: %v", err)
+	}
+
+	repAt := now.Add(-2 * 24 * time.Hour)
+	assertReqErrCode(t, CreateDefect(db, &WarrantyDefect{
+		DefectNo: zh65, ContractID: conZh.ID, PlantID: 1, Severity: SeverityMajor,
+		FaultDesc: "密封渗漏", ReportedAt: &repAt, Reporter: "班长乙", ReporterUserID: 201,
+	}, []uint{1}, now), http.StatusBadRequest)
+	defZh := WarrantyDefect{
+		DefectNo: strings.Repeat("障", 64), ContractID: conZh.ID, PlantID: 1, Severity: SeverityMajor,
+		FaultDesc: "密封渗漏", ReportedAt: &repAt, Reporter: "班长乙", ReporterUserID: 201,
+	}
+	if err := CreateDefect(db, &defZh, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune Chinese defectNo should succeed, got: %v", err)
+	}
+
+	assertReqErrCode(t, CreateDeduction(db, &BondDeduction{
+		DeductNo: zh65, ContractID: conZh.ID, DefectID: defZh.ID, PlantID: 1,
+		AmountYuan: 1000, Reason: "超时违约", Creator: "班长乙", CreatorUserID: 201,
+	}, []uint{1}), http.StatusBadRequest)
+	dedZh := BondDeduction{
+		DeductNo: strings.Repeat("扣", 64), ContractID: conZh.ID, DefectID: defZh.ID, PlantID: 1,
+		AmountYuan: 1000, Reason: "超时违约", Creator: "班长乙", CreatorUserID: 201,
+	}
+	if err := CreateDeduction(db, &dedZh, []uint{1}); err != nil {
+		t.Fatalf("64-rune Chinese deductNo should succeed, got: %v", err)
+	}
+
+	// 历史数据 reporter_user_id == 0 / creator_user_id == 0 时，双签验收/审批/驳回全部 fail-closed 拦截
+	_ = db.Model(&WarrantyDefect{}).Where("id = ?", defZh.ID).Update("reporter_user_id", 0).Error
+	_, err := VerifyDefect(db, defZh.ID, []uint{1}, "科长丙", 301, now)
+	assertReqErrCode(t, err, http.StatusBadRequest)
+	_ = db.Model(&WarrantyDefect{}).Where("id = ?", defZh.ID).Update("reporter_user_id", 201).Error
+	if _, err := VerifyDefect(db, defZh.ID, []uint{1}, "科长丙", 301, now); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = db.Model(&BondDeduction{}).Where("id = ?", dedZh.ID).Update("creator_user_id", 0).Error
+	_, err = ApproveDeduction(db, dedZh.ID, []uint{1}, "财务丁", 401, now)
+	assertReqErrCode(t, err, http.StatusBadRequest)
+	_, err = RejectDeduction(db, dedZh.ID, []uint{1}, "财务丁", 401, now)
+	assertReqErrCode(t, err, http.StatusBadRequest)
+	_ = db.Model(&BondDeduction{}).Where("id = ?", dedZh.ID).Update("creator_user_id", 201).Error
+	if _, err := ApproveDeduction(db, dedZh.ID, []uint{1}, "财务丁", 401, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 已到期合同验证解付单满 64 汉字放行、65 汉字拒绝，以及解付单 creator_user_id == 0 fail-closed
+	conExpZh := seedContract(t, db, 1, "CON-EXP-ZH", 100000, 5000, start, expiredAt)
+	assertReqErrCode(t, CreateRelease(db, &BondReleaseReq{
+		ReleaseNo: zh65, ContractID: conExpZh.ID, PlantID: 1, BankVoucher: "BKV-OK",
+		Creator: "专工甲", CreatorUserID: 101,
+	}, []uint{1}, now), http.StatusBadRequest)
+	assertReqErrCode(t, CreateRelease(db, &BondReleaseReq{
+		ReleaseNo: "REL-OK", ContractID: conExpZh.ID, PlantID: 1, BankVoucher: zh65,
+		Creator: "专工甲", CreatorUserID: 101,
+	}, []uint{1}, now), http.StatusBadRequest)
+	relZh := BondReleaseReq{
+		ReleaseNo: strings.Repeat("解", 64), ContractID: conExpZh.ID, PlantID: 1,
+		BankVoucher: strings.Repeat("凭", 64), Creator: "专工甲", CreatorUserID: 101,
+	}
+	if err := CreateRelease(db, &relZh, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune releaseNo and bankVoucher should succeed, got: %v", err)
+	}
+	_ = db.Model(&BondReleaseReq{}).Where("id = ?", relZh.ID).Update("creator_user_id", 0).Error
+	_, err = ApproveRelease(db, relZh.ID, []uint{1}, "财务丁", 401, now)
+	assertReqErrCode(t, err, http.StatusBadRequest)
+	_, err = RejectRelease(db, relZh.ID, []uint{1}, "财务丁", 401, now)
+	assertReqErrCode(t, err, http.StatusBadRequest)
+
+	// 3. 并发门禁：ApproveRelease 与 CreateDeduction 并发竞争时严禁在存在待核定扣款单的情况下结清解付合同
+	for round := 0; round < 8; round++ {
+		conRace := seedContract(t, db, 1, fmt.Sprintf("CON-REL-DED-RACE-%d", round), 100000, 5000, start, inWarExpire)
+		defRace := seedDefect(t, db, 1, conRace.ID, fmt.Sprintf("DEF-REL-DED-RACE-%d", round), repAt, now)
+		if _, err := VerifyDefect(db, defRace.ID, []uint{1}, "科长丙", 301, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&WarrantyContract{}).Where("id = ?", conRace.ID).Update("expire_at", expiredAt).Error; err != nil {
+			t.Fatal(err)
+		}
+		relRace := BondReleaseReq{
+			ReleaseNo: fmt.Sprintf("REL-RACE-%d", round), ContractID: conRace.ID, PlantID: 1,
+			BankVoucher: fmt.Sprintf("BKV-RACE-%d", round), Creator: "专工甲", CreatorUserID: 101,
+		}
+		if err := CreateRelease(db, &relRace, []uint{1}, now); err != nil {
+			t.Fatal(err)
+		}
+
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func(r int, relID uint) {
+			defer wg.Done()
+			<-gate
+			_, _ = ApproveRelease(db, relID, []uint{1}, "财务丁", 401, now)
+		}(round, relRace.ID)
+		go func(r int, cID, dID uint) {
+			defer wg.Done()
+			<-gate
+			ded := BondDeduction{
+				DeductNo: fmt.Sprintf("DED-RACE-GATE-%d", r), ContractID: cID, DefectID: dID, PlantID: 1,
+				AmountYuan: 2000, Reason: "并发追补违约扣款", Creator: "班长乙", CreatorUserID: 201,
+			}
+			_ = CreateDeduction(db, &ded, []uint{1})
+		}(round, conRace.ID, defRace.ID)
+		close(gate)
+		wg.Wait()
+
+		var finalCon WarrantyContract
+		if err := db.First(&finalCon, conRace.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var pendingDedCnt int64
+		db.Model(&BondDeduction{}).Where("contract_id = ? AND status = ?", conRace.ID, DeductStatusPending).Count(&pendingDedCnt)
+		if finalCon.Status == ContractStatusReleased && pendingDedCnt > 0 {
+			t.Fatalf("round %d: invariant violated! contract released while %d pending deduction exists", round, pendingDedCnt)
+		}
+	}
+
+	// 4. 验证事务内无前置无锁 probe，且 openCnt / openDefects / pendingDeducts 均走 FOR UPDATE 当前读
+	lockDB := testDB(t)
+	var mutatingInTx atomic.Bool
+	_ = lockDB.Callback().Create().Before("gorm:create").Register("t84:ew_mark_create", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Update().Before("gorm:update").Register("t84:ew_mark_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Query().Before("gorm:query").Register("t84:ew_check_for_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			return
+		}
+		c, ok := tx.Statement.Clauses["FOR"]
+		if !ok {
+			if mutatingInTx.Load() && tx.Statement.ReflectValue.Kind() == reflect.Struct {
+				return
+			}
+			t.Errorf("unlocked SELECT/COUNT inside transaction on table %s", tx.Statement.Table)
+			return
+		}
+		if lk, ok := c.Expression.(clause.Locking); !ok || lk.Strength != "UPDATE" {
+			t.Errorf("expected FOR UPDATE inside transaction on table %s, got %+v", tx.Statement.Table, c.Expression)
+		}
+	})
+
+	lCon := seedContract(t, lockDB, 1, "CON-AST-LOCK", 200000, 10000, start, inWarExpire)
+	mutatingInTx.Store(false)
+	lDef := seedDefect(t, lockDB, 1, lCon.ID, "DEF-AST-LOCK", repAt, now)
+	lDed1 := BondDeduction{
+		DeductNo: "DED-AST-1", ContractID: lCon.ID, DefectID: lDef.ID, PlantID: 1,
+		AmountYuan: 1000, Reason: "锁序校验1", Creator: "班长乙", CreatorUserID: 201,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateDeduction(lockDB, &lDed1, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	lDed2 := BondDeduction{
+		DeductNo: "DED-AST-2", ContractID: lCon.ID, DefectID: lDef.ID, PlantID: 1,
+		AmountYuan: 1000, Reason: "锁序校验2", Creator: "班长乙", CreatorUserID: 201,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateDeduction(lockDB, &lDed2, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveDeduction(lockDB, lDed1.ID, []uint{1}, "财务丁", 401, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RejectDeduction(lockDB, lDed2.ID, []uint{1}, "财务丁", 401, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := VerifyDefect(lockDB, lDef.ID, []uint{1}, "科长丙", 301, now); err != nil {
+		t.Fatal(err)
+	}
+	_ = lockDB.Model(&WarrantyContract{}).Where("id = ?", lCon.ID).Update("expire_at", expiredAt).Error
+	lRel1 := BondReleaseReq{
+		ReleaseNo: "REL-AST-1", ContractID: lCon.ID, PlantID: 1, BankVoucher: "BKV-AST-1",
+		Creator: "专工甲", CreatorUserID: 101,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateRelease(lockDB, &lRel1, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RejectRelease(lockDB, lRel1.ID, []uint{1}, "财务丁", 401, now); err != nil {
+		t.Fatal(err)
+	}
+	lRel2 := BondReleaseReq{
+		ReleaseNo: "REL-AST-2", ContractID: lCon.ID, PlantID: 1, BankVoucher: "BKV-AST-2",
+		Creator: "专工甲", CreatorUserID: 101,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateRelease(lockDB, &lRel2, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveRelease(lockDB, lRel2.ID, []uint{1}, "财务丁", 401, now); err != nil {
+		t.Fatal(err)
+	}
 }

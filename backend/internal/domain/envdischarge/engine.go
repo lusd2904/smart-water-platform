@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -79,11 +80,14 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id1, id2 uint, name1, name2 string) bool {
-	if id1 > 0 && id2 > 0 && id1 == id2 {
+	if id1 == 0 || id2 == 0 || id1 == id2 {
 		return true
 	}
 	a, b := strings.TrimSpace(name1), strings.TrimSpace(name2)
-	return a != "" && b != "" && strings.EqualFold(a, b)
+	if a == "" || b == "" {
+		return true
+	}
+	return strings.EqualFold(a, b)
 }
 
 func isDuplicateErr(err error) bool {
@@ -113,8 +117,8 @@ func CreateQuota(db *gorm.DB, row *PermitQuota, plantIDs []uint) error {
 	}
 	row.PermitNo = strings.TrimSpace(row.PermitNo)
 	row.Pollutant = strings.TrimSpace(row.Pollutant)
-	if row.PermitNo == "" {
-		return invalid("排污许可证号不能为空")
+	if row.PermitNo == "" || utf8.RuneCountInString(row.PermitNo) > 64 {
+		return invalid("排污许可证号不能为空且不超过64个字符")
 	}
 	if !validPollutant(row.Pollutant) {
 		return invalid("污染物因子无效，仅支持 COD、氨氮、总氮或总磷")
@@ -176,11 +180,14 @@ func CreateSample(db *gorm.DB, row *DischargeSample, plantIDs []uint, now time.T
 	row.SampleNo = strings.TrimSpace(row.SampleNo)
 	row.Sampler = strings.TrimSpace(row.Sampler)
 	row.Remark = strings.TrimSpace(row.Remark)
-	if row.SampleNo == "" {
-		return invalid("监测采样单号不能为空")
+	if row.SampleNo == "" || utf8.RuneCountInString(row.SampleNo) > 64 {
+		return invalid("监测采样单号不能为空且不超过64个字符")
 	}
-	if row.SamplerUserID == 0 || row.Sampler == "" {
-		return invalid("无法识别当前有效采样人身份")
+	if row.SamplerUserID == 0 || row.Sampler == "" || utf8.RuneCountInString(row.Sampler) > 64 {
+		return invalid("无法识别当前有效采样人身份或姓名超过64个字符")
+	}
+	if utf8.RuneCountInString(row.Remark) > 255 {
+		return invalid("监测备注不能超过255个字符")
 	}
 	if !isFinite(row.FlowM3) || !isFinite(row.ConcMgL) {
 		return invalid("排放流量与实测浓度必须为有效数值")
@@ -394,8 +401,11 @@ func CreateRectify(db *gorm.DB, row *RectifyOrder, plantIDs []uint) error {
 	if row.OrderNo == "" || row.RootCause == "" || row.ActionPlan == "" {
 		return invalid("整改单号、超标溯源原因与整改处置方案均不能为空")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前有效发起人身份")
+	if utf8.RuneCountInString(row.OrderNo) > 64 {
+		return invalid("整改单号不能超过64个字符")
+	}
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前有效发起人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -432,8 +442,8 @@ func VerifyRectify(db *gorm.DB, id uint, plantIDs []uint, verifier string, verif
 		return nil, denied("无权访问该厂站数据")
 	}
 	verifier = strings.TrimSpace(verifier)
-	if verifierUserID == 0 || verifier == "" {
-		return nil, invalid("无法识别当前有效验收人身份")
+	if verifierUserID == 0 || verifier == "" || utf8.RuneCountInString(verifier) > 64 {
+		return nil, invalid("无法识别当前有效验收人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -500,11 +510,14 @@ func CreateUnlock(db *gorm.DB, row *UnlockPermitReq, plantIDs []uint) error {
 	row.ReqNo = strings.TrimSpace(row.ReqNo)
 	row.Creator = strings.TrimSpace(row.Creator)
 	row.Remark = strings.TrimSpace(row.Remark)
-	if row.ReqNo == "" {
-		return invalid("解锁申请单号不能为空")
+	if row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
+		return invalid("解锁申请单号不能为空且不超过64个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前有效申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前有效申请人身份或姓名超过64个字符")
+	}
+	if utf8.RuneCountInString(row.Remark) > 255 {
+		return invalid("解锁申请备注不能超过255个字符")
 	}
 
 	row.ID = 0
@@ -579,8 +592,8 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return nil, denied("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前有效审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前有效审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -590,20 +603,22 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外无锁定位目标申请所属配额，确保事务内首条 SQL 即为 FOR UPDATE 当前读并严格遵循统一加锁顺序。
+	var meta struct {
+		ID             uint
+		PlantID        uint
+		QuotaID        uint
+		RetestSampleID uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&UnlockPermitReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, quota_id, retest_sample_id").
+		First(&meta, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out UnlockPermitReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁定位目标申请所属配额，确保后续严格遵守统一加锁顺序。
-		var meta struct {
-			ID      uint
-			PlantID uint
-			QuotaID uint
-		}
-		if err := httputil.ApplyPlantScope(tx.Model(&UnlockPermitReq{}), "plant_id", plantIDs).
-			Select("id, plant_id, quota_id").
-			First(&meta, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 1. 锁定 PermitQuota
 		var quota PermitQuota
 		if err := httputil.ApplyPlantScope(tx.Model(&PermitQuota{}), "plant_id", plantIDs).
@@ -613,6 +628,9 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		}
 		if quota.Status != QuotaStatusLocked || quota.LastLockID == 0 || quota.LastLockAt == nil {
 			return invalid("关联排污配额当前非超标红牌锁排状态或缺少锁排基线，禁止核准解锁")
+		}
+		if quota.ValidUntil == nil || now.After(*quota.ValidUntil) {
+			return invalid("排污许可证已超过有效期，禁止核准解锁恢复排污")
 		}
 		lastLockAt := quota.LastLockAt.UTC()
 
@@ -637,7 +655,7 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			return invalid("缺少最近一次锁排后已验收闭环的整改处置单，禁止核准解锁")
 		}
 
-		// 3. 锁定并查验最新一条 DischargeSample，堵死复测合格后再次超标凭旧单解锁。
+		// 3. 锁定并查验最新一条 DischargeSample（及显式指定的关联复测样品），堵死复测合格后再次超标凭旧单解锁。
 		var latest DischargeSample
 		if err := httputil.ApplyPlantScope(tx.Model(&DischargeSample{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -658,6 +676,20 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			return invalid("最新监测记录未满足锁排后合规复测门禁（可能再次超标或早于锁排基线），禁止核准解锁")
 		}
 
+		var retestSample DischargeSample
+		hasExplicitRetest := false
+		if meta.RetestSampleID > 0 && meta.RetestSampleID != latest.ID {
+			if err := httputil.ApplyPlantScope(tx.Model(&DischargeSample{}), "plant_id", plantIDs).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				First(&retestSample, "id = ? AND plant_id = ? AND quota_id = ?", meta.RetestSampleID, quota.PlantID, quota.ID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return invalid("解锁申请单关联的复测记录不存在或不属于该厂站配额")
+				}
+				return err
+			}
+			hasExplicitRetest = true
+		}
+
 		// 4. 锁定 UnlockPermitReq
 		var req UnlockPermitReq
 		if err := httputil.ApplyPlantScope(tx.Model(&UnlockPermitReq{}), "plant_id", plantIDs).
@@ -665,14 +697,26 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			First(&req, "id = ? AND plant_id = ? AND quota_id = ?", meta.ID, quota.PlantID, quota.ID).Error; err != nil {
 			return err
 		}
+		if req.PlantID != quota.PlantID || req.QuotaID != quota.ID || req.RetestSampleID != meta.RetestSampleID {
+			return conflict("解锁申请单归属配额或关联复测记录已变化，请刷新后重试")
+		}
 		if req.Status != UnlockStatusPending {
 			return invalid("解锁申请单当前状态不可审批")
 		}
 		if req.RetestSampleID > 0 && req.RetestSampleID <= quota.LastLockID {
 			return invalid("解锁申请单关联的复测记录早于最新锁排基线，请重新提交解锁申请")
 		}
+		if hasExplicitRetest {
+			if retestSample.Exceeded ||
+				retestSample.ID <= quota.LastLockID ||
+				retestSample.SampledAt == nil ||
+				!retestSample.SampledAt.UTC().After(lastLockAt) ||
+				retestSample.SampledAt.UTC().After(maxSampleAt) {
+				return invalid("解锁申请单关联的复测记录未满足锁排后合规复测门禁")
+			}
+		}
 
-		// 严格三方异人双签：审批人不得等同于申请发起人、锁排记录人及最新合规复测采样人。
+		// 严格三方异人双签：审批人不得等同于申请发起人、锁排记录人、最新合规复测采样人及显式关联复测采样人。
 		if sameActor(approverUserID, req.CreatorUserID, approver, req.Creator) {
 			return invalid("解锁审批人与申请发起人必须为不同人员")
 		}
@@ -681,6 +725,9 @@ func ApproveUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		}
 		if sameActor(approverUserID, latest.SamplerUserID, approver, latest.Sampler) {
 			return invalid("解锁审批人与最新合规复测采样人必须为不同人员")
+		}
+		if hasExplicitRetest && sameActor(approverUserID, retestSample.SamplerUserID, approver, retestSample.Sampler) {
+			return invalid("解锁审批人与关联复测采样人必须为不同人员")
 		}
 
 		retestID := req.RetestSampleID
@@ -744,8 +791,11 @@ func RejectUnlock(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	}
 	approver = strings.TrimSpace(approver)
 	remark = strings.TrimSpace(remark)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前有效审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前有效审批人身份或姓名超过64个字符")
+	}
+	if utf8.RuneCountInString(remark) > 255 {
+		return nil, invalid("驳回备注不能超过255个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()

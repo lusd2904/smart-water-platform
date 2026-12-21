@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -89,12 +90,15 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func samePerson(uid1, uid2 uint, name1, name2 string) bool {
-	if uid1 > 0 && uid2 > 0 && uid1 == uid2 {
+	if uid1 == 0 || uid2 == 0 || uid1 == uid2 {
 		return true
 	}
 	n1 := strings.TrimSpace(name1)
 	n2 := strings.TrimSpace(name2)
-	return n1 != "" && n2 != "" && strings.EqualFold(n1, n2)
+	if n1 == "" || n2 == "" {
+		return true
+	}
+	return strings.EqualFold(n1, n2)
 }
 
 func isDuplicateErr(err error) bool {
@@ -159,7 +163,13 @@ func lockAndSummarizeMonthTx(tx *gorm.DB, plantIDs []uint, plantID uint, periodM
 	}
 	var issuedSum float64
 	for _, inv := range invoices {
+		if math.IsNaN(inv.AmountYuan) || math.IsInf(inv.AmountYuan, 0) {
+			return nil, 0, 0, 0, invalid("开票金额数据异常，无法执行月度汇总")
+		}
 		issuedSum += inv.AmountYuan
+		if math.IsNaN(issuedSum) || math.IsInf(issuedSum, 0) {
+			return nil, 0, 0, 0, invalid("当月开票总额累加溢出，无法执行月度汇总")
+		}
 	}
 
 	var redNotes []RedCreditNote
@@ -174,7 +184,13 @@ func lockAndSummarizeMonthTx(tx *gorm.DB, plantIDs []uint, plantID uint, periodM
 	for _, rn := range redNotes {
 		switch rn.Status {
 		case RedStatusApproved:
+			if math.IsNaN(rn.AmountYuan) || math.IsInf(rn.AmountYuan, 0) {
+				return nil, 0, 0, 0, invalid("红冲金额数据异常，无法执行月度汇总")
+			}
 			redSum += rn.AmountYuan
+			if math.IsNaN(redSum) || math.IsInf(redSum, 0) {
+				return nil, 0, 0, 0, invalid("当月红冲总额累加溢出，无法执行月度汇总")
+			}
 		case RedStatusPending:
 			openRedCount++
 		}
@@ -195,13 +211,13 @@ func CreateBill(db *gorm.DB, row *WaterBillQuota, plantIDs []uint) error {
 	row.TaxNo = strings.TrimSpace(row.TaxNo)
 	row.PeriodMonth = strings.TrimSpace(row.PeriodMonth)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.BillNo == "" || len(row.BillNo) > 64 {
+	if row.BillNo == "" || utf8.RuneCountInString(row.BillNo) > 64 {
 		return invalid("账单编号不能为空且不超过64个字符")
 	}
-	if row.CustomerName == "" || len(row.CustomerName) > 128 {
+	if row.CustomerName == "" || utf8.RuneCountInString(row.CustomerName) > 128 {
 		return invalid("客户名称不能为空且不超过128个字符")
 	}
-	if row.TaxNo == "" || len(row.TaxNo) > 64 {
+	if row.TaxNo == "" || utf8.RuneCountInString(row.TaxNo) > 64 {
 		return invalid("纳税人识别号不能为空且不超过64个字符")
 	}
 	if !validPeriodMonth(row.PeriodMonth) {
@@ -211,8 +227,8 @@ func CreateBill(db *gorm.DB, row *WaterBillQuota, plantIDs []uint) error {
 	if !ok {
 		return invalid("实收可开票金额舍入至分后必须大于 0")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前账单登记人")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前账单登记人或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -251,7 +267,7 @@ func CreateInvoice(db *gorm.DB, row *WaterInvoice, plantIDs []uint, now time.Tim
 	if row.BillID == 0 {
 		return invalid("关联水费账单不能为空")
 	}
-	if row.InvoiceNo == "" || len(row.InvoiceNo) > 64 {
+	if row.InvoiceNo == "" || utf8.RuneCountInString(row.InvoiceNo) > 64 {
 		return invalid("发票号码不能为空且不超过64个字符")
 	}
 	if !validInvoiceType(row.InvoiceType) {
@@ -261,8 +277,8 @@ func CreateInvoice(db *gorm.DB, row *WaterInvoice, plantIDs []uint, now time.Tim
 	if !ok {
 		return invalid("开票金额舍入至分后必须大于 0")
 	}
-	if row.IssuerUserID == 0 || row.Issuer == "" {
-		return invalid("无法识别当前开票人身份")
+	if row.IssuerUserID == 0 || row.Issuer == "" || utf8.RuneCountInString(row.Issuer) > 64 {
+		return invalid("无法识别当前开票人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -280,15 +296,16 @@ func CreateInvoice(db *gorm.DB, row *WaterInvoice, plantIDs []uint, now time.Tim
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return db.Transaction(func(tx *gorm.DB) error {
-		// 无锁预读定位账期月份，确保加锁严格遵循 TaxMonthClose -> WaterBillQuota
-		var peek WaterBillQuota
-		if err := httputil.ApplyPlantScope(tx.Model(&WaterBillQuota{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "period_month").
-			First(&peek, "id = ? AND plant_id = ?", row.BillID, row.PlantID).Error; err != nil {
-			return err
-		}
 
+	// 事务外无锁预读定位账期月份，确保事务内首条 SQL 即为 FOR UPDATE 当前读且严格遵循父->子锁序
+	var peek WaterBillQuota
+	if err := httputil.ApplyPlantScope(db.Model(&WaterBillQuota{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "period_month").
+		First(&peek, "id = ? AND plant_id = ?", row.BillID, row.PlantID).Error; err != nil {
+		return err
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
 		if err := checkMonthNotClosedLocked(tx, plantIDs, peek.PlantID, peek.PeriodMonth); err != nil {
 			return err
 		}
@@ -299,8 +316,8 @@ func CreateInvoice(db *gorm.DB, row *WaterInvoice, plantIDs []uint, now time.Tim
 			First(&bill, "id = ? AND plant_id = ?", row.BillID, row.PlantID).Error; err != nil {
 			return err
 		}
-		if bill.PeriodMonth != peek.PeriodMonth {
-			return conflict("水费账单账期已变化，请刷新后重试")
+		if bill.PlantID != peek.PlantID || bill.PeriodMonth != peek.PeriodMonth {
+			return conflict("水费账单归属或账期已变化，请刷新后重试")
 		}
 		if bill.Status == BillStatusClosed {
 			return invalid("关联水费账单已月结锁定，禁止开具发票")
@@ -312,7 +329,11 @@ func CreateInvoice(db *gorm.DB, row *WaterInvoice, plantIDs []uint, now time.Tim
 			return conflict("开票金额超出账单剩余可开票额度，严禁超开")
 		}
 
-		newInvoiced := httputil.Round2(bill.InvoicedYuan + amt)
+		rawInvoiced := bill.InvoicedYuan + amt
+		if math.IsNaN(rawInvoiced) || math.IsInf(rawInvoiced, 0) {
+			return invalid("账单累计开票金额溢出")
+		}
+		newInvoiced := httputil.Round2(rawInvoiced)
 		newRemaining := httputil.Round2(bill.PaidYuan - newInvoiced)
 		if newRemaining < -amountEps {
 			return conflict("开票金额超出账单实收可开票总额，严禁超开")
@@ -362,14 +383,14 @@ func CreateRedNote(db *gorm.DB, row *RedCreditNote, plantIDs []uint) error {
 	if row.InvoiceID == 0 {
 		return invalid("关联原数电发票不能为空")
 	}
-	if row.RedNo == "" || len(row.RedNo) > 64 {
+	if row.RedNo == "" || utf8.RuneCountInString(row.RedNo) > 64 {
 		return invalid("红冲单号不能为空且不超过64个字符")
 	}
 	if row.Reason == "" {
 		return invalid("红字冲销原因不能为空")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前红冲申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前红冲申请人身份或姓名超过64个字符")
 	}
 
 	reqBillID := row.BillID
@@ -381,25 +402,26 @@ func CreateRedNote(db *gorm.DB, row *RedCreditNote, plantIDs []uint) error {
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return db.Transaction(func(tx *gorm.DB) error {
-		// 无锁预读定位 bill_id 与 period_month
-		var peekInv WaterInvoice
-		if err := httputil.ApplyPlantScope(tx.Model(&WaterInvoice{}), "plant_id", plantIDs).
-			Select("id", "bill_id", "plant_id").
-			First(&peekInv, "id = ? AND plant_id = ?", row.InvoiceID, row.PlantID).Error; err != nil {
-			return err
-		}
-		if reqBillID > 0 && reqBillID != peekInv.BillID {
-			return invalid("红冲申请关联账单与原发票所属账单不一致")
-		}
-		var peekBill WaterBillQuota
-		if err := httputil.ApplyPlantScope(tx.Model(&WaterBillQuota{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "period_month").
-			First(&peekBill, "id = ? AND plant_id = ?", peekInv.BillID, peekInv.PlantID).Error; err != nil {
-			return err
-		}
 
-		// 严格统一锁序：TaxMonthClose -> WaterBillQuota -> WaterInvoice
+	// 事务外无锁预读定位 bill_id 与 period_month，避免事务内过早固化 ReadView
+	var peekInv WaterInvoice
+	if err := httputil.ApplyPlantScope(db.Model(&WaterInvoice{}), "plant_id", plantIDs).
+		Select("id", "bill_id", "plant_id").
+		First(&peekInv, "id = ? AND plant_id = ?", row.InvoiceID, row.PlantID).Error; err != nil {
+		return err
+	}
+	if reqBillID > 0 && reqBillID != peekInv.BillID {
+		return invalid("红冲申请关联账单与原发票所属账单不一致")
+	}
+	var peekBill WaterBillQuota
+	if err := httputil.ApplyPlantScope(db.Model(&WaterBillQuota{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "period_month").
+		First(&peekBill, "id = ? AND plant_id = ?", peekInv.BillID, peekInv.PlantID).Error; err != nil {
+		return err
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		// 严格统一锁序：TaxMonthClose -> WaterBillQuota -> WaterInvoice -> RedCreditNote
 		if err := checkMonthNotClosedLocked(tx, plantIDs, peekBill.PlantID, peekBill.PeriodMonth); err != nil {
 			return err
 		}
@@ -410,8 +432,8 @@ func CreateRedNote(db *gorm.DB, row *RedCreditNote, plantIDs []uint) error {
 			First(&bill, "id = ? AND plant_id = ?", peekBill.ID, peekBill.PlantID).Error; err != nil {
 			return err
 		}
-		if bill.PeriodMonth != peekBill.PeriodMonth {
-			return conflict("水费账单账期已变化，请刷新后重试")
+		if bill.PlantID != row.PlantID || bill.PeriodMonth != peekBill.PeriodMonth {
+			return conflict("水费账单归属或账期已变化，请刷新后重试")
 		}
 		if bill.Status == BillStatusClosed {
 			return invalid("关联水费账单已月结锁定，禁止发起红字冲销")
@@ -423,12 +445,16 @@ func CreateRedNote(db *gorm.DB, row *RedCreditNote, plantIDs []uint) error {
 			First(&inv, "id = ? AND plant_id = ?", row.InvoiceID, row.PlantID).Error; err != nil {
 			return err
 		}
-		if inv.BillID != bill.ID {
+		if inv.PlantID != bill.PlantID || inv.BillID != bill.ID {
 			return conflict("原发票关联账单关系异常，拒绝红冲")
+		}
+		if reqBillID > 0 && reqBillID != inv.BillID {
+			return invalid("红冲申请关联账单与原发票所属账单不一致")
 		}
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&RedCreditNote{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND invoice_id = ? AND status = ?", inv.PlantID, inv.ID, RedStatusPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -477,8 +503,8 @@ func ApproveRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前红冲审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前红冲审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -486,22 +512,23 @@ func ApproveRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外无锁预读定位 plant_id / bill_id / invoice_id / period_month
+	var peekRed RedCreditNote
+	if err := httputil.ApplyPlantScope(db.Model(&RedCreditNote{}), "plant_id", plantIDs).
+		Select("id", "invoice_id", "bill_id", "plant_id").
+		First(&peekRed, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	var peekBill WaterBillQuota
+	if err := httputil.ApplyPlantScope(db.Model(&WaterBillQuota{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "period_month").
+		First(&peekBill, "id = ? AND plant_id = ?", peekRed.BillID, peekRed.PlantID).Error; err != nil {
+		return nil, err
+	}
+
 	var updated RedCreditNote
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 无锁预读定位 plant_id / bill_id / invoice_id / period_month
-		var peekRed RedCreditNote
-		if err := httputil.ApplyPlantScope(tx.Model(&RedCreditNote{}), "plant_id", plantIDs).
-			Select("id", "invoice_id", "bill_id", "plant_id").
-			First(&peekRed, "id = ?", id).Error; err != nil {
-			return err
-		}
-		var peekBill WaterBillQuota
-		if err := httputil.ApplyPlantScope(tx.Model(&WaterBillQuota{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "period_month").
-			First(&peekBill, "id = ? AND plant_id = ?", peekRed.BillID, peekRed.PlantID).Error; err != nil {
-			return err
-		}
-
 		// 严格统一锁序：TaxMonthClose -> WaterBillQuota -> WaterInvoice -> RedCreditNote
 		if err := checkMonthNotClosedLocked(tx, plantIDs, peekBill.PlantID, peekBill.PeriodMonth); err != nil {
 			return err
@@ -512,6 +539,9 @@ func ApproveRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&bill, "id = ? AND plant_id = ?", peekBill.ID, peekBill.PlantID).Error; err != nil {
 			return err
+		}
+		if bill.PlantID != peekBill.PlantID || bill.PeriodMonth != peekBill.PeriodMonth {
+			return conflict("水费账单归属或账期已变化，请刷新后重试")
 		}
 		if bill.Status == BillStatusClosed {
 			return invalid("关联水费账单已月结锁定，禁止核准红字冲销")
@@ -531,7 +561,7 @@ func ApproveRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			return err
 		}
 
-		if red.InvoiceID != inv.ID || red.BillID != bill.ID || inv.BillID != bill.ID {
+		if red.PlantID != bill.PlantID || inv.PlantID != bill.PlantID || red.InvoiceID != inv.ID || red.BillID != bill.ID || inv.BillID != bill.ID {
 			return conflict("红冲单与原发票、账单关联关系不一致")
 		}
 		if red.Status != RedStatusPending {
@@ -625,8 +655,8 @@ func RejectRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前驳回操作人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前驳回操作人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -634,21 +664,23 @@ func RejectRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外无锁预读定位 plant_id / bill_id / invoice_id / period_month
+	var peekRed RedCreditNote
+	if err := httputil.ApplyPlantScope(db.Model(&RedCreditNote{}), "plant_id", plantIDs).
+		Select("id", "invoice_id", "bill_id", "plant_id").
+		First(&peekRed, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	var peekBill WaterBillQuota
+	if err := httputil.ApplyPlantScope(db.Model(&WaterBillQuota{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "period_month").
+		First(&peekBill, "id = ? AND plant_id = ?", peekRed.BillID, peekRed.PlantID).Error; err != nil {
+		return nil, err
+	}
+
 	var updated RedCreditNote
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peekRed RedCreditNote
-		if err := httputil.ApplyPlantScope(tx.Model(&RedCreditNote{}), "plant_id", plantIDs).
-			Select("id", "invoice_id", "bill_id", "plant_id").
-			First(&peekRed, "id = ?", id).Error; err != nil {
-			return err
-		}
-		var peekBill WaterBillQuota
-		if err := httputil.ApplyPlantScope(tx.Model(&WaterBillQuota{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "period_month").
-			First(&peekBill, "id = ? AND plant_id = ?", peekRed.BillID, peekRed.PlantID).Error; err != nil {
-			return err
-		}
-
 		// 严格统一锁序：TaxMonthClose -> WaterBillQuota -> WaterInvoice -> RedCreditNote
 		if err := checkMonthNotClosedLocked(tx, plantIDs, peekBill.PlantID, peekBill.PeriodMonth); err != nil {
 			return err
@@ -659,6 +691,9 @@ func RejectRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&bill, "id = ? AND plant_id = ?", peekBill.ID, peekBill.PlantID).Error; err != nil {
 			return err
+		}
+		if bill.PlantID != peekBill.PlantID || bill.PeriodMonth != peekBill.PeriodMonth {
+			return conflict("水费账单归属或账期已变化，请刷新后重试")
 		}
 		if bill.Status == BillStatusClosed {
 			return invalid("关联水费账单已月结锁定，禁止驳回红字冲销")
@@ -678,7 +713,7 @@ func RejectRedNote(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			return err
 		}
 
-		if red.InvoiceID != inv.ID || red.BillID != bill.ID || inv.BillID != bill.ID {
+		if red.PlantID != bill.PlantID || inv.PlantID != bill.PlantID || red.InvoiceID != inv.ID || red.BillID != bill.ID || inv.BillID != bill.ID {
 			return conflict("红冲单与原发票、账单关联关系不一致")
 		}
 		if red.Status != RedStatusPending {
@@ -739,8 +774,8 @@ func GenerateTaxMonthClose(db *gorm.DB, plantID uint, periodMonth string, plantI
 		return nil, invalid("税控月份格式必须为 YYYY-MM")
 	}
 	creator = strings.TrimSpace(creator)
-	if creatorID == 0 || creator == "" {
-		return nil, invalid("无法识别当前月结制单人身份")
+	if creatorID == 0 || creator == "" || utf8.RuneCountInString(creator) > 64 {
+		return nil, invalid("无法识别当前月结制单人身份或姓名超过64个字符")
 	}
 
 	writeMu.Lock()
@@ -818,8 +853,8 @@ func CloseTaxMonth(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前结账审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前结账审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()

@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -709,5 +710,261 @@ func TestPolishDemoDataCrossMonthIdempotent(t *testing.T) {
 	// 公开入口也可无错幂等执行
 	if err := PolishDemoData(db); err != nil {
 		t.Fatalf("PolishDemoData failed: %v", err)
+	}
+}
+
+func TestT84AuditUIDZeroFailClosedChineseRuneLengthsOverflowAndConcurrency(t *testing.T) {
+	db := testDB(t)
+	seedUsersAndPlants(t, db)
+	now := time.Now().UTC()
+
+	// 1. samePerson 双侧 uid == 0 fail-closed 单元与落库纵深校验
+	if !samePerson(0, 101, "甲", "乙") || !samePerson(101, 0, "甲", "乙") || !samePerson(0, 0, "甲", "乙") {
+		t.Fatal("samePerson must fail-closed (return true) whenever either uid is 0")
+	}
+
+	// 中文满字长 VARCHAR(64)/VARCHAR(128) 放行，超 1 字符返 400
+	zh64 := strings.Repeat("票", 64)
+	zh65 := strings.Repeat("票", 65)
+	zh128 := strings.Repeat("客", 128)
+	zh129 := strings.Repeat("客", 129)
+
+	assertHTTPCode(t, CreateBill(db, &WaterBillQuota{
+		BillNo: zh65, PlantID: 1, CustomerName: "客户", TaxNo: "9132", PeriodMonth: "2026-10",
+		PaidYuan: 500, Creator: "开票员甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+	assertHTTPCode(t, CreateBill(db, &WaterBillQuota{
+		BillNo: "B-ZH-BAD1", PlantID: 1, CustomerName: zh129, TaxNo: "9132", PeriodMonth: "2026-10",
+		PaidYuan: 500, Creator: "开票员甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+	assertHTTPCode(t, CreateBill(db, &WaterBillQuota{
+		BillNo: "B-ZH-BAD2", PlantID: 1, CustomerName: "客户", TaxNo: zh65, PeriodMonth: "2026-10",
+		PaidYuan: 500, Creator: "开票员甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+
+	zhBill := WaterBillQuota{
+		BillNo:        zh64,
+		PlantID:       1,
+		CustomerName:  zh128,
+		TaxNo:         strings.Repeat("税", 64),
+		PeriodMonth:   "2026-10",
+		PaidYuan:      1000,
+		Creator:       "开票员甲",
+		CreatorUserID: 101,
+	}
+	if err := CreateBill(db, &zhBill, []uint{1}); err != nil {
+		t.Fatalf("full Chinese rune length bill should pass, got: %v", err)
+	}
+
+	assertHTTPCode(t, CreateInvoice(db, &WaterInvoice{
+		InvoiceNo: zh65, BillID: zhBill.ID, PlantID: 1, InvoiceType: InvoiceTypeSpecial,
+		AmountYuan: 200, Issuer: "开票员甲", IssuerUserID: 101,
+	}, []uint{1}, now), http.StatusBadRequest)
+
+	zhInv := WaterInvoice{
+		InvoiceNo:    strings.Repeat("发", 64),
+		BillID:       zhBill.ID,
+		PlantID:      1,
+		InvoiceType:  InvoiceTypeSpecial,
+		AmountYuan:   200,
+		Issuer:       "开票员甲",
+		IssuerUserID: 101,
+	}
+	if err := CreateInvoice(db, &zhInv, []uint{1}, now); err != nil {
+		t.Fatalf("full 64-rune Chinese invoiceNo should pass, got: %v", err)
+	}
+
+	assertHTTPCode(t, CreateRedNote(db, &RedCreditNote{
+		RedNo: zh65, InvoiceID: zhInv.ID, PlantID: 1, Reason: "红冲超长单号测试",
+		Creator: "红冲申请人乙", CreatorUserID: 102,
+	}, []uint{1}), http.StatusBadRequest)
+
+	// 10 协程并发对同一张有效发票发起红冲，仅允许 1 笔成功
+	var redWG sync.WaitGroup
+	var redOK atomic.Int32
+	startRed := make(chan struct{})
+	for i := 0; i < 10; i++ {
+		redWG.Add(1)
+		idx := i
+		go func() {
+			defer redWG.Done()
+			<-startRed
+			prefix := fmt.Sprintf("%02d", idx)
+			rn := RedCreditNote{
+				RedNo:         prefix + strings.Repeat("红", 62),
+				InvoiceID:     zhInv.ID,
+				PlantID:       1,
+				Reason:        "并发红冲唯一待审门禁测试",
+				Creator:       "红冲申请人乙",
+				CreatorUserID: 102,
+			}
+			if err := CreateRedNote(db, &rn, []uint{1}); err == nil {
+				redOK.Add(1)
+			}
+		}()
+	}
+	close(startRed)
+	redWG.Wait()
+	if redOK.Load() != 1 {
+		t.Fatalf("concurrent CreateRedNote expected 1 success, got %d", redOK.Load())
+	}
+
+	var savedRed RedCreditNote
+	if err := db.Where("invoice_id = ?", zhInv.ID).First(&savedRed).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟历史脏数据 creator_user_id == 0 或 issuer_user_id == 0，双签审批/驳回必须 fail-closed 拒绝
+	if err := db.Model(&RedCreditNote{}).Where("id = ?", savedRed.ID).Update("creator_user_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err := ApproveRedNote(db, savedRed.ID, []uint{1}, "复核主管丙", 103, now)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+	_, err = RejectRedNote(db, savedRed.ID, []uint{1}, "复核主管丙", 103, now)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	// 恢复红冲申请人 UID，改为原发票 issuer_user_id == 0 -> ApproveRedNote 仍须 fail-closed 拒绝
+	_ = db.Model(&RedCreditNote{}).Where("id = ?", savedRed.ID).Update("creator_user_id", 102).Error
+	_ = db.Model(&WaterInvoice{}).Where("id = ?", zhInv.ID).Update("issuer_user_id", 0).Error
+	_, err = ApproveRedNote(db, savedRed.ID, []uint{1}, "复核主管丙", 103, now)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	// 恢复发票开票人 UID 后，第三人核准成功
+	_ = db.Model(&WaterInvoice{}).Where("id = ?", zhInv.ID).Update("issuer_user_id", 101).Error
+	if _, err := ApproveRedNote(db, savedRed.ID, []uint{1}, "复核主管丙", 103, now); err != nil {
+		t.Fatalf("ApproveRedNote after restoring valid UIDs failed: %v", err)
+	}
+
+	// 模拟月结草稿 creator_user_id == 0 -> CloseTaxMonth 必须 fail-closed 拒绝
+	draft, err := GenerateTaxMonthClose(db, 1, "2026-10", []uint{1}, "复核主管丙", 103)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Model(&TaxMonthClose{}).Where("id = ?", draft.ID).Update("creator_user_id", 0).Error
+	_, err = CloseTaxMonth(db, draft.ID, []uint{1}, "财务总监丁", 104, now)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	// 2. lockAndSummarizeMonthTx 超大额累加溢出 +Inf 防护（严禁被 Round2 静默归零）
+	ovBill := WaterBillQuota{
+		BillNo: "B-OVF-01", PlantID: 1, CustomerName: "溢出测试户", TaxNo: "9132OVF",
+		PeriodMonth: "2026-11", PaidYuan: 1000, RemainingYuan: 1000, Status: BillStatusOpen,
+		Creator: "开票员甲", CreatorUserID: 101,
+	}
+	if err := db.Create(&ovBill).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		inv := WaterInvoice{
+			InvoiceNo: fmt.Sprintf("INV-OVF-%d", i), BillID: ovBill.ID, PlantID: 1,
+			InvoiceType: InvoiceTypeSpecial, AmountYuan: 1e308, Status: InvoiceStatusValid,
+			Issuer: "开票员甲", IssuerUserID: 101, IssuedAt: &now,
+		}
+		if err := db.Create(&inv).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = GenerateTaxMonthClose(db, 1, "2026-11", []uint{1}, "复核主管丙", 103)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	// 同样验证红冲总额 redSum 累加溢出 +Inf 被拦截
+	ovRedBill := WaterBillQuota{
+		BillNo: "B-OVF-RED-01", PlantID: 1, CustomerName: "红冲溢出户", TaxNo: "9132OVFRED",
+		PeriodMonth: "2026-12", PaidYuan: 1000, RemainingYuan: 1000, Status: BillStatusOpen,
+		Creator: "开票员甲", CreatorUserID: 101,
+	}
+	if err := db.Create(&ovRedBill).Error; err != nil {
+		t.Fatal(err)
+	}
+	ovInv := WaterInvoice{
+		InvoiceNo: "INV-OVF-RED-BASE", BillID: ovRedBill.ID, PlantID: 1,
+		InvoiceType: InvoiceTypeSpecial, AmountYuan: 100, Status: InvoiceStatusRedReversed,
+		Issuer: "开票员甲", IssuerUserID: 101, IssuedAt: &now,
+	}
+	if err := db.Create(&ovInv).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		rn := RedCreditNote{
+			RedNo: fmt.Sprintf("RED-OVF-%d", i), InvoiceID: ovInv.ID, BillID: ovRedBill.ID, PlantID: 1,
+			Reason: "极端红冲累加", AmountYuan: 1e308, Status: RedStatusApproved,
+			Creator: "红冲申请人乙", CreatorUserID: 102, Approver: "复核主管丙", ApproverUserID: 103, ApprovedAt: &now,
+		}
+		if err := db.Create(&rn).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = GenerateTaxMonthClose(db, 1, "2026-12", []uint{1}, "复核主管丙", 103)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	// 3. 验证事务内无前置无锁 peek（所有写前 SELECT 与 pendingCnt 均携带 FOR UPDATE 当前读）
+	lockDB := testDB(t)
+	seedUsersAndPlants(t, lockDB)
+	var mutatingInTx atomic.Bool
+	_ = lockDB.Callback().Create().Before("gorm:create").Register("t84:ci_mark_create", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Update().Before("gorm:update").Register("t84:ci_mark_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Query().Before("gorm:query").Register("t84:ci_check_for_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			return
+		}
+		if mutatingInTx.Load() {
+			return // 写后最终 First 回读除外
+		}
+		c, ok := tx.Statement.Clauses["FOR"]
+		if !ok {
+			t.Errorf("unlocked SELECT inside transaction before mutation on table %s", tx.Statement.Table)
+			return
+		}
+		if lk, ok := c.Expression.(clause.Locking); !ok || lk.Strength != "UPDATE" {
+			t.Errorf("expected FOR UPDATE inside transaction on table %s, got %+v", tx.Statement.Table, c.Expression)
+		}
+	})
+
+	lb := WaterBillQuota{
+		BillNo: "B-LOCK-AST", PlantID: 1, CustomerName: "锁校验户", TaxNo: "9132LOCK",
+		PeriodMonth: "2026-05", PaidYuan: 600, Creator: "开票员甲", CreatorUserID: 101,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateBill(lockDB, &lb, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	li := WaterInvoice{
+		InvoiceNo: "INV-LOCK-AST", BillID: lb.ID, PlantID: 1, InvoiceType: InvoiceTypeSpecial,
+		AmountYuan: 300, Issuer: "开票员甲", IssuerUserID: 101,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateInvoice(lockDB, &li, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	lr := RedCreditNote{
+		RedNo: "RED-LOCK-AST-1", InvoiceID: li.ID, PlantID: 1, Reason: "驳回流锁校验",
+		Creator: "红冲申请人乙", CreatorUserID: 102,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateRedNote(lockDB, &lr, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RejectRedNote(lockDB, lr.ID, []uint{1}, "复核主管丙", 103, now); err != nil {
+		t.Fatal(err)
+	}
+	lr2 := RedCreditNote{
+		RedNo: "RED-LOCK-AST-2", InvoiceID: li.ID, PlantID: 1, Reason: "核准流锁校验",
+		Creator: "红冲申请人乙", CreatorUserID: 102,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateRedNote(lockDB, &lr2, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveRedNote(lockDB, lr2.ID, []uint{1}, "复核主管丙", 103, now); err != nil {
+		t.Fatal(err)
 	}
 }

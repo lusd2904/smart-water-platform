@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -696,5 +697,322 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		if r.LastLockID == 0 || r.LastLockAt == nil || r.LastLockerUserID == 0 {
 			t.Fatalf("frozen demo role missing lock baseline: %+v", r)
 		}
+	}
+}
+
+func TestT84AuditUIDZeroFailClosedChineseLengthAndUnfreezeConcurrency(t *testing.T) {
+	db := openTestDB(t)
+	seedPlantsAndUsers(t, db)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. sameActorStrict 双侧 uid == 0 fail-closed
+	if !sameActorStrict(0, 11, "Alice", "Bob") || !sameActorStrict(11, 0, "Alice", "Bob") || !sameActorStrict(0, 0, "Alice", "Bob") {
+		t.Fatal("sameActorStrict must fail-closed whenever either actorID or otherID is 0")
+	}
+
+	// 2. 中文满字长 VARCHAR(64)/VARCHAR(128) 放行与超长 400
+	zh64 := strings.Repeat("岗", 64)
+	zh65 := strings.Repeat("岗", 65)
+	zh128 := strings.Repeat("名", 128)
+	zh129 := strings.Repeat("名", 129)
+
+	if err := CreateRole(db, []uint{1}, &PrivRolePool{
+		PlantID: 1, RoleCode: zh65, RoleName: "岗位", SysDomain: DomainSCADA,
+		MaxHours: 4, MaxConcurrent: 2, Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("65-rune roleCode should fail")
+	}
+	if err := CreateRole(db, []uint{1}, &PrivRolePool{
+		PlantID: 1, RoleCode: "ROLE-ZH-BAD-NAME", RoleName: zh129, SysDomain: DomainSCADA,
+		MaxHours: 4, MaxConcurrent: 2, Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("129-rune roleName should fail")
+	}
+	roleZh := PrivRolePool{
+		PlantID: 1, RoleCode: zh64, RoleName: zh128, SysDomain: DomainSCADA,
+		MaxHours: 6, MaxConcurrent: 2, Creator: "Alice", CreatorUserID: 11,
+	}
+	if err := CreateRole(db, []uint{1}, &roleZh); err != nil {
+		t.Fatalf("64-rune roleCode + 128-rune roleName should succeed, got: %v", err)
+	}
+
+	if err := CreateGrant(db, []uint{1}, &PrivGrantReq{
+		PlantID: 1, RoleID: roleZh.ID, GrantNo: zh65, GranteeName: "Bob", GranteeUID: 12,
+		DurationHours: 2, Reason: "测试", Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("65-rune grantNo should fail")
+	}
+	if err := CreateGrant(db, []uint{1}, &PrivGrantReq{
+		PlantID: 1, RoleID: roleZh.ID, GrantNo: "GRT-ZH-BAD-GNAME", GranteeName: zh65, GranteeUID: 12,
+		DurationHours: 2, Reason: "测试", Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("65-rune granteeName should fail")
+	}
+	grantZh := PrivGrantReq{
+		PlantID: 1, RoleID: roleZh.ID, GrantNo: strings.Repeat("权", 64),
+		GranteeName: strings.Repeat("员", 64), GranteeUID: 12,
+		DurationHours: 2, Reason: "中文满字符提权单", Creator: "Alice", CreatorUserID: 11,
+	}
+	if err := CreateGrant(db, []uint{1}, &grantZh); err != nil {
+		t.Fatalf("64-rune grantNo + 64-rune granteeName should succeed, got: %v", err)
+	}
+
+	// 历史数据 creator_user_id == 0 或 grantee_uid == 0 时双签 fail-closed
+	_ = db.Model(&PrivGrantReq{}).Where("id = ?", grantZh.ID).Update("creator_user_id", 0).Error
+	if _, err := ApproveGrant(db, grantZh.ID, []uint{1}, "Carol", 13, now); err == nil {
+		t.Fatal("ApproveGrant must fail-closed when grant.CreatorUserID == 0")
+	}
+	if _, err := RejectGrant(db, grantZh.ID, []uint{1}, "Carol", 13, now); err == nil {
+		t.Fatal("RejectGrant must fail-closed when grant.CreatorUserID == 0")
+	}
+	_ = db.Model(&PrivGrantReq{}).Where("id = ?", grantZh.ID).Updates(map[string]any{
+		"creator_user_id": 11,
+		"grantee_uid":     0,
+	}).Error
+	if _, err := ApproveGrant(db, grantZh.ID, []uint{1}, "Carol", 13, now); err == nil {
+		t.Fatal("ApproveGrant must fail-closed when grant.GranteeUID == 0")
+	}
+	_ = db.Model(&PrivGrantReq{}).Where("id = ?", grantZh.ID).Update("grantee_uid", 12).Error
+
+	// 告警单满 64 汉字放行、65 汉字拒绝，且 reporter_user_id == 0 时核销 fail-closed
+	if err := CreateAlert(db, []uint{1}, &PrivAuditAlert{
+		PlantID: 1, RoleID: roleZh.ID, AlertNo: zh65, Severity: SeverityCritical,
+		CmdSummary: "高危操作", Reporter: "Dave", ReporterUserID: 14,
+	}, now); err == nil {
+		t.Fatal("65-rune alertNo should fail")
+	}
+	alertZh := PrivAuditAlert{
+		PlantID: 1, RoleID: roleZh.ID, AlertNo: strings.Repeat("警", 64), Severity: SeverityCritical,
+		CmdSummary: "高危越权触发冻结", Reporter: "Dave", ReporterUserID: 14,
+	}
+	if err := CreateAlert(db, []uint{1}, &alertZh, now); err != nil {
+		t.Fatalf("64-rune Chinese alertNo should succeed, got: %v", err)
+	}
+	_ = db.Model(&PrivAuditAlert{}).Where("id = ?", alertZh.ID).Update("reporter_user_id", 0).Error
+	if _, err := CloseAlert(db, alertZh.ID, []uint{1}, "Carol", 13, now); err == nil {
+		t.Fatal("CloseAlert must fail-closed when alert.ReporterUserID == 0")
+	}
+	_ = db.Model(&PrivAuditAlert{}).Where("id = ?", alertZh.ID).Update("reporter_user_id", 14).Error
+	if _, err := CloseAlert(db, alertZh.ID, []uint{1}, "Carol", 13, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 解封单满 64 汉字放行、65 汉字拒绝，且 10 协程并发提交解封单仅 1 笔成功
+	if err := CreateUnfreeze(db, []uint{1}, &RoleUnfreezeReq{
+		PlantID: 1, RoleID: roleZh.ID, ReqNo: zh65, AuditReportNo: "RPT-OK",
+		Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("65-rune unfreeze reqNo should fail")
+	}
+	if err := CreateUnfreeze(db, []uint{1}, &RoleUnfreezeReq{
+		PlantID: 1, RoleID: roleZh.ID, ReqNo: "UNF-OK", AuditReportNo: zh65,
+		Creator: "Alice", CreatorUserID: 11,
+	}); err == nil {
+		t.Fatal("65-rune auditReportNo should fail")
+	}
+
+	var unfWG sync.WaitGroup
+	var unfOK atomic.Int32
+	startUnf := make(chan struct{})
+	for i := 0; i < 10; i++ {
+		unfWG.Add(1)
+		idx := i
+		go func() {
+			defer unfWG.Done()
+			<-startUnf
+			prefix := fmt.Sprintf("%02d", idx)
+			req := RoleUnfreezeReq{
+				PlantID:       1,
+				RoleID:        roleZh.ID,
+				ReqNo:         prefix + strings.Repeat("封", 62),
+				AuditReportNo: strings.Repeat("审", 64),
+				Creator:       "Alice",
+				CreatorUserID: 11,
+			}
+			if err := CreateUnfreeze(db, []uint{1}, &req); err == nil {
+				unfOK.Add(1)
+			}
+		}()
+	}
+	close(startUnf)
+	unfWG.Wait()
+	if unfOK.Load() != 1 {
+		t.Fatalf("concurrent CreateUnfreeze expected 1 success, got %d", unfOK.Load())
+	}
+
+	var unfSaved RoleUnfreezeReq
+	if err := db.Where("role_id = ? AND status = ?", roleZh.ID, UnfreezeStatusPending).First(&unfSaved).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 解封单 creator_user_id == 0 或冻结岗位 last_locker_user_id == 0（含 last_locker 为空）均必须 fail-closed 拦截
+	_ = db.Model(&RoleUnfreezeReq{}).Where("id = ?", unfSaved.ID).Update("creator_user_id", 0).Error
+	if _, err := ApproveUnfreeze(db, unfSaved.ID, []uint{1}, "Erin", 15, now); err == nil {
+		t.Fatal("ApproveUnfreeze must fail-closed when req.CreatorUserID == 0")
+	}
+	if _, err := RejectUnfreeze(db, unfSaved.ID, []uint{1}, "Erin", 15, now); err == nil {
+		t.Fatal("RejectUnfreeze must fail-closed when req.CreatorUserID == 0")
+	}
+	_ = db.Model(&RoleUnfreezeReq{}).Where("id = ?", unfSaved.ID).Update("creator_user_id", 11).Error
+
+	_ = db.Model(&PrivRolePool{}).Where("id = ?", roleZh.ID).Updates(map[string]any{
+		"last_locker_user_id": 0,
+		"last_locker":         "",
+	}).Error
+	if _, err := ApproveUnfreeze(db, unfSaved.ID, []uint{1}, "Erin", 15, now); err == nil {
+		t.Fatal("ApproveUnfreeze must fail-closed when role.LastLockerUserID == 0 even if LastLocker is empty")
+	}
+	_ = db.Model(&PrivRolePool{}).Where("id = ?", roleZh.ID).Updates(map[string]any{
+		"last_locker_user_id": 14,
+		"last_locker":         "Dave",
+	}).Error
+
+	// 3. 并发门禁：ApproveUnfreeze 与 CreateAlert 并发竞争时，绝不允许在存在未闭环告警的情况下使岗位处于正常开放
+	for round := 0; round < 8; round++ {
+		rRace := seedRole(t, db, 1, fmt.Sprintf("ROLE-UNF-RACE-%d", round), 6, 2)
+		aInit := PrivAuditAlert{
+			PlantID: 1, RoleID: rRace.ID, AlertNo: fmt.Sprintf("ALT-RACE-INIT-%d", round),
+			Severity: SeverityCritical, CmdSummary: "初始越权熔断", Reporter: "Dave", ReporterUserID: 14,
+		}
+		if err := CreateAlert(db, []uint{1}, &aInit, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CloseAlert(db, aInit.ID, []uint{1}, "Carol", 13, now); err != nil {
+			t.Fatal(err)
+		}
+		uRace := RoleUnfreezeReq{
+			PlantID: 1, RoleID: rRace.ID, ReqNo: fmt.Sprintf("UNF-RACE-%d", round),
+			AuditReportNo: fmt.Sprintf("RPT-RACE-%d", round), Creator: "Alice", CreatorUserID: 11,
+		}
+		if err := CreateUnfreeze(db, []uint{1}, &uRace); err != nil {
+			t.Fatal(err)
+		}
+
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func(uID uint) {
+			defer wg.Done()
+			<-gate
+			_, _ = ApproveUnfreeze(db, uID, []uint{1}, "Erin", 15, now)
+		}(uRace.ID)
+		go func(rd int, roleID uint) {
+			defer wg.Done()
+			<-gate
+			aNew := PrivAuditAlert{
+				PlantID: 1, RoleID: roleID, AlertNo: fmt.Sprintf("ALT-RACE-NEW-%d", rd),
+				Severity: SeverityCritical, CmdSummary: "并发新增高危越权告警", Reporter: "Dave", ReporterUserID: 14,
+			}
+			_ = CreateAlert(db, []uint{1}, &aNew, now)
+		}(round, rRace.ID)
+		close(gate)
+		wg.Wait()
+
+		var finalRole PrivRolePool
+		if err := db.First(&finalRole, rRace.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var openAlertCnt int64
+		db.Model(&PrivAuditAlert{}).Where("role_id = ? AND status = ?", rRace.ID, AlertStatusOpen).Count(&openAlertCnt)
+		if openAlertCnt > 0 && finalRole.Status == RoleStatusOpen {
+			t.Fatalf("round %d: invariant violated! role is 正常开放 while %d open critical alert exists", round, openAlertCnt)
+		}
+	}
+
+	// 4. 验证全部审批/核销/解封事务内首条无锁 meta 已移出事务外，且 pendingCnt / openAlerts 均携带 FOR UPDATE 当前读
+	lockDB := openTestDB(t)
+	seedPlantsAndUsers(t, lockDB)
+	var mutatingInTx atomic.Bool
+	_ = lockDB.Callback().Create().Before("gorm:create").Register("t84:pg_mark_create", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Update().Before("gorm:update").Register("t84:pg_mark_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Query().Before("gorm:query").Register("t84:pg_check_for_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			return
+		}
+		if mutatingInTx.Load() {
+			return // 仅最终写后 First(&updated) 回读无锁
+		}
+		c, ok := tx.Statement.Clauses["FOR"]
+		if !ok {
+			t.Errorf("unlocked SELECT/COUNT inside transaction before mutation on table %s", tx.Statement.Table)
+			return
+		}
+		if lk, ok := c.Expression.(clause.Locking); !ok || lk.Strength != "UPDATE" {
+			t.Errorf("expected FOR UPDATE inside transaction on table %s, got %+v", tx.Statement.Table, c.Expression)
+		}
+	})
+
+	lRole := seedRole(t, lockDB, 1, "ROLE-AST-LOCK", 6, 2)
+	lg1 := PrivGrantReq{
+		PlantID: 1, RoleID: lRole.ID, GrantNo: "GRT-AST-1", GranteeName: "Bob", GranteeUID: 12,
+		DurationHours: 2, Reason: "锁校验1", Creator: "Alice", CreatorUserID: 11,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateGrant(lockDB, []uint{1}, &lg1); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveGrant(lockDB, lg1.ID, []uint{1}, "Carol", 13, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RevokeGrant(lockDB, lg1.ID, []uint{1}, "Carol", 13, now); err != nil {
+		t.Fatal(err)
+	}
+	lg2 := PrivGrantReq{
+		PlantID: 1, RoleID: lRole.ID, GrantNo: "GRT-AST-2", GranteeName: "Bob", GranteeUID: 12,
+		DurationHours: 2, Reason: "锁校验2", Creator: "Alice", CreatorUserID: 11,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateGrant(lockDB, []uint{1}, &lg2); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RejectGrant(lockDB, lg2.ID, []uint{1}, "Carol", 13, now); err != nil {
+		t.Fatal(err)
+	}
+	lAlert := PrivAuditAlert{
+		PlantID: 1, RoleID: lRole.ID, AlertNo: "ALT-AST-1", Severity: SeverityCritical,
+		CmdSummary: "熔断锁校验", Reporter: "Dave", ReporterUserID: 14,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateAlert(lockDB, []uint{1}, &lAlert, now); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := CloseAlert(lockDB, lAlert.ID, []uint{1}, "Carol", 13, now); err != nil {
+		t.Fatal(err)
+	}
+	lUnf1 := RoleUnfreezeReq{
+		PlantID: 1, RoleID: lRole.ID, ReqNo: "UNF-AST-1", AuditReportNo: "RPT-AST-1",
+		Creator: "Alice", CreatorUserID: 11,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateUnfreeze(lockDB, []uint{1}, &lUnf1); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := RejectUnfreeze(lockDB, lUnf1.ID, []uint{1}, "Erin", 15, now); err != nil {
+		t.Fatal(err)
+	}
+	lUnf2 := RoleUnfreezeReq{
+		PlantID: 1, RoleID: lRole.ID, ReqNo: "UNF-AST-2", AuditReportNo: "RPT-AST-2",
+		Creator: "Alice", CreatorUserID: 11,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateUnfreeze(lockDB, []uint{1}, &lUnf2); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveUnfreeze(lockDB, lUnf2.ID, []uint{1}, "Erin", 15, now); err != nil {
+		t.Fatal(err)
 	}
 }

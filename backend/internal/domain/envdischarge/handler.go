@@ -152,6 +152,9 @@ func parseTimeField(raw string, required bool, label string) (*time.Time, error)
 
 // query 构建带厂站隔离的读查询（仅供 GET 列表接口使用，写接口严禁调用）。
 func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, error) {
+	if h.bizScope(c) == nil {
+		return nil, denied("无权访问该厂站数据")
+	}
 	ids := h.plantIDs(c)
 	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids)
 	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {

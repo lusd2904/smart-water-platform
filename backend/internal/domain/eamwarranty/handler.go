@@ -82,25 +82,24 @@ func (h *Handler) actor(c *gin.Context) (uint, string) {
 	return a.UserID, name
 }
 
-func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, bool, error) {
+func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, error) {
 	sc := h.bizScope(c)
+	if sc == nil {
+		return nil, denied("无权访问该厂站数据")
+	}
 	ids := h.plantIDs(c)
+	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids)
 	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || n == 0 {
-			return nil, false, invalid("厂站编号无效")
+			return nil, invalid("厂站编号无效")
 		}
-		if sc == nil || !httputil.ContainsPlant(ids, uint(n)) {
-			return nil, false, denied("无权访问该厂站数据")
+		if !httputil.ContainsPlant(ids, uint(n)) {
+			return nil, denied("无权访问该厂站数据")
 		}
-		q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids).
-			Where("plant_id = ?", uint(n))
-		return q, false, nil
+		q = q.Where("plant_id = ?", uint(n))
 	}
-	if sc == nil || len(ids) == 0 {
-		return nil, true, nil
-	}
-	return httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids), false, nil
+	return q, nil
 }
 
 func fail(c *gin.Context, err error) {
@@ -134,13 +133,9 @@ func parseID(c *gin.Context) (uint, error) {
 }
 
 func listRecords[T any](h *Handler, c *gin.Context, m any) {
-	q, empty, err := h.query(c, m)
+	q, err := h.query(c, m)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	if empty {
-		resp.OK(c, gin.H{"list": make([]T, 0)})
 		return
 	}
 	out := make([]T, 0)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -71,11 +72,14 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 || id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
-	return a != "" && b != "" && strings.EqualFold(a, b)
+	if a == "" || b == "" {
+		return true
+	}
+	return strings.EqualFold(a, b)
 }
 
 func isDuplicateErr(err error) bool {
@@ -113,17 +117,17 @@ func CreateContract(db *gorm.DB, row *WarrantyContract, plantIDs []uint) error {
 	row.EquipName = strings.TrimSpace(row.EquipName)
 	row.VendorName = strings.TrimSpace(row.VendorName)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.ContractNo == "" || len(row.ContractNo) > 64 {
+	if row.ContractNo == "" || utf8.RuneCountInString(row.ContractNo) > 64 {
 		return invalid("合同编号不能为空且不超过64个字符")
 	}
-	if row.EquipName == "" || len(row.EquipName) > 128 {
+	if row.EquipName == "" || utf8.RuneCountInString(row.EquipName) > 128 {
 		return invalid("核心设备名称不能为空且不超过128个字符")
 	}
-	if row.VendorName == "" || len(row.VendorName) > 128 {
+	if row.VendorName == "" || utf8.RuneCountInString(row.VendorName) > 128 {
 		return invalid("设备厂商名称不能为空且不超过128个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前登记人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前登记人身份或姓名超过64个字符")
 	}
 	contractYuan, ok := parsePositiveMoney(row.ContractYuan)
 	if !ok {
@@ -180,7 +184,7 @@ func CreateDefect(db *gorm.DB, row *WarrantyDefect, plantIDs []uint, now time.Ti
 	row.Severity = strings.TrimSpace(row.Severity)
 	row.FaultDesc = strings.TrimSpace(row.FaultDesc)
 	row.Reporter = strings.TrimSpace(row.Reporter)
-	if row.ContractID == 0 || row.DefectNo == "" || len(row.DefectNo) > 64 {
+	if row.ContractID == 0 || row.DefectNo == "" || utf8.RuneCountInString(row.DefectNo) > 64 {
 		return invalid("关联质保合同与故障单号不能为空且单号不超过64个字符")
 	}
 	if !validSeverity(row.Severity) {
@@ -189,8 +193,8 @@ func CreateDefect(db *gorm.DB, row *WarrantyDefect, plantIDs []uint, now time.Ti
 	if row.FaultDesc == "" {
 		return invalid("故障现象描述不能为空")
 	}
-	if row.ReporterUserID == 0 || row.Reporter == "" {
-		return invalid("无法识别当前报修人身份")
+	if row.ReporterUserID == 0 || row.Reporter == "" || utf8.RuneCountInString(row.Reporter) > 64 {
+		return invalid("无法识别当前报修人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -260,8 +264,8 @@ func VerifyDefect(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifi
 		return nil, denied("无权访问该厂站数据")
 	}
 	verifier = strings.TrimSpace(verifier)
-	if verifierID == 0 || verifier == "" {
-		return nil, invalid("无法识别当前验收人身份")
+	if verifierID == 0 || verifier == "" || utf8.RuneCountInString(verifier) > 64 {
+		return nil, invalid("无法识别当前验收人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -270,13 +274,21 @@ func VerifyDefect(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifi
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外无锁定位归属合同，避免事务内首条快照读固化旧 ReadView
+	var probe struct {
+		ID         uint
+		PlantID    uint
+		ContractID uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&WarrantyDefect{}), "plant_id", plantIDs).
+		Select("id, plant_id, contract_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated WarrantyDefect
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe WarrantyDefect
-		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyDefect{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
 		// 统一锁序：WarrantyContract -> WarrantyDefect
 		var contract WarrantyContract
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyContract{}), "plant_id", plantIDs).
@@ -289,6 +301,9 @@ func VerifyDefect(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifi
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&defect, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
+		}
+		if defect.PlantID != contract.PlantID || defect.ContractID != contract.ID {
+			return conflict("故障单归属合同已变化，请刷新后重试")
 		}
 		if defect.Status == DefectStatusVerified {
 			return conflict("该故障单已验收闭环，不可重复验收")
@@ -317,6 +332,7 @@ func VerifyDefect(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifi
 
 		var openCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyDefect{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND contract_id = ? AND status <> ?", defect.PlantID, defect.ContractID, DefectStatusVerified).
 			Count(&openCnt).Error; err != nil {
 			return err
@@ -353,14 +369,14 @@ func CreateDeduction(db *gorm.DB, row *BondDeduction, plantIDs []uint) error {
 	row.DeductNo = strings.TrimSpace(row.DeductNo)
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.ContractID == 0 || row.DefectID == 0 || row.DeductNo == "" || len(row.DeductNo) > 64 {
+	if row.ContractID == 0 || row.DefectID == 0 || row.DeductNo == "" || utf8.RuneCountInString(row.DeductNo) > 64 {
 		return invalid("关联合同、故障单与扣款单号不能为空且单号不超过64个字符")
 	}
 	if row.Reason == "" {
 		return invalid("扣款违约事由不能为空")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前扣款发起人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前扣款发起人身份或姓名超过64个字符")
 	}
 	amountYuan, ok := parsePositiveMoney(row.AmountYuan)
 	if !ok {
@@ -418,8 +434,8 @@ func ApproveDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		return nil, denied("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前核定审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前核定审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -428,13 +444,21 @@ func ApproveDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var probe struct {
+		ID         uint
+		PlantID    uint
+		ContractID uint
+		DefectID   uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&BondDeduction{}), "plant_id", plantIDs).
+		Select("id, plant_id, contract_id, defect_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BondDeduction
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe BondDeduction
-		if err := httputil.ApplyPlantScope(tx.Model(&BondDeduction{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
 		// 统一锁序：WarrantyContract -> WarrantyDefect -> BondDeduction
 		var contract WarrantyContract
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyContract{}), "plant_id", plantIDs).
@@ -454,10 +478,13 @@ func ApproveDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			First(&ded, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
 		}
+		if ded.PlantID != contract.PlantID || ded.ContractID != contract.ID || ded.DefectID != defect.ID {
+			return conflict("扣款单归属合同或故障单已变化，请刷新后重试")
+		}
 		if ded.Status != DeductStatusPending {
 			return conflict("扣款单当前非待核定状态，不可重复审批")
 		}
-		if defect.ContractID != contract.ID {
+		if defect.PlantID != contract.PlantID || defect.ContractID != contract.ID {
 			return invalid("关联故障单与质保合同归属不一致")
 		}
 		if contract.Status == ContractStatusReleased {
@@ -530,8 +557,8 @@ func RejectDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 		return nil, denied("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -540,13 +567,21 @@ func RejectDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var probe struct {
+		ID         uint
+		PlantID    uint
+		ContractID uint
+		DefectID   uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&BondDeduction{}), "plant_id", plantIDs).
+		Select("id, plant_id, contract_id, defect_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BondDeduction
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe BondDeduction
-		if err := httputil.ApplyPlantScope(tx.Model(&BondDeduction{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
 		// 统一锁序：WarrantyContract -> WarrantyDefect -> BondDeduction
 		var contract WarrantyContract
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyContract{}), "plant_id", plantIDs).
@@ -565,6 +600,12 @@ func RejectDeduction(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&ded, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
+		}
+		if ded.PlantID != contract.PlantID || ded.ContractID != contract.ID || ded.DefectID != defect.ID {
+			return conflict("扣款单归属合同或故障单已变化，请刷新后重试")
+		}
+		if defect.PlantID != contract.PlantID || defect.ContractID != contract.ID {
+			return invalid("关联故障单与质保合同归属不一致")
 		}
 		if ded.Status != DeductStatusPending {
 			return conflict("扣款单当前非待核定状态，不可驳回")
@@ -608,14 +649,14 @@ func CreateRelease(db *gorm.DB, row *BondReleaseReq, plantIDs []uint, now time.T
 	row.ReleaseNo = strings.TrimSpace(row.ReleaseNo)
 	row.BankVoucher = strings.TrimSpace(row.BankVoucher)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.ContractID == 0 || row.ReleaseNo == "" || len(row.ReleaseNo) > 64 {
+	if row.ContractID == 0 || row.ReleaseNo == "" || utf8.RuneCountInString(row.ReleaseNo) > 64 {
 		return invalid("关联合同与解付单号不能为空且单号不超过64个字符")
 	}
-	if row.BankVoucher == "" || len(row.BankVoucher) > 64 {
+	if row.BankVoucher == "" || utf8.RuneCountInString(row.BankVoucher) > 64 {
 		return invalid("银行解付凭证号不能为空且不超过64个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前解付申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前解付申请人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -647,6 +688,7 @@ func CreateRelease(db *gorm.DB, row *BondReleaseReq, plantIDs []uint, now time.T
 
 		var openDefects int64
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyDefect{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND contract_id = ? AND status <> ?", row.PlantID, contract.ID, DefectStatusVerified).
 			Count(&openDefects).Error; err != nil {
 			return err
@@ -657,6 +699,7 @@ func CreateRelease(db *gorm.DB, row *BondReleaseReq, plantIDs []uint, now time.T
 
 		var pendingDeducts int64
 		if err := httputil.ApplyPlantScope(tx.Model(&BondDeduction{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND contract_id = ? AND status = ?", row.PlantID, contract.ID, DeductStatusPending).
 			Count(&pendingDeducts).Error; err != nil {
 			return err
@@ -667,6 +710,7 @@ func CreateRelease(db *gorm.DB, row *BondReleaseReq, plantIDs []uint, now time.T
 
 		var pendingReleases int64
 		if err := httputil.ApplyPlantScope(tx.Model(&BondReleaseReq{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND contract_id = ? AND status = ?", row.PlantID, contract.ID, ReleaseStatusPending).
 			Count(&pendingReleases).Error; err != nil {
 			return err
@@ -700,8 +744,8 @@ func ApproveRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		return nil, denied("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前双签审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前双签审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -710,13 +754,20 @@ func ApproveRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var probe struct {
+		ID         uint
+		PlantID    uint
+		ContractID uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&BondReleaseReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, contract_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BondReleaseReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe BondReleaseReq
-		if err := httputil.ApplyPlantScope(tx.Model(&BondReleaseReq{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
 		// 统一锁序：WarrantyContract -> WarrantyDefect -> BondDeduction -> BondReleaseReq
 		var contract WarrantyContract
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyContract{}), "plant_id", plantIDs).
@@ -726,13 +777,15 @@ func ApproveRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		}
 		var openDefects int64
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyDefect{}), "plant_id", plantIDs).
-			Where("plant_id = ? AND contract_id = ? AND status <> ?", probe.PlantID, contract.ID, DefectStatusVerified).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND contract_id = ? AND status <> ?", contract.PlantID, contract.ID, DefectStatusVerified).
 			Count(&openDefects).Error; err != nil {
 			return err
 		}
 		var pendingDeducts int64
 		if err := httputil.ApplyPlantScope(tx.Model(&BondDeduction{}), "plant_id", plantIDs).
-			Where("plant_id = ? AND contract_id = ? AND status = ?", probe.PlantID, contract.ID, DeductStatusPending).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND contract_id = ? AND status = ?", contract.PlantID, contract.ID, DeductStatusPending).
 			Count(&pendingDeducts).Error; err != nil {
 			return err
 		}
@@ -741,6 +794,9 @@ func ApproveRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&rel, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
+		}
+		if rel.PlantID != contract.PlantID || rel.ContractID != contract.ID {
+			return conflict("解付审批单归属合同已变化，请刷新后重试")
 		}
 
 		if rel.Status != ReleaseStatusPending {
@@ -814,8 +870,8 @@ func RejectRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return nil, denied("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批人身份")
+	if approverID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前审批人身份或姓名超过64个字符")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -824,13 +880,20 @@ func RejectRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var probe struct {
+		ID         uint
+		PlantID    uint
+		ContractID uint
+	}
+	if err := httputil.ApplyPlantScope(db.Model(&BondReleaseReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, contract_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BondReleaseReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe BondReleaseReq
-		if err := httputil.ApplyPlantScope(tx.Model(&BondReleaseReq{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
 		// 统一锁序：WarrantyContract -> BondReleaseReq
 		var contract WarrantyContract
 		if err := httputil.ApplyPlantScope(tx.Model(&WarrantyContract{}), "plant_id", plantIDs).
@@ -843,6 +906,9 @@ func RejectRelease(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&rel, "id = ? AND plant_id = ?", probe.ID, probe.PlantID).Error; err != nil {
 			return err
+		}
+		if rel.PlantID != contract.PlantID || rel.ContractID != contract.ID {
+			return conflict("解付审批单归属合同已变化，请刷新后重试")
 		}
 		if rel.Status != ReleaseStatusPending {
 			return conflict("解付审批单当前非待审批状态，不可驳回")

@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 )
@@ -96,6 +97,15 @@ func TestEmptyPlantIDsWrite403EmptySliceAndScopeIsolation(t *testing.T) {
 
 	var curScope *mw.Scope
 	r := setupRouter(db, func(*gin.Context) *mw.Scope { return curScope })
+
+	// 0. 缺失 scope（sc == nil）：全部读列表（含携带非法 query 参数）与写接口必须直接返 HTTP 403
+	curScope = nil
+	for _, path := range []string{"/quotas", "/samples", "/rectifies", "/unlocks", "/quotas?plantId=abc"} {
+		w := doJSON(r, http.MethodGet, "/biz/t84-env-discharge"+path, nil)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("nil scope GET %s expected 403, got %d body=%s", path, w.Code, w.Body.String())
+		}
+	}
 
 	// 1. 非 admin 空 PlantIDs：所有列表接口返回 200 且 list 为空切片 []（非 null）
 	curScope = &mw.Scope{UserID: 101, Role: "operator", PlantIDs: nil}
@@ -715,5 +725,241 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if _, err := ApproveUnlock(db, ulk.ID, []uint{ulk.PlantID}, "厂长审批人", 8888, time.Now().UTC()); err != nil {
 		t.Fatalf("demo pending unlock should be approvable by fourth party, got %v", err)
+	}
+}
+
+func TestT84AuditUIDZeroFailClosedChineseLengthExpiredPermitAndExplicitRetestSampler(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC()
+
+	// 1. sameActor 双侧 uid == 0 fail-closed
+	if !sameActor(0, 101, "甲", "乙") || !sameActor(101, 0, "甲", "乙") || !sameActor(0, 0, "甲", "乙") {
+		t.Fatal("sameActor must fail-closed whenever either uid == 0")
+	}
+
+	// 2. 中文满字长 VARCHAR(64)/VARCHAR(255) 放行与超长 400
+	zh64 := strings.Repeat("证", 64)
+	zh65 := strings.Repeat("证", 65)
+	zh255 := strings.Repeat("备", 255)
+	zh256 := strings.Repeat("备", 256)
+	futureVu := now.Add(24 * time.Hour)
+
+	if err := CreateQuota(db, &PermitQuota{
+		PlantID: 1, PermitNo: zh65, Pollutant: PollutantCOD, Year: 2026,
+		LimitTon: 20, ConcLimitMgL: 50, ValidUntil: &futureVu,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune permitNo should fail with 400")
+	}
+	qZh := PermitQuota{
+		PlantID: 1, PermitNo: zh64, Pollutant: PollutantCOD, Year: 2026,
+		LimitTon: 20, ConcLimitMgL: 50, ValidUntil: &futureVu,
+	}
+	if err := CreateQuota(db, &qZh, []uint{1}); err != nil {
+		t.Fatalf("64-rune Chinese permitNo should succeed, got: %v", err)
+	}
+
+	tLock := now.Add(-40 * time.Minute)
+	if err := CreateSample(db, &DischargeSample{
+		PlantID: 1, QuotaID: qZh.ID, SampleNo: zh65, FlowM3: 10000, ConcMgL: 80,
+		SampledAt: &tLock, Sampler: "锁排监测甲", SamplerUserID: 801, Remark: "ok",
+	}, []uint{1}, now); err == nil {
+		t.Fatal("65-rune sampleNo should fail")
+	}
+	if err := CreateSample(db, &DischargeSample{
+		PlantID: 1, QuotaID: qZh.ID, SampleNo: "SP-ZH-BAD-RMK", FlowM3: 10000, ConcMgL: 80,
+		SampledAt: &tLock, Sampler: "锁排监测甲", SamplerUserID: 801, Remark: zh256,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("256-rune sample remark should fail")
+	}
+	spLock := DischargeSample{
+		PlantID: 1, QuotaID: qZh.ID, SampleNo: strings.Repeat("样", 64), FlowM3: 10000, ConcMgL: 80,
+		SampledAt: &tLock, Sampler: "锁排监测甲", SamplerUserID: 801, Remark: zh255,
+	}
+	if err := CreateSample(db, &spLock, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune sampleNo + 255-rune remark should succeed, got: %v", err)
+	}
+
+	if err := CreateRectify(db, &RectifyOrder{
+		PlantID: 1, QuotaID: qZh.ID, OrderNo: zh65, RootCause: "原因", ActionPlan: "方案",
+		Creator: "整改发起乙", CreatorUserID: 802,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune orderNo should fail")
+	}
+	rc := RectifyOrder{
+		PlantID: 1, QuotaID: qZh.ID, OrderNo: strings.Repeat("整", 64), RootCause: "曝气故障", ActionPlan: "切换备机",
+		Creator: "整改发起乙", CreatorUserID: 802,
+	}
+	if err := CreateRectify(db, &rc, []uint{1}); err != nil {
+		t.Fatalf("64-rune Chinese orderNo should succeed, got: %v", err)
+	}
+
+	// 历史整改单 creator_user_id == 0 -> VerifyRectify 必须 fail-closed 拦截
+	_ = db.Model(&RectifyOrder{}).Where("id = ?", rc.ID).Update("creator_user_id", 0).Error
+	if _, err := VerifyRectify(db, rc.ID, []uint{1}, "验收主管丙", 803, now.Add(-30*time.Minute)); err == nil {
+		t.Fatal("VerifyRectify must fail-closed when order.CreatorUserID == 0")
+	}
+	_ = db.Model(&RectifyOrder{}).Where("id = ?", rc.ID).Update("creator_user_id", 802).Error
+	if _, err := VerifyRectify(db, rc.ID, []uint{1}, "验收主管丙", 803, now.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 录入两条锁后合规复测：sampleA（采样人丁 804）与最新 sampleB（采样人戊 805）
+	tRetestA := now.Add(-20 * time.Minute)
+	sampleA := DischargeSample{
+		PlantID: 1, QuotaID: qZh.ID, SampleNo: "SP-RETEST-A", FlowM3: 10000, ConcMgL: 20,
+		SampledAt: &tRetestA, Sampler: "复测采样丁", SamplerUserID: 804,
+	}
+	if err := CreateSample(db, &sampleA, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	tRetestB := now.Add(-10 * time.Minute)
+	sampleB := DischargeSample{
+		PlantID: 1, QuotaID: qZh.ID, SampleNo: "SP-RETEST-B", FlowM3: 10000, ConcMgL: 18,
+		SampledAt: &tRetestB, Sampler: "最新采样戊", SamplerUserID: 805,
+	}
+	if err := CreateSample(db, &sampleB, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 解锁单长度校验（满 64/255 放行，65/256 拒绝）且显式指定 RetestSampleID = sampleA.ID（!= latest sampleB.ID）
+	if err := CreateUnlock(db, &UnlockPermitReq{
+		PlantID: 1, QuotaID: qZh.ID, ReqNo: zh65, RetestSampleID: sampleA.ID,
+		Creator: "解锁申请己", CreatorUserID: 806, Remark: "ok",
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune reqNo should fail")
+	}
+	if err := CreateUnlock(db, &UnlockPermitReq{
+		PlantID: 1, QuotaID: qZh.ID, ReqNo: "ULK-BAD-RMK", RetestSampleID: sampleA.ID,
+		Creator: "解锁申请己", CreatorUserID: 806, Remark: zh256,
+	}, []uint{1}); err == nil {
+		t.Fatal("256-rune unlock remark should fail")
+	}
+	ulk := UnlockPermitReq{
+		PlantID: 1, QuotaID: qZh.ID, ReqNo: strings.Repeat("解", 64), RetestSampleID: sampleA.ID,
+		Creator: "解锁申请己", CreatorUserID: 806, Remark: zh255,
+	}
+	if err := CreateUnlock(db, &ulk, []uint{1}); err != nil {
+		t.Fatalf("64-rune reqNo + 255-rune remark unlock should succeed, got: %v", err)
+	}
+
+	// RejectUnlock 备注超 255 汉字拦截
+	if _, err := RejectUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, zh256, now); err == nil {
+		t.Fatal("256-rune reject remark should fail")
+	}
+
+	// 4. 显式指定 RetestSampleID != latest.ID 时：同 sampleA 采样人（按 UID=804 或按姓名、或 sampleA.SamplerUserID==0）一律拦截！
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "改名审批人", 804, now); err == nil {
+		t.Fatal("ApproveUnlock must reject approver with same UID as explicit retestSample.Sampler")
+	}
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "  复测采样丁  ", 899, now); err == nil {
+		t.Fatal("ApproveUnlock must reject approver with same name as explicit retestSample.Sampler")
+	}
+	_ = db.Model(&DischargeSample{}).Where("id = ?", sampleA.ID).Update("sampler_user_id", 0).Error
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, now); err == nil {
+		t.Fatal("ApproveUnlock must fail-closed when explicit retestSample.SamplerUserID == 0")
+	}
+	_ = db.Model(&DischargeSample{}).Where("id = ?", sampleA.ID).Update("sampler_user_id", 804).Error
+
+	// 同样验证 quota.LastLockerUserID == 0 与 req.CreatorUserID == 0 fail-closed
+	_ = db.Model(&PermitQuota{}).Where("id = ?", qZh.ID).Update("last_locker_user_id", 0).Error
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, now); err == nil {
+		t.Fatal("ApproveUnlock must fail-closed when quota.LastLockerUserID == 0")
+	}
+	_ = db.Model(&PermitQuota{}).Where("id = ?", qZh.ID).Update("last_locker_user_id", 801).Error
+
+	_ = db.Model(&UnlockPermitReq{}).Where("id = ?", ulk.ID).Update("creator_user_id", 0).Error
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, now); err == nil {
+		t.Fatal("ApproveUnlock must fail-closed when req.CreatorUserID == 0")
+	}
+	_ = db.Model(&UnlockPermitReq{}).Where("id = ?", ulk.ID).Update("creator_user_id", 806).Error
+
+	// 5. 排污许可证过期拦截解锁（当审批时刻晚于 ValidUntil 时拒绝核准解锁）
+	expiredApproveAt := futureVu.Add(time.Second)
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, expiredApproveAt); err == nil {
+		t.Fatal("ApproveUnlock must reject unlocking an expired discharge permit")
+	}
+	var stillLocked PermitQuota
+	_ = db.First(&stillLocked, qZh.ID).Error
+	if stillLocked.Status != QuotaStatusLocked {
+		t.Fatalf("expired permit must remain locked, got %s", stillLocked.Status)
+	}
+
+	// 在许可证有效期内由无利益冲突审批人核准解锁 -> 成功恢复正常受控
+	if _, err := ApproveUnlock(db, ulk.ID, []uint{1}, "环保总监庚", 807, now); err != nil {
+		t.Fatalf("valid ApproveUnlock within permit validity should succeed, got: %v", err)
+	}
+	var unlocked PermitQuota
+	_ = db.First(&unlocked, qZh.ID).Error
+	if unlocked.Status != QuotaStatusNormal {
+		t.Fatalf("expected restored status %s, got %s", QuotaStatusNormal, unlocked.Status)
+	}
+
+	// 6. 验证 ApproveUnlock / CreateUnlock 事务内无前置无锁 meta，所有写前 SELECT/COUNT 均携带 FOR UPDATE 当前读
+	lockDB := testDB(t)
+	var mutatingInTx atomic.Bool
+	_ = lockDB.Callback().Create().Before("gorm:create").Register("t84:ed_mark_create", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Update().Before("gorm:update").Register("t84:ed_mark_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			mutatingInTx.Store(true)
+		}
+	})
+	_ = lockDB.Callback().Query().Before("gorm:query").Register("t84:ed_check_for_update", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx || mutatingInTx.Load() {
+			return
+		}
+		c, ok := tx.Statement.Clauses["FOR"]
+		if !ok {
+			t.Errorf("unlocked SELECT/COUNT inside transaction before mutation on table %s", tx.Statement.Table)
+			return
+		}
+		if lk, ok := c.Expression.(clause.Locking); !ok || lk.Strength != "UPDATE" {
+			t.Errorf("expected FOR UPDATE inside transaction on table %s, got %+v", tx.Statement.Table, c.Expression)
+		}
+	})
+
+	lq := seedQuota(t, lockDB, 1, "PM-AST-LOCK", PollutantCOD, 20, 50, futureVu)
+	mutatingInTx.Store(false)
+	lspEx := DischargeSample{
+		PlantID: 1, QuotaID: lq.ID, SampleNo: "SP-AST-EX", FlowM3: 10000, ConcMgL: 80,
+		SampledAt: &tLock, Sampler: "锁排监测甲", SamplerUserID: 801,
+	}
+	if err := CreateSample(lockDB, &lspEx, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	lrc := RectifyOrder{
+		PlantID: 1, QuotaID: lq.ID, OrderNo: "RC-AST-1", RootCause: "原因", ActionPlan: "方案",
+		Creator: "整改发起乙", CreatorUserID: 802,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateRectify(lockDB, &lrc, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := VerifyRectify(lockDB, lrc.ID, []uint{1}, "验收主管丙", 803, now.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	lspPass := DischargeSample{
+		PlantID: 1, QuotaID: lq.ID, SampleNo: "SP-AST-PASS", FlowM3: 10000, ConcMgL: 20,
+		SampledAt: &tRetestA, Sampler: "复测采样丁", SamplerUserID: 804,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateSample(lockDB, &lspPass, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	lulk := UnlockPermitReq{
+		PlantID: 1, QuotaID: lq.ID, ReqNo: "ULK-AST-1", RetestSampleID: lspPass.ID,
+		Creator: "解锁申请己", CreatorUserID: 806,
+	}
+	mutatingInTx.Store(false)
+	if err := CreateUnlock(lockDB, &lulk, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	mutatingInTx.Store(false)
+	if _, err := ApproveUnlock(lockDB, lulk.ID, []uint{1}, "环保总监庚", 807, now); err != nil {
+		t.Fatal(err)
 	}
 }
