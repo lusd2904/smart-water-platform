@@ -33,9 +33,13 @@ func plantQuery(db *gorm.DB, model any, ids []uint) *gorm.DB {
 func clauseLock() clause.Expression { return clause.Locking{Strength: "UPDATE"} }
 
 func hasOpenRed(tx *gorm.DB, plant uint) (bool, error) {
-	var n int64
-	e := tx.Model(&DutyEscalation{}).Where("plant_id = ? AND level = ? AND status = ?", plant, "红牌", "督办中").Count(&n).Error
-	return n > 0, e
+	var rows []DutyEscalation
+	e := plantQuery(tx, &DutyEscalation{}, []uint{plant}).
+		Clauses(clauseLock()).
+		Select("id").
+		Where("plant_id = ? AND level = ? AND status = ?", plant, "红牌", "督办中").
+		Find(&rows).Error
+	return len(rows) > 0, e
 }
 func createHandover(db *gorm.DB, row *ShiftHandover) error {
 	if row.PlantID == 0 || strings.TrimSpace(row.HandoverNo) == "" || strings.TrimSpace(row.HandoverBy) == "" || row.HandoverUserID == 0 || (row.ShiftCode != "早班" && row.ShiftCode != "中班" && row.ShiftCode != "夜班") {
@@ -124,87 +128,113 @@ func createDirective(db *gorm.DB, row *DispatchDirective) error {
 	return db.Create(row).Error
 }
 func acceptDirective(db *gorm.DB, id uint, ids []uint, name string, uid uint) error {
+	name = strings.TrimSpace(name)
 	if name == "" || uid == 0 {
 		return invalid("无法识别签收人")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	var row DispatchDirective
-	if e := plantQuery(db, &DispatchDirective{}, ids).First(&row, id).Error; e != nil {
-		return e
-	}
-	if row.Status != "待签收" {
-		return invalid("指令状态已变化")
-	}
-	if sameActor(uid, row.IssuerUserID, name, row.Issuer) {
-		return invalid("签收人与下达人必须不同")
-	}
-	now := time.Now()
-	r := plantQuery(db, &DispatchDirective{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "待签收").Updates(map[string]any{"acceptor": name, "acceptor_user_id": uid, "accepted_at": now, "status": "执行中"})
-	if r.Error != nil {
-		return r.Error
-	}
-	if r.RowsAffected != 1 {
-		return invalid("指令状态已变化，请刷新后重试")
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		var row DispatchDirective
+		if e := plantQuery(tx, &DispatchDirective{}, ids).Clauses(clauseLock()).First(&row, id).Error; e != nil {
+			return e
+		}
+		if row.Status != "待签收" {
+			return invalid("指令状态已变化")
+		}
+		if sameActor(uid, row.IssuerUserID, name, row.Issuer) {
+			return invalid("签收人与下达人必须不同")
+		}
+		now := time.Now()
+		r := plantQuery(tx, &DispatchDirective{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "待签收").Updates(map[string]any{"acceptor": name, "acceptor_user_id": uid, "accepted_at": now, "status": "执行中"})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != 1 {
+			return invalid("指令状态已变化，请刷新后重试")
+		}
+		return nil
+	})
 }
 func finishDirective(db *gorm.DB, id uint, ids []uint, name string, uid uint) error {
+	name = strings.TrimSpace(name)
 	if name == "" || uid == 0 {
 		return invalid("无法识别执行人")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	var row DispatchDirective
-	if e := plantQuery(db, &DispatchDirective{}, ids).First(&row, id).Error; e != nil {
-		return e
-	}
-	if row.Status != "执行中" {
-		return invalid("指令状态已变化")
-	}
-	if sameActor(uid, row.IssuerUserID, name, row.Issuer) {
-		return invalid("执行核销人与下达人必须不同")
-	}
-	now := time.Now()
-	r := plantQuery(db, &DispatchDirective{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "执行中").Updates(map[string]any{"executor": name, "executor_user_id": uid, "finished_at": now, "status": "已完成"})
-	if r.Error != nil {
-		return r.Error
-	}
-	if r.RowsAffected != 1 {
-		return invalid("指令状态已变化，请刷新后重试")
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		var row DispatchDirective
+		if e := plantQuery(tx, &DispatchDirective{}, ids).Clauses(clauseLock()).First(&row, id).Error; e != nil {
+			return e
+		}
+		if row.Status != "执行中" {
+			return invalid("指令状态已变化")
+		}
+		if sameActor(uid, row.IssuerUserID, name, row.Issuer) {
+			return invalid("执行核销人与下达人必须不同")
+		}
+		now := time.Now()
+		r := plantQuery(tx, &DispatchDirective{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "执行中").Updates(map[string]any{"executor": name, "executor_user_id": uid, "finished_at": now, "status": "已完成"})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != 1 {
+			return invalid("指令状态已变化，请刷新后重试")
+		}
+		return nil
+	})
 }
 func createEscalation(db *gorm.DB, row *DutyEscalation) error {
-	if row.PlantID == 0 || strings.TrimSpace(row.EscalationNo) == "" || strings.TrimSpace(row.Reason) == "" || strings.TrimSpace(row.Creator) == "" || row.CreatorUserID == 0 || (row.Level != "黄牌" && row.Level != "红牌") {
+	row.EscalationNo = strings.TrimSpace(row.EscalationNo)
+	row.Reason = strings.TrimSpace(row.Reason)
+	row.Creator = strings.TrimSpace(row.Creator)
+	if row.PlantID == 0 || row.EscalationNo == "" || row.Reason == "" || row.Creator == "" || row.CreatorUserID == 0 || (row.Level != "黄牌" && row.Level != "红牌") {
 		return invalid("督办信息无效")
 	}
 	row.Status = "督办中"
-	return db.Create(row).Error
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	return db.Transaction(func(tx *gorm.DB) error {
+		if row.DirectiveID > 0 {
+			var dir DispatchDirective
+			if e := plantQuery(tx, &DispatchDirective{}, []uint{row.PlantID}).Clauses(clauseLock()).First(&dir, "id = ? AND plant_id = ?", row.DirectiveID, row.PlantID).Error; e != nil {
+				if errors.Is(e, gorm.ErrRecordNotFound) {
+					return invalid("关联调度指令不存在或不属于当前厂站")
+				}
+				return e
+			}
+		}
+		return tx.Create(row).Error
+	})
 }
 func closeEscalation(db *gorm.DB, id uint, ids []uint, name, conclusion string, uid uint) error {
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(conclusion) == "" || uid == 0 {
+	name = strings.TrimSpace(name)
+	conclusion = strings.TrimSpace(conclusion)
+	if name == "" || conclusion == "" || uid == 0 {
 		return invalid("销号人和处置结论不能为空")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	var row DutyEscalation
-	if e := plantQuery(db, &DutyEscalation{}, ids).First(&row, id).Error; e != nil {
-		return e
-	}
-	if row.Status != "督办中" {
-		return invalid("督办单状态已变化")
-	}
-	if sameActor(uid, row.CreatorUserID, name, row.Creator) {
-		return invalid("销号复核人必须与创建人不同")
-	}
-	now := time.Now()
-	r := plantQuery(db, &DutyEscalation{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "督办中").Updates(map[string]any{"closer": name, "closer_user_id": uid, "conclusion": strings.TrimSpace(conclusion), "closed_at": now, "status": "已销号"})
-	if r.Error != nil {
-		return r.Error
-	}
-	if r.RowsAffected != 1 {
-		return errors.New("督办单状态已变化，请刷新后重试")
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		var row DutyEscalation
+		if e := plantQuery(tx, &DutyEscalation{}, ids).Clauses(clauseLock()).First(&row, id).Error; e != nil {
+			return e
+		}
+		if row.Status != "督办中" {
+			return invalid("督办单状态已变化")
+		}
+		if sameActor(uid, row.CreatorUserID, name, row.Creator) {
+			return invalid("销号复核人必须与创建人不同")
+		}
+		now := time.Now()
+		r := plantQuery(tx, &DutyEscalation{}, ids).Where("id = ? AND plant_id = ? AND status = ?", id, row.PlantID, "督办中").Updates(map[string]any{"closer": name, "closer_user_id": uid, "conclusion": conclusion, "closed_at": now, "status": "已销号"})
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != 1 {
+			return invalid("督办单状态已变化，请刷新后重试")
+		}
+		return nil
+	})
 }

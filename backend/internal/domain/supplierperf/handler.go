@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -146,7 +147,11 @@ func (h *Handler) createVendor(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
-	if strings.TrimSpace(r.VendorCode) == "" || strings.TrimSpace(r.VendorName) == "" || !oneOf(r.Category, "药剂", "设备", "管材", "工程服务") {
+	r.VendorCode = strings.TrimSpace(r.VendorCode)
+	r.VendorName = strings.TrimSpace(r.VendorName)
+	r.Category = strings.TrimSpace(r.Category)
+	r.CreditCode = strings.TrimSpace(r.CreditCode)
+	if r.VendorCode == "" || r.VendorName == "" || !oneOf(r.Category, "药剂", "设备", "管材", "工程服务") {
 		fail(c, invalid("供应商档案信息无效"))
 		return
 	}
@@ -193,7 +198,13 @@ func (h *Handler) createBlacklist(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
-	if r.BannedUntil == nil || future(r.BannedUntil) {
+	r.CaseNo = strings.TrimSpace(r.CaseNo)
+	r.Reason = strings.TrimSpace(r.Reason)
+	if r.VendorID == 0 || r.CaseNo == "" || r.Reason == "" {
+		fail(c, invalid("黑名单案件编号、供应商与不良行为不能为空"))
+		return
+	}
+	if r.BannedUntil == nil || !r.BannedUntil.After(time.Now()) {
 		fail(c, invalid("禁入截止时间无效"))
 		return
 	}
@@ -202,6 +213,7 @@ func (h *Handler) createBlacklist(c *gin.Context) {
 		fail(c, invalid("无法识别当前申请人"))
 		return
 	}
+	ids := h.plantIDs(c)
 	r.ID = 0
 	r.ApplicantUserID = uid
 	r.Applicant = name
@@ -213,13 +225,13 @@ func (h *Handler) createBlacklist(c *gin.Context) {
 	defer writeMu.Unlock()
 	e := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var v VendorProfile
-		if e := httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", h.plantIDs(c)).Clauses(clause.Locking{Strength: "UPDATE"}).First(&v, "id = ? AND plant_id = ?", r.VendorID, r.PlantID).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", ids).Clauses(clause.Locking{Strength: "UPDATE"}).First(&v, "id = ? AND plant_id = ?", r.VendorID, r.PlantID).Error; e != nil {
 			return e
 		}
 		if e := tx.Create(&r).Error; e != nil {
 			return e
 		}
-		res := httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", h.plantIDs(c)).Where("id = ? AND plant_id = ?", r.VendorID, r.PlantID).Update("status", "黑名单冻结")
+		res := httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", ids).Where("id = ? AND plant_id = ?", r.VendorID, r.PlantID).Update("status", "黑名单冻结")
 		if res.Error != nil {
 			return res.Error
 		}
@@ -242,6 +254,11 @@ func parseID(c *gin.Context) (uint, error) {
 	return uint(n), nil
 }
 func (h *Handler) release(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -252,14 +269,14 @@ func (h *Handler) release(c *gin.Context) {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	e = releaseBlacklist(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now())
+	ctx := c.Request.Context()
+	e = releaseBlacklist(h.DB.WithContext(ctx), id, ids, name, uid, time.Now())
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var r VendorBlacklist
-	q, _ := h.query(c, &VendorBlacklist{})
-	e = q.First(&r, id).Error
+	e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&VendorBlacklist{}), "plant_id", ids).First(&r, id).Error
 	if e != nil {
 		fail(c, e)
 		return
@@ -275,7 +292,9 @@ func (h *Handler) createClaim(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
-	if r.ClaimAmountYuan < 0 || strings.TrimSpace(r.ClaimNo) == "" {
+	r.ClaimNo = strings.TrimSpace(r.ClaimNo)
+	r.IssueDesc = strings.TrimSpace(r.IssueDesc)
+	if r.VendorID == 0 || r.ClaimNo == "" || math.IsNaN(r.ClaimAmountYuan) || math.IsInf(r.ClaimAmountYuan, 0) || r.ClaimAmountYuan < 0 {
 		fail(c, invalid("索赔信息无效"))
 		return
 	}
@@ -284,8 +303,9 @@ func (h *Handler) createClaim(c *gin.Context) {
 		fail(c, invalid("无法识别当前提出人"))
 		return
 	}
+	ids := h.plantIDs(c)
 	var v VendorProfile
-	if e := httputil.ApplyPlantScope(h.DB.Model(&VendorProfile{}), "plant_id", h.plantIDs(c)).First(&v, "id = ? AND plant_id = ?", r.VendorID, r.PlantID).Error; e != nil {
+	if e := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&VendorProfile{}), "plant_id", ids).First(&v, "id = ? AND plant_id = ?", r.VendorID, r.PlantID).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -304,6 +324,11 @@ func (h *Handler) createClaim(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) settle(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -320,14 +345,14 @@ func (h *Handler) settle(c *gin.Context) {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	e = settleClaim(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), in.VoucherNo, name, uid, time.Now())
+	ctx := c.Request.Context()
+	e = settleClaim(h.DB.WithContext(ctx), id, ids, in.VoucherNo, name, uid, time.Now())
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var r QualityClaim
-	q, _ := h.query(c, &QualityClaim{})
-	e = q.First(&r, id).Error
+	e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&QualityClaim{}), "plant_id", ids).First(&r, id).Error
 	if e != nil {
 		fail(c, e)
 		return

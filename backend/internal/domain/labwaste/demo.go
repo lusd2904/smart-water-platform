@@ -35,7 +35,15 @@ func PolishDemoData(db *gorm.DB) error {
 			if e := tx.Unscoped().Where("plant_id = ? AND txn_no = ?", p.ID, txnSeed.TxnNo).Attrs(txnSeed).FirstOrCreate(&txn).Error; e != nil {
 				return e
 			}
-			drumSeed := WasteDrum{PlantID: p.ID, DrumCode: "LW-DR-" + code, WasteCode: "HW49", CapacityKg: 100, CurrentKg: []float64{97, 100}[i], FirstFillAt: ptr(now.Add(-30 * 24 * time.Hour)), Status: []string{"暂存中", "满容待转"}[i]}
+			drumSeed := WasteDrum{
+				PlantID:     p.ID,
+				DrumCode:    "LW-DR-" + code,
+				WasteCode:   "HW49",
+				CapacityKg:  100,
+				CurrentKg:   100,
+				FirstFillAt: ptr(now.Add([]time.Duration{-95 * 24 * time.Hour, -30 * 24 * time.Hour}[i])),
+				Status:      []string{"超期待转", "满容待转"}[i],
+			}
 			var drum WasteDrum
 			if e := tx.Unscoped().Where("plant_id = ? AND drum_code = ?", p.ID, drumSeed.DrumCode).Attrs(drumSeed).FirstOrCreate(&drum).Error; e != nil {
 				return e
@@ -44,6 +52,11 @@ func PolishDemoData(db *gorm.DB) error {
 			var manifest WasteManifest
 			if e := tx.Unscoped().Where("plant_id = ? AND manifest_no = ?", p.ID, manifestSeed.ManifestNo).Attrs(manifestSeed).FirstOrCreate(&manifest).Error; e != nil {
 				return e
+			}
+			if (manifest.Status == "待复核" || manifest.Status == "偏差拦截") && drum.Status == "暂存中" {
+				if e := tx.Model(&WasteDrum{}).Where("id = ? AND plant_id = ?", drum.ID, p.ID).Updates(map[string]any{"current_kg": 100, "status": drumSeed.Status}).Error; e != nil {
+					return e
+				}
 			}
 		}
 		return nil

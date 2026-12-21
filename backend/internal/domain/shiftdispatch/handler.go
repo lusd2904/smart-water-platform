@@ -156,24 +156,25 @@ func (h *Handler) createHandover(c *gin.Context) {
 	resp.OK(c, x)
 }
 func (h *Handler) receiveHandover(c *gin.Context) {
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	uid, name := h.actor(c)
-	e = receiveHandover(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid)
+	ctx := c.Request.Context()
+	e = receiveHandover(h.DB.WithContext(ctx), id, ids, name, uid)
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var x ShiftHandover
-	q, _ := h.query(c, &ShiftHandover{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&x, id).Error; e != nil {
+	if e = plantQuery(h.DB.WithContext(ctx), &ShiftHandover{}, ids).First(&x, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -230,28 +231,29 @@ func (h *Handler) createDirective(c *gin.Context) {
 func (h *Handler) acceptDirective(c *gin.Context) { h.directiveAction(c, false) }
 func (h *Handler) finishDirective(c *gin.Context) { h.directiveAction(c, true) }
 func (h *Handler) directiveAction(c *gin.Context, finish bool) {
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	uid, name := h.actor(c)
+	ctx := c.Request.Context()
 	if finish {
-		e = finishDirective(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid)
+		e = finishDirective(h.DB.WithContext(ctx), id, ids, name, uid)
 	} else {
-		e = acceptDirective(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid)
+		e = acceptDirective(h.DB.WithContext(ctx), id, ids, name, uid)
 	}
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var x DispatchDirective
-	q, _ := h.query(c, &DispatchDirective{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&x, id).Error; e != nil {
+	if e = plantQuery(h.DB.WithContext(ctx), &DispatchDirective{}, ids).First(&x, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -279,6 +281,11 @@ func (h *Handler) createEscalation(c *gin.Context) {
 	resp.OK(c, x)
 }
 func (h *Handler) closeEscalation(c *gin.Context) {
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -291,18 +298,14 @@ func (h *Handler) closeEscalation(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	e = closeEscalation(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, body.Conclusion, uid)
+	ctx := c.Request.Context()
+	e = closeEscalation(h.DB.WithContext(ctx), id, ids, name, body.Conclusion, uid)
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var x DutyEscalation
-	q, _ := h.query(c, &DutyEscalation{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&x, id).Error; e != nil {
+	if e = plantQuery(h.DB.WithContext(ctx), &DutyEscalation{}, ids).First(&x, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

@@ -149,6 +149,11 @@ func (h *Handler) createReagent(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) adjustStock(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -160,11 +165,7 @@ func (h *Handler) adjustStock(c *gin.Context) {
 	if !bind(c, &r) {
 		return
 	}
-	if len(h.plantIDs(c)) == 0 {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = adjustStock(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), r.Delta); e != nil {
+	if e = adjustStock(h.DB.WithContext(c.Request.Context()), id, ids, r.Delta); e != nil {
 		fail(c, e)
 		return
 	}
@@ -194,6 +195,11 @@ func (h *Handler) createTxn(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) confirmTxn(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -204,17 +210,14 @@ func (h *Handler) confirmTxn(c *gin.Context) {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	e = confirmTxn(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, time.Now())
+	ctx := c.Request.Context()
+	e = confirmTxn(h.DB.WithContext(ctx), id, ids, name, uid, time.Now())
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var row ReagentTxn
-	q, e := h.query(c, &ReagentTxn{})
-	if e == nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&ReagentTxn{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -230,6 +233,9 @@ func (h *Handler) createDrum(c *gin.Context) {
 		return
 	}
 	r.ID = 0
+	if r.CurrentKg == 0 {
+		r.FirstFillAt = nil
+	}
 	if e := createDrum(h.DB.WithContext(c.Request.Context()), &r); e != nil {
 		fail(c, e)
 		return
@@ -237,6 +243,11 @@ func (h *Handler) createDrum(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) dump(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -248,21 +259,14 @@ func (h *Handler) dump(c *gin.Context) {
 	if !bind(c, &r) {
 		return
 	}
-	if len(h.plantIDs(c)) == 0 {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	e = dumpWaste(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), r.AddKg, time.Now())
+	ctx := c.Request.Context()
+	e = dumpWaste(h.DB.WithContext(ctx), id, ids, r.AddKg, time.Now())
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var row WasteDrum
-	q, e := h.query(c, &WasteDrum{})
-	if e == nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&WasteDrum{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -278,6 +282,7 @@ func (h *Handler) createManifest(c *gin.Context) {
 		return
 	}
 	r.ID = 0
+	r.ReviewNote = ""
 	r.CreatorUserID, r.Creator = h.actor(c)
 	if r.Creator == "" {
 		fail(c, invalid("无法识别当前联单创建人"))
@@ -290,6 +295,11 @@ func (h *Handler) createManifest(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) closeManifest(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -306,17 +316,14 @@ func (h *Handler) closeManifest(c *gin.Context) {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	e = closeManifest(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, r.ReviewNote, time.Now())
+	ctx := c.Request.Context()
+	e = closeManifest(h.DB.WithContext(ctx), id, ids, name, uid, r.ReviewNote, time.Now())
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var row WasteManifest
-	q, e := h.query(c, &WasteManifest{})
-	if e == nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&WasteManifest{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

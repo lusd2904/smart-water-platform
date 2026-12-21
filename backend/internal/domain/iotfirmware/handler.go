@@ -152,6 +152,11 @@ func (h *Handler) createPackage(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) reviewPackage(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		fail(c, e)
@@ -162,17 +167,13 @@ func (h *Handler) reviewPackage(c *gin.Context) {
 		fail(c, invalid("无法识别当前审核人"))
 		return
 	}
-	if e = ReviewPackage(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid); e != nil {
+	ctx := c.Request.Context()
+	if e = ReviewPackage(h.DB.WithContext(ctx), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
 	var r FirmwarePackage
-	q, _ := h.query(c, &FirmwarePackage{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&FirmwarePackage{}), "plant_id", ids).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -200,21 +201,22 @@ func (h *Handler) createRollout(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) expand(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
+	ctx := c.Request.Context()
 	if e == nil {
-		e = ExpandRollout(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c))
+		e = ExpandRollout(h.DB.WithContext(ctx), id, ids)
 	}
 	if e != nil {
 		fail(c, e)
 		return
 	}
 	var r OtaRollout
-	q, _ := h.query(c, &OtaRollout{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&OtaRollout{}), "plant_id", ids).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -260,13 +262,19 @@ func (h *Handler) createRollback(c *gin.Context) {
 	resp.OK(c, r)
 }
 func (h *Handler) approveRollback(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := parseID(c)
+	ctx := c.Request.Context()
 	if e == nil {
 		uid, name := h.actor(c)
 		if name == "" {
 			e = invalid("无法识别当前审批人")
 		} else {
-			e = ApproveRollback(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid)
+			e = ApproveRollback(h.DB.WithContext(ctx), id, ids, name, uid)
 		}
 	}
 	if e != nil {
@@ -274,12 +282,7 @@ func (h *Handler) approveRollback(c *gin.Context) {
 		return
 	}
 	var r FirmwareRollback
-	q, _ := h.query(c, &FirmwareRollback{})
-	if q == nil {
-		fail(c, requestError{403, "无权访问该厂站数据"})
-		return
-	}
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(ctx).Model(&FirmwareRollback{}), "plant_id", ids).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

@@ -1,12 +1,16 @@
 package labwaste
 
 import (
+	"bytes"
+	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
 	"sync"
 	"testing"
 	"time"
@@ -183,6 +187,120 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		db.Model(m).Count(&n)
 		if n != 2 {
 			t.Fatalf("non-idempotent table %T count=%d", m, n)
+		}
+	}
+	var p1Drum WasteDrum
+	if e := db.Where("plant_id = ?", 1).First(&p1Drum).Error; e != nil {
+		t.Fatal(e)
+	}
+	if p1Drum.Status != "超期待转" && p1Drum.Status != "满容待转" {
+		t.Fatalf("plant 1 demo drum status inconsistent with manifest: %s", p1Drum.Status)
+	}
+	var p1Manifest WasteManifest
+	if e := db.Where("plant_id = ?", 1).First(&p1Manifest).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := closeManifest(db, p1Manifest.ID, []uint{1}, "复核主管", 999, "抽检复核一致", time.Now()); e != nil {
+		t.Fatalf("plant 1 demo manifest should close cleanly: %v", e)
+	}
+}
+
+func TestAuditEmptyDrumForgedFillFreezeCommitAndPutScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if e := db.AutoMigrate(&model.User{}); e != nil {
+		t.Fatal(e)
+	}
+	_ = db.Create(&model.User{Base: model.Base{ID: 301}, Username: "labuser", Name: "危废员"}).Error
+
+	// 1) adjustStock 事务内发现刚过期试剂时，落库 "过期冻结" 必须提交而非随错误回滚
+	past := time.Now().Add(-2 * time.Hour)
+	staleInStock := LabReagent{PlantID: 1, ReagentCode: "R-STALE", Name: "刚过期仍在库试剂", Category: "剧毒", StockGram: 50, Unit: "g", ExpiryDate: &past, Status: "在库"}
+	if e := db.Create(&staleInStock).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := adjustStock(db, staleInStock.ID, []uint{1}, 10); e == nil {
+		t.Fatal("expired reagent adjustStock must return error")
+	}
+	var reloadedReagent LabReagent
+	if e := db.First(&reloadedReagent, staleInStock.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if reloadedReagent.Status != "过期冻结" || reloadedReagent.StockGram != 50 {
+		t.Fatalf("expected committed 过期冻结 with stock=50, got %+v", reloadedReagent)
+	}
+
+	// 2) HTTP POST /drums 空桶伪造 90 天前 firstFillAt 必须强制清空为 nil；POST /manifests 清空 reviewNote
+	var curScope *mw.Scope
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		if curScope != nil {
+			c.Set("sw.scope", curScope)
+		}
+		c.Next()
+	})
+	Register(router.Group("/api/biz/t75-lab-waste"), db)
+
+	doReq := func(method, path string, payload any) *httptest.ResponseRecorder {
+		var raw []byte
+		if payload != nil {
+			raw, _ = json.Marshal(payload)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	curScope = &mw.Scope{UserID: 301, Role: "operator", PlantIDs: []uint{1}}
+	forgedOld := time.Now().Add(-120 * 24 * time.Hour)
+	rec := doReq(http.MethodPost, "/api/biz/t75-lab-waste/drums", map[string]any{
+		"plantId": 1, "drumCode": "DR-EMPTY-FORGE", "wasteCode": "HW49", "capacityKg": 100, "currentKg": 0, "firstFillAt": forgedOld,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /drums failed %d: %s", rec.Code, rec.Body.String())
+	}
+	var emptyDrum WasteDrum
+	if e := db.Where("drum_code = ?", "DR-EMPTY-FORGE").First(&emptyDrum).Error; e != nil {
+		t.Fatal(e)
+	}
+	if emptyDrum.FirstFillAt != nil || emptyDrum.Status != "暂存中" {
+		t.Fatalf("0kg drum must clear FirstFillAt and remain 暂存中, got %+v", emptyDrum)
+	}
+	if rec = doReq(http.MethodPost, "/api/biz/t75-lab-waste/manifests", map[string]any{
+		"plantId": 1, "drumId": emptyDrum.ID, "manifestNo": "MF-BYPASS", "carrier": "转运商", "outWeightKg": 10, "recvWeightKg": 10,
+	}); rec.Code == http.StatusOK {
+		t.Fatal("empty drum should not pass manifest gate")
+	}
+
+	fullDrum := WasteDrum{PlantID: 1, DrumCode: "DR-FULL-NOTE", WasteCode: "HW49", CapacityKg: 50, CurrentKg: 50, Status: "满容待转"}
+	_ = db.Create(&fullDrum).Error
+	rec = doReq(http.MethodPost, "/api/biz/t75-lab-waste/manifests", map[string]any{
+		"plantId": 1, "drumId": fullDrum.ID, "manifestNo": "MF-NOTE-CLEAN", "carrier": "转运商", "outWeightKg": 50, "recvWeightKg": 49, "reviewNote": "伪造备注",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /manifests failed %d: %s", rec.Code, rec.Body.String())
+	}
+	var createdManifest WasteManifest
+	_ = db.Where("manifest_no = ?", "MF-NOTE-CLEAN").First(&createdManifest).Error
+	if createdManifest.ReviewNote != "" {
+		t.Fatalf("expected empty ReviewNote on POST /manifests, got %q", createdManifest.ReviewNote)
+	}
+
+	// 3) 非 admin 空范围调用所有 PUT / dump 写接口严格返回 403
+	curScope = &mw.Scope{UserID: 301, Role: "operator", PlantIDs: nil}
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodPut, "/api/biz/t75-lab-waste/reagents/1/stock"},
+		{http.MethodPut, "/api/biz/t75-lab-waste/reagent-txns/1/confirm"},
+		{http.MethodPut, "/api/biz/t75-lab-waste/manifests/1/close"},
+		{http.MethodPost, "/api/biz/t75-lab-waste/drums/1/dump"},
+	} {
+		r := doReq(tc.method, tc.path, map[string]any{"delta": 1, "addKg": 1, "reviewNote": "x"})
+		if r.Code != http.StatusForbidden {
+			t.Fatalf("%s %s expected 403 for empty scope, got %d: %s", tc.method, tc.path, r.Code, r.Body.String())
 		}
 	}
 }

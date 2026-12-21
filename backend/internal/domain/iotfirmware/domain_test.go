@@ -166,3 +166,63 @@ func TestHTTPPlantScopeFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditDuplicateRollbackValidationAndPutScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	p := usable(db, 1)
+	if CreateRollout(db, &OtaRollout{PlantID: 1, PackageID: p.ID, RolloutNo: "NEG-DEV", GrayPct: 10, TotalDevices: -1}) == nil {
+		t.Fatal("negative totalDevices accepted")
+	}
+	r := OtaRollout{PlantID: 1, PackageID: p.ID, RolloutNo: "RUN-DUP-RB", GrayPct: 10, TotalDevices: 10}
+	if e := CreateRollout(db, &r); e != nil {
+		t.Fatal(e)
+	}
+	if CreateRollback(db, &FirmwareRollback{PlantID: 1, RolloutID: r.ID, RollbackNo: "   ", Reason: "故障"}) == nil {
+		t.Fatal("whitespace rollbackNo accepted")
+	}
+	if CreateRollback(db, &FirmwareRollback{PlantID: 1, RolloutID: r.ID, RollbackNo: "RB-NO-REASON", Reason: "   "}) == nil {
+		t.Fatal("whitespace rollback reason accepted")
+	}
+
+	b1 := FirmwareRollback{PlantID: 1, RolloutID: r.ID, RollbackNo: "RB-DUP-1", Reason: "灰度异常一", Applicant: "Alice", ApplicantUserID: 11}
+	b2 := FirmwareRollback{PlantID: 1, RolloutID: r.ID, RollbackNo: "RB-DUP-2", Reason: "灰度异常二", Applicant: "Alice", ApplicantUserID: 11}
+	if e := CreateRollback(db, &b1); e != nil {
+		t.Fatal(e)
+	}
+	if e := CreateRollback(db, &b2); e != nil {
+		t.Fatal(e)
+	}
+	if e := ApproveRollback(db, b1.ID, []uint{1}, "Bob", 12); e != nil {
+		t.Fatal(e)
+	}
+	if e := ApproveRollback(db, b2.ID, []uint{1}, "Bob", 12); e == nil {
+		t.Fatal("duplicate rollback on already rolled-back rollout must be rejected")
+	}
+	if CreateRollback(db, &FirmwareRollback{PlantID: 1, RolloutID: r.ID, RollbackNo: "RB-DUP-3", Reason: "重复发起"}) == nil {
+		t.Fatal("rollback creation on rolled-back rollout must be rejected")
+	}
+	if CreateRollout(db, &OtaRollout{PlantID: 1, PackageID: p.ID, RolloutNo: "LOCKED-PKG-RUN", GrayPct: 10}) == nil {
+		t.Fatal("locked package must reject new rollout")
+	}
+
+	// 非 admin 空范围调用所有 PUT 处理器严格返回 403
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 99, Role: "operator", PlantIDs: nil})
+		c.Next()
+	})
+	Register(router.Group("/api/biz/t75-iot-firmware"), db)
+	for _, path := range []string{
+		"/api/biz/t75-iot-firmware/packages/1/review",
+		"/api/biz/t75-iot-firmware/rollouts/1/expand",
+		"/api/biz/t75-iot-firmware/rollbacks/1/approve",
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, path, nil)
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("PUT %s expected 403 for empty scope, got %d: %s", path, w.Code, w.Body.String())
+		}
+	}
+}

@@ -1,7 +1,6 @@
 package supplierperf
 
 import (
-	"errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"math"
@@ -26,6 +25,11 @@ func sameActor(id, other uint, name, otherName string) bool {
 	return (id > 0 && other > 0 && id == other) || (strings.TrimSpace(name) != "" && strings.TrimSpace(otherName) != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(otherName)))
 }
 func createEval(db *gorm.DB, row *QuarterlyEval) error {
+	row.EvalNo = strings.TrimSpace(row.EvalNo)
+	row.Quarter = strings.TrimSpace(row.Quarter)
+	if row.PlantID == 0 || row.VendorID == 0 || row.EvalNo == "" || row.Quarter == "" {
+		return invalid("评定单号、季度与供应商不能为空")
+	}
 	for _, v := range []float64{row.QualityScore, row.DeliveryScore, row.ServiceScore} {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
 			return invalid("履约得分必须在 0 到 100 之间")
@@ -69,7 +73,7 @@ func createEval(db *gorm.DB, row *QuarterlyEval) error {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			return errors.New("供应商评分更新冲突")
+			return invalid("供应商评分更新冲突")
 		}
 		return nil
 	})
@@ -92,6 +96,10 @@ func releaseBlacklist(db *gorm.DB, id uint, plantIDs []uint, reviewer string, re
 		if sameActor(reviewerID, r.ApplicantUserID, reviewer, r.Applicant) {
 			return invalid("复核人与申请人必须为不同人员")
 		}
+		var v VendorProfile
+		if e := httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", plantIDs).Clauses(clause.Locking{Strength: "UPDATE"}).First(&v, "id = ? AND plant_id = ?", r.VendorID, r.PlantID).Error; e != nil {
+			return e
+		}
 		res := httputil.ApplyPlantScope(tx.Model(&VendorBlacklist{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", id, r.PlantID, "冻结中").Updates(map[string]any{"status": "已解除", "reviewer": reviewer, "reviewer_user_id": reviewerID, "released_at": now})
 		if res.Error != nil {
 			return res.Error
@@ -99,12 +107,22 @@ func releaseBlacklist(db *gorm.DB, id uint, plantIDs []uint, reviewer string, re
 		if res.RowsAffected != 1 {
 			return invalid("黑名单状态已变化")
 		}
-		res = httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", r.VendorID, r.PlantID, "黑名单冻结").Update("status", "观察降级")
-		if res.Error != nil {
-			return res.Error
+		var remaining []VendorBlacklist
+		if e := httputil.ApplyPlantScope(tx.Model(&VendorBlacklist{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").
+			Where("plant_id = ? AND vendor_id = ? AND status = ? AND id <> ?", r.PlantID, r.VendorID, "冻结中", r.ID).
+			Find(&remaining).Error; e != nil {
+			return e
 		}
-		if res.RowsAffected != 1 {
-			return invalid("供应商状态已变化")
+		if len(remaining) == 0 {
+			res = httputil.ApplyPlantScope(tx.Model(&VendorProfile{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", r.VendorID, r.PlantID, "黑名单冻结").Update("status", "观察降级")
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return invalid("供应商状态已变化")
+			}
 		}
 		return nil
 	})

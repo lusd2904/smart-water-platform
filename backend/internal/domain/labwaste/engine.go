@@ -1,7 +1,6 @@
 package labwaste
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -54,15 +53,20 @@ func adjustStock(db *gorm.DB, id uint, plantIDs []uint, delta float64) error {
 	if !finite(delta) || delta == 0 {
 		return invalid("库存调整量无效")
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	var blocked error
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var r LabReagent
 		if e := httputil.ApplyPlantScope(tx.Model(&LabReagent{}), "plant_id", plantIDs).Clauses(clause.Locking{Strength: "UPDATE"}).First(&r, "id = ?", id).Error; e != nil {
 			return e
 		}
-		if reagentState(&r, time.Now()) == "过期冻结" {
-			r.Status = "过期冻结"
-			_ = tx.Model(&r).Update("status", r.Status).Error
-			return invalid("过期冻结试剂禁止补库或盘点")
+		if r.Status == "过期冻结" || reagentState(&r, time.Now()) == "过期冻结" {
+			blocked = invalid("过期冻结试剂禁止补库或盘点")
+			if r.Status != "过期冻结" {
+				return httputil.ApplyPlantScope(tx.Model(&LabReagent{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ?", r.ID, r.PlantID).Update("status", "过期冻结").Error
+			}
+			return nil
 		}
 		n := r.StockGram + delta
 		if n < 0 {
@@ -72,7 +76,7 @@ func adjustStock(db *gorm.DB, id uint, plantIDs []uint, delta float64) error {
 		if n == 0 {
 			status = "耗尽"
 		}
-		res := httputil.ApplyPlantScope(tx.Model(&LabReagent{}), "plant_id", plantIDs).Where("id = ? AND status <> ?", id, "过期冻结").Updates(map[string]any{"stock_gram": n, "status": status})
+		res := httputil.ApplyPlantScope(tx.Model(&LabReagent{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status <> ?", id, r.PlantID, "过期冻结").Updates(map[string]any{"stock_gram": n, "status": status})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -81,6 +85,10 @@ func adjustStock(db *gorm.DB, id uint, plantIDs []uint, delta float64) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return blocked
 }
 func createTxn(db *gorm.DB, row *ReagentTxn) error {
 	if row.PlantID == 0 || row.ReagentID == 0 || strings.TrimSpace(row.TxnNo) == "" || (row.TxnType != "领用" && row.TxnType != "归还") || !finite(row.QtyGram) || row.QtyGram <= 0 || strings.TrimSpace(row.Purpose) == "" {
@@ -184,10 +192,14 @@ func updateDrumState(d *WasteDrum, now time.Time) {
 	}
 }
 func createDrum(db *gorm.DB, d *WasteDrum) error {
-	if d.PlantID == 0 || strings.TrimSpace(d.DrumCode) == "" || strings.TrimSpace(d.WasteCode) == "" || !finite(d.CapacityKg) || !finite(d.CurrentKg) || d.CapacityKg <= 0 || d.CurrentKg < 0 || d.CurrentKg > d.CapacityKg {
+	d.DrumCode = strings.TrimSpace(d.DrumCode)
+	d.WasteCode = strings.TrimSpace(d.WasteCode)
+	if d.PlantID == 0 || d.DrumCode == "" || d.WasteCode == "" || !finite(d.CapacityKg) || !finite(d.CurrentKg) || d.CapacityKg <= 0 || d.CurrentKg < 0 || d.CurrentKg > d.CapacityKg {
 		return invalid("危废桶信息无效")
 	}
-	if d.CurrentKg > 0 {
+	if d.CurrentKg == 0 {
+		d.FirstFillAt = nil
+	} else {
 		n := time.Now()
 		d.FirstFillAt = &n
 	}
@@ -243,7 +255,9 @@ func dumpWaste(db *gorm.DB, id uint, plantIDs []uint, add float64, at time.Time)
 	return blocked
 }
 func createManifest(db *gorm.DB, m *WasteManifest) error {
-	if m.PlantID == 0 || m.DrumID == 0 || strings.TrimSpace(m.ManifestNo) == "" || strings.TrimSpace(m.Carrier) == "" || !finite(m.OutWeightKg) || !finite(m.RecvWeightKg) || m.OutWeightKg <= 0 || m.RecvWeightKg < 0 {
+	m.ManifestNo = strings.TrimSpace(m.ManifestNo)
+	m.Carrier = strings.TrimSpace(m.Carrier)
+	if m.PlantID == 0 || m.DrumID == 0 || m.ManifestNo == "" || m.Carrier == "" || !finite(m.OutWeightKg) || !finite(m.RecvWeightKg) || m.OutWeightKg <= 0 || m.RecvWeightKg < 0 {
 		return invalid("转移联单信息无效")
 	}
 	if m.RecvWeightKg > m.OutWeightKg*2 {
@@ -256,12 +270,13 @@ func createManifest(db *gorm.DB, m *WasteManifest) error {
 	}
 	m.Reviewer = ""
 	m.ReviewerUserID = 0
+	m.ReviewNote = ""
 	m.ClosedAt = nil
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
 		var d WasteDrum
-		if e := httputil.ApplyPlantScope(tx.Model(&WasteDrum{}), "plant_id", []uint{m.PlantID}).Clauses(clause.Locking{Strength: "UPDATE"}).First(&d, "id = ?", m.DrumID).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Model(&WasteDrum{}), "plant_id", []uint{m.PlantID}).Clauses(clause.Locking{Strength: "UPDATE"}).First(&d, "id = ? AND plant_id = ?", m.DrumID, m.PlantID).Error; e != nil {
 			return e
 		}
 		if d.Status != "满容待转" && d.Status != "超期待转" {
@@ -299,7 +314,7 @@ func closeManifest(db *gorm.DB, id uint, plantIDs []uint, reviewer string, actor
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			return errors.New("联单状态已变化")
+			return invalid("联单状态已变化")
 		}
 		res = httputil.ApplyPlantScope(tx.Model(&WasteDrum{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status IN ?", d.ID, m.PlantID, []string{"满容待转", "超期待转"}).Update("status", "已转出")
 		if res.Error != nil {
