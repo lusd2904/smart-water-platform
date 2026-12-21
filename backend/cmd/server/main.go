@@ -35,6 +35,7 @@ import (
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/envdrill"
 	"swplatform/internal/domain/esgcarbon"
+	"swplatform/internal/domain/fixedasset"
 	"swplatform/internal/domain/floodreservoir"
 	"swplatform/internal/domain/groundwater"
 	"swplatform/internal/domain/groupfinance"
@@ -47,6 +48,7 @@ import (
 	"swplatform/internal/domain/indsewage"
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/meterverify"
+	"swplatform/internal/domain/occhealth"
 	"swplatform/internal/domain/odorcontrol"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
@@ -55,8 +57,10 @@ import (
 	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
+	"swplatform/internal/domain/rainstorage"
 	"swplatform/internal/domain/rdinnov"
 	"swplatform/internal/domain/reclaimnet"
+	"swplatform/internal/domain/riversand"
 	"swplatform/internal/domain/ruralrevital"
 	"swplatform/internal/domain/ruralsewage"
 	"swplatform/internal/domain/ruralwq"
@@ -210,6 +214,7 @@ func main() {
 		{"energymgt", energymgt.EnsureSchema},
 		{"envdrill", envdrill.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
+		{"fixedasset", fixedasset.EnsureSchema},
 		{"floodreservoir", floodreservoir.EnsureSchema},
 		{"groupfinance", groupfinance.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
@@ -222,6 +227,7 @@ func main() {
 		{"indsewage", indsewage.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
 		{"meterverify", meterverify.EnsureSchema},
+		{"occhealth", occhealth.EnsureSchema},
 		{"odorcontrol", odorcontrol.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
@@ -230,8 +236,10 @@ func main() {
 		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
+		{"rainstorage", rainstorage.EnsureSchema},
 		{"rdinnov", rdinnov.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
+		{"riversand", riversand.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
 		{"ruralsewage", ruralsewage.EnsureSchema},
 		{"ruralwq", ruralwq.EnsureSchema},
@@ -456,6 +464,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T72水厂关键机电备件安全库存与以旧换新核销", spareparts.PolishDemoData},
 		{"T72农村农污设施巡检出水核验与托管绩效扣款", ruralsewage.PolishDemoData},
 		{"T72集团涉水合同法务红线审查用印双签与违约追责", contractlaw.PolishDemoData},
+		{"T73河湖采砂许可禁采与涉河岸线洪评管控", riversand.PolishDemoData},
+		{"T73雨水调蓄池初雨截流与汛前腾空管控", rainstorage.PolishDemoData},
+		{"T73水务职业健康危害监测与PPE管控", occhealth.PolishDemoData},
+		{"T73集团固定资产卡片调拨与报废核销", fixedasset.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

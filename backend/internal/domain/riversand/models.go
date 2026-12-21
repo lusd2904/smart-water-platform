@@ -9,7 +9,7 @@ type SandPermit struct {
 	model.Base
 	PlantID      uint       `gorm:"index" json:"plantId"`
 	Station      string     `json:"station"`
-	PermitNo     string     `gorm:"uniqueIndex" json:"permitNo"`
+	PermitNo     string     `gorm:"size:64;uniqueIndex" json:"permitNo"`
 	RiverSection string     `json:"riverSection"`
 	VesselNo     string     `json:"vesselNo"`
 	ApprovedM3   float64    `json:"approvedM3"`
@@ -19,7 +19,7 @@ type SandPermit struct {
 	ClosedStart  string     `json:"closedStart"`
 	ClosedEnd    string     `json:"closedEnd"`
 	Closed       bool       `json:"closed"`
-	Status       string     `json:"status"`
+	Status       string     `gorm:"size:24;index" json:"status"`
 }
 
 func (SandPermit) TableName() string { return "t73_rs_sand_permits" }
@@ -28,11 +28,11 @@ type TransportManifest struct {
 	model.Base
 	PlantID        uint       `gorm:"index" json:"plantId"`
 	PermitID       uint       `gorm:"index" json:"permitId"`
-	ManifestNo     string     `gorm:"uniqueIndex" json:"manifestNo"`
+	ManifestNo     string     `gorm:"size:64;uniqueIndex" json:"manifestNo"`
 	VolumeM3       float64    `json:"volumeM3"`
 	Carrier        string     `json:"carrier"`
 	Destination    string     `json:"destination"`
-	Status         string     `json:"status"`
+	Status         string     `gorm:"size:24;index" json:"status"`
 	Issuer         string     `json:"issuer"`
 	IssuerUserID   uint       `json:"issuerUserId"`
 	Verifier       string     `json:"verifier"`
@@ -45,7 +45,7 @@ func (TransportManifest) TableName() string { return "t73_rs_transport_manifests
 type ShorelineProject struct {
 	model.Base
 	PlantID          uint       `gorm:"index" json:"plantId"`
-	ProjectNo        string     `gorm:"uniqueIndex" json:"projectNo"`
+	ProjectNo        string     `gorm:"size:64;uniqueIndex" json:"projectNo"`
 	ProjectName      string     `json:"projectName"`
 	RiverSection     string     `json:"riverSection"`
 	ShorelineMeters  float64    `json:"shorelineMeters"`
@@ -55,7 +55,7 @@ type ShorelineProject struct {
 	ReviewerUserID   uint       `json:"reviewerUserId"`
 	Approver         string     `json:"approver"`
 	ApproverUserID   uint       `json:"approverUserId"`
-	Status           string     `json:"status"`
+	Status           string     `gorm:"size:24;index" json:"status"`
 	ApprovedAt       *time.Time `json:"approvedAt"`
 }
 
@@ -64,7 +64,7 @@ func (ShorelineProject) TableName() string { return "t73_rs_shoreline_projects" 
 type PatrolSeizure struct {
 	model.Base
 	PlantID        uint       `gorm:"index" json:"plantId"`
-	CaseNo         string     `gorm:"uniqueIndex" json:"caseNo"`
+	CaseNo         string     `gorm:"size:64;uniqueIndex" json:"caseNo"`
 	Vessel         string     `json:"vessel"`
 	Party          string     `json:"party"`
 	RiverLocation  string     `json:"riverLocation"`
@@ -75,7 +75,7 @@ type PatrolSeizure struct {
 	OfficerUserID  uint       `json:"officerUserId"`
 	Reviewer       string     `json:"reviewer"`
 	ReviewerUserID uint       `json:"reviewerUserId"`
-	Status         string     `json:"status"`
+	Status         string     `gorm:"size:24;index" json:"status"`
 	ClosedAt       *time.Time `json:"closedAt"`
 }
 
