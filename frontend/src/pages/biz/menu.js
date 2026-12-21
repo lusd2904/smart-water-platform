@@ -143,8 +143,9 @@ export const BIZ_MENUS = [
       s('ai-collab', 'RAG 切片与 AI 审签协同', { page: lazy(() => import('./AiKnowledgeCollab')) }),
       s('ai-report', 'AI 智能报表'),
       s('ai-page', 'AI 页面生成')] },
-  { code: 'system', name: '系统管理', icon: 'settings', pic: 'gear', section: 'platform', desc: '用户、角色权限、安全审计',
-    subs: [s('users', '用户管理'), s('roles', '角色权限'), s('audit', '安全审计')] },
+  { code: 'system', name: '系统管理', icon: 'settings', pic: 'gear', section: 'platform', desc: '用户、角色权限、安全审计、微服务拓扑',
+    subs: [s('users', '用户管理'), s('roles', '角色权限'), s('audit', '安全审计'),
+      s('microservices', '微服务拓扑', { page: lazy(() => import('./MicroservicesTopology')) })] },
 ]
 
 export const bizMenu = code => BIZ_MENUS.find(m => m.code === code)

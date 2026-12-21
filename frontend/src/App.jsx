@@ -13,6 +13,7 @@ import { legacyTo } from './pages/biz/menu'
 const BizApp = lazy(() => import('./pages/biz/BizApp'))
 const MobileApp = lazy(() => import('./pages/mobile/MobileApp'))
 const OpenApp = lazy(() => import('./pages/open/OpenApp'))
+const SectorWorkspaceShell = lazy(() => import('./pages/biz/SectorWorkspaceShell'))
 
 function Biz() {
   const { nav1, nav2 } = useParams()
@@ -59,6 +60,8 @@ export default function App() {
   const { pathname } = useLocation()
   return <Suspense fallback={null}><Routes>
     <Route path="/biz/*" element={<Authed><ErrorBoundary variant="light" scopeName="业务系统" resetKeys={[pathname]}><BizApp /></ErrorBoundary></Authed>} />
+    <Route path="/sys" element={<Navigate to="/sys/supply" replace />} />
+    <Route path="/sys/:sector/*" element={<Authed><ErrorBoundary variant="light" scopeName="独立业务子系统" resetKeys={[pathname]}><SectorWorkspaceShell /></ErrorBoundary></Authed>} />
     <Route path="/m/*" element={<Authed><ErrorBoundary variant="light" scopeName="移动外勤端" resetKeys={[pathname]}><MobileApp /></ErrorBoundary></Authed>} />
     <Route path="/open/*" element={<ErrorBoundary variant="light" scopeName="公众服务门户" resetKeys={[pathname]}><OpenApp /></ErrorBoundary>} />
     <Route path="*" element={<Screen />} />
