@@ -1,9 +1,11 @@
 package hydromodel
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,9 +40,11 @@ func (h *Handler) RegisterHydro(g *gin.RouterGroup) {
 	g.POST("/xaj-scenarios/:id/evacuation-basis", h.evacuationBasis)
 	g.GET("/water-quotas", h.listQuotas)
 	g.POST("/water-quotas", h.createQuota)
+	g.POST("/water-quotas/:id/meter", h.recordMeter)
 	g.POST("/tax-assessments", h.assessTax)
 	g.GET("/tax-assessments", h.listTax)
 	g.POST("/water-trades", h.createTrade)
+	g.GET("/water-trades", h.listTrades)
 	g.POST("/water-trades/:id/approve", h.approveTrade)
 	g.GET("/termite-hazards", h.listTermite)
 	g.POST("/termite-hazards", h.createTermite)
@@ -58,12 +62,27 @@ func (h *Handler) RegisterRural(g *gin.RouterGroup) {
 	g.POST("/reuse-batches", h.createReuse)
 	g.POST("/reuse-batches/:id/close", h.closeReuse)
 }
-func scoped[T any](h *Handler, c *gin.Context, model any, rows *[]T) {
-	httputil.ApplyPlantScope(h.DB.Model(model), "plant_id", plantIDs(c)).Order("id desc").Limit(200).Find(rows)
+func scoped[T any](h *Handler, c *gin.Context, model any, rows *[]T) bool {
+	ids := plantIDs(c)
+	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
+		id, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || id == 0 || !httputil.ContainsPlant(ids, uint(id)) {
+			resp.Fail(c, http.StatusForbidden, "厂站参数无效或超出数据权限范围")
+			return false
+		}
+		ids = []uint{uint(id)}
+	}
+	if err := httputil.ApplyPlantScope(h.DB.Model(model), "plant_id", ids).Order("id desc").Limit(200).Find(rows).Error; err != nil {
+		resp.Fail(c, http.StatusInternalServerError, "读取业务记录失败")
+		return false
+	}
+	return true
 }
 func (h *Handler) listThree(c *gin.Context) {
 	var r []ThreeLineRun
-	scoped(h, c, &ThreeLineRun{}, &r)
+	if !scoped(h, c, &ThreeLineRun{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createThree(c *gin.Context) {
@@ -105,7 +124,9 @@ func (h *Handler) publishThree(c *gin.Context) {
 }
 func (h *Handler) listXAJ(c *gin.Context) {
 	var r []XAJScenario
-	scoped(h, c, &XAJScenario{}, &r)
+	if !scoped(h, c, &XAJScenario{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createXAJ(c *gin.Context) {
@@ -166,7 +187,9 @@ func (h *Handler) evacuationBasis(c *gin.Context) {
 }
 func (h *Handler) listQuotas(c *gin.Context) {
 	var r []WaterQuota
-	scoped(h, c, &WaterQuota{}, &r)
+	if !scoped(h, c, &WaterQuota{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createQuota(c *gin.Context) {
@@ -190,7 +213,9 @@ func (h *Handler) createQuota(c *gin.Context) {
 }
 func (h *Handler) listTax(c *gin.Context) {
 	var r []WaterTaxAssessment
-	scoped(h, c, &WaterTaxAssessment{}, &r)
+	if !scoped(h, c, &WaterTaxAssessment{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) assessTax(c *gin.Context) {
@@ -220,6 +245,19 @@ func (h *Handler) createTrade(c *gin.Context) {
 		fail(c, errors.New("交易参数无效"))
 		return
 	}
+	var from, to WaterQuota
+	if err := httputil.ApplyPlantScope(h.DB, "plant_id", plantIDs(c)).First(&from, r.FromQuotaID).Error; err != nil {
+		fail(c, errors.New("转让额度不存在或厂站越权"))
+		return
+	}
+	if err := httputil.ApplyPlantScope(h.DB, "plant_id", plantIDs(c)).First(&to, r.ToQuotaID).Error; err != nil {
+		fail(c, errors.New("受让额度不存在或厂站越权"))
+		return
+	}
+	if from.ID == to.ID || from.PlantID != r.PlantID || to.PlantID != r.PlantID {
+		fail(c, errors.New("转让额度与受让额度须不同且属于同一授权厂站"))
+		return
+	}
 	r.Status = "pending"
 	r.Approved = false
 	if err := h.DB.Create(&r).Error; err != nil {
@@ -227,6 +265,35 @@ func (h *Handler) createTrade(c *gin.Context) {
 		return
 	}
 	resp.OK(c, r)
+}
+func (h *Handler) listTrades(c *gin.Context) {
+	var r []WaterTrade
+	if !scoped(h, c, &WaterTrade{}, &r) {
+		return
+	}
+	resp.OK(c, gin.H{"list": r})
+}
+func (h *Handler) recordMeter(c *gin.Context) {
+	var in struct {
+		MeterM3    *float64 `json:"meterM3"`
+		MeterValid bool     `json:"meterValid"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.MeterM3 == nil || *in.MeterM3 < 0 || math.IsNaN(*in.MeterM3) || math.IsInf(*in.MeterM3, 0) {
+		fail(c, errors.New("表计读数必须为有效非负数"))
+		return
+	}
+	var q WaterQuota
+	if err := httputil.ApplyPlantScope(h.DB, "plant_id", plantIDs(c)).First(&q, c.Param("id")).Error; err != nil {
+		resp.Fail(c, http.StatusNotFound, "额度不存在或厂站越权")
+		return
+	}
+	if err := h.DB.Model(&q).Updates(map[string]any{"meter_m3": *in.MeterM3, "meter_valid": in.MeterValid}).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	q.MeterM3 = in.MeterM3
+	q.MeterValid = in.MeterValid
+	resp.OK(c, q)
 }
 func (h *Handler) approveTrade(c *gin.Context) {
 	err := h.DB.Transaction(func(tx *gorm.DB) error {
@@ -242,7 +309,7 @@ func (h *Handler) approveTrade(c *gin.Context) {
 			return claim.Error
 		}
 		if claim.RowsAffected != 1 {
-			return errors.New("交易已被處理")
+			return errors.New("交易已被处理")
 		}
 		debit := tx.Model(&WaterQuota{}).Where("id = ? AND plant_id = ? AND balance_m3 >= ?", t.FromQuotaID, t.PlantID, t.VolumeM3).UpdateColumn("balance_m3", gorm.Expr("balance_m3 - ?", t.VolumeM3))
 		if debit.Error != nil {
@@ -268,7 +335,9 @@ func (h *Handler) approveTrade(c *gin.Context) {
 }
 func (h *Handler) listTermite(c *gin.Context) {
 	var r []TermiteHazard
-	scoped(h, c, &TermiteHazard{}, &r)
+	if !scoped(h, c, &TermiteHazard{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createTermite(c *gin.Context) {
@@ -277,7 +346,15 @@ func (h *Handler) createTermite(c *gin.Context) {
 		fail(c, errors.New("参数无效或厂站越权"))
 		return
 	}
-	h.DB.Create(&r)
+	r.DamSection = strings.TrimSpace(r.DamSection)
+	if r.DamSection == "" || (r.RiskLevel != "low" && r.RiskLevel != "medium" && r.RiskLevel != "high") {
+		fail(c, errors.New("坝段不能为空，风险等级须为低、中或高风险"))
+		return
+	}
+	if err := h.DB.Create(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) termiteUpdate(c *gin.Context, update func(*TermiteHazard) error) {
@@ -290,7 +367,10 @@ func (h *Handler) termiteUpdate(c *gin.Context, update func(*TermiteHazard) erro
 		fail(c, e)
 		return
 	}
-	h.DB.Save(&r)
+	if err := h.DB.Save(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) dispatchTermite(c *gin.Context) {
@@ -310,7 +390,9 @@ func (h *Handler) closeTermite(c *gin.Context) {
 }
 func (h *Handler) listAreas(c *gin.Context) {
 	var r []RuralServiceArea
-	scoped(h, c, &RuralServiceArea{}, &r)
+	if !scoped(h, c, &RuralServiceArea{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createArea(c *gin.Context) {
@@ -319,24 +401,37 @@ func (h *Handler) createArea(c *gin.Context) {
 		fail(c, errors.New("参数无效或厂站越权"))
 		return
 	}
-	h.DB.Create(&r)
+	if err := h.DB.Create(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) listOutages(c *gin.Context) {
 	var r []RuralOutageCase
-	scoped(h, c, &RuralOutageCase{}, &r)
+	if !scoped(h, c, &RuralOutageCase{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createOutage(c *gin.Context) {
 	var r RuralOutageCase
-	if c.ShouldBindJSON(&r) != nil || !httputil.ContainsPlant(plantIDs(c), r.PlantID) {
+	if c.ShouldBindJSON(&r) != nil || r.AreaID == 0 || !httputil.ContainsPlant(plantIDs(c), r.PlantID) {
 		fail(c, errors.New("参数无效或厂站越权"))
+		return
+	}
+	var area RuralServiceArea
+	if err := httputil.ApplyPlantScope(h.DB, "plant_id", plantIDs(c)).First(&area, r.AreaID).Error; err != nil || area.PlantID != r.PlantID {
+		fail(c, errors.New("服务区不存在或与停水事件厂站不匹配"))
 		return
 	}
 	if r.Status == "" {
 		r.Status = "open"
 	}
-	h.DB.Create(&r)
+	if err := h.DB.Create(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) closeOutage(c *gin.Context) {
@@ -356,12 +451,17 @@ func (h *Handler) closeOutage(c *gin.Context) {
 	r.RestoredAt = in.RestoredAt
 	r.WaterQualityOK = true
 	r.Status = "closed"
-	h.DB.Save(&r)
+	if err := h.DB.Save(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) listReuse(c *gin.Context) {
 	var r []ReuseBatch
-	scoped(h, c, &ReuseBatch{}, &r)
+	if !scoped(h, c, &ReuseBatch{}, &r) {
+		return
+	}
 	resp.OK(c, gin.H{"list": r})
 }
 func (h *Handler) createReuse(c *gin.Context) {
@@ -370,7 +470,13 @@ func (h *Handler) createReuse(c *gin.Context) {
 		fail(c, errors.New("参数无效或厂站越权"))
 		return
 	}
-	h.DB.Create(&r)
+	if r.Status == "" {
+		r.Status = "draft"
+	}
+	if err := h.DB.Create(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }
 func (h *Handler) closeReuse(c *gin.Context) {
@@ -379,11 +485,37 @@ func (h *Handler) closeReuse(c *gin.Context) {
 		resp.Fail(c, 404, "记录不存在")
 		return
 	}
+	var in struct {
+		EffluentTest   *string `json:"effluentTest"`
+		UseLimitOK     *bool   `json:"useLimitOk"`
+		ReceiverSigned *bool   `json:"receiverSigned"`
+	}
+	if body, err := c.GetRawData(); err != nil {
+		fail(c, errors.New("回用闭环字段读取失败"))
+		return
+	} else if len(body) > 0 {
+		if err := json.Unmarshal(body, &in); err != nil {
+			fail(c, errors.New("回用闭环字段格式无效"))
+			return
+		}
+	}
+	if in.EffluentTest != nil {
+		r.EffluentTest = strings.TrimSpace(*in.EffluentTest)
+	}
+	if in.UseLimitOK != nil {
+		r.UseLimitOK = *in.UseLimitOK
+	}
+	if in.ReceiverSigned != nil {
+		r.ReceiverSigned = *in.ReceiverSigned
+	}
 	if r.EffluentTest == "" || !r.UseLimitOK || !r.ReceiverSigned {
 		fail(c, errors.New("回用批次须有出水检测、用途限值合规及接收方签收"))
 		return
 	}
 	r.Status = "closed"
-	h.DB.Save(&r)
+	if err := h.DB.Save(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
 	resp.OK(c, r)
 }

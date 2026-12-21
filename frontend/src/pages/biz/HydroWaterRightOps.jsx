@@ -1,19 +1,61 @@
-import React from 'react'
-import { biz, useLoad, Card, Table, Tag, Btn } from './kit'
+import React, { useState } from 'react'
+import { biz, useLoad, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Modal, Field, Input, Area, Select, Check, PlantSelect, FilterBar, toast } from './kit'
 
 const show = v => v == null || v === '' ? '--' : v
+const empty = () => ({ plantId: '', name: '', quotaM3: '', meterM3: '', meterValid: false, taxRate: '.1', fromQuotaId: '', toQuotaId: '', volumeM3: '', county: '', assets: '', areaId: '', restoredAt: '', waterQualityOk: false, effluentTest: '', useLimitOk: false, receiverSigned: false })
+const labelStatus = value => ({ pending: '待审批', completed: '已成交', rejected: '已驳回', draft: '草稿', open: '停水处置中', restoring: '恢复核验中', closed: '已闭环', assessed: '已核定', meter_pending: '待表计核验', review: '复核中' }[value] || '--')
+
 export default function HydroWaterRightOps() {
-  const quotas = useLoad(() => biz.get('/t60-hydro-model/water-quotas'), [])
-  const taxes = useLoad(() => biz.get('/t60-hydro-model/tax-assessments'), [])
-  const trades = useLoad(() => biz.get('/t60-hydro-model/water-trades'), [])
-  const areas = useLoad(() => biz.get('/t60-rural-county/service-areas'), [])
-  const outages = useLoad(() => biz.get('/t60-rural-county/outage-cases'), [])
-  const reuse = useLoad(() => biz.get('/t60-rural-county/reuse-batches'), [])
-  const reload = () => [quotas,taxes,trades,areas,outages,reuse].forEach(x=>x.reload())
-  return <div>
-    <div className="biz-page-hd"><div><h2 className="biz-page-t">水资源与县域农村供水</h2><div className="biz-page-s">水资源双控与水资源税、水权交易撮合、县域农水统管与资源化</div></div><span className="biz-sp"/><Btn sm icon="refresh" onClick={reload}>刷新</Btn></div>
-    <Card title="水资源双控与水资源税" sub="缺少有效表计读数时禁止自动核税"><Table loading={quotas.loading} rows={quotas.data?.list || []} columns={[{k:'name',t:'用水户'},{k:'quotaM3',t:'年度指标（立方米）',r:r=>show(r.quotaM3)},{k:'balanceM3',t:'可用余额（立方米）',r:r=>show(r.balanceM3)},{k:'meterM3',t:'表计读数（立方米）',r:r=>show(r.meterM3)},{k:'meterValid',t:'读数状态',r:r=><Tag c={r.meterValid?'green':'orange'}>{r.meterValid?'有效':'待核验'}</Tag>}]}/><Table loading={taxes.loading} rows={taxes.data?.list || []} columns={[{k:'quotaId',t:'额度编号'},{k:'meterM3',t:'计税水量（立方米）',r:r=>show(r.meterM3)},{k:'taxAmount',t:'核定税额',r:r=>show(r.taxAmount)},{k:'status',t:'状态'}]}/></Card>
-    <Card title="水权交易撮合" sub="成交需审批，并在事务内原子划转双方水量余额"><Table loading={trades.loading} rows={trades.data?.list || []} columns={[{k:'fromQuotaId',t:'转让额度'},{k:'toQuotaId',t:'受让额度'},{k:'volumeM3',t:'交易水量（立方米）',r:r=>show(r.volumeM3)},{k:'status',t:'交易状态'},{k:'approved',t:'审批',r:r=>r.approved?'已审批':'待审批'}]}/></Card>
-    <Card title="县域农水统管与资源化"><Table loading={areas.loading} rows={areas.data?.list || []} columns={[{k:'county',t:'县域'},{k:'name',t:'统管服务区'},{k:'assets',t:'服务区资产'}]}/><Table loading={outages.loading} rows={outages.data?.list || []} columns={[{k:'areaId',t:'服务区'},{k:'status',t:'停水事件状态'},{k:'restoredAt',t:'恢复供水时间',r:r=>show(r.restoredAt)},{k:'waterQualityOk',t:'末梢水质',r:r=>r.waterQualityOk?'检测合格':'待检测'}]}/><Table loading={reuse.loading} rows={reuse.data?.list || []} columns={[{k:'name',t:'回用批次'},{k:'effluentTest',t:'出水检测'},{k:'useLimitOk',t:'用途限值',r:r=>r.useLimitOk?'合规':'待核验'},{k:'receiverSigned',t:'接收方签收',r:r=>r.receiverSigned?'已签收':'待签收'},{k:'status',t:'状态'}]}/></Card>
-  </div>
+  const [tab, setTab] = useState('water'), [plantId, setPlantId] = useState(''), [modal, setModal] = useState(''), [form, setForm] = useState(empty)
+  const plants = usePlants(), [run, busy] = useAct()
+  const quotas = useLoad(() => biz.get('/t60-hydro-model/water-quotas', { plantId }), [plantId])
+  const taxes = useLoad(() => biz.get('/t60-hydro-model/tax-assessments', { plantId }), [plantId])
+  const trades = useLoad(() => biz.get('/t60-hydro-model/water-trades', { plantId }), [plantId])
+  const areas = useLoad(() => biz.get('/t60-rural-county/service-areas', { plantId }), [plantId])
+  const outages = useLoad(() => biz.get('/t60-rural-county/outage-cases', { plantId }), [plantId])
+  const reuse = useLoad(() => biz.get('/t60-rural-county/reuse-batches', { plantId }), [plantId])
+  const states = { water: quotas, trade: trades, rural: areas }, current = states[tab]
+  const refresh = () => [quotas, taxes, trades, areas, outages, reuse].forEach(s => s.reload())
+  const act = (path, body, message) => run(async () => { await biz.post(path, body); toast.ok(message); refresh(); return true })
+  const open = kind => { setForm({ ...empty(), plantId: plantId || (plants[0] ? String(plants[0].id) : '') }); setModal(kind) }
+  const save = () => {
+    const id = Number(form.plantId), amount = key => Number(form[key]); let path, body
+    if (modal === 'quota') { path = '/t60-hydro-model/water-quotas'; body = { plantId: id, name: form.name.trim(), quotaM3: amount('quotaM3'), balanceM3: amount('quotaM3') } }
+    if (modal === 'trade') { path = '/t60-hydro-model/water-trades'; body = { plantId: id, fromQuotaId: Number(form.fromQuotaId), toQuotaId: Number(form.toQuotaId), volumeM3: amount('volumeM3') } }
+    if (modal === 'area') { path = '/t60-rural-county/service-areas'; body = { plantId: id, county: form.county.trim(), name: form.name.trim(), assets: form.assets.trim() } }
+    if (modal === 'outage') { path = '/t60-rural-county/outage-cases'; body = { plantId: id, areaId: Number(form.areaId), status: 'open' } }
+    if (modal === 'reuse') { path = '/t60-rural-county/reuse-batches'; body = { plantId: id, name: form.name.trim(), status: 'draft' } }
+    if (!id || (body.name === '' && modal !== 'outage') || (modal === 'trade' && (!body.fromQuotaId || !body.toQuotaId || body.fromQuotaId === body.toQuotaId))) { toast.err('请完善必填信息并检查额度选择'); return }
+    run(async () => { await biz.post(path, body); toast.ok('记录已保存'); setModal(''); refresh(); return true })
+  }
+  const meter = row => { setForm({ ...empty(), meterM3: row.meterM3 ?? '', meterValid: !!row.meterValid }); setModal('meter:' + row.id) }
+  const assess = row => { setForm({ ...empty(), quotaId: String(row.id) }); setModal('tax:' + row.id) }
+  const rows = tab === 'water' ? quotas.data?.list ?? [] : tab === 'trade' ? trades.data?.list ?? [] : areas.data?.list ?? []
+  const columns = tab === 'water' ? [
+    { k: 'name', t: '用水户' }, { k: 'quotaM3', t: '控制指标（立方米）', r: r => show(r.quotaM3) }, { k: 'balanceM3', t: '可用余额（立方米）', r: r => show(r.balanceM3) }, { k: 'meterM3', t: '表计读数（立方米）', r: r => show(r.meterM3) }, { k: 'meterValid', t: '表计状态', r: r => <Tag c={r.meterValid ? 'green' : 'orange'}>{r.meterValid ? '已核验' : '待核验'}</Tag> }, { k: 'op', t: '操作', r: r => <span><Btn sm onClick={() => meter(r)}>录入表计</Btn><Btn sm kind='pri' onClick={() => assess(r)}>核定税额</Btn></span> },
+  ] : tab === 'trade' ? [
+    { k: 'fromQuotaId', t: '转让额度编号' }, { k: 'toQuotaId', t: '受让额度编号' }, { k: 'volumeM3', t: '交易水量（立方米）', r: r => show(r.volumeM3) }, { k: 'status', t: '状态', r: r => labelStatus(r.status) }, { k: 'op', t: '审批', r: r => <Btn sm kind='ok' disabled={r.status !== 'pending'} onClick={() => act('/t60-hydro-model/water-trades/' + r.id + '/approve', {}, '交易审批完成')}>审批成交</Btn> },
+  ] : [{ k: 'county', t: '县域' }, { k: 'name', t: '服务区' }, { k: 'assets', t: '统管资产' }]
+  const count = rows.length
+  return <><div className='biz-page-hd'><div><h2 className='biz-page-t'>水资源双控与县域农村供水</h2><div className='biz-page-s'>用水计量与税额核定、水权撮合、农村供水和农污回用闭环</div></div><span className='biz-sp'/><Btn sm icon='refresh' onClick={refresh}>刷新</Btn></div>
+    <Tabs value={tab} onChange={setTab} items={[{ k: 'water', n: '水资源双控与水资源税' }, { k: 'trade', n: '水权交易撮合' }, { k: 'rural', n: '县域农水统管与资源化' }]}/>
+    <div className='biz-stats'><Stat k='当前记录' v={count} unit='条' tone='blue'/><Stat k='水资源税核定' v={taxes.data?.list?.length} unit='笔' tone='aqua'/><Stat k='待审批交易' v={(trades.data?.list ?? []).filter(r => r.status === 'pending').length} unit='笔' tone='orange'/></div>
+    <Card title={tab === 'water' ? '水资源双控与水资源税' : tab === 'trade' ? '水权交易撮合' : '县域农水统管服务区'} sub='缺少有效表计读数禁止核税；水权交易审批后原子划转余额'><FilterBar right={tab === 'water' ? <Btn kind='pri' onClick={() => open('quota')}>+ 新增额度</Btn> : tab === 'trade' ? <Btn kind='pri' onClick={() => open('trade')}>+ 发起交易</Btn> : <span><Btn kind='pri' onClick={() => open('area')}>+ 登记服务区</Btn> <Btn onClick={() => open('outage')}>登记停水</Btn> <Btn onClick={() => open('reuse')}>登记回用批次</Btn></span>}><PlantSelect value={plantId} onChange={setPlantId} plants={plants}/></FilterBar><Table loading={current.loading} rows={rows} columns={columns}/>
+      {tab === 'water' && <><h3>水资源税核定记录</h3><Table loading={taxes.loading} rows={taxes.data?.list ?? []} columns={[{ k: 'quotaId', t: '额度编号' }, { k: 'meterM3', t: '计税水量（立方米）', r: r => show(r.meterM3) }, { k: 'taxAmount', t: '核定税额', r: r => show(r.taxAmount) }, { k: 'status', t: '状态', r: r => labelStatus(r.status) }]}/></>}
+      {tab === 'rural' && <><h3>停水恢复核验</h3><Table loading={outages.loading} rows={outages.data?.list ?? []} columns={[{ k: 'areaId', t: '服务区编号' }, { k: 'status', t: '状态', r: r => labelStatus(r.status) }, { k: 'restoredAt', t: '恢复时间', r: r => show(r.restoredAt) }, { k: 'waterQualityOk', t: '末梢水质', r: r => r.waterQualityOk ? '检测合格' : '待检测' }, { k: 'op', t: '操作', r: r => <Btn sm kind='ok' onClick={() => { setForm({ ...empty(), restoredAt: new Date().toISOString().slice(0, 16), waterQualityOk: true }); setModal('outage-close:' + r.id) }}>恢复核验</Btn> }]}/><h3>农污资源化批次</h3><Table loading={reuse.loading} rows={reuse.data?.list ?? []} columns={[{ k: 'name', t: '回用批次' }, { k: 'effluentTest', t: '出水检测', r: r => show(r.effluentTest) }, { k: 'useLimitOk', t: '用途限值', r: r => r.useLimitOk ? '合规' : '待核验' }, { k: 'receiverSigned', t: '接收方签收', r: r => r.receiverSigned ? '已签收' : '待签收' }, { k: 'status', t: '状态', r: r => labelStatus(r.status) }, { k: 'op', t: '操作', r: r => <Btn sm onClick={() => { setForm({ ...empty(), effluentTest: r.effluentTest || '', useLimitOk: !!r.useLimitOk, receiverSigned: !!r.receiverSigned }); setModal('reuse-close:' + r.id) }}>检测及签收</Btn> }]}/></>}</Card>
+    {modal && <Modal title='业务信息录入' onClose={() => setModal('')} footer={<><Btn onClick={() => setModal('')}>取消</Btn><Btn kind='pri' loading={busy} onClick={() => {
+      if (modal.startsWith('meter:')) { const id = modal.split(':')[1]; const value = Number(form.meterM3); if (!Number.isFinite(value) || value < 0) { toast.err('表计读数须为非负数'); return } act('/t60-hydro-model/water-quotas/' + id + '/meter', { meterM3: value, meterValid: form.meterValid }, '表计读数已保存'); setModal(''); return }
+      if (modal.startsWith('tax:')) { act('/t60-hydro-model/tax-assessments', { quotaId: Number(form.quotaId), taxRate: Number(form.taxRate) }, '税额已核定'); setModal(''); return }
+      if (modal.startsWith('outage-close:')) { const id = modal.split(':')[1]; if (!form.waterQualityOk || !form.restoredAt) { toast.err('恢复时间和末梢水质合格确认均为必填'); return } act('/t60-rural-county/outage-cases/' + id + '/close', { restoredAt: new Date(form.restoredAt).toISOString(), waterQualityOk: form.waterQualityOk }, '恢复供水核验已闭环'); setModal(''); return }
+      if (modal.startsWith('reuse-close:')) { const id = modal.split(':')[1]; act('/t60-rural-county/reuse-batches/' + id + '/close', { effluentTest: form.effluentTest, useLimitOk: form.useLimitOk, receiverSigned: form.receiverSigned }, '资源化批次已完成闭环核验'); setModal(''); return }
+      save()
+    }}>提交</Btn></>}>{modal === 'quota' && <><Field label='厂站' req><PlantSelect value={form.plantId} onChange={v => setForm({ ...form, plantId: v })} all={false} plants={plants}/></Field><Field label='用水户名称' req><Input value={form.name} onChange={v => setForm({ ...form, name: v })}/></Field><Field label='年度指标（立方米）' req><Input type='number' min='0' value={form.quotaM3} onChange={v => setForm({ ...form, quotaM3: v })}/></Field></>}
+      {modal.startsWith('meter:') && <><Field label='表计读数（立方米）' req><Input type='number' min='0' value={form.meterM3} onChange={v => setForm({ ...form, meterM3: v })}/></Field><Field><Check checked={form.meterValid} onChange={v => setForm({ ...form, meterValid: v })}>读数经核验有效</Check></Field></>}
+      {modal.startsWith('tax:') && <><Field label='税率' req><Input type='number' min='0' step='0.001' value={form.taxRate} onChange={v => setForm({ ...form, taxRate: v })}/></Field><div>核税将使用该额度最近录入的有效表计读数。</div></>}
+      {modal === 'trade' && <><Field label='厂站' req><PlantSelect value={form.plantId} onChange={v => setForm({ ...form, plantId: v })} all={false} plants={plants}/></Field><Field label='转让额度' req><Select value={form.fromQuotaId} onChange={v => setForm({ ...form, fromQuotaId: v })} all='选择转让额度' options={(quotas.data?.list ?? []).map(q => ({ v: String(q.id), n: q.name + '（余额 ' + show(q.balanceM3) + '）' }))}/></Field><Field label='受让额度' req><Select value={form.toQuotaId} onChange={v => setForm({ ...form, toQuotaId: v })} all='选择受让额度' options={(quotas.data?.list ?? []).filter(q => String(q.id) !== form.fromQuotaId).map(q => ({ v: String(q.id), n: q.name }))}/></Field><Field label='交易水量（立方米）' req><Input type='number' min='0' value={form.volumeM3} onChange={v => setForm({ ...form, volumeM3: v })}/></Field></>}
+      {modal === 'area' && <><Field label='厂站' req><PlantSelect value={form.plantId} onChange={v => setForm({ ...form, plantId: v })} all={false} plants={plants}/></Field><Field label='县域' req><Input value={form.county} onChange={v => setForm({ ...form, county: v })}/></Field><Field label='服务区名称' req><Input value={form.name} onChange={v => setForm({ ...form, name: v })}/></Field><Field label='资产清单'><Area value={form.assets} onChange={v => setForm({ ...form, assets: v })}/></Field></>}
+      {modal === 'outage' && <><Field label='厂站' req><PlantSelect value={form.plantId} onChange={v => setForm({ ...form, plantId: v })} all={false} plants={plants}/></Field><Field label='服务区' req><Select value={form.areaId} onChange={v => setForm({ ...form, areaId: v })} all='选择服务区' options={(areas.data?.list ?? []).map(a => ({ v: String(a.id), n: a.county + ' · ' + a.name }))}/></Field></>}
+      {modal.startsWith('outage-close:') && <><Field label='恢复供水时间' req><Input type='datetime-local' value={form.restoredAt} onChange={v => setForm({ ...form, restoredAt: v })}/></Field><Field><Check checked={form.waterQualityOk} onChange={v => setForm({ ...form, waterQualityOk: v })}>末梢水质检测合格</Check></Field></>}
+      {modal === 'reuse' && <><Field label='厂站' req><PlantSelect value={form.plantId} onChange={v => setForm({ ...form, plantId: v })} all={false} plants={plants}/></Field><Field label='回用批次名称' req><Input value={form.name} onChange={v => setForm({ ...form, name: v })}/></Field></>}
+      {modal.startsWith('reuse-close:') && <><Field label='出水检测记录' req><Area value={form.effluentTest} onChange={v => setForm({ ...form, effluentTest: v })}/></Field><Field><Check checked={form.useLimitOk} onChange={v => setForm({ ...form, useLimitOk: v })}>回用用途符合限值</Check></Field><Field><Check checked={form.receiverSigned} onChange={v => setForm({ ...form, receiverSigned: v })}>接收方已签收</Check></Field></>}</Modal>}</>
 }
