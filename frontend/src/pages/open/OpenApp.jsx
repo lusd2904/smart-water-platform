@@ -9,6 +9,7 @@ import heroArt from './assets/open-hero.jpg'
 import './open.css'
 import { DrinkingWaterReport, ServiceNoticeBoard, OpenDayGuide, SnapPhotoFields } from './pro/PublicBoards'
 import { OpenProgressQuery } from './pro/OpenProgressQuery'
+import OpenCitizenServices from './pro/OpenCitizenServices'
 
 // T23：私有 Logo（圆角渐变底 + 白色水滴）
 const OpenLogo = () => <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
@@ -146,6 +147,7 @@ function Home() {
       <ServiceNoticeBoard />
     </section>
     <OpenProgressQuery />
+    <OpenCitizenServices />
 
     <section className="open-sec open-grid open-g3">
       {ENTRY.map(([to, ic, c, bg, t, s]) => <Link key={to} to={to} className="open-card open-entry">

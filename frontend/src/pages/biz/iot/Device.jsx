@@ -127,6 +127,7 @@ function DeviceDrawer({ code, d, detail, canEdit, onClose }) {
     <Tabs value={tab} onChange={setTab} items={[{ k: 'overview', n: '概况' }, { k: 'shadow', n: '影子与阈值' }]} />
     {tab === 'shadow' ? <>
       {d?.iotEnabled === false && <p role="status" className="biz-muted">未接入，不可下发；期望配置只保存到影子，不模拟完成。</p>}
+      {d && <ShadowDiff reported={d.shadow?.reported || {}} desired={d.shadow?.desired || {}} />}
       <F4Shadow key={d?.shadow?.version || 0} code={code} />
       {delivery && <p role={delivery.deliveryStatus === 'failed' ? 'alert' : 'status'} style={delivery.deliveryStatus === 'failed' ? { color: '#b45309' } : undefined}>期望配置已保存；{delivery.deliveryMessage}。</p>}
       {canEdit && d && <DesiredConfig code={code} desired={d.shadow?.desired} sampleSec={d.device?.sampleSec} enabled={d.iotEnabled === true} onSaved={saved} />}
@@ -138,6 +139,17 @@ function DeviceDrawer({ code, d, detail, canEdit, onClose }) {
       <Card flush title="最近报文" style={{ marginTop: 12 }}><Table rows={d.readings || []} rowKey="ts" empty="暂无读数" columns={[{ k: 'ts', t: '时间', r: r => fmtT(r.ts, true) }, { k: 'prop', t: '属性', r: r => <span className="iot-cell-clip" title={r.prop}>{r.prop}</span> }, { k: 'target', t: '目标', r: r => <span className="iot-cell-clip" title={r.target}>{r.target}</span> }, { k: 'code', t: '编码', r: r => <span className="iot-cell-clip" title={r.code}>{r.code}</span> }, { k: 'value', t: '值', num: true, r: r => fmtN(r.value, 3) }, { k: 'q', t: '质量', num: true, r: r => r.q === 0 ? <Tag c="green">有效</Tag> : <Tag c="orange">{r.q}</Tag> }]} /></Card>
     </>}
   </Drawer>
+}
+
+function ShadowDiff({ reported, desired }) {
+  const keys = [...new Set([...Object.keys(reported || {}), ...Object.keys(desired || {})])].sort()
+  const rows = keys.map(key => {
+    const hasReported = Object.prototype.hasOwnProperty.call(reported || {}, key)
+    const hasDesired = Object.prototype.hasOwnProperty.call(desired || {}, key)
+    const same = hasReported && hasDesired && JSON.stringify(reported[key]) === JSON.stringify(desired[key])
+    return { key, reported: hasReported ? reported[key] : null, desired: hasDesired ? desired[key] : null, status: same ? '一致' : !hasReported ? '仅期望' : !hasDesired ? '仅上报' : '待下发同步' }
+  })
+  return <Card title="上报 vs 期望属性 Diff 对比" style={{ marginTop: 12 }}><Table rows={rows} rowKey="key" empty="暂无影子属性" columns={[{ k: 'key', t: '属性' }, { k: 'reported', t: '上报值', r: r => r.reported == null ? '--' : JSON.stringify(r.reported) }, { k: 'desired', t: '期望值', r: r => r.desired == null ? '--' : JSON.stringify(r.desired) }, { k: 'status', t: '对比状态', r: r => <Tag c={r.status === '一致' ? 'green' : 'orange'}>{r.status}</Tag> }]} /></Card>
 }
 
 function DesiredConfig({ code, desired, sampleSec, enabled, onSaved }) {
