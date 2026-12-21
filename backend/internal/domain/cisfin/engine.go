@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -16,6 +17,9 @@ var (
 )
 
 type Engine struct{ DB *gorm.DB }
+
+var redInvoiceMu sync.Mutex
+var reconcileMu sync.Mutex
 
 func NewEngine(db *gorm.DB) *Engine { return &Engine{DB: db} }
 func EnsureSchema(db *gorm.DB) error {
@@ -55,26 +59,35 @@ func (e *Engine) IssueInvoice(id uint) (EInvoice, error) {
 	return v, e.DB.Model(&v).Updates(map[string]any{"invoice_no": v.InvoiceNo, "status": v.Status}).Error
 }
 func (e *Engine) RedInvoice(id uint, amount, tax float64, reason string) (EInvoice, error) {
+	redInvoiceMu.Lock()
+	defer redInvoiceMu.Unlock()
 	var origin EInvoice
-	if e.DB.First(&origin, id).Error != nil {
-		return origin, ErrNotFound
-	}
-	if origin.Status != "issued" {
-		return origin, errors.New("仅已签发发票可红冲")
-	}
-	if httputil.Round2(amount) != origin.Amount || httputil.Round2(tax) != origin.TaxAmount {
-		return origin, errors.New("红冲金额与原蓝字票金额及税额不一致")
-	}
-	var count int64
-	e.DB.Model(&EInvoice{}).Where("original_id = ?", origin.ID).Count(&count)
-	if count > 0 {
-		return origin, errors.New("原发票已红冲，禁止重复操作")
-	}
-	red := EInvoice{PlantID: origin.PlantID, AccountNo: origin.AccountNo, BillNo: origin.BillNo, IdempotencyKey: fmt.Sprintf("red-%d", origin.ID), Amount: origin.Amount, TaxAmount: origin.TaxAmount, Status: "red", OriginalID: origin.ID, Reason: reason}
+	var red EInvoice
 	err := e.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&origin).Update("status", "voided").Error; err != nil {
+		if err := tx.First(&origin, id).Error; err != nil {
+			return ErrNotFound
+		}
+		if origin.Status != "issued" {
+			return errors.New("仅已签发发票可红冲")
+		}
+		if httputil.Round2(amount) != origin.Amount || httputil.Round2(tax) != origin.TaxAmount {
+			return errors.New("红冲金额与原蓝字票金额及税额不一致")
+		}
+		var count int64
+		if err := tx.Model(&EInvoice{}).Where("plant_id = ? AND original_id = ?", origin.PlantID, origin.ID).Count(&count).Error; err != nil {
 			return err
 		}
+		if count > 0 {
+			return errors.New("原发票已红冲，禁止重复操作")
+		}
+		updated := tx.Model(&EInvoice{}).Where("id = ? AND plant_id = ? AND status = ?", origin.ID, origin.PlantID, "issued").Update("status", "voided")
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return errors.New("原发票状态已变化，红冲失败")
+		}
+		red = EInvoice{PlantID: origin.PlantID, AccountNo: origin.AccountNo, BillNo: origin.BillNo, IdempotencyKey: fmt.Sprintf("RED-%d", origin.ID), Amount: origin.Amount, TaxAmount: origin.TaxAmount, Status: "red", OriginalID: origin.ID, Reason: reason}
 		return tx.Create(&red).Error
 	})
 	return red, err
@@ -88,6 +101,8 @@ type BankLine struct {
 }
 
 func (e *Engine) Reconcile(plantID uint, batchNo, bank string, lines []BankLine) (CollectionBatch, []CollectionDetail, error) {
+	reconcileMu.Lock()
+	defer reconcileMu.Unlock()
 	if plantID == 0 || batchNo == "" {
 		return CollectionBatch{}, nil, ErrInvalid
 	}
@@ -102,7 +117,7 @@ func (e *Engine) Reconcile(plantID uint, batchNo, bank string, lines []BankLine)
 		}
 		for _, line := range lines {
 			var d CollectionDetail
-			err := tx.Where("plant_id = ? AND channel_txn_no = ? AND bill_no = ?", plantID, line.ChannelTxnNo, line.BillNo).First(&d).Error
+			err := tx.Where("plant_id = ? AND (batch_id = ? OR batch_id = 0 OR amount > 0) AND channel_txn_no = ? AND bill_no = ?", plantID, batch.ID, line.ChannelTxnNo, line.BillNo).First(&d).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -125,8 +140,10 @@ func (e *Engine) Reconcile(plantID uint, batchNo, bank string, lines []BankLine)
 					return err
 				}
 			}
-			batch.TotalAmount = httputil.Round2(batch.TotalAmount + line.Amount)
 			details = append(details, d)
+		}
+		if err := tx.Model(&CollectionDetail{}).Where("plant_id = ? AND batch_id = ?", plantID, batch.ID).Select("COALESCE(SUM(bank_amount), 0)").Scan(&batch.TotalAmount).Error; err != nil {
+			return err
 		}
 		return tx.Model(&batch).Updates(map[string]any{"total_amount": batch.TotalAmount, "status": batch.Status}).Error
 	})

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	mw "swplatform/internal/middleware"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,6 +259,60 @@ func TestHTTPWorkerGates(t *testing.T) {
 		if saved.EntryAllowed != (i == 2) {
 			t.Fatal("入场状态错误")
 		}
+	}
+}
+
+func TestConcurrentPaymentsCannotExceedContractBudget(t *testing.T) {
+	db := testDB(t)
+	r := testRouter(db)
+	for _, sql := range []string{
+		"CREATE TABLE t50_group_contracts (contract_no text, plant_id integer, counterparty_name text, contract_status text)",
+		"CREATE TABLE t50_contract_milestones (contract_no text, plant_id integer, node_status text, plan_amt_wan real, actual_amt_wan real)",
+		"INSERT INTO t50_group_contracts VALUES ('C-RACE',17,'建设单位','executing')",
+		"INSERT INTO t50_contract_milestones VALUES ('C-RACE',17,'pending',1,0)",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	statuses := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			in := PaymentInput{PlantID: 17, OrderNo: fmt.Sprintf("P-RACE-%d", i), IdempotencyKey: fmt.Sprintf("I-RACE-%d", i), ContractNo: "C-RACE", PayeeName: "建设单位", PayeeAccount: "账号", Amount: 6000, Maker: "甲", Approver: "乙"}
+			body, _ := json.Marshal(in)
+			req := httptest.NewRequest(http.MethodPost, "/treasury/payments", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			statuses <- w.Code
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	var success, rejected int
+	for code := range statuses {
+		if code == 201 {
+			success++
+		} else if code == 409 {
+			rejected++
+		} else {
+			t.Fatalf("并发支付状态异常：%d", code)
+		}
+	}
+	var total float64
+	var count int64
+	if err := db.Model(&PaymentOrder{}).Select("COALESCE(SUM(amount),0)").Scan(&total).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&PaymentOrder{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if success != 1 || rejected != 1 || count != 1 || total > 10000 {
+		t.Fatalf("超预算支付：成功=%d 拒绝=%d 笔数=%d 金额=%v", success, rejected, count, total)
 	}
 }
 func TestHTTPChemGates(t *testing.T) {

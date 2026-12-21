@@ -197,27 +197,41 @@ func (h *Handler) reviewAsset(c *gin.Context) {
 		return
 	}
 	var x AssetRegister
-	if err := scoped(h.DB, c).First(&x, id).Error; err != nil {
-		bad(c, 404, "未找到资产")
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := scoped(tx, c).First(&x, id).Error; err != nil {
+			return gorm.ErrRecordNotFound
+		}
+		var reviewedCosts int64
+		if err := scoped(tx.Model(&AssetCost{}), c).Where("asset_id = ? AND reviewed = ?", x.ID, true).Count(&reviewedCosts).Error; err != nil {
+			return err
+		}
+		if reviewedCosts == 0 {
+			return gorm.ErrInvalidData
+		}
+		x.CostReviewed = true
+		x.Classification = in.Classification
+		x.SensitiveRiskReviewed = in.SensitiveRiskReviewed
+		if err := tx.Save(&x).Error; err != nil {
+			return err
+		}
+		if err := ReviewAsset(tx, id); err != nil {
+			return err
+		}
+		x.Status = "registered"
+		return tx.Save(&x).Error
+	})
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			bad(c, 404, "未找到资产")
+		} else if err == gorm.ErrInvalidData {
+			bad(c, 409, "成本归集凭证尚未完成财务复核")
+		} else if err == ErrDenied {
+			bad(c, 409, "财务凭证、分类分级或敏感风险复核未通过")
+		} else {
+			bad(c, 500, "复核失败")
+		}
 		return
 	}
-	var reviewedCosts int64
-	if err := scoped(h.DB.Model(&AssetCost{}), c).Where("asset_id = ? AND reviewed = ?", x.ID, true).Count(&reviewedCosts).Error; err != nil || reviewedCosts == 0 {
-		bad(c, 409, "成本归集凭证尚未完成财务复核")
-		return
-	}
-	x.CostReviewed = true
-	x.Classification = in.Classification
-	x.SensitiveRiskReviewed = in.SensitiveRiskReviewed
-	if err := h.DB.Save(&x).Error; err != nil {
-		bad(c, 500, "复核失败")
-		return
-	}
-	if err := ReviewAsset(h.DB, id); err != nil {
-		bad(c, 409, "财务凭证、分类分级或敏感风险复核未通过")
-		return
-	}
-	x.Status = "registered"
 	resp.OK(c, x)
 }
 func (h *Handler) products(c *gin.Context) {

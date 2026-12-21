@@ -131,6 +131,23 @@ func TestHTTPWorkflowGates(t *testing.T) {
 	expectCode(t, request(r, http.MethodPost, closeReuse, map[string]any{"receiverSigned": true}), http.StatusBadRequest)
 	expectCode(t, request(r, http.MethodPost, closeReuse, map[string]any{"effluentTest": "COD合格", "useLimitOk": true, "receiverSigned": true}), http.StatusOK)
 }
+
+func TestXAJCreationCannotForgeReviewOrEvacuationBasis(t *testing.T) {
+	db := testDB(t)
+	r := testRouter(db)
+	w := request(r, http.MethodPost, "/hydro/xaj-scenarios", map[string]any{"plantId": 1, "name": "未审核场景", "areaKm2": 8, "initialRainMm": 30, "evapMm": 2, "storageMm": 5, "runoffCoefficient": .5, "reviewed": true, "reviewedBy": "伪造人员", "evacuationBasis": true})
+	expectCode(t, w, http.StatusOK)
+	var out struct {
+		Data XAJScenario `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.Reviewed || out.Data.ReviewedBy != "" || out.Data.EvacuationBasis {
+		t.Fatalf("创建接口保留伪造状态：%+v", out.Data)
+	}
+	expectCode(t, request(r, http.MethodPost, fmt.Sprintf("/hydro/xaj-scenarios/%d/evacuation-basis", out.Data.ID), nil), http.StatusBadRequest)
+}
 func TestPolishDemoDataRealPlantGuardAndPerTableIdempotency(t *testing.T) {
 	db := testDB(t)
 	if err := db.AutoMigrate(&testPlant{}); err != nil {

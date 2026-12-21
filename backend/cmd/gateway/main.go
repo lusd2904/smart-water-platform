@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -80,6 +81,10 @@ func (g *Gateway) newProxy(spec micro.ServiceSpec, rawTarget string) (*httputil.
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(r *http.Request) {
+		clientIP := realIP(r)
+		r.Header.Del("X-Forwarded-For")
+		r.Header.Del("X-Real-IP")
+		r.Header.Del("X-Forwarded-Proto")
 		requestID := r.Header.Get("X-Request-ID")
 		if requestID == "" {
 			requestID = newRequestID()
@@ -87,12 +92,7 @@ func (g *Gateway) newProxy(spec micro.ServiceSpec, rawTarget string) (*httputil.
 		originalDirector(r)
 		r.Header.Set("X-Request-ID", requestID)
 		r.Header.Set("X-Forwarded-Proto", forwardedProto(r))
-		r.Header.Set("X-Real-IP", realIP(r))
-		if prior := r.Header.Get("X-Forwarded-For"); prior != "" {
-			r.Header.Set("X-Forwarded-For", prior+", "+realIP(r))
-		} else {
-			r.Header.Set("X-Forwarded-For", realIP(r))
-		}
+		r.Header.Set("X-Real-IP", clientIP)
 		if cookie := r.Header.Get("Cookie"); cookie != "" {
 			r.Header.Set("Cookie", cookie)
 		}
@@ -116,9 +116,6 @@ func newRequestID() string {
 }
 
 func forwardedProto(r *http.Request) string {
-	if value := r.Header.Get("X-Forwarded-Proto"); value != "" {
-		return value
-	}
 	if r.TLS != nil {
 		return "https"
 	}
@@ -126,11 +123,8 @@ func forwardedProto(r *http.Request) string {
 }
 
 func realIP(r *http.Request) string {
-	if host, _, ok := strings.Cut(r.RemoteAddr, ":"); ok && strings.Count(r.RemoteAddr, ":") == 1 {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		return host
-	}
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
-		return ip
 	}
 	return r.RemoteAddr
 }

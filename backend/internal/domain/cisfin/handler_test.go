@@ -12,6 +12,7 @@ import (
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
+	"sync"
 	"testing"
 )
 
@@ -52,6 +53,40 @@ func TestInvoiceIdempotencyAndExactRedAmount(t *testing.T) {
 	}
 	if _, err = e.RedInvoice(issued.ID, issued.Amount, issued.TaxAmount, "重复"); err == nil {
 		t.Fatal("expected duplicate red invoice rejection")
+	}
+}
+
+func TestConcurrentRedInvoiceOnlyCreatesOne(t *testing.T) {
+	e := testEngine(t)
+	v, err := e.ApplyInvoice(EInvoice{PlantID: 1, AccountNo: "A", BillNo: "B", IdempotencyKey: "idem-red", Amount: 20, TaxAmount: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = e.IssueInvoice(v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var successes int
+	var mu sync.Mutex
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := e.RedInvoice(v.ID, v.Amount, v.TaxAmount, "并发红冲"); err == nil {
+				mu.Lock()
+				successes++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	var count int64
+	if err := e.DB.Model(&EInvoice{}).Where("plant_id = ? AND original_id = ?", v.PlantID, v.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if successes != 1 || count != 1 {
+		t.Fatalf("并发红冲成功数=%d，红字票数=%d", successes, count)
 	}
 }
 func TestHearingWorkflowAndPreview(t *testing.T) {
@@ -149,6 +184,26 @@ func TestReconcileRequiresBothKeysAndChecksAccountAndAmount(t *testing.T) {
 	_, rows, err = e.Reconcile(1, "BATCH-3", "测试银行", []BankLine{{ChannelTxnNo: "TX-1", BillNo: "WRONG", AccountNo: "A1", Amount: 12.34}})
 	if err != nil || len(rows) != 1 || rows[0].Status != "exception" {
 		t.Fatalf("missing bill match should enter exception queue: %#v %v", rows, err)
+	}
+}
+
+func TestReconcileRepeatedBatchDoesNotAccumulate(t *testing.T) {
+	e := testEngine(t)
+	line := []BankLine{{ChannelTxnNo: "TX-REPEAT", BillNo: "B-REPEAT", AccountNo: "A", Amount: 12.34}}
+	first, rows, err := e.Reconcile(3, "BATCH-REPEAT", "测试银行", line)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("首次对账失败：%v", err)
+	}
+	second, rows, err := e.Reconcile(3, "BATCH-REPEAT", "测试银行", line)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("重复对账失败：%v", err)
+	}
+	var count int64
+	if err := e.DB.Model(&CollectionDetail{}).Where("batch_id = ?", first.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if first.TotalAmount != second.TotalAmount || second.TotalAmount != 12.34 || count != 1 {
+		t.Fatalf("重复对账发生累加：首次=%v 二次=%v 明细=%d", first.TotalAmount, second.TotalAmount, count)
 	}
 }
 

@@ -25,9 +25,9 @@ func (TreasuryAccount) TableName() string { return "t60_grp_treasury_accounts" }
 
 type PaymentOrder struct {
 	model.Base
-	PlantID         uint    `gorm:"column:plant_id;index" json:"plantId"`
-	OrderNo         string  `gorm:"column:order_no;size:64;uniqueIndex" json:"orderNo"`
-	IdempotencyKey  string  `gorm:"column:idempotency_key;size:100;uniqueIndex" json:"idempotencyKey"`
+	PlantID         uint    `gorm:"column:plant_id;index;uniqueIndex:idx_grp_payment_order_plant;uniqueIndex:idx_grp_payment_idem_plant" json:"plantId"`
+	OrderNo         string  `gorm:"column:order_no;size:64;uniqueIndex:idx_grp_payment_order_plant" json:"orderNo"`
+	IdempotencyKey  string  `gorm:"column:idempotency_key;size:100;uniqueIndex:idx_grp_payment_idem_plant" json:"idempotencyKey"`
 	ContractNo      string  `gorm:"column:contract_no;size:100;index" json:"contractNo"`
 	PayeeName       string  `gorm:"column:payee_name;size:120" json:"payeeName"`
 	PayeeAccount    string  `gorm:"column:payee_account;size:80" json:"-"`

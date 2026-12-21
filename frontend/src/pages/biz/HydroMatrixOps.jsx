@@ -596,7 +596,7 @@ function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run
         toStatus,
         afterNote: (noteText ?? afterNote).trim(),
       }),
-      `四乱问题已推进至「${SILUAN_STATUS[toStatus]?.[1] || toStatus}」`
+      `四乱问题已推进至「${SILUAN_STATUS[toStatus]?.[1] || '其他状态'}」`
     )
     if (ok) {
       setDetail(null)
@@ -646,7 +646,7 @@ function SiluanTab({ rows, loading, error, canManage, canRegionManage, busy, run
               { k: 'deadlineAt', t: '整改期限', w: 145, r: r => <span style={NUM_STYLE}>{fmtT(r.deadlineAt)}</span> },
               {
                 k: 'status', t: '销号状态', w: 100,
-                r: r => <Tag c={SILUAN_STATUS[r.status]?.[0] || 'gray'} dot>{SILUAN_STATUS[r.status]?.[1] || r.status}</Tag>,
+                r: r => <Tag c={SILUAN_STATUS[r.status]?.[0] || 'gray'} dot>{SILUAN_STATUS[r.status]?.[1] || '其他状态'}</Tag>,
               },
               {
                 k: 'op', t: '操作', w: 150,
@@ -827,7 +827,7 @@ function IrrigationTab({ rows, reservoirs, loading, error, canManage, canRegionM
               },
               {
                 k: 'status', t: '状态', w: 105,
-                r: r => <Tag c={IRRIG_STATUS[r.status]?.[0] || 'gray'} dot>{IRRIG_STATUS[r.status]?.[1] || r.status}</Tag>,
+                r: r => <Tag c={IRRIG_STATUS[r.status]?.[0] || 'gray'} dot>{IRRIG_STATUS[r.status]?.[1] || '其他状态'}</Tag>,
               },
               {
                 k: 'op', t: '操作', w: 110,

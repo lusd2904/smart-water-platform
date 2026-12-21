@@ -4,15 +4,19 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 )
 
 type Handler struct{ DB *gorm.DB }
+
+var paymentWriteMu sync.Mutex
 
 func NewHandler(db *gorm.DB) *Handler { return &Handler{DB: db} }
 func (h *Handler) RegisterTreasury(g *gin.RouterGroup) {
@@ -136,33 +140,53 @@ func (h *Handler) createPayment(c *gin.Context) {
 		fail(c, 403, "厂站数据权限不足")
 		return
 	}
-	var duplicate int64
-	if h.DB.Model(&PaymentOrder{}).Where("idempotency_key = ?", in.IdempotencyKey).Count(&duplicate).Error != nil {
-		fail(c, 500, "校验幂等号失败")
-		return
-	}
-	var contractCount, payeeCount int64
-	if h.DB.Migrator().HasTable("t50_group_contracts") {
-		h.DB.Table("t50_group_contracts").Where("contract_no = ? AND plant_id = ? AND counterparty_name = ? AND contract_status = ?", in.ContractNo, in.PlantID, in.PayeeName, "executing").Count(&contractCount)
-	}
-	if h.DB.Migrator().HasTable("t50_contract_milestones") {
-		h.DB.Table("t50_contract_milestones").Where("contract_no = ? AND plant_id = ? AND node_status <> ?", in.ContractNo, in.PlantID, "paid").Count(&payeeCount)
-	}
-	var budgetAvailable float64
-	if payeeCount > 0 {
-		h.DB.Table("t50_contract_milestones").Where("contract_no = ? AND plant_id = ? AND node_status <> ?", in.ContractNo, in.PlantID, "paid").Select("COALESCE(SUM(plan_amt_wan - actual_amt_wan), 0) * 10000").Scan(&budgetAvailable)
-		var reserved float64
-		h.DB.Model(&PaymentOrder{}).Where("plant_id = ? AND contract_no = ? AND status IN ?", in.PlantID, in.ContractNo, []string{"pending", "approved"}).Select("COALESCE(SUM(amount), 0)").Scan(&reserved)
-		budgetAvailable -= reserved
-	}
-	in.BudgetAvailable = budgetAvailable
-	if err := ValidatePayment(in, contractCount > 0, payeeCount > 0, duplicate == 0); err != nil {
-		fail(c, 409, err.Error())
-		return
-	}
-	row := PaymentOrder{PlantID: in.PlantID, OrderNo: in.OrderNo, IdempotencyKey: in.IdempotencyKey, ContractNo: in.ContractNo, PayeeName: in.PayeeName, PayeeAccount: in.PayeeAccount, Amount: httputil.Round2(in.Amount), BudgetAvailable: in.BudgetAvailable, Maker: in.Maker, Approver: in.Approver, Status: "approved"}
-	if h.DB.Create(&row).Error != nil {
-		fail(c, 409, "支付指令保存失败，请核对幂等号与单号")
+	paymentWriteMu.Lock()
+	defer paymentWriteMu.Unlock()
+	var row PaymentOrder
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		var duplicate int64
+		if err := tx.Model(&PaymentOrder{}).Where("plant_id = ? AND idempotency_key = ?", in.PlantID, in.IdempotencyKey).Count(&duplicate).Error; err != nil {
+			return err
+		}
+		var contractCount, payeeCount int64
+		if tx.Migrator().HasTable("t50_group_contracts") {
+			if err := tx.Table("t50_group_contracts").Clauses(clause.Locking{Strength: "UPDATE"}).Where("contract_no = ? AND plant_id = ? AND counterparty_name = ? AND contract_status = ?", in.ContractNo, in.PlantID, in.PayeeName, "executing").Count(&contractCount).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable("t50_contract_milestones") {
+			if err := tx.Table("t50_contract_milestones").Clauses(clause.Locking{Strength: "UPDATE"}).Where("contract_no = ? AND plant_id = ? AND node_status <> ?", in.ContractNo, in.PlantID, "paid").Count(&payeeCount).Error; err != nil {
+				return err
+			}
+		}
+		var budgetAvailable float64
+		if payeeCount > 0 {
+			if err := tx.Table("t50_contract_milestones").Where("contract_no = ? AND plant_id = ? AND node_status <> ?", in.ContractNo, in.PlantID, "paid").Select("COALESCE(SUM(plan_amt_wan - actual_amt_wan), 0) * 10000").Scan(&budgetAvailable).Error; err != nil {
+				return err
+			}
+			var reserved float64
+			if err := tx.Model(&PaymentOrder{}).Where("plant_id = ? AND contract_no = ? AND status IN ?", in.PlantID, in.ContractNo, []string{"pending", "approved"}).Select("COALESCE(SUM(amount), 0)").Scan(&reserved).Error; err != nil {
+				return err
+			}
+			budgetAvailable -= reserved
+		}
+		in.BudgetAvailable = budgetAvailable
+		if err := ValidatePayment(in, contractCount > 0, payeeCount > 0, duplicate == 0); err != nil {
+			return err
+		}
+		row = PaymentOrder{PlantID: in.PlantID, OrderNo: in.OrderNo, IdempotencyKey: in.IdempotencyKey, ContractNo: in.ContractNo, PayeeName: in.PayeeName, PayeeAccount: in.PayeeAccount, Amount: httputil.Round2(in.Amount), BudgetAvailable: in.BudgetAvailable, Maker: in.Maker, Approver: in.Approver, Status: "approved"}
+		return tx.Create(&row).Error
+	})
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			fail(c, 400, "幂等号或支付单号已存在")
+			return
+		}
+		if err == ErrBudget || err == ErrWhitelist || err == ErrDuplicate || err == ErrApproval {
+			fail(c, 409, err.Error())
+			return
+		}
+		fail(c, 500, "支付指令保存失败")
 		return
 	}
 	success(c, 201, row)

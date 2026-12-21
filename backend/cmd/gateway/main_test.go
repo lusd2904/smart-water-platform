@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -114,5 +115,26 @@ func TestGatewayServicesAndSanitizedLogging(t *testing.T) {
 	_ = resp.Body.Close()
 	if strings.Contains(logs.String(), "secret") || !strings.Contains(logs.String(), "[REDACTED]") {
 		t.Fatalf("sensitive query leaked in logs: %q", logs.String())
+	}
+}
+
+func TestGatewayOverwritesUntrustedForwardingHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone(); w.WriteHeader(http.StatusOK) }))
+	defer downstream.Close()
+	g := NewGateway(map[micro.ServiceID]string{micro.ServiceSupply: downstream.URL}, time.Hour, log.New(io.Discard, "", 0))
+	req := httptest.NewRequest(http.MethodGet, "http://gateway/api/supply/test", nil)
+	req.RemoteAddr = net.JoinHostPort("2001:db8::1", "4567")
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	req.Header.Set("X-Real-IP", "5.6.7.8")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("网关状态=%d", w.Code)
+	}
+	forwarded := <-got
+	if forwarded.Get("X-Forwarded-For") != "2001:db8::1" || forwarded.Get("X-Real-IP") != "2001:db8::1" || forwarded.Get("X-Forwarded-Proto") != "http" {
+		t.Fatalf("转发头未按真实连接重写：%v", forwarded)
 	}
 }

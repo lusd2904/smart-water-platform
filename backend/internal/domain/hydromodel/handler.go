@@ -99,6 +99,7 @@ func (h *Handler) createThree(c *gin.Context) {
 	r.RainMM = x.RainMM
 	r.RunoffMM = x.RunoffMM
 	r.Status = x.Status
+	r.Published = false
 	if err := h.DB.Create(&r).Error; err != nil {
 		fail(c, err)
 		return
@@ -140,6 +141,9 @@ func (h *Handler) createXAJ(c *gin.Context) {
 		return
 	}
 	x := SimulateXAJ(XAJInput{r.AreaKM2, r.InitialRainMM, r.EvapMM, r.StorageMM, r.RunoffCoefficient})
+	r.Reviewed = false
+	r.ReviewedBy = ""
+	r.EvacuationBasis = false
 	r.PeakM3S = x.PeakM3S
 	r.VolumeM3 = x.VolumeM3
 	if r.AreaKM2 > 0 {
@@ -347,6 +351,9 @@ func (h *Handler) createTermite(c *gin.Context) {
 		return
 	}
 	r.DamSection = strings.TrimSpace(r.DamSection)
+	r.Dispatched = false
+	r.Rechecked = false
+	r.Closed = false
 	if r.DamSection == "" || (r.RiskLevel != "low" && r.RiskLevel != "medium" && r.RiskLevel != "high") {
 		fail(c, errors.New("坝段不能为空，风险等级须为低、中或高风险"))
 		return

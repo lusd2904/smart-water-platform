@@ -180,6 +180,27 @@ func TestHTTPSerializationAndGates(t *testing.T) {
 		request(t, r, "GET", path, "", 200)
 	}
 }
+
+func TestAssetReviewGateFailureRollsBackFields(t *testing.T) {
+	db := testDB(t)
+	r := testRouter(db, []uint{11})
+	a := AssetRegister{PlantID: 11, Name: "遗留资产", OwnershipBasis: "协议", CostVoucher: "凭证", Classification: "未分类", Status: "draft"}
+	if err := db.Create(&a).Error; err != nil {
+		t.Fatal(err)
+	}
+	cost := AssetCost{PlantID: 11, AssetID: a.ID, VoucherNo: "已复核凭证", Amount: 10, Reviewed: true}
+	if err := db.Create(&cost).Error; err != nil {
+		t.Fatal(err)
+	}
+	request(t, r, "PUT", fmt.Sprintf("/assets-api/assets/%d/review", a.ID), `{"classification":"一般数据","sensitiveRiskReviewed":true}`, 409)
+	var saved AssetRegister
+	if err := db.First(&saved, a.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.CostReviewed || saved.Classification != "未分类" || saved.SensitiveRiskReviewed || saved.Status != "draft" {
+		t.Fatalf("门禁失败后字段未回滚：%+v", saved)
+	}
+}
 func TestAllModelJSONTags(t *testing.T) {
 	for _, m := range []any{AssetRegister{}, AssetCost{}, DataProduct{}, OpenConsumer{KeyHash: "private"}, OpenWebhook{SecretHash: "private"}, AIModel{}, AIEdgeNode{}, AIKGRelation{}} {
 		typ := reflect.TypeOf(m)
