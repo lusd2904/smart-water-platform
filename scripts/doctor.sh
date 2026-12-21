@@ -364,7 +364,31 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t78-lab-accr/deviations
 /api/biz/t78-equip-calib/meters
 /api/biz/t78-equip-calib/solutions
-/api/biz/t78-equip-calib/compares'
+/api/biz/t78-equip-calib/compares
+/api/biz/t77-booster-ops/rooms
+/api/biz/t77-booster-ops/energy-logs
+/api/biz/t77-booster-ops/backflow-tests
+/api/biz/t77-misconnect/points
+/api/biz/t77-misconnect/rectifies
+/api/biz/t77-misconnect/protections
+/api/biz/t77-levee-ops/sections
+/api/biz/t77-levee-ops/patrols
+/api/biz/t77-levee-ops/materials
+/api/biz/t77-carbon-chem/batches
+/api/biz/t77-carbon-chem/dosages
+/api/biz/t77-carbon-chem/audits
+/api/biz/t79-sludge-gas/digesters
+/api/biz/t79-sludge-gas/gas-checks
+/api/biz/t79-sludge-gas/chp-runs
+/api/biz/t79-hydro-power/units
+/api/biz/t79-hydro-power/eco-checks
+/api/biz/t79-hydro-power/generations
+/api/biz/t79-water-audit/plans
+/api/biz/t79-water-audit/balances
+/api/biz/t79-water-audit/leaks
+/api/biz/t79-dam-telemetry/sensors
+/api/biz/t79-dam-telemetry/readings
+/api/biz/t79-dam-telemetry/alarms'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

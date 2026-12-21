@@ -20,12 +20,15 @@ import (
 	"swplatform/internal/domain/aigovern"
 	"swplatform/internal/domain/bimtwin"
 	"swplatform/internal/domain/biosolids"
+	"swplatform/internal/domain/boosterops"
+	"swplatform/internal/domain/carbonchem"
 	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/contractlaw"
 	"swplatform/internal/domain/contractorhse"
 	"swplatform/internal/domain/customerbi"
+	"swplatform/internal/domain/damtelemetry"
 	"swplatform/internal/domain/dataops"
 	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
@@ -49,13 +52,16 @@ import (
 	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
+	"swplatform/internal/domain/hydropower"
 	"swplatform/internal/domain/indsewage"
 	"swplatform/internal/domain/iotfirmware"
 	"swplatform/internal/domain/knowledgebase"
 	"swplatform/internal/domain/labaccr"
 	"swplatform/internal/domain/labwaste"
+	"swplatform/internal/domain/leveeops"
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/meterverify"
+	"swplatform/internal/domain/misconnect"
 	"swplatform/internal/domain/occhealth"
 	"swplatform/internal/domain/odorcontrol"
 	"swplatform/internal/domain/openplatform"
@@ -80,6 +86,7 @@ import (
 	"swplatform/internal/domain/secwater"
 	"swplatform/internal/domain/shiftdispatch"
 	"swplatform/internal/domain/sitehse"
+	"swplatform/internal/domain/sludgegas"
 	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/smartmeter"
 	"swplatform/internal/domain/smartvalve"
@@ -88,6 +95,7 @@ import (
 	"swplatform/internal/domain/supplierperf"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
+	"swplatform/internal/domain/wateraudit"
 	"swplatform/internal/domain/waterinstall"
 	"swplatform/internal/domain/waterinsure"
 	"swplatform/internal/domain/waterlab"
@@ -215,12 +223,15 @@ func main() {
 		{"aigovern", aigovern.EnsureSchema},
 		{"bimtwin", bimtwin.EnsureSchema},
 		{"biosolids", biosolids.EnsureSchema},
+		{"boosterops", boosterops.EnsureSchema},
+		{"carbonchem", carbonchem.EnsureSchema},
 		{"chemstock", chemstock.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"contractlaw", contractlaw.EnsureSchema},
 		{"contractorhse", contractorhse.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
+		{"damtelemetry", damtelemetry.EnsureSchema},
 		{"dataops", dataops.EnsureSchema},
 		{"dataprivacy", dataprivacy.EnsureSchema},
 		{"directdrink", directdrink.EnsureSchema},
@@ -244,13 +255,16 @@ func main() {
 		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
+		{"hydropower", hydropower.EnsureSchema},
 		{"indsewage", indsewage.EnsureSchema},
 		{"iotfirmware", iotfirmware.EnsureSchema},
 		{"knowledgebase", knowledgebase.EnsureSchema},
 		{"labaccr", labaccr.EnsureSchema},
 		{"labwaste", labwaste.EnsureSchema},
+		{"leveeops", leveeops.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
 		{"meterverify", meterverify.EnsureSchema},
+		{"misconnect", misconnect.EnsureSchema},
 		{"occhealth", occhealth.EnsureSchema},
 		{"odorcontrol", odorcontrol.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
@@ -275,6 +289,7 @@ func main() {
 		{"secwater", secwater.EnsureSchema},
 		{"shiftdispatch", shiftdispatch.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
+		{"sludgegas", sludgegas.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
 		{"smartmeter", smartmeter.EnsureSchema},
 		{"smartvalve", smartvalve.EnsureSchema},
@@ -283,6 +298,7 @@ func main() {
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplierperf", supplierperf.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
+		{"wateraudit", wateraudit.EnsureSchema},
 		{"waterinstall", waterinstall.EnsureSchema},
 		{"waterinsure", waterinsure.EnsureSchema},
 		{"waterlab", waterlab.EnsureSchema},
@@ -516,6 +532,14 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T78水务全员安全实训持证锁岗与师资课时费", orgtraining.PolishDemoData},
 		{"T78实验室CMA盲样考核锁证与方法偏离双签", labaccr.PolishDemoData},
 		{"T78在线仪表比对偏差锁数与标液核销解锁", equipcalib.PolishDemoData},
+		{"T77二供加压泵房能耗对标与倒流防止器锁停", boosterops.PolishDemoData},
+		{"T77排水雨污混错接溯源销号与涉排施工保护", misconnect.PolishDemoData},
+		{"T77河湖堤防巡查报险与抢险物料原子调运", leveeops.PolishDemoData},
+		{"T77污水厂碳源除磷药剂化验锁批与单耗考核", carbonchem.PolishDemoData},
+		{"T79厌氧消化沼气脱硫联锁与CHP热电核销", sludgegas.PolishDemoData},
+		{"T79生态电站下泄红线锁机与上网电费核销", hydropower.PolishDemoData},
+		{"T79城市供水水平衡测试漏损整改与节水评定", wateraudit.PolishDemoData},
+		{"T79水库大坝安全监测红警复测与季度归档", damtelemetry.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
