@@ -19,6 +19,7 @@ import (
 	"swplatform/internal/db"
 	"swplatform/internal/domain/aiagentops"
 	"swplatform/internal/domain/aigovern"
+	"swplatform/internal/domain/aivoiceops"
 	"swplatform/internal/domain/authseal"
 	"swplatform/internal/domain/bimtwin"
 	"swplatform/internal/domain/biosolids"
@@ -83,11 +84,13 @@ import (
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
+	"swplatform/internal/domain/pppavail"
 	"swplatform/internal/domain/privgrant"
 	"swplatform/internal/domain/projbid"
 	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
+	"swplatform/internal/domain/rainoutfall"
 	"swplatform/internal/domain/rainstorage"
 	"swplatform/internal/domain/rdinnov"
 	"swplatform/internal/domain/reclaimnet"
@@ -97,6 +100,7 @@ import (
 	"swplatform/internal/domain/ruralpipe"
 	"swplatform/internal/domain/ruralrevital"
 	"swplatform/internal/domain/ruralsewage"
+	"swplatform/internal/domain/ruralsource"
 	"swplatform/internal/domain/ruraltank"
 	"swplatform/internal/domain/ruralwq"
 	"swplatform/internal/domain/scadactrl"
@@ -242,6 +246,7 @@ func main() {
 	}{
 		{"aiagentops", aiagentops.EnsureSchema},
 		{"aigovern", aigovern.EnsureSchema},
+		{"aivoiceops", aivoiceops.EnsureSchema},
 		{"authseal", authseal.EnsureSchema},
 		{"bimtwin", bimtwin.EnsureSchema},
 		{"biosolids", biosolids.EnsureSchema},
@@ -306,11 +311,13 @@ func main() {
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
+		{"pppavail", pppavail.EnsureSchema},
 		{"privgrant", privgrant.EnsureSchema},
 		{"projbid", projbid.EnsureSchema},
 		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
+		{"rainoutfall", rainoutfall.EnsureSchema},
 		{"rainstorage", rainstorage.EnsureSchema},
 		{"rdinnov", rdinnov.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
@@ -320,6 +327,7 @@ func main() {
 		{"ruralpipe", ruralpipe.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
 		{"ruralsewage", ruralsewage.EnsureSchema},
+		{"ruralsource", ruralsource.EnsureSchema},
 		{"ruraltank", ruraltank.EnsureSchema},
 		{"ruralwq", ruralwq.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
@@ -600,6 +608,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T84厂站排污许可总量原子核销超标锁排与复测解锁", envdischarge.PolishDemoData},
 		{"T84水厂核心设备质保期锁赔扣款与期满双签解付", eamwarranty.PolishDemoData},
 		{"T84水务特权账号限时席位发放越权熔断与解封双签", privgrant.PolishDemoData},
+		{"T85入河排污口晴天异常红牌溯源封堵与复测销号", rainoutfall.PolishDemoData},
+		{"T85农村水源地围网巡查停取切备与复检复取双签", ruralsource.PolishDemoData},
+		{"T85水务PPP可用性付费季度考核红牌停付与财政双签", pppavail.PolishDemoData},
+		{"T85AI语音外呼话术双签防扰民配额与投诉熔断", aivoiceops.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

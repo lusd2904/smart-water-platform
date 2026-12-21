@@ -118,7 +118,8 @@ export const BIZ_MENUS = [
       s('pipe-rehab', '管网非开挖修复与有限空间', { page: lazy(() => import('./PipeTrenchlessOps')) }),
       s('rain-storage', '雨水调蓄池与初雨削减', { page: lazy(() => import('./RainStorageTankOps')) }),
       s('misconnect', '雨污混错接溯源销号与施工保护', { page: lazy(() => import('./DrainMisconnectOps')) }),
-      s('drain-silt', '排水检查井清淤、泥沙联单与防坠网', { page: lazy(() => import('./DrainSiltManholeOps')) })] },
+      s('drain-silt', '排水检查井清淤、泥沙联单与防坠网', { page: lazy(() => import('./DrainSiltManholeOps')) }),
+      s('rain-outfall', '入河排污口晴天异常红牌与封堵销号', { page: lazy(() => import('./RiverOutfallTraceOps')) })] },
   // ---------------- 水利与农村（T48）
   { code: 'hydro', name: '水利四预与资源', icon: 'wave', pic: 'hydro', section: 'hydro_rural', desc: '水库矩阵、防洪调度令、山洪叫应、大坝安全监测联控、取水权生态基流与河湖长闸泵维养',
     subs: [s('matrix', '水库矩阵与安全鉴定', { page: lazy(() => import('./HydroMatrixOps')) }),
@@ -147,6 +148,7 @@ export const BIZ_MENUS = [
       s('rural-meter', '村级产销差、低保减免与电价补贴', { page: lazy(() => import('./RuralMeterSubsidyOps')) }),
       s('rural-tank', '农村高位水池液位投氯与洗消复供', { page: lazy(() => import('./RuralTankChlorOps')) }),
       s('rural-fee', '农村联户水费、特困减免与转移支付', { page: lazy(() => import('./RuralWaterFeeOps')) }),
+      s('rural-source', '农村水源地围网巡查、切备与复取', { page: lazy(() => import('./RuralSourceGuardOps')) }),
       s('rural', '农污抽检登记', { from: '排水 › 农污（抽检登记）' }),
       s('fault', '农污故障登记', { from: '排水 › 农污（故障登记）' })] },
   // ---------------- 资产安全与经营
@@ -205,7 +207,8 @@ export const BIZ_MENUS = [
       s('citizen-engage', '市民停水地图、电子账单与节水积分', { page: lazy(() => import('./CitizenEngageOps')) }),
       s('water-public', '水质公开、停水公示与回访', { page: lazy(() => import('./WaterPublicInfoOps')) }),
       s('hotline-ops', '96xxx/12345 热线 SLA 运营', { page: lazy(() => import('./HotlineSlaOps')) }),
-      s('citizen-open', '水厂公众开放日预约与安全双签', { page: lazy(() => import('./CitizenOpenDayOps')) })] },
+      s('citizen-open', '水厂公众开放日预约与安全双签', { page: lazy(() => import('./CitizenOpenDayOps')) }),
+      s('ai-voice', 'AI 语音外呼话术双签、防扰民与熔断', { page: lazy(() => import('./AiVoiceCallOps')) })] },
   { code: 'project', name: '工程建设与转固', icon: 'building', pic: 'plant', section: 'asset_biz', desc: '涉水工程立项、变更超概预警、进度款、竣工一键转固与集团合同法务防超付矩阵',
     subs: [s('lifecycle', '工程立项、变更与转固', { page: lazy(() => import('./ProjectLifecycle')) }),
       s('contract-legal', '集团合同法务与防超付矩阵', { page: lazy(() => import('./ContractLegalOps')) }),
@@ -225,7 +228,8 @@ export const BIZ_MENUS = [
       s('contract-law', '集团涉水合同法务与用印', { page: lazy(() => import('./GroupContractLawOps')) }),
       s('fixed-asset', '固定资产卡片调拨与报废', { page: lazy(() => import('./GroupFixedAssetOps')) }),
       s('water-insure', '水务资产保单、脱保锁与续保', { page: lazy(() => import('./WaterAssetInsureOps')) }),
-      s('budget-cap', '集团预算科目刚性锁付、追加与封账', { page: lazy(() => import('./GroupBudgetGateOps')) })] },
+      s('budget-cap', '集团预算科目刚性锁付、追加与封账', { page: lazy(() => import('./GroupBudgetGateOps')) }),
+      s('ppp-avail', 'PPP 可用性付费考核、红牌停付与请款', { page: lazy(() => import('./PppAvailPayOps')) })] },
   // ---------------- 数字中台
   { code: 'data', name: '数据治理', icon: 'db', pic: 'db', section: 'platform', desc: '数据集成、资产血缘影响、质量调度与月报锁、指标版本、共享运维',
     subs: [s('integration', '数据集成'), s('asset', '数据资产'),
