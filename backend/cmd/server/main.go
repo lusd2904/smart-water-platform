@@ -36,6 +36,7 @@ import (
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/envdrill"
+	"swplatform/internal/domain/equipcalib"
 	"swplatform/internal/domain/esgcarbon"
 	"swplatform/internal/domain/fixedasset"
 	"swplatform/internal/domain/floodreservoir"
@@ -51,12 +52,14 @@ import (
 	"swplatform/internal/domain/indsewage"
 	"swplatform/internal/domain/iotfirmware"
 	"swplatform/internal/domain/knowledgebase"
+	"swplatform/internal/domain/labaccr"
 	"swplatform/internal/domain/labwaste"
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/meterverify"
 	"swplatform/internal/domain/occhealth"
 	"swplatform/internal/domain/odorcontrol"
 	"swplatform/internal/domain/openplatform"
+	"swplatform/internal/domain/orgtraining"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
@@ -92,6 +95,7 @@ import (
 	"swplatform/internal/domain/watersafety"
 	"swplatform/internal/domain/watershedbio"
 	"swplatform/internal/domain/watertariff"
+	"swplatform/internal/domain/watertheft"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -227,6 +231,7 @@ func main() {
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
 		{"envdrill", envdrill.EnsureSchema},
+		{"equipcalib", equipcalib.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
 		{"fixedasset", fixedasset.EnsureSchema},
 		{"floodreservoir", floodreservoir.EnsureSchema},
@@ -242,12 +247,14 @@ func main() {
 		{"indsewage", indsewage.EnsureSchema},
 		{"iotfirmware", iotfirmware.EnsureSchema},
 		{"knowledgebase", knowledgebase.EnsureSchema},
+		{"labaccr", labaccr.EnsureSchema},
 		{"labwaste", labwaste.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
 		{"meterverify", meterverify.EnsureSchema},
 		{"occhealth", occhealth.EnsureSchema},
 		{"odorcontrol", odorcontrol.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
+		{"orgtraining", orgtraining.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
@@ -283,6 +290,7 @@ func main() {
 		{"watersafety", watersafety.EnsureSchema},
 		{"watershedbio", watershedbio.EnsureSchema},
 		{"watertariff", watertariff.EnsureSchema},
+		{"watertheft", watertheft.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -504,6 +512,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T76村级产销差低保减免与优惠电价补贴", ruralmeter.PolishDemoData},
 		{"T76水务资产保单脱保锁防超保额与续保", waterinsure.PolishDemoData},
 		{"T76承包商资质锁三级教育12分熔断与复工双签", contractorhse.PolishDemoData},
+		{"T78反窃水稽查立案违约金追缴与移送执法", watertheft.PolishDemoData},
+		{"T78水务全员安全实训持证锁岗与师资课时费", orgtraining.PolishDemoData},
+		{"T78实验室CMA盲样考核锁证与方法偏离双签", labaccr.PolishDemoData},
+		{"T78在线仪表比对偏差锁数与标液核销解锁", equipcalib.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
