@@ -21,6 +21,9 @@ import (
 // 所有查询严格按 mw.Get(c).PlantIDs 过滤，表缺失或无记录时诚实返回缺测/无记录，不编造数值。
 // 返回 map 中若含 "result"，类型严格为 *dsl.Result。
 func (h *H) aiTryCrossDomainAsk(c *gin.Context, msg string) (gin.H, bool) {
+	if out, ok := h.aiTryEnterpriseAsk(c, msg); ok {
+		return out, true
+	}
 	topic := aiCrossTopic(msg)
 	if topic == "" {
 		return nil, false

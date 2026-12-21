@@ -5,14 +5,14 @@ import { http } from '../api'
 import './DigitalHuman.css'
 
 export const ASK_HINTS = {
-  cockpit: ['本月各厂出水达标率排名', '今日未处理预警有哪些', '本月处理水量同比'],
-  wwtp: ['今日出水 COD 和氨氮均值', '本周电耗最高的厂站', '当前故障设备有哪些'],
-  drainage: ['当前积水点有哪些', '泵站本周运行时长', '液位超警戒的管网点'],
-  supply: ['今日供水量与压力合格率', '本月漏损率', '水质超标监测点'],
-  hydro: ['当前水位超警戒的站点', '未来 24 小时降雨', '在建水利工程进度'],
+  cockpit: ['全面预算执行率与吨水全成本排名', '双碳排放、绿电占比与ESG评级', '数据中台9张物理数仓表行数和最近ELT汇算'],
+  wwtp: ['污水生化镜检SV30异常、膜系统TMP与再生水回用量', '排污许可COD氨氮配额余量与三部委上报合规', '工业废水超标加价应收与膜列待CIP数量'],
+  drainage: ['HSE四色风险点、八大作业票超期与电子围栏SOS闭环', 'PPP特许经营保底水量差额与补偿金额', '集团合同总额、已付金额与防超付风险'],
+  supply: ['供水CIS营收收缴率、超90天应收与大表强检', '滤池反冲洗、消毒CT和GB5749全分析合格率', '二供洗消合格率及爆管仿真影响户数'],
+  hydro: ['大坝渗压位移测点在线告警与联合调度完成率', '水库群联合调度、生态流量与灌区配水完成率', '数据中台质量评分与最新SQL迁移版本'],
   ai: ['今日 AI 识别事件汇总', '本周预警误报率', '模型调用次数排名'],
   rural: ['农村污水设施在线情况', '本月农村污水处理量', '当前农村污水异常站点'],
-  crossdomain: ['今日全域水务运行概况', '厂站网河预警分布', '全域重点风险有哪些'],
+  crossdomain: ['全面预算执行率与吨水全成本排名', '供水CIS营收收缴率、超90天应收与大表强检', '大坝渗压位移测点在线告警与联合调度完成率'],
 }
 
 const PREF_KEY = 'sw-platform:digital-human:v1'
@@ -148,7 +148,7 @@ function DigitalHumanWidget({ domain, domainTitle = '全域水务', open, onOpen
   const bubble = bubblePosition(position, viewport)
   const { direction, ...panelStyle } = bubble
   const stateLabel = { idle: '在线待命', thinking: '数据推演中', alert: '请求异常', done: '应答完成' }[status]
-  const hints = scope === 'domain' ? ASK_HINTS[domain] || ASK_HINTS.cockpit : [...new Set(Object.values(ASK_HINTS).map(items => items[0]))]
+  const hints = scope === 'domain' ? ASK_HINTS[domain] || ASK_HINTS.cockpit : [...new Set(Object.values(ASK_HINTS).flat())].slice(0, 10)
   const changeOpen = value => { setExpanded(value); onOpenChange?.(value) }
 
   useEffect(() => { onOpenChange?.(isOpen) }, [isOpen, onOpenChange])
