@@ -46,7 +46,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", p.ID)
+			tag := fmt.Sprintf("P%02d", p.ID)
 			baseUID := uint(9821 + p.ID*10)
 			price := unitPrices[i%len(unitPrices)]
 
@@ -90,7 +90,7 @@ func PolishDemoData(db *gorm.DB) error {
 			rcpt1No := "RF-RCPT-" + tag + "-202604-01"
 			var bill1 ClusterWaterBill
 			if err := tx.Unscoped().
-				Where("bill_no = ?", bill1No).
+				Where("bill_no = ? OR bank_receipt_no = ? OR (plant_id = ? AND cluster_id = ? AND period_month = ?)", bill1No, rcpt1No, p.ID, clu1.ID, "2026-04").
 				Attrs(ClusterWaterBill{
 					PlantID:        p.ID,
 					ClusterID:      clu1.ID,
@@ -117,7 +117,7 @@ func PolishDemoData(db *gorm.DB) error {
 			bill2No := "RF-BILL-" + tag + "-202604-02"
 			var bill2 ClusterWaterBill
 			if err := tx.Unscoped().
-				Where("bill_no = ?", bill2No).
+				Where("bill_no = ? OR (plant_id = ? AND cluster_id = ? AND period_month = ?)", bill2No, p.ID, clu2.ID, "2026-04").
 				Attrs(ClusterWaterBill{
 					PlantID:        p.ID,
 					ClusterID:      clu2.ID,
@@ -141,7 +141,7 @@ func PolishDemoData(db *gorm.DB) error {
 			ex1No := "RF-EX-" + tag + "-202604-01"
 			var ex1 DestituteExemption
 			if err := tx.Unscoped().
-				Where("exempt_no = ?", ex1No).
+				Where("exempt_no = ? OR (plant_id = ? AND household_code = ? AND period_month = ?)", ex1No, p.ID, hhCode1, "2026-04").
 				Attrs(DestituteExemption{
 					PlantID:         p.ID,
 					ClusterID:       clu1.ID,
@@ -165,7 +165,7 @@ func PolishDemoData(db *gorm.DB) error {
 			ex2No := "RF-EX-" + tag + "-202605-02"
 			var ex2 DestituteExemption
 			if err := tx.Unscoped().
-				Where("exempt_no = ?", ex2No).
+				Where("exempt_no = ? OR (plant_id = ? AND household_code = ? AND period_month = ?)", ex2No, p.ID, hhCode2, "2026-05").
 				Attrs(DestituteExemption{
 					PlantID:         p.ID,
 					ClusterID:       clu2.ID,
@@ -184,15 +184,16 @@ func PolishDemoData(db *gorm.DB) error {
 
 			// 4. 县财政运维转移支付（2026-04 当月特困减免均已闭环，可直接演示异人双签拨付）
 			trNo := "RF-TR-" + tag + "-202604"
+			voucherNo := "CZ-ZY-" + tag + "-202604"
 			var tr FiscalTransfer
 			if err := tx.Unscoped().
-				Where("transfer_no = ?", trNo).
+				Where("transfer_no = ? OR voucher_no = ? OR (plant_id = ? AND period_month = ?)", trNo, voucherNo, p.ID, "2026-04").
 				Attrs(FiscalTransfer{
 					PlantID:        p.ID,
 					PeriodMonth:    "2026-04",
 					TransferNo:     trNo,
 					GrantYuan:      grants[i%len(grants)],
-					VoucherNo:      "CZ-ZY-" + tag + "-202604",
+					VoucherNo:      voucherNo,
 					Proposer:       "县农水中心专干周敏",
 					ProposerUserID: baseUID + 4,
 					Status:         TransferStatusPending,

@@ -48,7 +48,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", p.ID)
+			tag := fmt.Sprintf("P%02d", p.ID)
 			baseUID := uint(9821 + p.ID*10)
 
 			// 1. 2026 年度执行中科目①（水处理药剂费，已扣款 80000，剩余 420000）
@@ -173,7 +173,7 @@ func PolishDemoData(db *gorm.DB) error {
 			lock2025No := "BC-LOCK-2025-" + tag
 			var lk2025 BudgetCloseLock
 			if err := tx.Unscoped().
-				Where("lock_no = ?", lock2025No).
+				Where("lock_no = ? OR (plant_id = ? AND fiscal_year = ?)", lock2025No, p.ID, 2025).
 				Attrs(BudgetCloseLock{
 					PlantID:        p.ID,
 					FiscalYear:     2025,
@@ -210,7 +210,7 @@ func PolishDemoData(db *gorm.DB) error {
 			lock2024No := "BC-LOCK-2024-" + tag
 			var lk2024 BudgetCloseLock
 			if err := tx.Unscoped().
-				Where("lock_no = ?", lock2024No).
+				Where("lock_no = ? OR (plant_id = ? AND fiscal_year = ?)", lock2024No, p.ID, 2024).
 				Attrs(BudgetCloseLock{
 					PlantID:        p.ID,
 					FiscalYear:     2024,

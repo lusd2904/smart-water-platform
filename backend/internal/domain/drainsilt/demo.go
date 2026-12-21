@@ -46,7 +46,7 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%d", p.ID)
+			tag := fmt.Sprintf("P%02d", p.ID)
 			baseUID := uint(9821 + p.ID*20)
 			siteName := disposalSites[i%len(disposalSites)]
 
