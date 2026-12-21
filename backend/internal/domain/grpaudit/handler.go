@@ -154,7 +154,7 @@ func save[T any](db *gorm.DB, update bool) gin.HandlerFunc {
 			var rows []BidCase
 			q := httputil.ApplyPlantScope(db.Model(&BidCase{}), "plant_id", mw.Get(c).PlantIDs)
 			q.Where("plant_id = ? AND lot = ?", bid.PlantID, bid.Lot).Find(&rows)
-			if DetectBidRisk(rows) {
+			if DetectBidRisk(rows) && !((bid.Status == "已定标" || bid.Status == "已废标") && strings.TrimSpace(bid.CheckSign) != "") {
 				httputil.ApplyPlantScope(db.Model(&BidCase{}), "plant_id", mw.Get(c).PlantIDs).Where("id = ?", bid.ID).Update("status", "frozen")
 				bid.Status = "frozen"
 			}

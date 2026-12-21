@@ -142,7 +142,8 @@ export const BIZ_MENUS = [
       s('ppp-concession', '特许经营保底与调价引擎', { page: lazy(() => import('./PppConcessionOps')) }),
       s('ops', '月度绩效扣款、峰谷电费与 PM 扫描', { page: lazy(() => import('./FinanceAssessOps')) }),
       s('carbon', '双碳核算与绿电核销', { page: lazy(() => import('./CarbonEnergyOps')) }),
-      s('treasury-site', '集团司库与智慧工地劳务', { page: lazy(() => import('./GroupTreasurySiteOps')) })] },
+      s('treasury-site', '集团司库与智慧工地劳务', { page: lazy(() => import('./GroupTreasurySiteOps')) }),
+      s('group-audit', '三重一大、内审整改与阳光招采', { page: lazy(() => import('./GroupAuditLegalOps')) })] },
   // ---------------- 数字中台
   { code: 'data', name: '数据治理', icon: 'db', pic: 'db', section: 'platform', desc: '数据集成、资产血缘影响、质量调度与月报锁、指标版本、共享运维',
     subs: [s('integration', '数据集成'), s('asset', '数据资产'),

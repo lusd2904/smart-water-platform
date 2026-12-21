@@ -23,7 +23,7 @@ func ValidateIssue(v AuditIssue) error {
 	if strings.TrimSpace(v.Title) == "" || strings.TrimSpace(v.Owner) == "" {
 		return errors.New("审计问题及责任人不能为空")
 	}
-	if v.Status == "已销号" && (strings.TrimSpace(v.Evidence) == "" || strings.TrimSpace(v.Auditor) == strings.TrimSpace(v.Reviewer)) {
+	if v.Status == "已销号" && (strings.TrimSpace(v.Evidence) == "" || strings.TrimSpace(v.Auditor) == "" || strings.TrimSpace(v.Reviewer) == "" || strings.TrimSpace(v.Auditor) == strings.TrimSpace(v.Reviewer)) {
 		return errors.New("销号须提供佐证材料并由不同审计人员复核")
 	}
 	return nil

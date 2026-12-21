@@ -23,6 +23,7 @@ import (
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/groupgov"
+	"swplatform/internal/domain/grpaudit"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/openplatform"
@@ -151,6 +152,7 @@ func main() {
 		{"drainmpc", drainmpc.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
+		{"grpaudit", grpaudit.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
@@ -315,6 +317,7 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T61海绵LID污染指纹溯源与零碳MRV", draincarbon.PolishDemoData},
 		{"T61流域四乱执法灌区奖补水保水生态与村级补贴", hydrogov.PolishDemoData},
 		{"T61市民停水地图订阅电子账单听证与节水积分", citizenplus.PolishDemoData},
+		{"T62集团三重一大内审整改阳光招采与法务合规", grpaudit.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
