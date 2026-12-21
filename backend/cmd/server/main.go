@@ -17,12 +17,16 @@ import (
 	"swplatform/internal/cache"
 	"swplatform/internal/config"
 	"swplatform/internal/db"
+	"swplatform/internal/domain/aiagentops"
 	"swplatform/internal/domain/aigovern"
+	"swplatform/internal/domain/authseal"
 	"swplatform/internal/domain/bimtwin"
 	"swplatform/internal/domain/biosolids"
 	"swplatform/internal/domain/boosterops"
+	"swplatform/internal/domain/budgetcap"
 	"swplatform/internal/domain/carbonchem"
 	"swplatform/internal/domain/chemstock"
+	"swplatform/internal/domain/ciscredit"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenopen"
 	"swplatform/internal/domain/citizenplus"
@@ -35,7 +39,9 @@ import (
 	"swplatform/internal/domain/directdrink"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
+	"swplatform/internal/domain/drainsilt"
 	"swplatform/internal/domain/dredgesludge"
+	"swplatform/internal/domain/eamlease"
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
@@ -50,6 +56,7 @@ import (
 	"swplatform/internal/domain/grpaudit"
 	"swplatform/internal/domain/hotlineops"
 	"swplatform/internal/domain/hrtalent"
+	"swplatform/internal/domain/hsefire"
 	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
@@ -79,6 +86,7 @@ import (
 	"swplatform/internal/domain/rdinnov"
 	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/riversand"
+	"swplatform/internal/domain/ruralfee"
 	"swplatform/internal/domain/ruralmeter"
 	"swplatform/internal/domain/ruralpipe"
 	"swplatform/internal/domain/ruralrevital"
@@ -224,12 +232,16 @@ func main() {
 		name string
 		fn   func(*gorm.DB) error
 	}{
+		{"aiagentops", aiagentops.EnsureSchema},
 		{"aigovern", aigovern.EnsureSchema},
+		{"authseal", authseal.EnsureSchema},
 		{"bimtwin", bimtwin.EnsureSchema},
 		{"biosolids", biosolids.EnsureSchema},
 		{"boosterops", boosterops.EnsureSchema},
+		{"budgetcap", budgetcap.EnsureSchema},
 		{"carbonchem", carbonchem.EnsureSchema},
 		{"chemstock", chemstock.EnsureSchema},
+		{"ciscredit", ciscredit.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenopen", citizenopen.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
@@ -242,7 +254,9 @@ func main() {
 		{"directdrink", directdrink.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
+		{"drainsilt", drainsilt.EnsureSchema},
 		{"dredgesludge", dredgesludge.EnsureSchema},
+		{"eamlease", eamlease.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
@@ -257,6 +271,7 @@ func main() {
 		{"grpaudit", grpaudit.EnsureSchema},
 		{"hotlineops", hotlineops.EnsureSchema},
 		{"hrtalent", hrtalent.EnsureSchema},
+		{"hsefire", hsefire.EnsureSchema},
 		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
@@ -286,6 +301,7 @@ func main() {
 		{"rdinnov", rdinnov.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"riversand", riversand.EnsureSchema},
+		{"ruralfee", ruralfee.EnsureSchema},
 		{"ruralmeter", ruralmeter.EnsureSchema},
 		{"ruralpipe", ruralpipe.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
@@ -552,6 +568,14 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T80农村高位水池液位防干烧投氯与洗消复供", ruraltank.PolishDemoData},
 		{"T80政务OpenAPI配额原子扣减密钥轮换与熔断解封", openapigov.PolishDemoData},
 		{"T80涉水工程投标保证金红线质疑冻结与防重退付", projbid.PolishDemoData},
+		{"T81厂站消防设施缺陷锁动火与复检双签解禁", hsefire.PolishDemoData},
+		{"T81集团电子签章双人保管原子用印与审计冻结", authseal.PolishDemoData},
+		{"T81供水欠费催缴保供禁停锁与缴费复水双签", ciscredit.PolishDemoData},
+		{"T81集团特检抢修装备共享借用效期锁借与归还双签", eamlease.PolishDemoData},
+		{"T82农村联户水费账单特困减免与财政转移支付", ruralfee.PolishDemoData},
+		{"T82水务AI智能体工具白名单高危双签与提示词注入熔断", aiagentops.PolishDemoData},
+		{"T82排水检查井清淤泥沙联单与防坠网双签验收", drainsilt.PolishDemoData},
+		{"T82集团预算科目刚性锁付追加双签与封账审计", budgetcap.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

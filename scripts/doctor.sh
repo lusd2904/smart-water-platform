@@ -400,7 +400,31 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t80-open-api/breaches
 /api/biz/t80-proj-bid/tenders
 /api/biz/t80-proj-bid/bonds
-/api/biz/t80-proj-bid/protests'
+/api/biz/t80-proj-bid/protests
+/api/biz/t81-hse-fire/zones
+/api/biz/t81-hse-fire/checks
+/api/biz/t81-hse-fire/hotworks
+/api/biz/t81-auth-seal/seals
+/api/biz/t81-auth-seal/grants
+/api/biz/t81-auth-seal/freezes
+/api/biz/t81-cis-credit/accounts
+/api/biz/t81-cis-credit/notices
+/api/biz/t81-cis-credit/shutoffs
+/api/biz/t81-eam-lease/gears
+/api/biz/t81-eam-lease/loans
+/api/biz/t81-eam-lease/returns
+/api/biz/t82-rural-fee/clusters
+/api/biz/t82-rural-fee/bills
+/api/biz/t82-rural-fee/exempts
+/api/biz/t82-ai-agent/profiles
+/api/biz/t82-ai-agent/tool-grants
+/api/biz/t82-ai-agent/incidents
+/api/biz/t82-drain-silt/manholes
+/api/biz/t82-drain-silt/inspects
+/api/biz/t82-drain-silt/manifests
+/api/biz/t82-budget-cap/lines
+/api/biz/t82-budget-cap/spends
+/api/biz/t82-budget-cap/locks'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then
