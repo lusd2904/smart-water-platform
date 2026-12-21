@@ -7,10 +7,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"swplatform/internal/httputil"
+)
+
+const (
+	MaxUnitPriceYuan = 1e6
+	MaxVolumeM3      = 1e9
+	MaxAmountYuan    = 1e12
 )
 
 type requestError struct {
@@ -27,11 +34,58 @@ func conflict(msg string) error  { return requestError{code: http.StatusConflict
 var writeMu sync.Mutex
 
 // EnsureSchema 初始化 T82-01 农村供水联户分摊水费、特困减免与财政转移支付数据表。
+// 对存量老库在建 bank_receipt_no 唯一索引前平滑将列改可空（MySQL）、清洗历史空串为 NULL 并清理旧非唯一索引。
 func EnsureSchema(db *gorm.DB) error {
 	if db == nil {
 		return errors.New("数据库不能为空")
 	}
+	if db.Migrator().HasTable(&ClusterWaterBill{}) && db.Migrator().HasColumn(&ClusterWaterBill{}, "bank_receipt_no") {
+		if db.Dialector.Name() == "mysql" {
+			needModify := true
+			if cols, err := db.Migrator().ColumnTypes(&ClusterWaterBill{}); err == nil {
+				for _, col := range cols {
+					if strings.EqualFold(col.Name(), "bank_receipt_no") {
+						if nullable, ok := col.Nullable(); ok && nullable {
+							needModify = false
+						}
+						break
+					}
+				}
+			}
+			if needModify {
+				if err := db.Exec("ALTER TABLE t82_rf_bills MODIFY COLUMN bank_receipt_no varchar(64) NULL").Error; err != nil {
+					return err
+				}
+			}
+		}
+		if err := db.Exec("UPDATE t82_rf_bills SET bank_receipt_no = NULL WHERE bank_receipt_no = ''").Error; err != nil {
+			return err
+		}
+		if indexes, err := db.Migrator().GetIndexes(&ClusterWaterBill{}); err == nil {
+			for _, idx := range indexes {
+				cols := idx.Columns()
+				if len(cols) == 1 && strings.EqualFold(cols[0], "bank_receipt_no") {
+					if unique, ok := idx.Unique(); !ok || !unique {
+						if err := db.Migrator().DropIndex(&ClusterWaterBill{}, idx.Name()); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+	}
 	return db.AutoMigrate(&VillageCluster{}, &ClusterWaterBill{}, &DestituteExemption{}, &FiscalTransfer{})
+}
+
+func requireText(label, v string, maxLen int) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", invalid(label + "不能为空")
+	}
+	if utf8.RuneCountInString(v) > maxLen {
+		return "", invalid(label + "长度超出限制")
+	}
+	return v, nil
 }
 
 func isFinite(v float64) bool {
@@ -51,7 +105,7 @@ func validPeriodMonth(s string) bool {
 }
 
 func sameActorStrict(reviewerID, creatorID uint, reviewerName, creatorName string) bool {
-	if reviewerID == 0 || (creatorID > 0 && reviewerID == creatorID) {
+	if reviewerID == 0 || creatorID == 0 || reviewerID == creatorID {
 		return true
 	}
 	a := strings.TrimSpace(reviewerName)
@@ -70,6 +124,7 @@ func isDuplicateErr(err error) bool {
 	return strings.Contains(s, "unique constraint") ||
 		strings.Contains(s, "duplicate entry") ||
 		strings.Contains(s, "duplicate key") ||
+		strings.Contains(s, "duplicated key") ||
 		strings.Contains(s, "error 1062")
 }
 
@@ -81,19 +136,26 @@ func CreateCluster(db *gorm.DB, row *VillageCluster) error {
 	if row.PlantID == 0 {
 		return invalid("归属厂站编号无效")
 	}
-	row.ClusterCode = strings.TrimSpace(row.ClusterCode)
-	row.VillageName = strings.TrimSpace(row.VillageName)
-	if row.ClusterCode == "" || row.VillageName == "" {
-		return invalid("联户编码与村组名称不能为空")
+	var err error
+	if row.ClusterCode, err = requireText("联户编码", row.ClusterCode, 64); err != nil {
+		return err
+	}
+	if row.VillageName, err = requireText("村组名称", row.VillageName, 128); err != nil {
+		return err
 	}
 	if row.HouseholdCount <= 0 {
 		return invalid("联户户数必须大于 0")
 	}
-	if !isFinite(row.UnitPriceYuan) || row.UnitPriceYuan <= 0 {
-		return invalid("执行水价必须为大于 0 的有效数值")
+	if !isFinite(row.UnitPriceYuan) || row.UnitPriceYuan <= 0 || row.UnitPriceYuan > MaxUnitPriceYuan {
+		return invalid("执行水价必须为大于 0 且不超过合理上限的有效数值")
+	}
+	roundedPrice := httputil.Round2(row.UnitPriceYuan)
+	if roundedPrice <= 0 || roundedPrice > MaxUnitPriceYuan {
+		return invalid("执行水价必须为大于 0 且不超过合理上限的有效数值")
 	}
 
 	row.ID = 0
+	row.UnitPriceYuan = roundedPrice
 	row.Status = ClusterStatusNormal
 
 	writeMu.Lock()
@@ -121,18 +183,25 @@ func CreateBill(db *gorm.DB, row *ClusterWaterBill, now time.Time) error {
 		return invalid("归属厂站或联户编号无效")
 	}
 	row.PeriodMonth = strings.TrimSpace(row.PeriodMonth)
-	row.BillNo = strings.TrimSpace(row.BillNo)
-	row.Creator = strings.TrimSpace(row.Creator)
-	if row.BillNo == "" {
-		return invalid("水费账单编号不能为空")
+	var err error
+	if row.BillNo, err = requireText("水费账单编号", row.BillNo, 64); err != nil {
+		return err
 	}
 	if !validPeriodMonth(row.PeriodMonth) {
 		return invalid("账期月份格式必须为 YYYY-MM")
 	}
-	if !isFinite(row.VolumeM3) || row.VolumeM3 <= 0 {
-		return invalid("抄表用水量必须大于 0")
+	if !isFinite(row.VolumeM3) || row.VolumeM3 <= 0 || row.VolumeM3 > MaxVolumeM3 {
+		return invalid("抄表用水量必须大于 0 且不超过合理上限")
 	}
-	if row.Creator == "" || row.CreatorUserID == 0 {
+	roundedVol := httputil.Round2(row.VolumeM3)
+	if roundedVol <= 0 || roundedVol > MaxVolumeM3 {
+		return invalid("抄表用水量必须大于 0 且不超过合理上限")
+	}
+	row.VolumeM3 = roundedVol
+	if row.Creator, err = requireText("账单制单人", row.Creator, 64); err != nil {
+		return err
+	}
+	if row.CreatorUserID == 0 {
 		return invalid("无法识别当前账单制单人")
 	}
 	if row.BilledAt == nil || row.BilledAt.IsZero() {
@@ -158,15 +227,19 @@ func CreateBill(db *gorm.DB, row *ClusterWaterBill, now time.Time) error {
 			return invalid("该农村联户当前为暂停供水状态，禁止生成水费账单")
 		}
 
-		receivable := httputil.Round2(row.VolumeM3 * cluster.UnitPriceYuan)
-		if !isFinite(receivable) || receivable <= 0 {
+		rawReceivable := row.VolumeM3 * cluster.UnitPriceYuan
+		if !isFinite(rawReceivable) {
+			return invalid("应收水费核算结果溢出")
+		}
+		receivable := httputil.Round2(rawReceivable)
+		if !isFinite(receivable) || receivable <= 0 || receivable > MaxAmountYuan {
 			return invalid("应收水费核算结果无效")
 		}
 
 		row.ID = 0
 		row.ReceivableYuan = receivable
 		row.PaidYuan = 0
-		row.BankReceiptNo = ""
+		row.BankReceiptNo = nil
 		row.Reviewer = ""
 		row.ReviewerUserID = 0
 		row.Status = BillStatusPending
@@ -190,15 +263,21 @@ func VerifyBill(db *gorm.DB, id uint, plantIDs []uint, paidYuan float64, bankRec
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	bankReceiptNo = strings.TrimSpace(bankReceiptNo)
-	reviewer = strings.TrimSpace(reviewer)
-	if bankReceiptNo == "" {
-		return nil, invalid("银行回单号不能为空")
+	var err error
+	if bankReceiptNo, err = requireText("银行回单号", bankReceiptNo, 64); err != nil {
+		return nil, err
 	}
-	if !isFinite(paidYuan) || paidYuan <= 0 {
-		return nil, invalid("实缴水费金额必须大于 0")
+	if reviewer, err = requireText("核销复核人", reviewer, 64); err != nil {
+		return nil, err
 	}
-	if reviewerID == 0 || reviewer == "" {
+	if !isFinite(paidYuan) || paidYuan <= 0 || paidYuan > MaxAmountYuan {
+		return nil, invalid("实缴水费金额必须大于 0 且不超过合理上限")
+	}
+	roundedPaid := httputil.Round2(paidYuan)
+	if roundedPaid <= 0 || roundedPaid > MaxAmountYuan {
+		return nil, invalid("实缴水费金额必须大于 0 且不超过合理上限")
+	}
+	if reviewerID == 0 {
 		return nil, invalid("无法识别当前核销复核人")
 	}
 	if now.IsZero() {
@@ -210,7 +289,7 @@ func VerifyBill(db *gorm.DB, id uint, plantIDs []uint, paidYuan float64, bankRec
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated ClusterWaterBill
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var bill ClusterWaterBill
 		if err := httputil.ApplyPlantScope(tx.Model(&ClusterWaterBill{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -224,24 +303,26 @@ func VerifyBill(db *gorm.DB, id uint, plantIDs []uint, paidYuan float64, bankRec
 			return invalid("核销复核人与账单制单人必须为不同人员")
 		}
 		minPaid := httputil.Round2(bill.ReceivableYuan - 0.01)
-		if paidYuan < minPaid {
+		if roundedPaid < minPaid {
 			return invalid("实缴水费金额不足，须不低于应收水费允许误差下限")
 		}
 
-		var dupCnt int64
+		var dupRows []ClusterWaterBill
 		if err := tx.Unscoped().Model(&ClusterWaterBill{}).
+			Select("id").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("bank_receipt_no = ? AND id <> ?", bankReceiptNo, bill.ID).
-			Count(&dupCnt).Error; err != nil {
+			Find(&dupRows).Error; err != nil {
 			return err
 		}
-		if dupCnt > 0 {
+		if len(dupRows) > 0 {
 			return conflict("银行回单号已被其他账单核销，禁止重复使用")
 		}
 
 		res := httputil.ApplyPlantScope(tx.Model(&ClusterWaterBill{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ?", bill.ID, bill.PlantID, BillStatusPending).
 			Updates(map[string]any{
-				"paid_yuan":        httputil.Round2(paidYuan),
+				"paid_yuan":        roundedPaid,
 				"bank_receipt_no":  bankReceiptNo,
 				"reviewer":         reviewer,
 				"reviewer_user_id": reviewerID,
@@ -250,7 +331,7 @@ func VerifyBill(db *gorm.DB, id uint, plantIDs []uint, paidYuan float64, bankRec
 			})
 		if res.Error != nil {
 			if isDuplicateErr(res.Error) {
-				return conflict("银行回单号重复，核销冲突")
+				return conflict("银行回单号已被其他账单核销，禁止重复使用")
 			}
 			return res.Error
 		}
@@ -274,13 +355,16 @@ func CreateExemption(db *gorm.DB, row *DestituteExemption) error {
 	if row.PlantID == 0 || row.ClusterID == 0 {
 		return invalid("归属厂站或联户编号无效")
 	}
-	row.HouseholdCode = strings.TrimSpace(row.HouseholdCode)
 	row.PeriodMonth = strings.TrimSpace(row.PeriodMonth)
-	row.ExemptNo = strings.TrimSpace(row.ExemptNo)
-	row.HouseholdName = strings.TrimSpace(row.HouseholdName)
-	row.Applicant = strings.TrimSpace(row.Applicant)
-	if row.HouseholdCode == "" || row.ExemptNo == "" || row.HouseholdName == "" {
-		return invalid("减免单号、特困户号与户主姓名均不能为空")
+	var err error
+	if row.ExemptNo, err = requireText("减免单号", row.ExemptNo, 64); err != nil {
+		return err
+	}
+	if row.HouseholdCode, err = requireText("特困户号", row.HouseholdCode, 64); err != nil {
+		return err
+	}
+	if row.HouseholdName, err = requireText("户主姓名", row.HouseholdName, 64); err != nil {
+		return err
 	}
 	if !validPeriodMonth(row.PeriodMonth) {
 		return invalid("账期月份格式必须为 YYYY-MM")
@@ -292,7 +376,10 @@ func CreateExemption(db *gorm.DB, row *DestituteExemption) error {
 	if rounded <= 0 || rounded > MaxExemptYuanPerHousehold {
 		return invalid("单户月兜底减免金额必须在 (0, 200] 元区间内")
 	}
-	if row.Applicant == "" || row.ApplicantUserID == 0 {
+	if row.Applicant, err = requireText("减免申请人", row.Applicant, 64); err != nil {
+		return err
+	}
+	if row.ApplicantUserID == 0 {
 		return invalid("无法识别当前减免申请人")
 	}
 
@@ -331,8 +418,11 @@ func ApproveExemption(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("减免审批人", approver, 64); err != nil {
+		return nil, err
+	}
+	if approverID == 0 {
 		return nil, invalid("无法识别当前减免审批人")
 	}
 	if now.IsZero() {
@@ -344,7 +434,7 @@ func ApproveExemption(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	var updated DestituteExemption
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var ex DestituteExemption
 		if err := httputil.ApplyPlantScope(tx.Model(&DestituteExemption{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -390,23 +480,27 @@ func CreateTransfer(db *gorm.DB, row *FiscalTransfer) error {
 		return invalid("归属厂站编号无效")
 	}
 	row.PeriodMonth = strings.TrimSpace(row.PeriodMonth)
-	row.TransferNo = strings.TrimSpace(row.TransferNo)
-	row.VoucherNo = strings.TrimSpace(row.VoucherNo)
-	row.Proposer = strings.TrimSpace(row.Proposer)
-	if row.TransferNo == "" || row.VoucherNo == "" {
-		return invalid("拨付单号与财政凭证号均不能为空")
+	var err error
+	if row.TransferNo, err = requireText("拨付单号", row.TransferNo, 64); err != nil {
+		return err
+	}
+	if row.VoucherNo, err = requireText("财政凭证号", row.VoucherNo, 64); err != nil {
+		return err
 	}
 	if !validPeriodMonth(row.PeriodMonth) {
 		return invalid("账期月份格式必须为 YYYY-MM")
 	}
-	if !isFinite(row.GrantYuan) || row.GrantYuan <= 0 {
-		return invalid("财政拨付金额必须大于 0")
+	if !isFinite(row.GrantYuan) || row.GrantYuan <= 0 || row.GrantYuan > MaxAmountYuan {
+		return invalid("财政拨付金额必须大于 0 且不超过合理上限")
 	}
 	rounded := httputil.Round2(row.GrantYuan)
-	if rounded <= 0 {
-		return invalid("财政拨付金额必须大于 0")
+	if rounded <= 0 || rounded > MaxAmountYuan {
+		return invalid("财政拨付金额必须大于 0 且不超过合理上限")
 	}
-	if row.Proposer == "" || row.ProposerUserID == 0 {
+	if row.Proposer, err = requireText("转移支付申报人", row.Proposer, 64); err != nil {
+		return err
+	}
+	if row.ProposerUserID == 0 {
 		return invalid("无法识别当前转移支付申报人")
 	}
 
@@ -448,8 +542,11 @@ func ApproveTransfer(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("转移支付审批人", approver, 64); err != nil {
+		return nil, err
+	}
+	if approverID == 0 {
 		return nil, invalid("无法识别当前转移支付审批人")
 	}
 	if now.IsZero() {
@@ -460,12 +557,31 @@ func ApproveTransfer(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外只读探测目标厂站，避免 MySQL REPEATABLE READ 事务首条无锁读过早固化 ReadView。
+	var meta FiscalTransfer
+	if err = httputil.ApplyPlantScope(db.Model(&FiscalTransfer{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "period_month").
+		First(&meta, id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated FiscalTransfer
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// 按全局统一锁序先锁同厂站全部 VillageCluster（Order id ASC FOR UPDATE），与 CreateExemption 形成严格互斥防并发穿透。
+		var clusters []VillageCluster
+		if err := httputil.ApplyPlantScope(tx.Model(&VillageCluster{}), "plant_id", []uint{meta.PlantID}).
+			Select("id").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ?", meta.PlantID).
+			Order("id ASC").
+			Find(&clusters).Error; err != nil {
+			return err
+		}
+
 		var tr FiscalTransfer
 		if err := httputil.ApplyPlantScope(tx.Model(&FiscalTransfer{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&tr, id).Error; err != nil {
+			First(&tr, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
 		}
 		if tr.Status != TransferStatusPending {
@@ -475,13 +591,16 @@ func ApproveTransfer(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 			return invalid("财政转移支付审批人与申报人必须为不同人员")
 		}
 
-		var pendingExempts int64
+		// 对同厂站同月待双签特困减免单执行 FOR UPDATE 当前读，防止并发新建/审批穿透门禁。
+		var pendingExempts []DestituteExemption
 		if err := httputil.ApplyPlantScope(tx.Model(&DestituteExemption{}), "plant_id", []uint{tr.PlantID}).
+			Select("id").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND period_month = ? AND status = ?", tr.PlantID, tr.PeriodMonth, ExemptStatusPending).
-			Count(&pendingExempts).Error; err != nil {
+			Find(&pendingExempts).Error; err != nil {
 			return err
 		}
-		if pendingExempts > 0 {
+		if len(pendingExempts) > 0 {
 			return invalid("该厂站当月尚有待双签的特困/五保户减免单，须全部审批闭环后再拨付财政补贴")
 		}
 

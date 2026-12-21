@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -36,7 +37,7 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 || id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -87,7 +88,7 @@ func CreateProfile(db *gorm.DB, row *AgentProfile) error {
 	row.AgentCode = strings.TrimSpace(row.AgentCode)
 	row.AgentName = strings.TrimSpace(row.AgentName)
 	row.DomainRole = strings.TrimSpace(row.DomainRole)
-	if row.AgentCode == "" || len(row.AgentCode) > 64 || row.AgentName == "" || len(row.AgentName) > 128 {
+	if row.AgentCode == "" || utf8.RuneCountInString(row.AgentCode) > 64 || row.AgentName == "" || utf8.RuneCountInString(row.AgentName) > 128 {
 		return invalid("智能体编码与名称不能为空且不可超长")
 	}
 	if !validDomainRole(row.DomainRole) {
@@ -119,14 +120,14 @@ func CreateToolGrant(db *gorm.DB, row *AgentToolGrant) error {
 	row.ToolName = strings.TrimSpace(row.ToolName)
 	row.RiskLevel = strings.TrimSpace(row.RiskLevel)
 	row.Proposer = strings.TrimSpace(row.Proposer)
-	if row.GrantNo == "" || len(row.GrantNo) > 64 || row.ToolCode == "" || len(row.ToolCode) > 64 || row.ToolName == "" || len(row.ToolName) > 128 {
+	if row.GrantNo == "" || utf8.RuneCountInString(row.GrantNo) > 64 || row.ToolCode == "" || utf8.RuneCountInString(row.ToolCode) > 64 || row.ToolName == "" || utf8.RuneCountInString(row.ToolName) > 128 {
 		return invalid("授权单号、工具编码与工具名称不能为空且不可超长")
 	}
 	if !validRiskLevel(row.RiskLevel) {
 		return invalid("工具风险等级必须为只读查询或高危控写")
 	}
-	if row.Proposer == "" || row.ProposerUserID == 0 {
-		return invalid("无法识别当前工具授权申请人")
+	if row.Proposer == "" || utf8.RuneCountInString(row.Proposer) > 64 || row.ProposerUserID == 0 {
+		return invalid("无法识别当前工具授权申请人或姓名超长")
 	}
 
 	writeMu.Lock()
@@ -163,8 +164,8 @@ func ApproveToolGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		return nil, forbidden("无权访问该厂站数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" || approverID == 0 {
-		return nil, invalid("无法识别当前工具双签审批人")
+	if approver == "" || utf8.RuneCountInString(approver) > 64 || approverID == 0 {
+		return nil, invalid("无法识别当前工具双签审批人或姓名超长")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -174,15 +175,17 @@ func ApproveToolGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外仅查父键 AgentID/PlantID，杜绝 MySQL REPEATABLE READ 事务首条无锁读固化 ReadView。
+	var meta AgentToolGrant
+	if err := httputil.ApplyPlantScope(db.Model(&AgentToolGrant{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "agent_id").
+		First(&meta, id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated AgentToolGrant
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta AgentToolGrant
-		if err := httputil.ApplyPlantScope(tx.Model(&AgentToolGrant{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
-		// 统一先锁智能体再锁工具授权，保持全领域锁序一致，避免死锁。
+		// 统一先锁智能体再锁工具授权，保持全领域父->子锁序一致，避免死锁。
 		var agent AgentProfile
 		if err := httputil.ApplyPlantScope(tx.Model(&AgentProfile{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -198,6 +201,9 @@ func ApproveToolGrant(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&grant, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
+		}
+		if grant.AgentID != agent.ID {
+			return invalid("工具授权归属智能体已变化，禁止审批")
 		}
 		if grant.Status != GrantStatusPending {
 			return invalid("工具授权状态已变化，无法重复审批")
@@ -291,14 +297,14 @@ func CreateInvoke(db *gorm.DB, row *AgentInvokeAudit, now time.Time) (*AgentInvo
 	row.InvokeNo = strings.TrimSpace(row.InvokeNo)
 	row.PromptSummary = strings.TrimSpace(row.PromptSummary)
 	row.Operator = strings.TrimSpace(row.Operator)
-	if row.InvokeNo == "" || len(row.InvokeNo) > 64 {
+	if row.InvokeNo == "" || utf8.RuneCountInString(row.InvokeNo) > 64 {
 		return nil, invalid("调用单号不能为空且不可超长")
 	}
 	if row.TokenCost <= 0 {
 		return nil, invalid("本次调用令牌消耗必须大于 0")
 	}
-	if row.Operator == "" || row.OperatorUserID == 0 {
-		return nil, invalid("无法识别当前调用操作人")
+	if row.Operator == "" || utf8.RuneCountInString(row.Operator) > 64 || row.OperatorUserID == 0 {
+		return nil, invalid("无法识别当前调用操作人或姓名超长")
 	}
 	if row.InvokedAt == nil || row.InvokedAt.IsZero() {
 		t := now
@@ -374,7 +380,7 @@ func ReportIncident(db *gorm.DB, row *PromptIncident, now time.Time) (*PromptInc
 	row.AttackType = strings.TrimSpace(row.AttackType)
 	row.Evidence = strings.TrimSpace(row.Evidence)
 	row.Reporter = strings.TrimSpace(row.Reporter)
-	if row.IncidentNo == "" || len(row.IncidentNo) > 64 {
+	if row.IncidentNo == "" || utf8.RuneCountInString(row.IncidentNo) > 64 {
 		return nil, 0, invalid("事件单号不能为空且不可超长")
 	}
 	if !validAttackType(row.AttackType) {
@@ -383,8 +389,8 @@ func ReportIncident(db *gorm.DB, row *PromptIncident, now time.Time) (*PromptInc
 	if row.Evidence == "" {
 		return nil, 0, invalid("安全事件证据摘要不能为空")
 	}
-	if row.Reporter == "" || row.ReporterUserID == 0 {
-		return nil, 0, invalid("无法识别当前安全事件上报人")
+	if row.Reporter == "" || utf8.RuneCountInString(row.Reporter) > 64 || row.ReporterUserID == 0 {
+		return nil, 0, invalid("无法识别当前安全事件上报人或姓名超长")
 	}
 	if row.DetectedAt == nil || row.DetectedAt.IsZero() {
 		t := now
@@ -462,8 +468,8 @@ func UnfreezeIncident(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, u
 	}
 	unfreezer = strings.TrimSpace(unfreezer)
 	fixSummary = strings.TrimSpace(fixSummary)
-	if unfreezer == "" || unfreezerID == 0 {
-		return nil, invalid("无法识别当前复核解封人")
+	if unfreezer == "" || utf8.RuneCountInString(unfreezer) > 64 || unfreezerID == 0 {
+		return nil, invalid("无法识别当前复核解封人或姓名超长")
 	}
 	if fixSummary == "" {
 		return nil, invalid("安全整改说明不能为空")
@@ -476,15 +482,17 @@ func UnfreezeIncident(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, u
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外仅查父键 AgentID/PlantID，杜绝 MySQL REPEATABLE READ 事务首条无锁读固化 ReadView。
+	var meta PromptIncident
+	if err := httputil.ApplyPlantScope(db.Model(&PromptIncident{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "agent_id").
+		First(&meta, id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated PromptIncident
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var meta PromptIncident
-		if err := httputil.ApplyPlantScope(tx.Model(&PromptIncident{}), "plant_id", plantIDs).
-			First(&meta, id).Error; err != nil {
-			return err
-		}
-
-		// 先锁智能体再锁事件，与 ReportIncident 保持一致锁序。
+		// 先锁智能体再锁事件，与 ReportIncident 保持严格父->子一致锁序。
 		var agent AgentProfile
 		if err := httputil.ApplyPlantScope(tx.Model(&AgentProfile{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -497,6 +505,9 @@ func UnfreezeIncident(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, u
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&inc, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
+		}
+		if inc.AgentID != agent.ID {
+			return invalid("安全事件归属智能体已变化，禁止解封")
 		}
 		if inc.Status != IncidentStatusOpen {
 			return invalid("安全事件已解封，无法重复操作")
@@ -521,13 +532,16 @@ func UnfreezeIncident(db *gorm.DB, id uint, plantIDs []uint, unfreezer string, u
 			return invalid("安全事件解封状态更新冲突")
 		}
 
-		var remain int64
+		// FOR UPDATE 当前读统计剩余活跃熔断事件，避免 MySQL 快照读漏见并发新增熔断而误恢复运行中。
+		var remainRows []PromptIncident
 		if err := httputil.ApplyPlantScope(tx.Model(&PromptIncident{}), "plant_id", []uint{inc.PlantID}).
+			Select("id").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("agent_id = ? AND plant_id = ? AND status = ?", inc.AgentID, inc.PlantID, IncidentStatusOpen).
-			Count(&remain).Error; err != nil {
+			Find(&remainRows).Error; err != nil {
 			return err
 		}
-		if remain == 0 && agent.Status == AgentStatusFrozen {
+		if len(remainRows) == 0 && agent.Status == AgentStatusFrozen {
 			resAgent := httputil.ApplyPlantScope(tx.Model(&AgentProfile{}), "plant_id", []uint{inc.PlantID}).
 				Where("id = ? AND plant_id = ? AND status = ?", agent.ID, inc.PlantID, AgentStatusFrozen).
 				Update("status", AgentStatusRunning)

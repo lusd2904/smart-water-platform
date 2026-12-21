@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Card, Stat, Tabs, Table, Tag, Btn, Modal, Field, Input, Select, Check, Area, fmtN, fmtT,
@@ -30,6 +30,20 @@ const STATUS_TONE = {
 
 function renderStatus(v) {
   return <Tag c={STATUS_TONE[v] || 'gray'}>{STATUS_LABEL[v] || v || '未知状态'}</Tag>
+}
+
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  return n
 }
 
 export default function DrainSiltManholeOps() {
@@ -101,6 +115,12 @@ export default function DrainSiltManholeOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (!modal || !plants.length || form.plantId) return
+    const defPlant = String(plantId || plants[0]?.id || '')
+    if (defPlant) setForm(prev => (prev.plantId ? prev : { ...prev, plantId: defPlant }))
+  }, [modal, plants, plantId, form.plantId])
+
   const openVerifyModal = row => {
     setVerifyTarget(row)
     setReceiveTon(row?.dredgeTon != null ? String(row.dredgeTon) : '')
@@ -162,34 +182,54 @@ export default function DrainSiltManholeOps() {
     }
     let ok = false
     if (modal === 'manhole') {
+      const pipeDiameterMm = parseRequiredNum(form.pipeDiameterMm, '接入管径')
+      if (pipeDiameterMm === null) return
       const payload = {
         plantId: pid,
         wellCode: form.wellCode,
         roadName: form.roadName,
-        pipeDiameterMm: Number(form.pipeDiameterMm),
+        pipeDiameterMm,
         hasSafetyNet: !!form.hasSafetyNet,
       }
       if (String(form.maxSiltPct).trim() !== '') {
-        payload.maxSiltPct = Number(form.maxSiltPct)
+        const maxSiltPct = parseRequiredNum(form.maxSiltPct, '淤积率红牌上限')
+        if (maxSiltPct === null) return
+        payload.maxSiltPct = maxSiltPct
       }
       ok = await run(() => biz.post(`${API}/manholes`, payload), '排水检查井台账已登记')
     } else if (modal === 'inspect') {
+      if (!Number(form.manholeId)) {
+        toast.err('请先选择关联检查井')
+        return
+      }
+      const siltPct = parseRequiredNum(form.siltPct, '实测淤积率')
+      if (siltPct === null) return
       ok = await run(() => biz.post(`${API}/inspects`, {
         plantId: pid,
         manholeId: Number(form.manholeId),
         inspectNo: form.inspectNo,
-        siltPct: Number(form.siltPct),
+        siltPct,
         netIntact: !!form.netIntact,
       }), '检查井淤积与防坠网排查已提交')
     } else if (modal === 'manifest') {
+      if (!Number(form.manholeId)) {
+        toast.err('请先选择关联检查井')
+        return
+      }
+      const dredgeTon = parseRequiredNum(form.dredgeTon, '清淤出车重量')
+      if (dredgeTon === null) return
       ok = await run(() => biz.post(`${API}/manifests`, {
         plantId: pid,
         manholeId: Number(form.manholeId),
         manifestNo: form.manifestNo,
-        dredgeTon: Number(form.dredgeTon),
+        dredgeTon,
         siteName: form.siteName,
       }), '淤泥外运电子联单已登记')
     } else if (modal === 'close') {
+      if (!Number(form.manholeId)) {
+        toast.err('请先选择关联红牌检查井')
+        return
+      }
       ok = await run(() => biz.post(`${API}/closes`, {
         plantId: pid,
         manholeId: Number(form.manholeId),
@@ -206,13 +246,17 @@ export default function DrainSiltManholeOps() {
 
   const handleConfirmVerify = async () => {
     if (!verifyTarget) return
+    const recvTon = parseRequiredNum(receiveTon, '消纳场过磅接收重量')
+    if (recvTon === null) return
     const ok = await run(
-      () => biz.put(`${API}/manifests/${verifyTarget.id}/verify`, { receiveTon: Number(receiveTon) }),
+      () => biz.put(`${API}/manifests/${verifyTarget.id}/verify`, { receiveTon: recvTon }),
       '淤泥外运联单过磅核销已通过',
     )
-    setVerifyTarget(null)
-    setReceiveTon('')
-    reloadAll()
+    if (ok) {
+      setVerifyTarget(null)
+      setReceiveTon('')
+      reloadAll()
+    }
     return ok
   }
 
@@ -416,7 +460,7 @@ export default function DrainSiltManholeOps() {
         >
           <Field label="所属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, manholeId: '' }))}

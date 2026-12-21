@@ -48,7 +48,8 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%02d", i+1)
+			tag := fmt.Sprintf("P%d", p.ID)
+			baseUID := uint(9821 + p.ID*10)
 
 			// 1. 2026 年度执行中科目①（水处理药剂费，已扣款 80000，剩余 420000）
 			chemCode := "BC-2026-CHEM-" + tag
@@ -90,7 +91,7 @@ func PolishDemoData(db *gorm.DB) error {
 			paidSpendNo := "BC-PAY-2026-" + tag + "-01"
 			var spPaid BudgetSpendReq
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND spend_no = ?", p.ID, paidSpendNo).
+				Where("spend_no = ?", paidSpendNo).
 				Attrs(BudgetSpendReq{
 					PlantID:         p.ID,
 					LineID:          lineChem.ID,
@@ -100,9 +101,9 @@ func PolishDemoData(db *gorm.DB) error {
 					Purpose:         purposes[0],
 					RequestedAt:     timePtr(reqPaidAt),
 					Applicant:       "预算专员林静",
-					ApplicantUserID: uint(9821 + i*10),
+					ApplicantUserID: baseUID,
 					Approver:        "财务总监周正",
-					ApproverUserID:  uint(9822 + i*10),
+					ApproverUserID:  baseUID + 1,
 					Status:          SpendStatusPaid,
 					ApprovedAt:      timePtr(appPaidAt),
 				}).
@@ -114,7 +115,7 @@ func PolishDemoData(db *gorm.DB) error {
 			pendingSpendNo := "BC-PAY-2026-" + tag + "-02"
 			var spPending BudgetSpendReq
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND spend_no = ?", p.ID, pendingSpendNo).
+				Where("spend_no = ?", pendingSpendNo).
 				Attrs(BudgetSpendReq{
 					PlantID:         p.ID,
 					LineID:          lineMaint.ID,
@@ -124,7 +125,7 @@ func PolishDemoData(db *gorm.DB) error {
 					Purpose:         purposes[1],
 					RequestedAt:     timePtr(reqPendingAt),
 					Applicant:       "设备科经办人赵磊",
-					ApplicantUserID: uint(9823 + i*10),
+					ApplicantUserID: baseUID + 2,
 					Status:          SpendStatusPending,
 				}).
 				FirstOrCreate(&spPending).Error; err != nil {
@@ -135,16 +136,16 @@ func PolishDemoData(db *gorm.DB) error {
 			addNo := "BC-ADD-2026-" + tag + "-01"
 			var ad BudgetAddendum
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND add_no = ?", p.ID, addNo).
+				Where("add_no = ?", addNo).
 				Attrs(BudgetAddendum{
 					PlantID:        p.ID,
 					LineID:         lineChem.ID,
 					AddNo:          addNo,
 					AddYuan:        60000,
-					MeetingResNo:   fmt.Sprintf("SWJT-SYD-2026-%03d", 18+i),
+					MeetingResNo:   fmt.Sprintf("SWJT-SYD-2026-%03d", 18+p.ID),
 					Reason:         addReasons[i%len(addReasons)],
 					Proposer:       "生产运行部经理孙涛",
-					ProposerUserID: uint(9824 + i*10),
+					ProposerUserID: baseUID + 3,
 					Status:         AddendumStatusPending,
 				}).
 				FirstOrCreate(&ad).Error; err != nil {
@@ -172,7 +173,7 @@ func PolishDemoData(db *gorm.DB) error {
 			lock2025No := "BC-LOCK-2025-" + tag
 			var lk2025 BudgetCloseLock
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND fiscal_year = ?", p.ID, 2025).
+				Where("lock_no = ?", lock2025No).
 				Attrs(BudgetCloseLock{
 					PlantID:        p.ID,
 					FiscalYear:     2025,
@@ -181,7 +182,7 @@ func PolishDemoData(db *gorm.DB) error {
 					TotalSpentYuan: 552000,
 					ExecRatePct:    92.0,
 					Creator:        "财务核算主管陈敏",
-					CreatorUserID:  uint(9825 + i*10),
+					CreatorUserID:  baseUID + 4,
 					Status:         LockStatusPending,
 				}).
 				FirstOrCreate(&lk2025).Error; err != nil {
@@ -209,7 +210,7 @@ func PolishDemoData(db *gorm.DB) error {
 			lock2024No := "BC-LOCK-2024-" + tag
 			var lk2024 BudgetCloseLock
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND fiscal_year = ?", p.ID, 2024).
+				Where("lock_no = ?", lock2024No).
 				Attrs(BudgetCloseLock{
 					PlantID:        p.ID,
 					FiscalYear:     2024,
@@ -218,9 +219,9 @@ func PolishDemoData(db *gorm.DB) error {
 					TotalSpentYuan: 376000,
 					ExecRatePct:    94.0,
 					Creator:        "财务核算主管陈敏",
-					CreatorUserID:  uint(9825 + i*10),
+					CreatorUserID:  baseUID + 4,
 					Approver:       "总会计师吴强",
-					ApproverUserID: uint(9826 + i*10),
+					ApproverUserID: baseUID + 5,
 					Status:         LockStatusLocked,
 					LockedAt:       timePtr(lockedPrevAt),
 				}).

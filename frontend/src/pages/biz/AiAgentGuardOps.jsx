@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Card, Stat, Tabs, Table, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT,
@@ -28,6 +28,20 @@ const STATUS_TONE = {
 
 function renderTag(v) {
   return <Tag c={STATUS_TONE[v] || 'gray'}>{v || '--'}</Tag>
+}
+
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  return n
 }
 
 export default function AiAgentGuardOps() {
@@ -106,6 +120,12 @@ export default function AiAgentGuardOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (!modal || !plants.length || form.plantId) return
+    const defPlant = String(plantId || plants[0]?.id || '')
+    if (defPlant) setForm(prev => (prev.plantId ? prev : { ...prev, plantId: defPlant }))
+  }, [modal, plants, plantId, form.plantId])
+
   const openUnfreezeModal = row => {
     setUnfreezeTarget(row)
     setFixSummary('')
@@ -167,14 +187,20 @@ export default function AiAgentGuardOps() {
     }
     let ok = false
     if (modal === 'profile') {
+      const dailyTokenLimit = parseRequiredNum(form.dailyTokenLimit, '每日令牌配额上限')
+      if (dailyTokenLimit === null) return
       ok = await run(() => biz.post(`${API}/profiles`, {
         plantId: pid,
         agentCode: form.agentCode,
         agentName: form.agentName,
         domainRole: form.domainRole,
-        dailyTokenLimit: Number(form.dailyTokenLimit),
+        dailyTokenLimit,
       }), '水务 AI 智能体档案已备案')
     } else if (modal === 'grant') {
+      if (!Number(form.agentId)) {
+        toast.err('请先选择所属智能体')
+        return
+      }
       ok = await run(() => biz.post(`${API}/tool-grants`, {
         plantId: pid,
         agentId: Number(form.agentId),
@@ -184,15 +210,25 @@ export default function AiAgentGuardOps() {
         riskLevel: form.riskLevel,
       }), '工具白名单双签申请已提交')
     } else if (modal === 'invoke') {
+      if (!Number(form.agentId) || !Number(form.grantId)) {
+        toast.err('请先选择所属智能体与已授权白名单工具')
+        return
+      }
+      const tokenCost = parseRequiredNum(form.tokenCost, '本次消耗令牌数')
+      if (tokenCost === null) return
       ok = await run(() => biz.post(`${API}/invokes`, {
         plantId: pid,
         agentId: Number(form.agentId),
         grantId: Number(form.grantId),
         invokeNo: form.invokeNo,
-        tokenCost: Number(form.tokenCost),
+        tokenCost,
         promptSummary: form.promptSummary,
       }), '工具调用审计与令牌扣减已登记')
     } else if (modal === 'incident') {
+      if (!Number(form.agentId)) {
+        toast.err('请先选择涉事智能体')
+        return
+      }
       ok = await run(() => biz.post(`${API}/incidents`, {
         plantId: pid,
         agentId: Number(form.agentId),
@@ -375,7 +411,7 @@ export default function AiAgentGuardOps() {
         >
           <Field label="所属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, agentId: '', grantId: '' }))}

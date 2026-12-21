@@ -47,11 +47,11 @@ type createManholeReq struct {
 }
 
 type createInspectReq struct {
-	PlantID   uint    `json:"plantId"`
-	ManholeID uint    `json:"manholeId"`
-	InspectNo string  `json:"inspectNo"`
-	SiltPct   float64 `json:"siltPct"`
-	NetIntact bool    `json:"netIntact"`
+	PlantID   uint     `json:"plantId"`
+	ManholeID uint     `json:"manholeId"`
+	InspectNo string   `json:"inspectNo"`
+	SiltPct   *float64 `json:"siltPct"`
+	NetIntact bool     `json:"netIntact"`
 }
 
 type createManifestReq struct {
@@ -104,9 +104,13 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) allowedPlant(c *gin.Context, plantID uint) bool {
+func (h *Handler) requireWriteScope(c *gin.Context) ([]uint, bool) {
 	ids, ok := h.plantIDs(c)
-	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return nil, false
+	}
+	return ids, true
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -215,11 +219,15 @@ func (h *Handler) listCloses(c *gin.Context) {
 }
 
 func (h *Handler) createManhole(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createManholeReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -243,12 +251,20 @@ func (h *Handler) createManhole(c *gin.Context) {
 }
 
 func (h *Handler) createInspect(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createInspectReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	if in.SiltPct == nil {
+		fail(c, invalid("实测淤积率不能为空"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -261,7 +277,7 @@ func (h *Handler) createInspect(c *gin.Context) {
 		PlantID:         in.PlantID,
 		ManholeID:       in.ManholeID,
 		InspectNo:       in.InspectNo,
-		SiltPct:         in.SiltPct,
+		SiltPct:         *in.SiltPct,
 		NetIntact:       in.NetIntact,
 		InspectedAt:     &now,
 		Inspector:       name,
@@ -275,11 +291,15 @@ func (h *Handler) createInspect(c *gin.Context) {
 }
 
 func (h *Handler) createManifest(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createManifestReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -305,14 +325,13 @@ func (h *Handler) createManifest(c *gin.Context) {
 }
 
 func (h *Handler) verifyManifest(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	var in verifyManifestReq
@@ -328,12 +347,10 @@ func (h *Handler) verifyManifest(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 仅按已鉴权 ids + 主键裸回读，严禁复用解析 ?plantId=/status 的 scopedQuery。
 	var row SiltDisposalManifest
-	q, err := h.scopedQuery(c, &SiltDisposalManifest{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&SiltDisposalManifest{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -341,11 +358,15 @@ func (h *Handler) verifyManifest(c *gin.Context) {
 }
 
 func (h *Handler) createClose(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createCloseReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -371,14 +392,13 @@ func (h *Handler) createClose(c *gin.Context) {
 }
 
 func (h *Handler) approveClose(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -390,12 +410,10 @@ func (h *Handler) approveClose(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 仅按已鉴权 ids + 主键裸回读，严禁复用解析 ?plantId=/status 的 scopedQuery。
 	var row WellAcceptClose
-	q, err := h.scopedQuery(c, &WellAcceptClose{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&WellAcceptClose{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

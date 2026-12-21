@@ -100,9 +100,13 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) allowedPlant(c *gin.Context, plantID uint) bool {
+func (h *Handler) requireWriteScope(c *gin.Context) ([]uint, bool) {
 	ids, ok := h.plantIDs(c)
-	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return nil, false
+	}
+	return ids, true
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -210,12 +214,15 @@ func (h *Handler) listLocks(c *gin.Context) {
 }
 
 func (h *Handler) createLine(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createLineReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -234,12 +241,15 @@ func (h *Handler) createLine(c *gin.Context) {
 }
 
 func (h *Handler) createSpend(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createSpendReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -268,14 +278,13 @@ func (h *Handler) createSpend(c *gin.Context) {
 }
 
 func (h *Handler) approveSpend(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -287,12 +296,10 @@ func (h *Handler) approveSpend(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 仅按已鉴权 ids + 主键裸回读，严禁复用解析 ?plantId=/fiscalYear/lineId 的 scopedQuery。
 	var row BudgetSpendReq
-	q, err := h.scopedQuery(c, &BudgetSpendReq{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BudgetSpendReq{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -300,12 +307,15 @@ func (h *Handler) approveSpend(c *gin.Context) {
 }
 
 func (h *Handler) createAddendum(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createAddendumReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -332,14 +342,13 @@ func (h *Handler) createAddendum(c *gin.Context) {
 }
 
 func (h *Handler) approveAddendum(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -351,12 +360,10 @@ func (h *Handler) approveAddendum(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 仅按已鉴权 ids + 主键裸回读，严禁复用解析 ?plantId=/fiscalYear/lineId 的 scopedQuery。
 	var row BudgetAddendum
-	q, err := h.scopedQuery(c, &BudgetAddendum{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BudgetAddendum{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -364,12 +371,15 @@ func (h *Handler) approveAddendum(c *gin.Context) {
 }
 
 func (h *Handler) createLock(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createLockReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 || !h.allowedPlant(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -393,14 +403,13 @@ func (h *Handler) createLock(c *gin.Context) {
 }
 
 func (h *Handler) approveLock(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -412,12 +421,10 @@ func (h *Handler) approveLock(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 仅按已鉴权 ids + 主键裸回读，严禁复用解析 ?plantId=/fiscalYear/lineId 的 scopedQuery。
 	var row BudgetCloseLock
-	q, err := h.scopedQuery(c, &BudgetCloseLock{}, false, false)
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BudgetCloseLock{}), "plant_id", ids).
+		First(&row, id).Error; err != nil {
 		fail(c, err)
 		return
 	}

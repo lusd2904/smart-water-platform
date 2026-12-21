@@ -106,9 +106,13 @@ func (h *Handler) plantIDs(c *gin.Context) ([]uint, bool) {
 	return sc.PlantIDs, true
 }
 
-func (h *Handler) authorized(c *gin.Context, plantID uint) bool {
+func (h *Handler) requireWriteScope(c *gin.Context) ([]uint, bool) {
 	ids, ok := h.plantIDs(c)
-	return ok && plantID > 0 && len(ids) > 0 && httputil.ContainsPlant(ids, plantID)
+	if !ok || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return nil, false
+	}
+	return ids, true
 }
 
 func (h *Handler) actor(c *gin.Context) (uint, string) {
@@ -214,11 +218,15 @@ func (h *Handler) listProfiles(c *gin.Context) {
 }
 
 func (h *Handler) createProfile(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createProfileReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -254,11 +262,15 @@ func (h *Handler) listToolGrants(c *gin.Context) {
 }
 
 func (h *Handler) createToolGrant(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createToolGrantReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -285,14 +297,13 @@ func (h *Handler) createToolGrant(c *gin.Context) {
 }
 
 func (h *Handler) approveToolGrant(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)
@@ -309,14 +320,13 @@ func (h *Handler) approveToolGrant(c *gin.Context) {
 }
 
 func (h *Handler) revokeToolGrant(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	updated, err := RevokeToolGrant(h.DB.WithContext(c.Request.Context()), id, ids)
@@ -346,11 +356,15 @@ func (h *Handler) listInvokes(c *gin.Context) {
 }
 
 func (h *Handler) createInvoke(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in createInvokeReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -397,11 +411,15 @@ func (h *Handler) listIncidents(c *gin.Context) {
 }
 
 func (h *Handler) reportIncident(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	var in reportIncidentReq
 	if !bindJSON(c, &in) {
 		return
 	}
-	if !h.authorized(c, in.PlantID) {
+	if in.PlantID == 0 || !httputil.ContainsPlant(ids, in.PlantID) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
@@ -430,6 +448,10 @@ func (h *Handler) reportIncident(c *gin.Context) {
 }
 
 func (h *Handler) unfreezeIncident(c *gin.Context) {
+	ids, ok := h.requireWriteScope(c)
+	if !ok {
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
@@ -437,11 +459,6 @@ func (h *Handler) unfreezeIncident(c *gin.Context) {
 	}
 	var in unfreezeIncidentReq
 	if !bindJSON(c, &in) {
-		return
-	}
-	ids, ok := h.plantIDs(c)
-	if !ok || len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
 	uid, name := h.actor(c)

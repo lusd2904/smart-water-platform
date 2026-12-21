@@ -46,17 +46,18 @@ func PolishDemoData(db *gorm.DB) error {
 
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
-			tag := fmt.Sprintf("P%02d", i+1)
-			baseUID := uint(9821 + i*20)
+			tag := fmt.Sprintf("P%d", p.ID)
+			baseUID := uint(9821 + p.ID*20)
 			siteName := disposalSites[i%len(disposalSites)]
 
 			// 1. 正常通水检查井
+			wNormalCode := "DS-WELL-" + tag + "-01"
 			wNormal := ManholeAsset{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND well_code = ?", p.ID, "DS-WELL-"+tag+"-01").
+				Where("well_code = ?", wNormalCode).
 				Attrs(ManholeAsset{
 					PlantID:        p.ID,
-					WellCode:       "DS-WELL-" + tag + "-01",
+					WellCode:       wNormalCode,
 					RoadName:       roadNormal[i%len(roadNormal)],
 					PipeDiameterMm: 800,
 					MaxSiltPct:     DefaultMaxSiltPct,
@@ -68,12 +69,13 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 2. 淤积红牌检查井（已完成清淤外运与合格复测，待第三人双签销号恢复）
+			wSiltRedCode := "DS-WELL-" + tag + "-02"
 			wSiltRed := ManholeAsset{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND well_code = ?", p.ID, "DS-WELL-"+tag+"-02").
+				Where("well_code = ?", wSiltRedCode).
 				Attrs(ManholeAsset{
 					PlantID:        p.ID,
-					WellCode:       "DS-WELL-" + tag + "-02",
+					WellCode:       wSiltRedCode,
 					RoadName:       roadSiltRed[i%len(roadSiltRed)],
 					PipeDiameterMm: 1000,
 					MaxSiltPct:     DefaultMaxSiltPct,
@@ -86,12 +88,13 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 3. 防坠缺失红牌检查井（含待过磅核销联单及超 5% 偏差拦截样例）
+			wNetRedCode := "DS-WELL-" + tag + "-03"
 			wNetRed := ManholeAsset{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND well_code = ?", p.ID, "DS-WELL-"+tag+"-03").
+				Where("well_code = ?", wNetRedCode).
 				Attrs(ManholeAsset{
 					PlantID:        p.ID,
-					WellCode:       "DS-WELL-" + tag + "-03",
+					WellCode:       wNetRedCode,
 					RoadName:       roadNetRed[i%len(roadNetRed)],
 					PipeDiameterMm: 600,
 					MaxSiltPct:     DefaultMaxSiltPct,
@@ -104,13 +107,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 排查记录：正常通水井合格排查
+			insNormalNo := "DS-INS-" + tag + "-01"
 			insNormal := SiltInspectLog{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND inspect_no = ?", p.ID, "DS-INS-"+tag+"-01").
+				Where("inspect_no = ?", insNormalNo).
 				Attrs(SiltInspectLog{
 					PlantID:         p.ID,
 					ManholeID:       wNormal.ID,
-					InspectNo:       "DS-INS-" + tag + "-01",
+					InspectNo:       insNormalNo,
 					SiltPct:         8.5,
 					NetIntact:       true,
 					Passed:          true,
@@ -123,13 +127,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 排查记录：淤积红牌触发记录
+			insSiltFailNo := "DS-INS-" + tag + "-02"
 			insSiltFail := SiltInspectLog{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND inspect_no = ?", p.ID, "DS-INS-"+tag+"-02").
+				Where("inspect_no = ?", insSiltFailNo).
 				Attrs(SiltInspectLog{
 					PlantID:         p.ID,
 					ManholeID:       wSiltRed.ID,
-					InspectNo:       "DS-INS-" + tag + "-02",
+					InspectNo:       insSiltFailNo,
 					SiltPct:         34.5,
 					NetIntact:       true,
 					Passed:          false,
@@ -152,13 +157,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 排查记录：淤积红牌清淤后的合格复测记录
+			insRecheckNo := "DS-INS-" + tag + "-03"
 			insRecheck := SiltInspectLog{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND inspect_no = ?", p.ID, "DS-INS-"+tag+"-03").
+				Where("inspect_no = ?", insRecheckNo).
 				Attrs(SiltInspectLog{
 					PlantID:         p.ID,
 					ManholeID:       wSiltRed.ID,
-					InspectNo:       "DS-INS-" + tag + "-03",
+					InspectNo:       insRecheckNo,
 					SiltPct:         6.2,
 					NetIntact:       true,
 					Passed:          true,
@@ -171,13 +177,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 排查记录：防坠网缺失红牌触发记录
+			insNetFailNo := "DS-INS-" + tag + "-04"
 			insNetFail := SiltInspectLog{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND inspect_no = ?", p.ID, "DS-INS-"+tag+"-04").
+				Where("inspect_no = ?", insNetFailNo).
 				Attrs(SiltInspectLog{
 					PlantID:         p.ID,
 					ManholeID:       wNetRed.ID,
-					InspectNo:       "DS-INS-" + tag + "-04",
+					InspectNo:       insNetFailNo,
 					SiltPct:         26.8,
 					NetIntact:       false,
 					Passed:          false,
@@ -200,13 +207,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 联单 1：正常井已核销电子联单
+			m1No := "DS-MAN-" + tag + "-01"
 			m1 := SiltDisposalManifest{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND manifest_no = ?", p.ID, "DS-MAN-"+tag+"-01").
+				Where("manifest_no = ?", m1No).
 				Attrs(SiltDisposalManifest{
 					PlantID:        p.ID,
 					ManholeID:      wNormal.ID,
-					ManifestNo:     "DS-MAN-" + tag + "-01",
+					ManifestNo:     m1No,
 					DredgeTon:      12.5,
 					ReceiveTon:     12.2,
 					DeviationPct:   2.4,
@@ -223,13 +231,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 联单 2：淤积红牌井已核销联单（不阻断销号）
+			m2No := "DS-MAN-" + tag + "-02"
 			m2 := SiltDisposalManifest{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND manifest_no = ?", p.ID, "DS-MAN-"+tag+"-02").
+				Where("manifest_no = ?", m2No).
 				Attrs(SiltDisposalManifest{
 					PlantID:        p.ID,
 					ManholeID:      wSiltRed.ID,
-					ManifestNo:     "DS-MAN-" + tag + "-02",
+					ManifestNo:     m2No,
 					DredgeTon:      18.0,
 					ReceiveTon:     17.6,
 					DeviationPct:   2.22,
@@ -246,13 +255,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 联单 3：防坠缺失红牌井待过磅核销联单
+			m3No := "DS-MAN-" + tag + "-03"
 			m3 := SiltDisposalManifest{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND manifest_no = ?", p.ID, "DS-MAN-"+tag+"-03").
+				Where("manifest_no = ?", m3No).
 				Attrs(SiltDisposalManifest{
 					PlantID:       p.ID,
 					ManholeID:     wNetRed.ID,
-					ManifestNo:    "DS-MAN-" + tag + "-03",
+					ManifestNo:    m3No,
 					DredgeTon:     10.0,
 					ReceiveTon:    0,
 					DeviationPct:  0,
@@ -266,13 +276,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 联单 4：偏差超 5% 拦截样例联单
+			m4No := "DS-MAN-" + tag + "-04"
 			m4 := SiltDisposalManifest{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND manifest_no = ?", p.ID, "DS-MAN-"+tag+"-04").
+				Where("manifest_no = ?", m4No).
 				Attrs(SiltDisposalManifest{
 					PlantID:        p.ID,
 					ManholeID:      wNetRed.ID,
-					ManifestNo:     "DS-MAN-" + tag + "-04",
+					ManifestNo:     m4No,
 					DredgeTon:      15.0,
 					ReceiveTon:     13.2,
 					DeviationPct:   12.0,
@@ -289,13 +300,14 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 销号单：淤积红牌井待双签销号单
+			clsNo := "DS-CLS-" + tag + "-01"
 			cls := WellAcceptClose{}
 			if err := tx.Unscoped().
-				Where("plant_id = ? AND close_no = ?", p.ID, "DS-CLS-"+tag+"-01").
+				Where("close_no = ?", clsNo).
 				Attrs(WellAcceptClose{
 					PlantID:         p.ID,
 					ManholeID:       wSiltRed.ID,
-					CloseNo:         "DS-CLS-" + tag + "-01",
+					CloseNo:         clsNo,
 					NetInstalled:    true,
 					CloseNote:       "已完成高压冲洗与吸污清淤外运核销，复测淤积率降至6.2%，确认井盖防坠网安装牢固完好",
 					Applicant:       "排水养护班长韩雪",

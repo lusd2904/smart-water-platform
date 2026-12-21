@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -430,7 +431,7 @@ func TestCloseGatesPreAlertAndManifestAndTriPartyDualSignRace(t *testing.T) {
 		t.Fatalf("expected approved close record, got %+v", gotCls)
 	}
 
-	// 10. 初始缺失防坠网（LastAlertID == 0）检查井可直接异人双签销号恢复
+	// 10. 初始缺失防坠网（LastAlertID == 0）检查井禁止零复测销号，必须录入最新合格复测后方可异人双签销号恢复
 	wInitNoNet := seedManhole(t, db, 1, "MH-INIT-NONET", false)
 	clsInit := WellAcceptClose{
 		PlantID: 1, ManholeID: wInitNoNet.ID, CloseNo: "CLS-INIT-1", NetInstalled: true,
@@ -439,8 +440,21 @@ func TestCloseGatesPreAlertAndManifestAndTriPartyDualSignRace(t *testing.T) {
 	if err := CreateClose(db, &clsInit); err != nil {
 		t.Fatal(err)
 	}
+	// 无任何复测记录 -> 必须拦截
+	if err := ApproveClose(db, clsInit.ID, []uint{1}, "ApproverB", 452, tApprove); err == nil {
+		t.Fatal("initial missing-net manhole without recheck inspect must be rejected")
+	}
+	// 录入最新合格复测记录（由第三人复测）后允许双签销号恢复
+	initRecheckAt := tApprove.Add(-30 * time.Second)
+	if err := CreateInspect(db, &SiltInspectLog{
+		PlantID: 1, ManholeID: wInitNoNet.ID, InspectNo: "INS-INIT-PASS",
+		SiltPct: 4.0, NetIntact: true, InspectedAt: &initRecheckAt,
+		Inspector: "RecheckC", InspectorUserID: 453,
+	}, tApprove); err != nil {
+		t.Fatal(err)
+	}
 	if err := ApproveClose(db, clsInit.ID, []uint{1}, "ApproverB", 452, tApprove); err != nil {
-		t.Fatalf("expected initial missing-net manhole (LastAlertID==0) approval success, got %v", err)
+		t.Fatalf("expected initial missing-net manhole approval success after passing recheck, got %v", err)
 	}
 	var gotInitWell ManholeAsset
 	if err := db.First(&gotInitWell, wInitNoNet.ID).Error; err != nil {
@@ -744,5 +758,220 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		if w.LastAlertID == 0 || w.LastAlertAt == nil {
 			t.Fatalf("red-card demo manhole missing alert baseline: %+v", w)
 		}
+	}
+
+	// 删除首厂并新增厂站 3 后重跑 PolishDemoData，应幂等成功不撞 1062
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 103, Name: "城北排水管网管理所"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("second PolishDemoData after deleting first plant failed: %v", err)
+	}
+}
+
+func TestAuditRegressionsP0P1P2(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 101, Name: "排水一厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 91}, Username: "u91", Name: "登记人甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 92}, Username: "u92", Name: "复核人乙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 93}, Username: "u93", Name: "审批人丙"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 空 PlantIDs 携带坏 JSON / 非法 ID 必须优先返 403（全部 6 个写入口）
+	rEmpty := gin.New()
+	gEmpty := rEmpty.Group("/api/biz/t82-drain-silt", func(ctx *gin.Context) {
+		ctx.Set("sw.scope", &mw.Scope{UserID: 91, Role: "operator", PlantIDs: []uint{}})
+		ctx.Next()
+	})
+	Register(gEmpty, db)
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/manholes", `{bad-json`},
+		{http.MethodPost, "/inspects", `{bad-json`},
+		{http.MethodPost, "/manifests", `{bad-json`},
+		{http.MethodPut, "/manifests/abc/verify", `{bad-json`},
+		{http.MethodPost, "/closes", `{bad-json`},
+		{http.MethodPut, "/closes/abc/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, "/api/biz/t82-drain-silt"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. sameActor 双侧 uid == 0 fail-closed
+	if !sameActor(0, 10, "A", "B") || !sameActor(10, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either userID is 0")
+	}
+
+	// 3. 0.001 舍入归零拦截 & 极端大数 +Inf 拦截（不绕过 5% 红线）
+	if err := CreateManhole(db, &ManholeAsset{
+		PlantID: 1, WellCode: "MH-ZERO-MAX", RoadName: "测试路", PipeDiameterMm: 600, MaxSiltPct: 0.001, HasSafetyNet: true,
+	}); err == nil {
+		t.Fatal("MaxSiltPct=0.001 rounding to 0 must be rejected")
+	}
+	well := seedManhole(t, db, 1, "MH-AUDIT-1", true)
+	if err := CreateManifest(db, &SiltDisposalManifest{
+		PlantID: 1, ManholeID: well.ID, ManifestNo: "MAN-ZERO-001", DredgeTon: 0.001,
+		SiteName: "消纳场", Creator: "登记人甲", CreatorUserID: 91,
+	}); err == nil {
+		t.Fatal("DredgeTon=0.001 rounding to 0 must be rejected")
+	}
+	mTiny := SiltDisposalManifest{
+		PlantID: 1, ManholeID: well.ID, ManifestNo: "MAN-INF-TEST", DredgeTon: 0.01,
+		SiteName: "消纳场", Creator: "登记人甲", CreatorUserID: 91,
+	}
+	if err := CreateManifest(db, &mTiny); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyManifest(db, mTiny.ID, []uint{1}, 0.001, "复核人乙", 92, now); err == nil {
+		t.Fatal("receiveTon=0.001 rounding to 0 must be rejected")
+	}
+	if err := VerifyManifest(db, mTiny.ID, []uint{1}, 1e306, "复核人乙", 92, now); err == nil {
+		t.Fatal("receiveTon=1e306 (+Inf deviation) must be rejected and never bypass 5% redline")
+	}
+	// 即使脏数据 DredgeTon 极小触发除法 +Inf，也必须在 Round2 之前拦截
+	mDirty := SiltDisposalManifest{
+		PlantID: 1, ManholeID: well.ID, ManifestNo: "MAN-DIRTY-INF", DredgeTon: 1e-307,
+		SiteName: "消纳场", Creator: "登记人甲", CreatorUserID: 91, Status: StatusManifestPending,
+	}
+	if err := db.Create(&mDirty).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyManifest(db, mDirty.ID, []uint{1}, 100, "复核人乙", 92, now); err == nil {
+		t.Fatal("dirty DredgeTon causing +Inf deviation must be rejected before Round2")
+	}
+
+	// 4. PUT verifyManifest 与 approveClose 带 ?plantId=abc 仍应返回 200（无写后 scopedQuery 陷阱）
+	// 且 POST /inspects 缺失 siltPct 返回 400
+	var activeUID uint = 91
+	r := gin.New()
+	g := r.Group("/api/biz/t82-drain-silt", func(ctx *gin.Context) {
+		ctx.Set("sw.scope", &mw.Scope{UserID: activeUID, Role: "operator", PlantIDs: []uint{1}})
+		ctx.Next()
+	})
+	Register(g, db)
+
+	// 缺失 siltPct -> 400
+	wRec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/biz/t82-drain-silt/inspects",
+		strings.NewReader(fmt.Sprintf(`{"plantId":1,"manholeId":%d,"inspectNo":"INS-NIL-SILT","netIntact":true}`, well.ID)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wRec, req)
+	if wRec.Code != http.StatusBadRequest {
+		t.Fatalf("missing siltPct expected 400, got %d: %s", wRec.Code, wRec.Body.String())
+	}
+
+	// PUT verifyManifest 带 ?plantId=abc -> 200
+	mOK := SiltDisposalManifest{
+		PlantID: 1, ManholeID: well.ID, ManifestNo: "MAN-QRY-OK", DredgeTon: 10.0,
+		SiteName: "消纳场", Creator: "登记人甲", CreatorUserID: 91,
+	}
+	if err := CreateManifest(db, &mOK); err != nil {
+		t.Fatal(err)
+	}
+	activeUID = 92
+	wRec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t82-drain-silt/manifests/%d/verify?plantId=abc&status=invalid", mOK.ID),
+		strings.NewReader(`{"receiveTon":9.8}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wRec, req)
+	if wRec.Code != http.StatusOK {
+		t.Fatalf("PUT verifyManifest with ?plantId=abc expected 200, got %d: %s", wRec.Code, wRec.Body.String())
+	}
+
+	// 5. 先合格后超标复测拦截销号（去除 passed=true 预过滤）
+	wSeq := seedManhole(t, db, 1, "MH-SEQ-CHECK", true)
+	tAlert := now.Add(-10 * time.Minute)
+	if err := CreateInspect(db, &SiltInspectLog{
+		PlantID: 1, ManholeID: wSeq.ID, InspectNo: "INS-SEQ-ALERT", SiltPct: 35, NetIntact: true,
+		InspectedAt: &tAlert, Inspector: "登记人甲", InspectorUserID: 91,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	tPass := now.Add(-5 * time.Minute)
+	if err := CreateInspect(db, &SiltInspectLog{
+		PlantID: 1, ManholeID: wSeq.ID, InspectNo: "INS-SEQ-PASS1", SiltPct: 8, NetIntact: true,
+		InspectedAt: &tPass, Inspector: "复核人乙", InspectorUserID: 92,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟锁后先合格，随后又出现一条最新不合格记录（直接写库模拟未推进 LastAlertID 场景验证去除 passed=true 预过滤）
+	tLaterFail := now.Add(-2 * time.Minute)
+	if err := db.Create(&SiltInspectLog{
+		PlantID: 1, ManholeID: wSeq.ID, InspectNo: "INS-SEQ-FAIL2", SiltPct: 28, NetIntact: true, Passed: false,
+		InspectedAt: &tLaterFail, Inspector: "复核人乙", InspectorUserID: 92,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	clsSeq := WellAcceptClose{
+		PlantID: 1, ManholeID: wSeq.ID, CloseNo: "CLS-SEQ-1", NetInstalled: true,
+		CloseNote: "清淤完成", Applicant: "登记人甲", ApplicantUserID: 91,
+	}
+	if err := CreateClose(db, &clsSeq); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveClose(db, clsSeq.ID, []uint{1}, "审批人丙", 93, now); err == nil {
+		t.Fatal("latest inspect log failed after an earlier passing log must block ApproveClose")
+	}
+
+	// 再录入一条最新合格复测后，带 ?plantId=abc 的 PUT approveClose 应返回 200
+	tFinalPass := now.Add(-1 * time.Minute)
+	if err := CreateInspect(db, &SiltInspectLog{
+		PlantID: 1, ManholeID: wSeq.ID, InspectNo: "INS-SEQ-PASS2", SiltPct: 5, NetIntact: true,
+		InspectedAt: &tFinalPass, Inspector: "复核人乙", InspectorUserID: 92,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	activeUID = 93
+	wRec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t82-drain-silt/closes/%d/approve?plantId=abc&status=other", clsSeq.ID),
+		strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(wRec, req)
+	if wRec.Code != http.StatusOK {
+		t.Fatalf("PUT approveClose with ?plantId=abc expected 200, got %d: %s", wRec.Code, wRec.Body.String())
+	}
+
+	// 6. 中文满字长放行与超长 400 拦截
+	if err := CreateManhole(db, &ManholeAsset{
+		PlantID: 1, WellCode: strings.Repeat("井", 64), RoadName: strings.Repeat("路", 128),
+		PipeDiameterMm: 800, MaxSiltPct: 20, HasSafetyNet: true,
+	}); err != nil {
+		t.Fatalf("max rune Chinese ManholeAsset should pass, got: %v", err)
+	}
+	if err := CreateManhole(db, &ManholeAsset{
+		PlantID: 1, WellCode: strings.Repeat("井", 65), RoadName: "超长井编码路",
+		PipeDiameterMm: 800, MaxSiltPct: 20, HasSafetyNet: true,
+	}); err == nil {
+		t.Fatal("65-rune WellCode must be rejected")
+	}
+	if err := CreateManhole(db, &ManholeAsset{
+		PlantID: 1, WellCode: "MH-LONG-ROAD", RoadName: strings.Repeat("路", 129),
+		PipeDiameterMm: 800, MaxSiltPct: 20, HasSafetyNet: true,
+	}); err == nil {
+		t.Fatal("129-rune RoadName must be rejected")
 	}
 }

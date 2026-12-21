@@ -23,7 +23,10 @@ func (e requestError) Error() string { return e.message }
 func invalid(s string) error         { return requestError{code: 400, message: s} }
 func forbidden(s string) error       { return requestError{code: 403, message: s} }
 
-const clockSkew = time.Minute
+const (
+	clockSkew = time.Minute
+	MaxTon    = 1e9
+)
 
 var writeMu sync.Mutex
 
@@ -44,7 +47,7 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 || id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -63,7 +66,7 @@ func isDuplicateErr(err error) bool {
 		return true
 	}
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "duplicate") || strings.Contains(s, "unique constraint")
+	return strings.Contains(s, "duplicate") || strings.Contains(s, "unique constraint") || strings.Contains(s, "error 1062")
 }
 
 func requireText(label, v string, maxLen int) (string, error) {
@@ -98,7 +101,11 @@ func CreateManhole(db *gorm.DB, row *ManholeAsset) error {
 	if !isFinite(row.MaxSiltPct) || row.MaxSiltPct <= 0 || row.MaxSiltPct > 100 {
 		return invalid("淤积率上限阈值必须在 0 到 100% 之间")
 	}
-	row.MaxSiltPct = httputil.Round2(row.MaxSiltPct)
+	roundedMaxSilt := httputil.Round2(row.MaxSiltPct)
+	if roundedMaxSilt <= 0 || roundedMaxSilt > 100 {
+		return invalid("淤积率上限阈值必须在 0 到 100% 之间")
+	}
+	row.MaxSiltPct = roundedMaxSilt
 
 	row.ID = 0
 	row.LastAlertID = 0
@@ -218,10 +225,14 @@ func CreateManifest(db *gorm.DB, row *SiltDisposalManifest) error {
 	if row.CreatorUserID == 0 {
 		return invalid("无法识别当前联单登记人编号")
 	}
-	if !isFinite(row.DredgeTon) || row.DredgeTon <= 0 {
-		return invalid("清淤出车重量必须大于 0 吨")
+	if !isFinite(row.DredgeTon) || row.DredgeTon <= 0 || row.DredgeTon > MaxTon {
+		return invalid("清淤出车重量必须大于 0 吨且不超过合理上限")
 	}
-	row.DredgeTon = httputil.Round2(row.DredgeTon)
+	roundedDredge := httputil.Round2(row.DredgeTon)
+	if roundedDredge <= 0 || roundedDredge > MaxTon {
+		return invalid("清淤出车重量必须大于 0 吨且不超过合理上限")
+	}
+	row.DredgeTon = roundedDredge
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
@@ -252,14 +263,21 @@ func VerifyManifest(db *gorm.DB, id uint, plantIDs []uint, receiveTon float64, r
 	if len(plantIDs) == 0 {
 		return forbidden("无权访问该厂站数据")
 	}
-	reviewer = strings.TrimSpace(reviewer)
-	if reviewerID == 0 || reviewer == "" {
+	var err error
+	if reviewer, err = requireText("过磅核销复核人", reviewer, 64); err != nil {
+		return err
+	}
+	if reviewerID == 0 {
 		return invalid("无法识别当前过磅核销复核人")
 	}
-	if !isFinite(receiveTon) || receiveTon <= 0 {
-		return invalid("消纳场过磅接收重量必须大于 0 吨")
+	if !isFinite(receiveTon) || receiveTon <= 0 || receiveTon > MaxTon {
+		return invalid("消纳场过磅接收重量必须大于 0 吨且不超过合理上限")
 	}
-	receiveTon = httputil.Round2(receiveTon)
+	roundedRecv := httputil.Round2(receiveTon)
+	if roundedRecv <= 0 || roundedRecv > MaxTon {
+		return invalid("消纳场过磅接收重量必须大于 0 吨且不超过合理上限")
+	}
+	receiveTon = roundedRecv
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -268,7 +286,7 @@ func VerifyManifest(db *gorm.DB, id uint, plantIDs []uint, receiveTon float64, r
 	defer writeMu.Unlock()
 
 	var blocked error
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var m SiltDisposalManifest
 		if err := httputil.ApplyPlantScope(tx.Model(&SiltDisposalManifest{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -278,14 +296,21 @@ func VerifyManifest(db *gorm.DB, id uint, plantIDs []uint, receiveTon float64, r
 		if m.Status != StatusManifestPending {
 			return invalid("该淤泥外运联单当前状态不支持过磅核销")
 		}
-		if m.DredgeTon <= 0 {
+		if !isFinite(m.DredgeTon) || m.DredgeTon <= 0 {
 			return invalid("联单清淤出车重量数据异常")
 		}
 		if sameActor(reviewerID, m.CreatorUserID, reviewer, m.Creator) {
 			return invalid("过磅核销复核人与清淤联单登记人必须为不同人员")
 		}
 
-		devPct := httputil.Round2(math.Abs(m.DredgeTon-receiveTon) / m.DredgeTon * 100)
+		rawDevPct := math.Abs(m.DredgeTon-receiveTon) / m.DredgeTon * 100
+		if !isFinite(rawDevPct) {
+			return invalid("过磅重量偏差计算结果溢出，拒绝核销")
+		}
+		devPct := httputil.Round2(rawDevPct)
+		if !isFinite(devPct) {
+			return invalid("过磅重量偏差计算结果溢出，拒绝核销")
+		}
 		targetStatus := StatusManifestVerified
 		if devPct > MaxManifestDeviationPct {
 			targetStatus = StatusManifestBlocked
@@ -372,8 +397,11 @@ func ApproveClose(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	if len(plantIDs) == 0 {
 		return forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("双签审批人", approver, 64); err != nil {
+		return err
+	}
+	if approverID == 0 {
 		return invalid("无法识别当前双签审批人")
 	}
 	if now.IsZero() {
@@ -382,12 +410,30 @@ func ApproveClose(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外仅预查父键 ManholeID/PlantID，事务内严格执行父->子统一锁序（ManholeAsset -> WellAcceptClose），杜绝死锁与 ReadView 漂移。
+	var meta WellAcceptClose
+	if err = httputil.ApplyPlantScope(db.Model(&WellAcceptClose{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "manhole_id").
+		First(&meta, id).Error; err != nil {
+		return err
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
+		var well ManholeAsset
+		if err := httputil.ApplyPlantScope(tx.Model(&ManholeAsset{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&well, "id = ? AND plant_id = ?", meta.ManholeID, meta.PlantID).Error; err != nil {
+			return err
+		}
+
 		var req WellAcceptClose
 		if err := httputil.ApplyPlantScope(tx.Model(&WellAcceptClose{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&req, id).Error; err != nil {
+			First(&req, "id = ? AND plant_id = ?", meta.ID, meta.PlantID).Error; err != nil {
 			return err
+		}
+		if req.ManholeID != well.ID {
+			return invalid("销号单关联检查井已变化，禁止审批")
 		}
 		if req.Status != StatusClosePending {
 			return invalid("该验收销号单状态已变化，无法重复审批")
@@ -398,67 +444,64 @@ func ApproveClose(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 		if sameActor(approverID, req.ApplicantUserID, approver, req.Applicant) {
 			return invalid("双签审批人与销号申请人必须为不同人员")
 		}
-
-		var well ManholeAsset
-		if err := httputil.ApplyPlantScope(tx.Model(&ManholeAsset{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&well, "id = ? AND plant_id = ?", req.ManholeID, req.PlantID).Error; err != nil {
-			return err
-		}
 		if !isRedCardStatus(well.Status) {
 			return invalid("仅处于红牌管控状态的检查井可办理双签验收销号")
 		}
 
-		// (a) 若存在红牌告警基线，强制校验同厂同井红牌之后的合格复测记录；并校验审批人不得与最新合格复测排查人相同。
-		var passLog SiltInspectLog
-		hasPassLog := false
+		// (a) 去除 passed=true 预过滤，按时间+主键倒序取锁后最新一条巡检记录再断言 NetIntact && Passed；
+		// 对初始红牌（LastAlertID == 0）检查井亦强制要求存在至少一条最新合格复测记录，禁止零复测销号。
+		var latestLog SiltInspectLog
 		if well.LastAlertID > 0 {
 			if well.LastAlertAt == nil || well.LastAlertAt.IsZero() {
 				return invalid("检查井缺少有效红牌告警基线时间，无法校验复测时序")
 			}
 			err := httputil.ApplyPlantScope(tx.Model(&SiltInspectLog{}), "plant_id", []uint{req.PlantID}).
-				Where("manhole_id = ? AND plant_id = ? AND passed = ? AND inspected_at <= ? AND id > ? AND inspected_at > ?",
-					well.ID, req.PlantID, true, now.Add(clockSkew), well.LastAlertID, *well.LastAlertAt).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("manhole_id = ? AND plant_id = ? AND id > ? AND inspected_at > ?",
+					well.ID, req.PlantID, well.LastAlertID, *well.LastAlertAt).
 				Order("inspected_at DESC, id DESC").
-				First(&passLog).Error
+				First(&latestLog).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return invalid("未查到红牌告警之后的合格复测排查记录，禁止验收销号")
+				return invalid("未查到红牌告警之后的复测排查记录，禁止验收销号")
 			}
 			if err != nil {
 				return err
 			}
-			hasPassLog = true
 		} else {
 			err := httputil.ApplyPlantScope(tx.Model(&SiltInspectLog{}), "plant_id", []uint{req.PlantID}).
-				Where("manhole_id = ? AND plant_id = ? AND passed = ? AND inspected_at <= ?",
-					well.ID, req.PlantID, true, now.Add(clockSkew)).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("manhole_id = ? AND plant_id = ?", well.ID, req.PlantID).
 				Order("inspected_at DESC, id DESC").
-				First(&passLog).Error
-			if err == nil {
-				hasPassLog = true
-			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				First(&latestLog).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return invalid("未查到该红牌检查井的合格复测排查记录，禁止零复测验收销号")
+			}
+			if err != nil {
 				return err
 			}
 		}
 
-		if hasPassLog {
-			if isFuture(passLog.InspectedAt, now) {
-				return invalid("合格复测排查时间异常晚于当前时间，禁止验收销号")
-			}
-			if sameActor(approverID, passLog.InspectorUserID, approver, passLog.Inspector) {
-				return invalid("双签审批人不得与最新合格复测排查人为同一人")
-			}
+		if isFuture(latestLog.InspectedAt, now) {
+			return invalid("复测排查时间异常晚于当前时间，禁止验收销号")
+		}
+		if !latestLog.NetIntact || !latestLog.Passed {
+			return invalid("最新一次复测排查未合格或防坠网未完好，禁止验收销号")
+		}
+		if sameActor(approverID, latestLog.InspectorUserID, approver, latestLog.Inspector) {
+			return invalid("双签审批人不得与最新合格复测排查人为同一人")
 		}
 
-		// (b) 校验该检查井不存在待过磅核销或偏差拦截未处置的淤泥外运联单。
-		var openManifests int64
+		// (b) 校验该检查井不存在待过磅核销或偏差拦截未处置的淤泥外运联单（FOR UPDATE 当前读）。
+		var openManifestRows []SiltDisposalManifest
 		if err := httputil.ApplyPlantScope(tx.Model(&SiltDisposalManifest{}), "plant_id", []uint{req.PlantID}).
+			Select("id").
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("manhole_id = ? AND plant_id = ? AND (status = ? OR status = ?)",
 				well.ID, req.PlantID, StatusManifestPending, StatusManifestBlocked).
-			Count(&openManifests).Error; err != nil {
+			Find(&openManifestRows).Error; err != nil {
 			return err
 		}
-		if openManifests > 0 {
+		if len(openManifestRows) > 0 {
 			return invalid("该检查井仍存在待过磅核销或偏差拦截的淤泥外运联单，禁止验收销号")
 		}
 

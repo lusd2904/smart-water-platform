@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -238,7 +239,7 @@ func TestDedupConflictsAndBillVerifyRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected verify within 0.01 tolerance to pass, got %v", err)
 	}
-	if verified.Status != BillStatusVerified || verified.BankReceiptNo != "RCPT-UNIQ-1" {
+	if verified.Status != BillStatusVerified || verified.BankReceiptNo == nil || *verified.BankReceiptNo != "RCPT-UNIQ-1" {
 		t.Fatalf("unexpected verified bill: %+v", verified)
 	}
 
@@ -541,7 +542,7 @@ func TestFutureBilledAtRejectedAndHTTPDTOForgeryBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := billResp.Data
-	if b.ID == 888 || b.ReceivableYuan != 250 || b.PaidYuan != 0 || b.BankReceiptNo != "" ||
+	if b.ID == 888 || b.ReceivableYuan != 250 || b.PaidYuan != 0 || b.BankReceiptNo != nil ||
 		b.Status != BillStatusPending || b.Creator != "农水收费专员" || b.Reviewer != "" ||
 		b.BilledAt == nil || b.BilledAt.Year() >= 2099 {
 		t.Fatalf("bill DTO forgery leaked: %+v", b)
@@ -625,4 +626,213 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	if _, err := ApproveTransfer(db, tr.ID, []uint{tr.PlantID}, "县财政局复核科长", 8888, time.Now().UTC()); err != nil {
 		t.Fatalf("demo pending transfer should pass dual-sign approval, got %v", err)
 	}
+
+	// 删除首厂并新增厂站 3 后重跑 PolishDemoData，应幂等成功不撞 1062
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 103, Name: "松溪乡供水站"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("second PolishDemoData after deleting first plant failed: %v", err)
+	}
+}
+
+func TestEnsureSchemaLegacyBankReceiptMigration(t *testing.T) {
+	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", t.Name(), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	type legacyClusterWaterBill struct {
+		model.Base
+		PlantID        uint   `gorm:"uniqueIndex:ux_t82_rf_bill_pcm,priority:1"`
+		ClusterID      uint   `gorm:"uniqueIndex:ux_t82_rf_bill_pcm,priority:2"`
+		PeriodMonth    string `gorm:"size:7;uniqueIndex:ux_t82_rf_bill_pcm,priority:3"`
+		BillNo         string `gorm:"size:64;uniqueIndex"`
+		VolumeM3       float64
+		ReceivableYuan float64
+		PaidYuan       float64
+		BankReceiptNo  string `gorm:"size:64;index"`
+		BilledAt       *time.Time
+		Creator        string `gorm:"size:64"`
+		CreatorUserID  uint   `gorm:"index"`
+		Reviewer       string `gorm:"size:64"`
+		ReviewerUserID uint   `gorm:"index"`
+		Status         string `gorm:"size:24;index"`
+		VerifiedAt     *time.Time
+	}
+	if err := db.Table("t82_rf_bills").AutoMigrate(&legacyClusterWaterBill{}); err != nil {
+		t.Fatal(err)
+	}
+	legacyRows := []legacyClusterWaterBill{
+		{PlantID: 1, ClusterID: 1, PeriodMonth: "2026-04", BillNo: "OLD-B-1", VolumeM3: 100, ReceivableYuan: 260, BankReceiptNo: "", Creator: "甲", CreatorUserID: 1, Status: BillStatusPending},
+		{PlantID: 1, ClusterID: 2, PeriodMonth: "2026-04", BillNo: "OLD-B-2", VolumeM3: 100, ReceivableYuan: 260, BankReceiptNo: "", Creator: "甲", CreatorUserID: 1, Status: BillStatusPending},
+		{PlantID: 1, ClusterID: 3, PeriodMonth: "2026-04", BillNo: "OLD-B-3", VolumeM3: 100, ReceivableYuan: 260, PaidYuan: 260, BankReceiptNo: "RCPT-OLD-001", Creator: "甲", CreatorUserID: 1, Reviewer: "乙", ReviewerUserID: 2, Status: BillStatusVerified},
+	}
+	if err := db.Table("t82_rf_bills").Create(&legacyRows).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureSchema(db); err != nil {
+		t.Fatalf("EnsureSchema failed on legacy empty bank_receipt_no rows: %v", err)
+	}
+
+	var emptyCnt, nullCnt int64
+	_ = db.Table("t82_rf_bills").Where("bank_receipt_no = ''").Count(&emptyCnt).Error
+	_ = db.Table("t82_rf_bills").Where("bank_receipt_no IS NULL").Count(&nullCnt).Error
+	if emptyCnt != 0 || nullCnt != 2 {
+		t.Fatalf("expected 0 empty strings and 2 NULLs after migration, got empty=%d null=%d", emptyCnt, nullCnt)
+	}
+
+	// 升级后唯一索引生效：重复非空回单号拦截，多条 NULL 放行
+	if err := db.Create(&ClusterWaterBill{
+		PlantID: 1, ClusterID: 4, PeriodMonth: "2026-04", BillNo: "NEW-DUP-B",
+		VolumeM3: 50, ReceivableYuan: 130, PaidYuan: 130, BankReceiptNo: strPtr("RCPT-OLD-001"),
+		Creator: "甲", CreatorUserID: 1, Status: BillStatusVerified,
+	}).Error; !isDuplicateErr(err) {
+		t.Fatalf("unique index should block duplicate bank_receipt_no after migration, got: %v", err)
+	}
+	if err := db.Create(&ClusterWaterBill{
+		PlantID: 1, ClusterID: 5, PeriodMonth: "2026-04", BillNo: "NEW-NIL-B",
+		VolumeM3: 50, ReceivableYuan: 130, BankReceiptNo: nil,
+		Creator: "甲", CreatorUserID: 1, Status: BillStatusPending,
+	}).Error; err != nil {
+		t.Fatalf("NULL bank_receipt_no should be allowed after migration: %v", err)
+	}
+}
+
+func TestAuditRegressionsEmptyScopePriorityRoundingDualSignAndUnicode(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	now := time.Now().UTC()
+
+	// 1. 空 PlantIDs 携带坏 JSON / 非法 ID 必须优先返回 403
+	rEmpty := gin.New()
+	gEmpty := rEmpty.Group("/api/biz/t82-rural-fee", func(ctx *gin.Context) {
+		ctx.Set("sw.scope", &mw.Scope{UserID: 71, Role: "operator", PlantIDs: []uint{}})
+		ctx.Next()
+	})
+	Register(gEmpty, db)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/biz/t82-rural-fee/clusters", `{bad-json`},
+		{http.MethodPost, "/api/biz/t82-rural-fee/bills", `{bad-json`},
+		{http.MethodPut, "/api/biz/t82-rural-fee/bills/abc/verify", `{bad-json`},
+		{http.MethodPost, "/api/biz/t82-rural-fee/exempts", `{bad-json`},
+		{http.MethodPut, "/api/biz/t82-rural-fee/exempts/abc/approve", `{}`},
+		{http.MethodPost, "/api/biz/t82-rural-fee/transfers", `{bad-json`},
+		{http.MethodPut, "/api/biz/t82-rural-fee/transfers/abc/approve", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. sameActorStrict 双侧 uid == 0 fail-closed
+	if !sameActorStrict(0, 10, "A", "B") || !sameActorStrict(10, 0, "A", "B") {
+		t.Fatal("sameActorStrict must fail-closed when either userID is 0")
+	}
+
+	// 3. 0.001 舍入归零拦截（单价、水量、实缴、减免、拨付）
+	assertHTTPCode(t, CreateCluster(db, &VillageCluster{
+		PlantID: 1, ClusterCode: "CLU-ZERO-P", VillageName: "测试村", HouseholdCount: 10, UnitPriceYuan: 0.001,
+	}), http.StatusBadRequest)
+
+	cMin := seedCluster(t, db, 1, "CLU-MIN", 0.01)
+	assertHTTPCode(t, CreateBill(db, &ClusterWaterBill{
+		PlantID: 1, ClusterID: cMin.ID, PeriodMonth: "2026-09", BillNo: "B-ZERO-VOL",
+		VolumeM3: 0.001, Creator: "甲", CreatorUserID: 101,
+	}, now), http.StatusBadRequest)
+
+	bMin := ClusterWaterBill{
+		PlantID: 1, ClusterID: cMin.ID, PeriodMonth: "2026-09", BillNo: "B-MIN-001",
+		VolumeM3: 1.0, Creator: "甲", CreatorUserID: 101,
+	}
+	if err := CreateBill(db, &bMin, now); err != nil {
+		t.Fatal(err)
+	}
+	// ReceivableYuan == 0.01 时 minPaid == 0，传 paidYuan = 0.001 仍必须因舍入归零被 400 拒绝
+	_, err := VerifyBill(db, bMin.ID, []uint{1}, 0.001, "RCPT-ZERO-1", "乙", 102, now)
+	assertHTTPCode(t, err, http.StatusBadRequest)
+
+	assertHTTPCode(t, CreateExemption(db, &DestituteExemption{
+		PlantID: 1, ClusterID: cMin.ID, HouseholdCode: "HH-ZERO", PeriodMonth: "2026-09",
+		ExemptNo: "EX-ZERO", HouseholdName: "张某", ExemptYuan: 0.001, Applicant: "甲", ApplicantUserID: 101,
+	}), http.StatusBadRequest)
+
+	assertHTTPCode(t, CreateTransfer(db, &FiscalTransfer{
+		PlantID: 1, PeriodMonth: "2026-09", TransferNo: "TR-ZERO", GrantYuan: 0.001,
+		VoucherNo: "VCH-ZERO", Proposer: "甲", ProposerUserID: 101,
+	}), http.StatusBadRequest)
+
+	// 4. 银行回单并发防重 409（两张不同账单并发使用同一回单号，仅 1 次成功，另 1 次 409）
+	cA := seedCluster(t, db, 1, "CLU-RCPT-A", 2.0)
+	cB := seedCluster(t, db, 1, "CLU-RCPT-B", 2.0)
+	bA := ClusterWaterBill{PlantID: 1, ClusterID: cA.ID, PeriodMonth: "2026-10", BillNo: "B-RCPT-A", VolumeM3: 10, Creator: "甲", CreatorUserID: 101}
+	bB := ClusterWaterBill{PlantID: 1, ClusterID: cB.ID, PeriodMonth: "2026-10", BillNo: "B-RCPT-B", VolumeM3: 10, Creator: "甲", CreatorUserID: 101}
+	if err := CreateBill(db, &bA, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateBill(db, &bB, now); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	okCnt, conflictCnt := 0, 0
+	for _, bid := range []uint{bA.ID, bB.ID} {
+		wg.Add(1)
+		go func(id uint) {
+			defer wg.Done()
+			_, verr := VerifyBill(db, id, []uint{1}, 20.0, "RCPT-CONC-SAME", "乙", 102, now)
+			mu.Lock()
+			defer mu.Unlock()
+			if verr == nil {
+				okCnt++
+			} else {
+				var re requestError
+				if errors.As(verr, &re) && re.code == http.StatusConflict {
+					conflictCnt++
+				}
+			}
+		}(bid)
+	}
+	wg.Wait()
+	if okCnt != 1 || conflictCnt != 1 {
+		t.Fatalf("concurrent same receipt expected 1 ok + 1 conflict(409), got ok=%d conflict=%d", okCnt, conflictCnt)
+	}
+
+	// 5. 中文满字长放行（128 汉字）与超长拦截（129 汉字 / 65 汉字）
+	if err := CreateCluster(db, &VillageCluster{
+		PlantID: 1, ClusterCode: strings.Repeat("村", 64), VillageName: strings.Repeat("水", 128),
+		HouseholdCount: 20, UnitPriceYuan: 2.5,
+	}); err != nil {
+		t.Fatalf("max rune length Chinese cluster should pass, got: %v", err)
+	}
+	assertHTTPCode(t, CreateCluster(db, &VillageCluster{
+		PlantID: 1, ClusterCode: strings.Repeat("村", 65), VillageName: "超长编码村",
+		HouseholdCount: 20, UnitPriceYuan: 2.5,
+	}), http.StatusBadRequest)
+	assertHTTPCode(t, CreateCluster(db, &VillageCluster{
+		PlantID: 1, ClusterCode: "CLU-TOO-LONG-NAME", VillageName: strings.Repeat("水", 129),
+		HouseholdCount: 20, UnitPriceYuan: 2.5,
+	}), http.StatusBadRequest)
 }

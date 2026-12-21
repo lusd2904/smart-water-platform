@@ -45,7 +45,7 @@ type ClusterWaterBill struct {
 	VolumeM3       float64    `json:"volumeM3"`
 	ReceivableYuan float64    `json:"receivableYuan"`
 	PaidYuan       float64    `json:"paidYuan"`
-	BankReceiptNo  string     `gorm:"size:64;index" json:"bankReceiptNo"`
+	BankReceiptNo  *string    `gorm:"size:64;uniqueIndex" json:"bankReceiptNo"`
 	BilledAt       *time.Time `json:"billedAt"`
 	Creator        string     `gorm:"size:64" json:"creator"`
 	CreatorUserID  uint       `gorm:"index" json:"creatorUserId"`

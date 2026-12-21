@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -29,6 +30,7 @@ const (
 	MinFiscalYear      = 2020
 	MaxFiscalYear      = 2100
 	MajorAddendumRatio = 0.10
+	MaxAmountYuan      = 1e12
 )
 
 type requestError struct {
@@ -64,13 +66,32 @@ func isFuture(t *time.Time, now time.Time) bool {
 	return t != nil && t.After(now.Add(time.Minute))
 }
 
+func requireText(label, v string, maxLen int) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", invalid(label + "不能为空")
+	}
+	if utf8.RuneCountInString(v) > maxLen {
+		return "", invalid(label + "长度超出限制")
+	}
+	return v, nil
+}
+
+func optionalText(label, v string, maxLen int) (string, error) {
+	v = strings.TrimSpace(v)
+	if utf8.RuneCountInString(v) > maxLen {
+		return "", invalid(label + "长度超出限制")
+	}
+	return v, nil
+}
+
 func validateDualSign(approverID, actorID uint, approverName, actorName string) error {
 	approverName = strings.TrimSpace(approverName)
 	actorName = strings.TrimSpace(actorName)
-	if approverID == 0 || approverName == "" {
-		return invalid("无法识别当前审批人身份")
+	if approverID == 0 || actorID == 0 || approverName == "" {
+		return invalid("无法识别当前审批人或发起人身份")
 	}
-	if actorID > 0 && approverID == actorID {
+	if approverID == actorID {
 		return invalid("审批人与发起人不得为同一人员")
 	}
 	if actorName != "" && strings.EqualFold(approverName, actorName) {
@@ -90,17 +111,27 @@ func isDuplicateErr(err error) bool {
 	return strings.Contains(msg, "unique constraint") ||
 		strings.Contains(msg, "duplicate entry") ||
 		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "duplicated key") ||
 		strings.Contains(msg, "error 1062")
 }
 
+// hasAnnualCloseLock 对同厂站同年度封账审计单执行 FOR UPDATE 当前读，保证与年度封账严格互斥。
 func hasAnnualCloseLock(tx *gorm.DB, plantIDs []uint, plantID uint, fiscalYear int) (bool, error) {
-	var cnt int64
+	var locks []BudgetCloseLock
 	if err := httputil.ApplyPlantScope(tx.Model(&BudgetCloseLock{}), "plant_id", plantIDs).
-		Where("plant_id = ? AND fiscal_year = ? AND status = ?", plantID, fiscalYear, LockStatusLocked).
-		Count(&cnt).Error; err != nil {
+		Select("id", "status").
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("plant_id = ? AND fiscal_year = ?", plantID, fiscalYear).
+		Order("id ASC").
+		Find(&locks).Error; err != nil {
 		return false, err
 	}
-	return cnt > 0, nil
+	for _, lk := range locks {
+		if lk.Status == LockStatusLocked {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func summarizeLines(lines []BudgetLine) (totalCap, totalSpent, execRate float64) {
@@ -129,15 +160,20 @@ func CreateLine(db *gorm.DB, row *BudgetLine, plantIDs []uint) error {
 	if !validFiscalYear(row.FiscalYear) {
 		return invalid("预算年度必须在 2020 至 2100 之间")
 	}
-	row.SubjectCode = strings.TrimSpace(row.SubjectCode)
-	row.SubjectName = strings.TrimSpace(row.SubjectName)
-	if row.SubjectCode == "" || row.SubjectName == "" {
-		return invalid("科目编码与科目名称均不能为空")
+	var err error
+	if row.SubjectCode, err = requireText("科目编码", row.SubjectCode, 64); err != nil {
+		return err
 	}
-	if !validPositive(row.CapYuan) {
-		return invalid("预算封顶额度必须大于 0")
+	if row.SubjectName, err = requireText("科目名称", row.SubjectName, 128); err != nil {
+		return err
+	}
+	if !validPositive(row.CapYuan) || row.CapYuan > MaxAmountYuan {
+		return invalid("预算封顶额度必须大于 0 且不超过合理金额上限")
 	}
 	capYuan := httputil.Round2(row.CapYuan)
+	if capYuan <= 0 || capYuan > MaxAmountYuan {
+		return invalid("预算封顶额度必须大于 0 且不超过合理金额上限")
+	}
 	row.ID = 0
 	row.CapYuan = capYuan
 	row.RemainingYuan = capYuan
@@ -171,17 +207,30 @@ func CreateSpend(db *gorm.DB, row *BudgetSpendReq, plantIDs []uint, now time.Tim
 	if len(plantIDs) == 0 || !httputil.ContainsPlant(plantIDs, row.PlantID) {
 		return forbidden("无权访问该厂站数据")
 	}
-	row.SpendNo = strings.TrimSpace(row.SpendNo)
-	row.PayeeName = strings.TrimSpace(row.PayeeName)
-	row.Purpose = strings.TrimSpace(row.Purpose)
-	row.Applicant = strings.TrimSpace(row.Applicant)
-	if row.LineID == 0 || row.SpendNo == "" || row.PayeeName == "" {
-		return invalid("关联预算科目、支付单号与收款单位均不能为空")
+	if row.LineID == 0 {
+		return invalid("关联预算科目不能为空")
 	}
-	if !validPositive(row.AmountYuan) {
-		return invalid("申请支付金额必须大于 0")
+	var err error
+	if row.SpendNo, err = requireText("支付单号", row.SpendNo, 64); err != nil {
+		return err
 	}
-	if row.ApplicantUserID == 0 || row.Applicant == "" {
+	if row.PayeeName, err = requireText("收款单位", row.PayeeName, 128); err != nil {
+		return err
+	}
+	if row.Purpose, err = optionalText("支付事由", row.Purpose, 2000); err != nil {
+		return err
+	}
+	if row.Applicant, err = requireText("支付申请人", row.Applicant, 64); err != nil {
+		return err
+	}
+	if !validPositive(row.AmountYuan) || row.AmountYuan > MaxAmountYuan {
+		return invalid("申请支付金额必须大于 0 且不超过合理金额上限")
+	}
+	amtYuan := httputil.Round2(row.AmountYuan)
+	if amtYuan <= 0 || amtYuan > MaxAmountYuan {
+		return invalid("申请支付金额必须大于 0 且不超过合理金额上限")
+	}
+	if row.ApplicantUserID == 0 {
 		return invalid("无法识别当前支付申请人")
 	}
 	if now.IsZero() {
@@ -195,7 +244,7 @@ func CreateSpend(db *gorm.DB, row *BudgetSpendReq, plantIDs []uint, now time.Tim
 	}
 
 	row.ID = 0
-	row.AmountYuan = httputil.Round2(row.AmountYuan)
+	row.AmountYuan = amtYuan
 	row.Approver = ""
 	row.ApproverUserID = 0
 	row.ApprovedAt = nil
@@ -203,22 +252,34 @@ func CreateSpend(db *gorm.DB, row *BudgetSpendReq, plantIDs []uint, now time.Tim
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外预查科目年度，事务内严格按全局统一锁序：BudgetCloseLock -> BudgetLine。
+	var lineMeta BudgetLine
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetLine{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "fiscal_year").
+		First(&lineMeta, "id = ? AND plant_id = ?", row.LineID, row.PlantID).Error; err != nil {
+		return err
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
+		locked, err := hasAnnualCloseLock(tx, plantIDs, lineMeta.PlantID, lineMeta.FiscalYear)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return invalid("该厂站该年度已完成封账，禁止发起支付申请")
+		}
+
 		var line BudgetLine
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&line, "id = ? AND plant_id = ?", row.LineID, row.PlantID).Error; err != nil {
 			return err
 		}
+		if line.FiscalYear != lineMeta.FiscalYear {
+			return invalid("预算科目年度信息发生异常变更，请重试")
+		}
 		if line.Status != LineStatusActive {
 			return invalid("仅执行中状态的预算科目允许发起支付申请")
-		}
-		locked, err := hasAnnualCloseLock(tx, plantIDs, line.PlantID, line.FiscalYear)
-		if err != nil {
-			return err
-		}
-		if locked {
-			return invalid("该厂站该年度已完成封账，禁止发起支付申请")
 		}
 		if err := tx.Create(row).Error; err != nil {
 			if isDuplicateErr(err) {
@@ -238,8 +299,11 @@ func ApproveSpend(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	if len(plantIDs) == 0 {
 		return forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("支付审批人", approver, 64); err != nil {
+		return err
+	}
+	if approverID == 0 {
 		return invalid("无法识别当前支付审批人")
 	}
 	if now.IsZero() {
@@ -248,12 +312,47 @@ func ApproveSpend(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外预查父键，事务内严格统一锁序：BudgetCloseLock -> BudgetLine -> BudgetSpendReq。
+	var spMeta BudgetSpendReq
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetSpendReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "line_id").
+		First(&spMeta, "id = ?", id).Error; err != nil {
+		return err
+	}
+	var lineMeta BudgetLine
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetLine{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "fiscal_year").
+		First(&lineMeta, "id = ? AND plant_id = ?", spMeta.LineID, spMeta.PlantID).Error; err != nil {
+		return err
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
+		locked, err := hasAnnualCloseLock(tx, plantIDs, lineMeta.PlantID, lineMeta.FiscalYear)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return invalid("该厂站该年度已完成封账，禁止审批支付扣款")
+		}
+
+		var line BudgetLine
+		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&line, "id = ? AND plant_id = ?", lineMeta.ID, lineMeta.PlantID).Error; err != nil {
+			return err
+		}
+		if line.FiscalYear != lineMeta.FiscalYear {
+			return invalid("预算科目年度信息发生异常变更，请重试")
+		}
+
 		var sp BudgetSpendReq
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetSpendReq{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&sp, "id = ?", id).Error; err != nil {
+			First(&sp, "id = ? AND plant_id = ?", spMeta.ID, spMeta.PlantID).Error; err != nil {
 			return err
+		}
+		if sp.LineID != line.ID {
+			return invalid("支付单关联预算科目已变化，禁止审批")
 		}
 		if sp.Status != SpendStatusPending {
 			return invalid("支付申请单当前状态不可审批扣款")
@@ -261,25 +360,14 @@ func ApproveSpend(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 		if err := validateDualSign(approverID, sp.ApplicantUserID, approver, sp.Applicant); err != nil {
 			return err
 		}
-
-		var line BudgetLine
-		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&line, "id = ? AND plant_id = ?", sp.LineID, sp.PlantID).Error; err != nil {
-			return err
-		}
-		locked, err := hasAnnualCloseLock(tx, plantIDs, line.PlantID, line.FiscalYear)
-		if err != nil {
-			return err
-		}
-		if locked {
-			return invalid("该厂站该年度已完成封账，禁止审批支付扣款")
-		}
 		if line.Status != LineStatusActive {
 			return invalid("关联预算科目已锁账，禁止支付扣款")
 		}
 
 		amt := httputil.Round2(sp.AmountYuan)
+		if !validPositive(sp.AmountYuan) || amt <= 0 || amt > MaxAmountYuan {
+			return invalid("支付金额无效或超出合理上限")
+		}
 		resLine := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ? AND remaining_yuan >= ?", line.ID, line.PlantID, LineStatusActive, amt).
 			Update("remaining_yuan", gorm.Expr("ROUND(remaining_yuan - ?, 2)", amt))
@@ -316,22 +404,35 @@ func CreateAddendum(db *gorm.DB, row *BudgetAddendum, plantIDs []uint) error {
 	if len(plantIDs) == 0 || !httputil.ContainsPlant(plantIDs, row.PlantID) {
 		return forbidden("无权访问该厂站数据")
 	}
-	row.AddNo = strings.TrimSpace(row.AddNo)
-	row.MeetingResNo = strings.TrimSpace(row.MeetingResNo)
-	row.Reason = strings.TrimSpace(row.Reason)
-	row.Proposer = strings.TrimSpace(row.Proposer)
-	if row.LineID == 0 || row.AddNo == "" || row.Reason == "" {
-		return invalid("关联预算科目、追加单号与追加事由均不能为空")
+	if row.LineID == 0 {
+		return invalid("关联预算科目不能为空")
 	}
-	if !validPositive(row.AddYuan) {
-		return invalid("预算追加金额必须大于 0")
+	var err error
+	if row.AddNo, err = requireText("追加单号", row.AddNo, 64); err != nil {
+		return err
 	}
-	if row.ProposerUserID == 0 || row.Proposer == "" {
+	if row.MeetingResNo, err = optionalText("三重一大决议号", row.MeetingResNo, 64); err != nil {
+		return err
+	}
+	if row.Reason, err = requireText("追加事由", row.Reason, 2000); err != nil {
+		return err
+	}
+	if row.Proposer, err = requireText("追加提请人", row.Proposer, 64); err != nil {
+		return err
+	}
+	if !validPositive(row.AddYuan) || row.AddYuan > MaxAmountYuan {
+		return invalid("预算追加金额必须大于 0 且不超过合理金额上限")
+	}
+	addYuan := httputil.Round2(row.AddYuan)
+	if addYuan <= 0 || addYuan > MaxAmountYuan {
+		return invalid("预算追加金额必须大于 0 且不超过合理金额上限")
+	}
+	if row.ProposerUserID == 0 {
 		return invalid("无法识别当前追加提请人")
 	}
 
 	row.ID = 0
-	row.AddYuan = httputil.Round2(row.AddYuan)
+	row.AddYuan = addYuan
 	row.Approver = ""
 	row.ApproverUserID = 0
 	row.ApprovedAt = nil
@@ -339,22 +440,34 @@ func CreateAddendum(db *gorm.DB, row *BudgetAddendum, plantIDs []uint) error {
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外预查科目年度，事务内严格统一锁序：BudgetCloseLock -> BudgetLine。
+	var lineMeta BudgetLine
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetLine{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "fiscal_year").
+		First(&lineMeta, "id = ? AND plant_id = ?", row.LineID, row.PlantID).Error; err != nil {
+		return err
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
+		locked, err := hasAnnualCloseLock(tx, plantIDs, lineMeta.PlantID, lineMeta.FiscalYear)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return invalid("该厂站该年度已完成封账，禁止申请预算追加")
+		}
+
 		var line BudgetLine
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&line, "id = ? AND plant_id = ?", row.LineID, row.PlantID).Error; err != nil {
 			return err
 		}
+		if line.FiscalYear != lineMeta.FiscalYear {
+			return invalid("预算科目年度信息发生异常变更，请重试")
+		}
 		if line.Status != LineStatusActive {
 			return invalid("仅执行中状态的预算科目允许申请预算追加")
-		}
-		locked, err := hasAnnualCloseLock(tx, plantIDs, line.PlantID, line.FiscalYear)
-		if err != nil {
-			return err
-		}
-		if locked {
-			return invalid("该厂站该年度已完成封账，禁止申请预算追加")
 		}
 		threshold := httputil.Round2(line.CapYuan * MajorAddendumRatio)
 		if row.AddYuan > threshold && row.MeetingResNo == "" {
@@ -378,8 +491,11 @@ func ApproveAddendum(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 	if len(plantIDs) == 0 {
 		return forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("追加审批人", approver, 64); err != nil {
+		return err
+	}
+	if approverID == 0 {
 		return invalid("无法识别当前追加审批人")
 	}
 	if now.IsZero() {
@@ -388,12 +504,47 @@ func ApproveAddendum(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	// 事务外预查父键，事务内严格统一锁序：BudgetCloseLock -> BudgetLine -> BudgetAddendum。
+	var adMeta BudgetAddendum
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetAddendum{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "line_id").
+		First(&adMeta, "id = ?", id).Error; err != nil {
+		return err
+	}
+	var lineMeta BudgetLine
+	if err = httputil.ApplyPlantScope(db.Model(&BudgetLine{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "fiscal_year").
+		First(&lineMeta, "id = ? AND plant_id = ?", adMeta.LineID, adMeta.PlantID).Error; err != nil {
+		return err
+	}
+
 	return db.Transaction(func(tx *gorm.DB) error {
+		locked, err := hasAnnualCloseLock(tx, plantIDs, lineMeta.PlantID, lineMeta.FiscalYear)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return invalid("该厂站该年度已完成封账，禁止审批预算追加")
+		}
+
+		var line BudgetLine
+		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&line, "id = ? AND plant_id = ?", lineMeta.ID, lineMeta.PlantID).Error; err != nil {
+			return err
+		}
+		if line.FiscalYear != lineMeta.FiscalYear {
+			return invalid("预算科目年度信息发生异常变更，请重试")
+		}
+
 		var ad BudgetAddendum
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetAddendum{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&ad, "id = ?", id).Error; err != nil {
+			First(&ad, "id = ? AND plant_id = ?", adMeta.ID, adMeta.PlantID).Error; err != nil {
 			return err
+		}
+		if ad.LineID != line.ID {
+			return invalid("预算追加单关联预算科目已变化，禁止审批")
 		}
 		if ad.Status != AddendumStatusPending {
 			return invalid("预算追加单当前状态不可审批")
@@ -401,29 +552,21 @@ func ApproveAddendum(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 		if err := validateDualSign(approverID, ad.ProposerUserID, approver, ad.Proposer); err != nil {
 			return err
 		}
-
-		var line BudgetLine
-		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&line, "id = ? AND plant_id = ?", ad.LineID, ad.PlantID).Error; err != nil {
-			return err
-		}
-		locked, err := hasAnnualCloseLock(tx, plantIDs, line.PlantID, line.FiscalYear)
-		if err != nil {
-			return err
-		}
-		if locked {
-			return invalid("该厂站该年度已完成封账，禁止审批预算追加")
-		}
 		if line.Status != LineStatusActive {
 			return invalid("关联预算科目已锁账，无法追加预算额度")
 		}
+		addAmt := httputil.Round2(ad.AddYuan)
+		if !validPositive(ad.AddYuan) || addAmt <= 0 || addAmt > MaxAmountYuan {
+			return invalid("预算追加金额无效或超出合理上限")
+		}
+		if math.IsInf(line.CapYuan+addAmt, 0) || line.CapYuan+addAmt > MaxAmountYuan {
+			return invalid("追加后预算总额超出合理上限")
+		}
 		threshold := httputil.Round2(line.CapYuan * MajorAddendumRatio)
-		if httputil.Round2(ad.AddYuan) > threshold && strings.TrimSpace(ad.MeetingResNo) == "" {
+		if addAmt > threshold && strings.TrimSpace(ad.MeetingResNo) == "" {
 			return invalid("追加金额超过预算 10% 红线且缺少三重一大决议号，禁止审批通过")
 		}
 
-		addAmt := httputil.Round2(ad.AddYuan)
 		resLine := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
 			Where("id = ? AND plant_id = ? AND status = ?", line.ID, line.PlantID, LineStatusActive).
 			Updates(map[string]any{
@@ -466,12 +609,14 @@ func CreateLock(db *gorm.DB, row *BudgetCloseLock, plantIDs []uint) error {
 	if !validFiscalYear(row.FiscalYear) {
 		return invalid("封账年度必须在 2020 至 2100 之间")
 	}
-	row.LockNo = strings.TrimSpace(row.LockNo)
-	row.Creator = strings.TrimSpace(row.Creator)
-	if row.LockNo == "" {
-		return invalid("封账审计单号不能为空")
+	var err error
+	if row.LockNo, err = requireText("封账审计单号", row.LockNo, 64); err != nil {
+		return err
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
+	if row.Creator, err = requireText("封账发起人", row.Creator, 64); err != nil {
+		return err
+	}
+	if row.CreatorUserID == 0 {
 		return invalid("无法识别当前封账发起人")
 	}
 
@@ -486,7 +631,9 @@ func CreateLock(db *gorm.DB, row *BudgetCloseLock, plantIDs []uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var lines []BudgetLine
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetLine{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND fiscal_year = ?", row.PlantID, row.FiscalYear).
+			Order("id ASC").
 			Find(&lines).Error; err != nil {
 			return err
 		}
@@ -509,8 +656,11 @@ func ApproveLock(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	if len(plantIDs) == 0 {
 		return forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	var err error
+	if approver, err = requireText("封账审批人", approver, 64); err != nil {
+		return err
+	}
+	if approverID == 0 {
 		return invalid("无法识别当前封账审批人")
 	}
 	if now.IsZero() {
@@ -520,6 +670,7 @@ func ApproveLock(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
+		// 统一锁序：BudgetCloseLock -> BudgetLine (Order id ASC) -> BudgetSpendReq / BudgetAddendum (FOR UPDATE)。
 		var lk BudgetCloseLock
 		if err := httputil.ApplyPlantScope(tx.Model(&BudgetCloseLock{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -542,34 +693,35 @@ func ApproveLock(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 			return err
 		}
 
-		var pendingSpends int64
-		if err := httputil.ApplyPlantScope(
-			tx.Table("t82_bc_spends").
-				Joins("JOIN t82_bc_lines ON t82_bc_lines.id = t82_bc_spends.line_id AND t82_bc_lines.plant_id = t82_bc_spends.plant_id"),
-			"t82_bc_spends.plant_id", plantIDs,
-		).Where(
-			"t82_bc_spends.plant_id = ? AND t82_bc_lines.fiscal_year = ? AND t82_bc_spends.status = ?",
-			lk.PlantID, lk.FiscalYear, SpendStatusPending,
-		).Count(&pendingSpends).Error; err != nil {
-			return err
+		lineIDs := make([]uint, 0, len(lines))
+		for _, ln := range lines {
+			lineIDs = append(lineIDs, ln.ID)
 		}
-		if pendingSpends > 0 {
-			return invalid("该厂站该年度存在未审批的待双签支付单，禁止年度封账")
-		}
+		if len(lineIDs) > 0 {
+			// 使用 GORM Model 查询自动带 deleted_at IS NULL，并加 FOR UPDATE 当前读防止并发漏检。
+			var pendingSpends []BudgetSpendReq
+			if err := httputil.ApplyPlantScope(tx.Model(&BudgetSpendReq{}), "plant_id", plantIDs).
+				Select("id").
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("plant_id = ? AND line_id IN ? AND status = ?", lk.PlantID, lineIDs, SpendStatusPending).
+				Find(&pendingSpends).Error; err != nil {
+				return err
+			}
+			if len(pendingSpends) > 0 {
+				return invalid("该厂站该年度存在未审批的待双签支付单，禁止年度封账")
+			}
 
-		var pendingAddenda int64
-		if err := httputil.ApplyPlantScope(
-			tx.Table("t82_bc_addenda").
-				Joins("JOIN t82_bc_lines ON t82_bc_lines.id = t82_bc_addenda.line_id AND t82_bc_lines.plant_id = t82_bc_addenda.plant_id"),
-			"t82_bc_addenda.plant_id", plantIDs,
-		).Where(
-			"t82_bc_addenda.plant_id = ? AND t82_bc_lines.fiscal_year = ? AND t82_bc_addenda.status = ?",
-			lk.PlantID, lk.FiscalYear, AddendumStatusPending,
-		).Count(&pendingAddenda).Error; err != nil {
-			return err
-		}
-		if pendingAddenda > 0 {
-			return invalid("该厂站该年度存在未审批的预算追加单，禁止年度封账")
+			var pendingAddenda []BudgetAddendum
+			if err := httputil.ApplyPlantScope(tx.Model(&BudgetAddendum{}), "plant_id", plantIDs).
+				Select("id").
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("plant_id = ? AND line_id IN ? AND status = ?", lk.PlantID, lineIDs, AddendumStatusPending).
+				Find(&pendingAddenda).Error; err != nil {
+				return err
+			}
+			if len(pendingAddenda) > 0 {
+				return invalid("该厂站该年度存在未审批的预算追加单，禁止年度封账")
+			}
 		}
 
 		totalCap, totalSpent, execRate := summarizeLines(lines)

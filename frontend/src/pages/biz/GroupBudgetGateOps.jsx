@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Card, Table, Stat,
+  biz, useLoad, useAct, usePlants, toast, PlantSelect, Tabs, Card, Table, Stat,
   Tag, Btn, Modal, Field, Input, Area, Select, FilterBar, fmtN, fmtT,
 } from './kit'
 
@@ -33,6 +33,20 @@ const STATUS_COLOR = {
 
 const statusTag = v => <Tag c={STATUS_COLOR[v] || 'gray'} dot>{v || '未知状态'}</Tag>
 const listOf = st => st.data?.list || []
+
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  return n
+}
 
 const initLineForm = (plantId, fiscalYear) => ({
   plantId,
@@ -102,6 +116,16 @@ export default function GroupBudgetGateOps() {
   const refresh = () => setTick(n => n + 1)
   const closeModal = () => setModal('')
   const defaultPlant = () => String(plantId || plants[0]?.id || '')
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const pid = String(plantId || plants[0]?.id || '')
+    if (!pid) return
+    if (modal === 'line' && !lineForm.plantId) setLineForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'spend' && !spendForm.plantId) setSpendForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'addendum' && !addForm.plantId) setAddForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'lock' && !lockForm.plantId) setLockForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+  }, [modal, plants, plantId, lineForm.plantId, spendForm.plantId, addForm.plantId, lockForm.plantId])
 
   const execAction = async (fn, okMsg, closeAfter = false) => {
     const ok = await run(fn, okMsg)
@@ -284,53 +308,87 @@ export default function GroupBudgetGateOps() {
     },
   ]
 
-  const submitLine = () => execAction(
-    () => biz.post(`${ROOT}/lines`, {
-      plantId: Number(lineForm.plantId),
-      fiscalYear: Number(lineForm.fiscalYear),
-      subjectCode: lineForm.subjectCode.trim(),
-      subjectName: lineForm.subjectName.trim(),
-      capYuan: Number(lineForm.capYuan),
-    }),
-    '年度预算封顶科目已登记',
-    true,
-  )
+  const submitLine = () => {
+    if (!Number(lineForm.plantId)) {
+      toast.err('请先选择归属厂站')
+      return
+    }
+    const fy = parseRequiredNum(lineForm.fiscalYear, '预算年度')
+    if (fy === null) return
+    const capYuan = parseRequiredNum(lineForm.capYuan, '年度封顶额度')
+    if (capYuan === null) return
+    execAction(
+      () => biz.post(`${ROOT}/lines`, {
+        plantId: Number(lineForm.plantId),
+        fiscalYear: fy,
+        subjectCode: lineForm.subjectCode.trim(),
+        subjectName: lineForm.subjectName.trim(),
+        capYuan,
+      }),
+      '年度预算封顶科目已登记',
+      true,
+    )
+  }
 
-  const submitSpend = () => execAction(
-    () => biz.post(`${ROOT}/spends`, {
-      plantId: Number(spendForm.plantId),
-      lineId: Number(spendForm.lineId),
-      spendNo: spendForm.spendNo.trim(),
-      payeeName: spendForm.payeeName.trim(),
-      amountYuan: Number(spendForm.amountYuan),
-      purpose: spendForm.purpose.trim(),
-    }),
-    '预算支付申请已提交待异人双签',
-    true,
-  )
+  const submitSpend = () => {
+    if (!Number(spendForm.plantId) || !Number(spendForm.lineId)) {
+      toast.err('请先选择归属厂站与预算科目')
+      return
+    }
+    const amountYuan = parseRequiredNum(spendForm.amountYuan, '申请支付金额')
+    if (amountYuan === null) return
+    execAction(
+      () => biz.post(`${ROOT}/spends`, {
+        plantId: Number(spendForm.plantId),
+        lineId: Number(spendForm.lineId),
+        spendNo: spendForm.spendNo.trim(),
+        payeeName: spendForm.payeeName.trim(),
+        amountYuan,
+        purpose: spendForm.purpose.trim(),
+      }),
+      '预算支付申请已提交待异人双签',
+      true,
+    )
+  }
 
-  const submitAddendum = () => execAction(
-    () => biz.post(`${ROOT}/addenda`, {
-      plantId: Number(addForm.plantId),
-      lineId: Number(addForm.lineId),
-      addNo: addForm.addNo.trim(),
-      addYuan: Number(addForm.addYuan),
-      meetingResNo: addForm.meetingResNo.trim(),
-      reason: addForm.reason.trim(),
-    }),
-    '预算追加申请已提交待双签审批',
-    true,
-  )
+  const submitAddendum = () => {
+    if (!Number(addForm.plantId) || !Number(addForm.lineId)) {
+      toast.err('请先选择归属厂站与预算科目')
+      return
+    }
+    const addYuan = parseRequiredNum(addForm.addYuan, '追加金额')
+    if (addYuan === null) return
+    execAction(
+      () => biz.post(`${ROOT}/addenda`, {
+        plantId: Number(addForm.plantId),
+        lineId: Number(addForm.lineId),
+        addNo: addForm.addNo.trim(),
+        addYuan,
+        meetingResNo: addForm.meetingResNo.trim(),
+        reason: addForm.reason.trim(),
+      }),
+      '预算追加申请已提交待双签审批',
+      true,
+    )
+  }
 
-  const submitLock = () => execAction(
-    () => biz.post(`${ROOT}/locks`, {
-      plantId: Number(lockForm.plantId),
-      fiscalYear: Number(lockForm.fiscalYear),
-      lockNo: lockForm.lockNo.trim(),
-    }),
-    '年度封账审计单已生成待双签冻结',
-    true,
-  )
+  const submitLock = () => {
+    if (!Number(lockForm.plantId)) {
+      toast.err('请先选择归属厂站')
+      return
+    }
+    const fy = parseRequiredNum(lockForm.fiscalYear, '封账年度')
+    if (fy === null) return
+    execAction(
+      () => biz.post(`${ROOT}/locks`, {
+        plantId: Number(lockForm.plantId),
+        fiscalYear: fy,
+        lockNo: lockForm.lockNo.trim(),
+      }),
+      '年度封账审计单已生成待双签冻结',
+      true,
+    )
+  }
 
   return (
     <div className="biz-page">
@@ -440,7 +498,7 @@ export default function GroupBudgetGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={lineForm.plantId} onChange={v => setLineForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={lineForm.plantId} onChange={v => setLineForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="预算年度" req>
               <Input type="number" min="2020" max="2100" step="1" value={lineForm.fiscalYear} onChange={v => setLineForm(s => ({ ...s, fiscalYear: v }))} />
@@ -471,7 +529,7 @@ export default function GroupBudgetGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={spendForm.plantId} onChange={v => setSpendForm(s => ({ ...s, plantId: v, lineId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={spendForm.plantId} onChange={v => setSpendForm(s => ({ ...s, plantId: v, lineId: '' }))} />
             </Field>
             <Field label="预算科目" req>
               <Select value={spendForm.lineId} onChange={v => setSpendForm(s => ({ ...s, lineId: v }))} options={activeLineOptions} />
@@ -505,7 +563,7 @@ export default function GroupBudgetGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={addForm.plantId} onChange={v => setAddForm(s => ({ ...s, plantId: v, lineId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={addForm.plantId} onChange={v => setAddForm(s => ({ ...s, plantId: v, lineId: '' }))} />
             </Field>
             <Field label="预算科目" req>
               <Select value={addForm.lineId} onChange={v => setAddForm(s => ({ ...s, lineId: v }))} options={addLineOptions} />
@@ -548,7 +606,7 @@ export default function GroupBudgetGateOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={lockForm.plantId} onChange={v => setLockForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={lockForm.plantId} onChange={v => setLockForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="封账年度" req>
               <Input type="number" min="2020" max="2100" step="1" value={lockForm.fiscalYear} onChange={v => setLockForm(s => ({ ...s, fiscalYear: v }))} />

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -682,5 +683,92 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 	if recovered.Status != AgentStatusRunning {
 		t.Fatalf("demo frozen agent expected %s after unfreeze, got %s", AgentStatusRunning, recovered.Status)
+	}
+
+	// 删除首厂并新增厂站 3 后重跑 PolishDemoData，应幂等成功不撞 1062
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 103, Name: "北城智能调度中心"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("second PolishDemoData after deleting first plant failed: %v", err)
+	}
+}
+
+func TestAuditRegressionsEmptyScopePriorityDualSignAndUnicodeRunes(t *testing.T) {
+	db := testDB(t)
+
+	// 1. 空 PlantIDs 传坏 JSON / 非法 ID 必须优先返 403
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 10, Role: "operator", PlantIDs: []uint{}})
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/profiles", `{bad-json`},
+		{http.MethodPost, "/tool-grants", `{bad-json`},
+		{http.MethodPut, "/tool-grants/abc/approve", `{}`},
+		{http.MethodPut, "/tool-grants/abc/revoke", `{}`},
+		{http.MethodPost, "/invokes", `{bad-json`},
+		{http.MethodPost, "/incidents", `{bad-json`},
+		{http.MethodPut, "/incidents/abc/unfreeze", `{bad-json`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, "/api/biz/t82-ai-agent"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. sameActor 双侧 uid == 0 fail-closed
+	if !sameActor(0, 10, "A", "B") || !sameActor(10, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either userID is 0")
+	}
+
+	// 3. 中文满字长放行（64 汉字编码、128 汉字名称）与超长 400 拦截
+	agCN := AgentProfile{
+		PlantID:         1,
+		AgentCode:       strings.Repeat("智", 64),
+		AgentName:       strings.Repeat("水", 128),
+		DomainRole:      RoleSupplyDispatch,
+		DailyTokenLimit: 1000,
+	}
+	if err := CreateProfile(db, &agCN); err != nil {
+		t.Fatalf("max rune Chinese AgentProfile should pass, got: %v", err)
+	}
+	if err := CreateProfile(db, &AgentProfile{
+		PlantID: 1, AgentCode: strings.Repeat("智", 65), AgentName: "超长编码",
+		DomainRole: RoleSupplyDispatch, DailyTokenLimit: 1000,
+	}); err == nil {
+		t.Fatal("65-rune AgentCode must be rejected")
+	}
+	if err := CreateProfile(db, &AgentProfile{
+		PlantID: 1, AgentCode: "AG-OVER-NAME", AgentName: strings.Repeat("水", 129),
+		DomainRole: RoleSupplyDispatch, DailyTokenLimit: 1000,
+	}); err == nil {
+		t.Fatal("129-rune AgentName must be rejected")
+	}
+
+	grCN := AgentToolGrant{
+		PlantID: 1, AgentID: agCN.ID,
+		GrantNo: strings.Repeat("授", 64), ToolCode: strings.Repeat("工", 64), ToolName: strings.Repeat("具", 128),
+		RiskLevel: RiskReadOnly, Proposer: "申请人甲", ProposerUserID: 901,
+	}
+	if err := CreateToolGrant(db, &grCN); err != nil {
+		t.Fatalf("max rune Chinese AgentToolGrant should pass, got: %v", err)
+	}
+	if err := CreateToolGrant(db, &AgentToolGrant{
+		PlantID: 1, AgentID: agCN.ID,
+		GrantNo: "G-LONG-NAME", ToolCode: "t_long", ToolName: strings.Repeat("具", 129),
+		RiskLevel: RiskReadOnly, Proposer: "申请人甲", ProposerUserID: 901,
+	}); err == nil {
+		t.Fatal("129-rune ToolName must be rejected")
 	}
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Tabs, Card, Table, Stat, Tag, Btn, Modal, Field, Input, Select,
@@ -20,6 +20,20 @@ const STATUS_TONE = {
 
 const statusTag = v => <Tag c={STATUS_TONE[v] || 'gray'} dot>{v || '未知状态'}</Tag>
 const listOf = st => st.data?.list || []
+
+const parseRequiredNum = (raw, label) => {
+  const s = String(raw ?? '').trim()
+  if (!s) {
+    toast.err(`请填写${label}`)
+    return null
+  }
+  const n = Number(s)
+  if (!Number.isFinite(n)) {
+    toast.err(`${label}必须为有效数字`)
+    return null
+  }
+  return n
+}
 
 const initClusterForm = plantId => ({
   plantId,
@@ -95,6 +109,16 @@ export default function RuralWaterFeeOps() {
   const closeModal = () => setModal('')
   const closeVerify = () => setVerifyTarget(null)
   const defaultPlant = () => String(plantId || plants[0]?.id || '')
+
+  useEffect(() => {
+    if (!modal || !plants.length) return
+    const pid = String(plantId || plants[0]?.id || '')
+    if (!pid) return
+    if (modal === 'cluster' && !clusterForm.plantId) setClusterForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'bill' && !billForm.plantId) setBillForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'exempt' && !exemptForm.plantId) setExemptForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+    if (modal === 'transfer' && !transferForm.plantId) setTransferForm(s => (s.plantId ? s : { ...s, plantId: pid }))
+  }, [modal, plants, plantId, clusterForm.plantId, billForm.plantId, exemptForm.plantId, transferForm.plantId])
 
   const execAction = async (fn, okMsg, after) => {
     const ok = await run(fn, okMsg)
@@ -274,13 +298,17 @@ export default function RuralWaterFeeOps() {
       toast.err('请先选择归属厂站')
       return
     }
+    const householdCount = parseRequiredNum(clusterForm.householdCount, '联户户数')
+    if (householdCount === null) return
+    const unitPriceYuan = parseRequiredNum(clusterForm.unitPriceYuan, '执行水价')
+    if (unitPriceYuan === null) return
     execAction(
       () => biz.post(`${ROOT}/clusters`, {
         plantId: Number(clusterForm.plantId),
         clusterCode: clusterForm.clusterCode.trim(),
         villageName: clusterForm.villageName.trim(),
-        householdCount: Number(clusterForm.householdCount),
-        unitPriceYuan: Number(clusterForm.unitPriceYuan),
+        householdCount,
+        unitPriceYuan,
       }),
       '农村联户台账已登记',
       closeModal,
@@ -292,13 +320,15 @@ export default function RuralWaterFeeOps() {
       toast.err('请先选择归属厂站与正常收缴联户')
       return
     }
+    const volumeM3 = parseRequiredNum(billForm.volumeM3, '抄表用水量')
+    if (volumeM3 === null) return
     execAction(
       () => biz.post(`${ROOT}/bills`, {
         plantId: Number(billForm.plantId),
         clusterId: Number(billForm.clusterId),
         periodMonth: billForm.periodMonth.trim(),
         billNo: billForm.billNo.trim(),
-        volumeM3: Number(billForm.volumeM3),
+        volumeM3,
       }),
       '联户水费账单已生成',
       closeModal,
@@ -307,9 +337,11 @@ export default function RuralWaterFeeOps() {
 
   const submitVerify = () => {
     if (!verifyTarget) return
+    const paidYuan = parseRequiredNum(verifyForm.paidYuan, '实缴金额')
+    if (paidYuan === null) return
     execAction(
       () => biz.put(`${ROOT}/bills/${verifyTarget.id}/verify`, {
-        paidYuan: Number(verifyForm.paidYuan),
+        paidYuan,
         bankReceiptNo: verifyForm.bankReceiptNo.trim(),
       }),
       '水费账单已完成异人回单核销',
@@ -322,6 +354,8 @@ export default function RuralWaterFeeOps() {
       toast.err('请先选择归属厂站与所属联户')
       return
     }
+    const exemptYuan = parseRequiredNum(exemptForm.exemptYuan, '减免金额')
+    if (exemptYuan === null) return
     execAction(
       () => biz.post(`${ROOT}/exempts`, {
         plantId: Number(exemptForm.plantId),
@@ -330,7 +364,7 @@ export default function RuralWaterFeeOps() {
         exemptNo: exemptForm.exemptNo.trim(),
         householdCode: exemptForm.householdCode.trim(),
         householdName: exemptForm.householdName.trim(),
-        exemptYuan: Number(exemptForm.exemptYuan),
+        exemptYuan,
       }),
       '特困/五保户水费减免申请已提交待双签',
       closeModal,
@@ -342,13 +376,15 @@ export default function RuralWaterFeeOps() {
       toast.err('请先选择归属厂站')
       return
     }
+    const grantYuan = parseRequiredNum(transferForm.grantYuan, '拨付金额')
+    if (grantYuan === null) return
     execAction(
       () => biz.post(`${ROOT}/transfers`, {
         plantId: Number(transferForm.plantId),
         periodMonth: transferForm.periodMonth.trim(),
         transferNo: transferForm.transferNo.trim(),
         voucherNo: transferForm.voucherNo.trim(),
-        grantYuan: Number(transferForm.grantYuan),
+        grantYuan,
       }),
       '财政运维转移支付申请已提交待双签拨付',
       closeModal,
@@ -439,7 +475,7 @@ export default function RuralWaterFeeOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={clusterForm.plantId} onChange={v => setClusterForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={clusterForm.plantId} onChange={v => setClusterForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="联户编码" req>
               <Input placeholder="例如 RF-CLU-2026-01" value={clusterForm.clusterCode} onChange={v => setClusterForm(s => ({ ...s, clusterCode: v }))} />
@@ -470,7 +506,7 @@ export default function RuralWaterFeeOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={billForm.plantId} onChange={v => setBillForm(s => ({ ...s, plantId: v, clusterId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={billForm.plantId} onChange={v => setBillForm(s => ({ ...s, plantId: v, clusterId: '' }))} />
             </Field>
             <Field label="正常收缴联户" req>
               <Select value={billForm.clusterId} onChange={v => setBillForm(s => ({ ...s, clusterId: v }))} options={normalClusterOptions} />
@@ -526,7 +562,7 @@ export default function RuralWaterFeeOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={exemptForm.plantId} onChange={v => setExemptForm(s => ({ ...s, plantId: v, clusterId: '' }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={exemptForm.plantId} onChange={v => setExemptForm(s => ({ ...s, plantId: v, clusterId: '' }))} />
             </Field>
             <Field label="所属联户" req>
               <Select value={exemptForm.clusterId} onChange={v => setExemptForm(s => ({ ...s, clusterId: v }))} options={exemptClusterOptions} />
@@ -563,7 +599,7 @@ export default function RuralWaterFeeOps() {
         >
           <div className="biz-grid">
             <Field label="归属厂站" req>
-              <PlantSelect plants={plants} all={false} value={transferForm.plantId} onChange={v => setTransferForm(s => ({ ...s, plantId: v }))} />
+              <PlantSelect plants={plants} all="请选择归属厂站" value={transferForm.plantId} onChange={v => setTransferForm(s => ({ ...s, plantId: v }))} />
             </Field>
             <Field label="账期月份" req hint="当月须已生成联户水费账单，同厂站同月仅一笔">
               <Input placeholder="2026-04" value={transferForm.periodMonth} onChange={v => setTransferForm(s => ({ ...s, periodMonth: v }))} />

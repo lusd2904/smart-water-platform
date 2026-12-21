@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -509,5 +510,149 @@ func TestDemoIdempotent(t *testing.T) {
 		if cnt != item.n {
 			t.Fatalf("%T count=%d, want %d", item.m, cnt, item.n)
 		}
+	}
+
+	// 删除首厂并新增厂站 3 后重跑 PolishDemoData，应幂等成功不撞 1062
+	if err := db.Delete(&model.Plant{}, 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 3}, OrgID: 3, Name: "北区水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("PolishDemoData after deleting first plant failed: %v", err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatalf("second PolishDemoData after deleting first plant failed: %v", err)
+	}
+}
+
+func TestAuditRegressionsP0P1P2(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "第一水厂"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 901}, Username: "u901", Name: "发起人甲"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 902}, Username: "u902", Name: "审批人乙"}).Error
+	now := time.Now().UTC()
+
+	// 1. 空 PlantIDs 传坏 JSON / 非法 ID 必须优先返回 403（全部 7 个写入口）
+	rEmpty := newTestRouter(db, func() *mw.Scope {
+		return &mw.Scope{UserID: 901, Role: "operator", PlantIDs: []uint{}}
+	})
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/biz/t82-budget-cap/lines", `{bad-json`},
+		{http.MethodPost, "/biz/t82-budget-cap/spends", `{bad-json`},
+		{http.MethodPut, "/biz/t82-budget-cap/spends/abc/approve", `{}`},
+		{http.MethodPost, "/biz/t82-budget-cap/addenda", `{bad-json`},
+		{http.MethodPut, "/biz/t82-budget-cap/addenda/abc/approve", `{}`},
+		{http.MethodPost, "/biz/t82-budget-cap/locks", `{bad-json`},
+		{http.MethodPut, "/biz/t82-budget-cap/locks/abc/lock", `{}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("empty scope priority %s %s expected 403, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. validateDualSign 双侧 uid == 0 fail-closed
+	if err := validateDualSign(0, 10, "A", "B"); err == nil {
+		t.Fatal("approverID==0 must fail-closed")
+	}
+	if err := validateDualSign(10, 0, "A", "B"); err == nil {
+		t.Fatal("actorID==0 must fail-closed")
+	}
+
+	// 3. 0.001 舍入归零拦截与超大金额拦截
+	if err := CreateLine(db, &BudgetLine{
+		PlantID: 1, FiscalYear: 2026, SubjectCode: "SUB-ZERO", SubjectName: "零额度科目", CapYuan: 0.001,
+	}, []uint{1}); err == nil {
+		t.Fatal("CapYuan=0.001 rounding to 0 must be rejected")
+	}
+	if err := CreateLine(db, &BudgetLine{
+		PlantID: 1, FiscalYear: 2026, SubjectCode: "SUB-OVER", SubjectName: "超大额科目", CapYuan: 1e308,
+	}, []uint{1}); err == nil {
+		t.Fatal("CapYuan=1e308 must be rejected")
+	}
+
+	ln := seedLine(t, db, 1, 2026, "SUB-QRY-OK", 50000)
+	if err := CreateSpend(db, &BudgetSpendReq{
+		PlantID: 1, LineID: ln.ID, SpendNo: "SP-ZERO", PayeeName: "供应商", AmountYuan: 0.001,
+		Applicant: "发起人甲", ApplicantUserID: 901,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("AmountYuan=0.001 rounding to 0 must be rejected")
+	}
+	if err := CreateAddendum(db, &BudgetAddendum{
+		PlantID: 1, LineID: ln.ID, AddNo: "AD-ZERO", AddYuan: 0.001, Reason: "微小追加",
+		Proposer: "发起人甲", ProposerUserID: 901,
+	}, []uint{1}); err == nil {
+		t.Fatal("AddYuan=0.001 rounding to 0 must be rejected")
+	}
+
+	// 4. PUT approveSpend / approveAddendum / approveLock 携带 ?plantId=abc 仍返回 200（无写后 scopedQuery 陷阱）
+	sp := BudgetSpendReq{
+		PlantID: 1, LineID: ln.ID, SpendNo: "SP-QRY-1", PayeeName: "合规供应商", AmountYuan: 1000,
+		Purpose: "正常采购", Applicant: "发起人甲", ApplicantUserID: 901,
+	}
+	if err := CreateSpend(db, &sp, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	ad := BudgetAddendum{
+		PlantID: 1, LineID: ln.ID, AddNo: "AD-QRY-1", AddYuan: 2000, Reason: "常规追加",
+		Proposer: "发起人甲", ProposerUserID: 901,
+	}
+	if err := CreateAddendum(db, &ad, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	lk := BudgetCloseLock{
+		PlantID: 1, FiscalYear: 2026, LockNo: "LK-QRY-1", Creator: "发起人甲", CreatorUserID: 901,
+	}
+	if err := CreateLock(db, &lk, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+
+	rP1 := newTestRouter(db, func() *mw.Scope {
+		return &mw.Scope{UserID: 902, Role: "operator", PlantIDs: []uint{1}}
+	})
+	for _, url := range []string{
+		fmt.Sprintf("/biz/t82-budget-cap/spends/%d/approve?plantId=abc&lineId=bad", sp.ID),
+		fmt.Sprintf("/biz/t82-budget-cap/addenda/%d/approve?plantId=abc&lineId=bad", ad.ID),
+		fmt.Sprintf("/biz/t82-budget-cap/locks/%d/lock?plantId=abc&fiscalYear=bad", lk.ID),
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, url, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		rP1.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("PUT %s expected 200, got %d: %s", url, w.Code, w.Body.String())
+		}
+	}
+
+	// 5. 中文满字长放行（64 汉字编码、128 汉字名称）与超长 400 拦截
+	if err := CreateLine(db, &BudgetLine{
+		PlantID: 1, FiscalYear: 2027, SubjectCode: strings.Repeat("科", 64), SubjectName: strings.Repeat("目", 128),
+		CapYuan: 10000,
+	}, []uint{1}); err != nil {
+		t.Fatalf("max rune Chinese BudgetLine should pass, got: %v", err)
+	}
+	if err := CreateLine(db, &BudgetLine{
+		PlantID: 1, FiscalYear: 2027, SubjectCode: strings.Repeat("科", 65), SubjectName: "超长科目编码",
+		CapYuan: 10000,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune SubjectCode must be rejected")
+	}
+	if err := CreateLine(db, &BudgetLine{
+		PlantID: 1, FiscalYear: 2027, SubjectCode: "SUB-LONG-NAME", SubjectName: strings.Repeat("目", 129),
+		CapYuan: 10000,
+	}, []uint{1}); err == nil {
+		t.Fatal("129-rune SubjectName must be rejected")
 	}
 }
