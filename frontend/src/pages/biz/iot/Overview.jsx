@@ -101,7 +101,7 @@ export default function Overview() {
   const [exporting, setExporting] = useState(false)
   const ov = useLoad(() => http.get('/iot/overview', { params: win === '24h' ? { top: 24, window: '24h' } : { top: 24 } }), [win])
   const platSt = useLoad(() => http.get('/iot/platform/status').catch(() => null), [])
-  const cmdSt = useLoad(() => http.get('/iot/dispatch-commands', { params: { page: 1, pageSize: 8 } }), [])
+  const cmdSt = useLoad(() => http.get('/biz/iot/dispatch-commands', { params: { page: 1, pageSize: 8 } }), [])
   const d = ov.data
   const plat = platSt.data
   const platRust = !!(plat?.connected && String(plat?.mode || '').toLowerCase() !== 'embedded-go')
@@ -241,7 +241,7 @@ export default function Overview() {
       </div>
       <Card title="下行控制命令审计与回执追踪" style={{ marginTop: 12 }}>
         <div className="biz-stats" style={{ marginBottom: 12 }}>
-          {['acked', 'sent', 'timeout'].map(status => <Stat key={status} k={status === 'acked' ? '已回执' : status === 'sent' ? '已发送' : '超时'} v={(cmdSt.data?.statusCounts || []).find(x => x.key === status)?.count || 0} icon="wave" tone={status === 'acked' ? 'green' : status === 'sent' ? 'blue' : 'orange'} />)}
+          {['acked', 'sent', 'timeout'].map(status => <Stat key={status} k={status === 'acked' ? '已回执' : status === 'sent' ? '已发送' : '超时'} v={cmdSt.data ? ((cmdSt.data.statusCounts || []).find(x => x.key === status)?.count ?? 0) : '--'} icon="wave" tone={status === 'acked' ? 'green' : status === 'sent' ? 'blue' : 'orange'} />)}
           <Stat k="平均回执耗时" v={cmdSt.data?.avgAckMs == null ? '--' : Math.round(cmdSt.data.avgAckMs)} unit={cmdSt.data?.avgAckMs == null ? '' : 'ms'} icon="clock" tone="aqua" />
         </div>
         {cmdSt.loading ? <Loading st={cmdSt} /> : <Table rows={cmdSt.data?.items || []} rowKey="commandId" empty="暂无下行命令审计记录" columns={[{ k: 'commandId', t: '命令编号', r: r => <span className="iot-cell-clip" title={r.commandId}>{r.commandId}</span> }, { k: 'source', t: '通道' }, { k: 'deviceName', t: '设备' }, { k: 'action', t: '动作' }, { k: 'status', t: '状态' }, { k: 'ackMs', t: '回执耗时', r: r => r.ackMs == null ? '--' : r.ackMs + ' ms' }, { k: 'issuedAt', t: '下发时间', r: r => fmtT(r.issuedAt, true) || '--' }]} />}
