@@ -107,7 +107,7 @@ func (h Handler) createTank(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
-	if x.CapacityM3 <= 0 || !finite(x.CapacityM3) || x.InflowCODMgL < 0 || x.InflowSSMgL < 0 || strings.TrimSpace(x.TankCode) == "" {
+	if x.CapacityM3 <= 0 || !finite(x.CapacityM3) || x.InflowCODMgL < 0 || !finite(x.InflowCODMgL) || x.InflowSSMgL < 0 || !finite(x.InflowSSMgL) || strings.TrimSpace(x.TankCode) == "" {
 		fail(c, invalid("调蓄池基础信息无效"))
 		return
 	}
@@ -162,6 +162,10 @@ func (h Handler) createCapture(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
+	if strings.TrimSpace(x.EventNo) == "" {
+		fail(c, invalid("截流事件编号不能为空"))
+		return
+	}
 	_, tankErr := h.getTank(c, x.TankID, x.PlantID)
 	if tankErr != nil {
 		fail(c, tankErr)
@@ -205,6 +209,10 @@ func (h Handler) createDrain(c *gin.Context) {
 		return
 	}
 	if !h.allowed(c, x.PlantID) {
+		return
+	}
+	if strings.TrimSpace(x.OrderNo) == "" {
+		fail(c, invalid("放空调度单号不能为空"))
 		return
 	}
 	if !h.related(c, x.TankID, x.PlantID) {
@@ -258,6 +266,10 @@ func (h Handler) createFlush(c *gin.Context) {
 		return
 	}
 	if !h.allowed(c, x.PlantID) {
+		return
+	}
+	if strings.TrimSpace(x.FlushNo) == "" {
+		fail(c, invalid("清淤记录单号不能为空"))
 		return
 	}
 	tank, tankErr := h.getTank(c, x.TankID, x.PlantID)

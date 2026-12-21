@@ -1,7 +1,6 @@
 package rainstorage
 
 import (
-	"errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"math"
@@ -112,6 +111,9 @@ func executeDrain(db *gorm.DB, id, plant uint, a httputil.Actor, now time.Time) 
 		if e != nil {
 			return e
 		}
+		if t.CapacityM3 <= 0 || !finite(t.CapacityM3) {
+			return invalid("调蓄池设计库容无效")
+		}
 		if t.CurrentVolM3 < d.DrainVolM3 {
 			return invalid("调蓄池当前库容不足，无法放空")
 		}
@@ -130,7 +132,7 @@ func executeDrain(db *gorm.DB, id, plant uint, a httputil.Actor, now time.Time) 
 			return r.Error
 		}
 		if r.RowsAffected != 1 {
-			return errors.New("调度单状态已变化")
+			return invalid("调度单状态已变化")
 		}
 		return nil
 	})
@@ -167,7 +169,7 @@ func acceptFlush(db *gorm.DB, id, plant uint, a httputil.Actor, now time.Time) e
 			return r.Error
 		}
 		if r.RowsAffected != 1 {
-			return errors.New("清淤单状态已变化")
+			return invalid("清淤单状态已变化")
 		}
 		return tx.Model(&StorageTank{}).Where("id = ? AND plant_id = ?", t.ID, plant).Updates(map[string]any{"status": "汛前就绪", "last_vacated_at": &at}).Error
 	})

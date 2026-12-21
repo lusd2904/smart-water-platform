@@ -105,6 +105,10 @@ func (h Handler) createPermit(c *gin.Context) {
 	if !h.allowed(c, p.PlantID) {
 		return
 	}
+	if strings.TrimSpace(p.PermitNo) == "" || !finitePositive(p.ApprovedM3) {
+		h.fail(c, rule("许可证编号或核定许可量无效"))
+		return
+	}
 	p.ID = 0
 	p.UsedM3 = 0
 	p.Status = "生效中"
@@ -130,11 +134,16 @@ func (h Handler) issue(c *gin.Context) {
 	resp.OK(c, p)
 }
 func (h Handler) verify(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, ok := h.id(c)
 	if !ok {
 		return
 	}
-	if e := VerifyManifest(h.DB.WithContext(c.Request.Context()), id, h.ids(c), actor(h.DB, mw.Get(c))); e != nil {
+	if e := VerifyManifest(h.DB.WithContext(c.Request.Context()), id, ids, actor(h.DB, mw.Get(c))); e != nil {
 		h.fail(c, e)
 		return
 	}
@@ -155,6 +164,11 @@ func (h Handler) createProject(c *gin.Context) {
 	resp.OK(c, p)
 }
 func (h Handler) review(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, ok := h.id(c)
 	if !ok {
 		return
@@ -165,18 +179,23 @@ func (h Handler) review(c *gin.Context) {
 	if !h.bind(c, &in) {
 		return
 	}
-	if e := ReviewShoreline(h.DB.WithContext(c.Request.Context()), id, h.ids(c), actor(h.DB, mw.Get(c)), in.Conclusion); e != nil {
+	if e := ReviewShoreline(h.DB.WithContext(c.Request.Context()), id, ids, actor(h.DB, mw.Get(c)), in.Conclusion); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, gin.H{"status": "已审查待批"})
 }
 func (h Handler) approve(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, ok := h.id(c)
 	if !ok {
 		return
 	}
-	if e := ApproveShoreline(h.DB.WithContext(c.Request.Context()), id, h.ids(c), actor(h.DB, mw.Get(c))); e != nil {
+	if e := ApproveShoreline(h.DB.WithContext(c.Request.Context()), id, ids, actor(h.DB, mw.Get(c))); e != nil {
 		h.fail(c, e)
 		return
 	}
@@ -200,22 +219,33 @@ func (h Handler) createSeizure(c *gin.Context) {
 	resp.OK(c, p)
 }
 func (h Handler) payable(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, ok := h.id(c)
 	if !ok {
 		return
 	}
+	db := h.DB.WithContext(c.Request.Context())
 	var p PatrolSeizure
-	if e := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&PatrolSeizure{}), "plant_id", h.ids(c)).First(&p, "id = ?", id).Error; e != nil {
+	if e := httputil.ApplyPlantScope(db.Model(&PatrolSeizure{}), "plant_id", ids).First(&p, "id = ?", id).Error; e != nil {
 		h.fail(c, e)
 		return
 	}
-	if e := MarkPayable(h.DB, id, p.PlantID, h.ids(c)); e != nil {
+	if e := MarkPayable(db, id, p.PlantID, ids); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, gin.H{"status": "待缴款"})
 }
 func (h Handler) close(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, ok := h.id(c)
 	if !ok {
 		return
@@ -226,12 +256,13 @@ func (h Handler) close(c *gin.Context) {
 	if !h.bind(c, &in) {
 		return
 	}
+	db := h.DB.WithContext(c.Request.Context())
 	var p PatrolSeizure
-	if e := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&PatrolSeizure{}), "plant_id", h.ids(c)).First(&p, "id = ?", id).Error; e != nil {
+	if e := httputil.ApplyPlantScope(db.Model(&PatrolSeizure{}), "plant_id", ids).First(&p, "id = ?", id).Error; e != nil {
 		h.fail(c, e)
 		return
 	}
-	if e := CloseSeizure(h.DB, id, p.PlantID, h.ids(c), actor(h.DB, mw.Get(c)), in.Voucher); e != nil {
+	if e := CloseSeizure(db, id, p.PlantID, ids, actor(h.DB, mw.Get(c)), in.Voucher); e != nil {
 		h.fail(c, e)
 		return
 	}

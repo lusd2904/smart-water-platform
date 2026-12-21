@@ -1,7 +1,12 @@
 package riversand
 
 import (
+	"bytes"
+	"errors"
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"math"
+	"net/http/httptest"
 	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
@@ -132,5 +137,89 @@ func TestPlantIsolationAndDemoIdempotence(t *testing.T) {
 	}
 	if permits != 1 || projects != 1 || seizures != 1 {
 		t.Fatalf("种子幂等失败: %d/%d/%d", permits, projects, seizures)
+	}
+}
+
+func TestEmptyScopePutReturns403AndPermitValidation(t *testing.T) {
+	db := dbForTest(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 5, Role: "operator", PlantIDs: nil})
+		c.Next()
+	})
+	Register(g, db)
+	for _, tc := range []struct{ path, body string }{
+		{"/manifests/1/verify", `{}`},
+		{"/shoreline-projects/1/review", `{"reviewConclusion":"ok"}`},
+		{"/shoreline-projects/1/approve", `{}`},
+		{"/seizures/1/payable", `{}`},
+		{"/seizures/1/close", `{"paymentVoucher":"V-1"}`},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("PUT", tc.path, bytes.NewBufferString(tc.body)))
+		if w.Code != 403 {
+			t.Fatalf("空范围 PUT %s 应返回 403，实际 %d: %s", tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	r2 := gin.New()
+	g2 := r2.Group("", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 5, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(g2, db)
+	for _, body := range []string{
+		`{"plantId":1,"permitNo":"","approvedM3":100}`,
+		`{"plantId":1,"permitNo":"P-0","approvedM3":0}`,
+		`{"plantId":1,"permitNo":"P-NEG","approvedM3":-5}`,
+	} {
+		w := httptest.NewRecorder()
+		r2.ServeHTTP(w, httptest.NewRequest("POST", "/permits", bytes.NewBufferString(body)))
+		if w.Code != 400 {
+			t.Fatalf("非法许可应返回 400，实际 %d: %s", w.Code, w.Body.String())
+		}
+	}
+	if e := CreateSeizure(db, &PatrolSeizure{PlantID: 1, CaseNo: "C-NAN", Officer: "甲", SeizedM3: 10, FineAmount: math.NaN()}); e == nil {
+		t.Fatal("NaN 罚款金额应拒绝")
+	}
+}
+
+func TestCloseSeizureConcurrentAndRuleError(t *testing.T) {
+	db := dbForTest(t)
+	s := PatrolSeizure{PlantID: 1, CaseNo: "CASE-CONC", Officer: "办案人", OfficerUserID: 10, SeizedM3: 15, FineAmount: 2000}
+	if e := CreateSeizure(db, &s); e != nil {
+		t.Fatal(e)
+	}
+	if e := MarkPayable(db, s.ID, 1, []uint{1}); e != nil {
+		t.Fatal(e)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	var errs []error
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			e := CloseSeizure(db, s.ID, 1, []uint{1}, httputil.Actor{UserID: uint(20 + i), Name: "复核员" + string(rune('A'+i))}, "V-001")
+			mu.Lock()
+			if e == nil {
+				ok++
+			} else {
+				errs = append(errs, e)
+			}
+			mu.Unlock()
+		}(i)
+	}
+	wg.Wait()
+	if ok != 1 {
+		t.Fatalf("并发销案成功数=%d，期望 1", ok)
+	}
+	for _, e := range errs {
+		var re RuleError
+		if !errors.As(e, &re) {
+			t.Fatalf("并发销案冲突应返回 RuleError 而非 500 错误: %v", e)
+		}
 	}
 }

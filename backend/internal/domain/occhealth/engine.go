@@ -1,7 +1,6 @@
 package occhealth
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -61,13 +60,16 @@ func createMonitor(db *gorm.DB, ids []uint, r *EnvMonitor) error {
 				return res.Error
 			}
 			if res.RowsAffected != 1 {
-				return errors.New("岗位状态更新冲突")
+				return invalid("岗位状态更新冲突")
 			}
 		}
 		return nil
 	})
 }
 func unlockPost(db *gorm.DB, ids []uint, id, actor uint, name string) error {
+	if len(ids) == 0 {
+		return requestError{403, "无权访问该厂站数据"}
+	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -84,10 +86,10 @@ func unlockPost(db *gorm.DB, ids []uint, id, actor uint, name string) error {
 			return invalid("未找到不合格监测记录")
 		}
 		var good EnvMonitor
-		if e := httputil.ApplyPlantScope(tx.Model(&EnvMonitor{}), "plant_id", ids).Where("plant_id = ? AND post_id = ? AND passed = ?", p.PlantID, p.ID, true).Order("sampled_at DESC, id DESC").First(&good).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Model(&EnvMonitor{}), "plant_id", ids).Where("plant_id = ? AND post_id = ? AND passed = ? AND id > ?", p.PlantID, p.ID, true, bad.ID).Order("sampled_at DESC, id DESC").First(&good).Error; e != nil {
 			return invalid("缺少合格复测记录")
 		}
-		if bad.SampledAt == nil || good.SampledAt == nil || !good.SampledAt.After(*bad.SampledAt) {
+		if bad.SampledAt == nil || good.SampledAt == nil || !good.SampledAt.After(*bad.SampledAt) || good.ID <= bad.ID {
 			return invalid("合格复测时间必须晚于最近一次超标监测")
 		}
 		if sameActor(actor, good.MonitorUserID, name, good.Monitor) {
@@ -110,6 +112,9 @@ func createExam(db *gorm.DB, ids []uint, r *MedicalExam) error {
 	}
 	if strings.TrimSpace(r.EmployeeName) == "" || strings.TrimSpace(r.EmployeeCode) == "" || r.ExaminedAt == nil || r.ExaminedAt.IsZero() {
 		return invalid("员工信息和检查日期不能为空")
+	}
+	if r.ExaminedAt.After(time.Now().Add(time.Minute)) {
+		return invalid("体检日期不得晚于当前时间")
 	}
 	if r.ExamType != "上岗前" && r.ExamType != "在岗期间" && r.ExamType != "复查" {
 		return invalid("体检类型不正确")
@@ -134,6 +139,9 @@ func createExam(db *gorm.DB, ids []uint, r *MedicalExam) error {
 	})
 }
 func unlockExam(db *gorm.DB, ids []uint, id, actor uint, name string) error {
+	if len(ids) == 0 {
+		return requestError{403, "无权访问该厂站数据"}
+	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -145,7 +153,7 @@ func unlockExam(db *gorm.DB, ids []uint, id, actor uint, name string) error {
 			return invalid("该体检档案未锁定作业资格")
 		}
 		var retest MedicalExam
-		if e := httputil.ApplyPlantScope(tx.Model(&MedicalExam{}), "plant_id", ids).Where("plant_id = ? AND employee_code = ? AND exam_type = ? AND conclusion = ? AND examined_at > ?", locked.PlantID, locked.EmployeeCode, "复查", "正常", locked.ExaminedAt).Order("examined_at DESC, id DESC").First(&retest).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Model(&MedicalExam{}), "plant_id", ids).Where("plant_id = ? AND employee_code = ? AND exam_type = ? AND conclusion = ? AND examined_at > ? AND id > ?", locked.PlantID, locked.EmployeeCode, "复查", "正常", locked.ExaminedAt, locked.ID).Order("examined_at DESC, id DESC").First(&retest).Error; e != nil {
 			return invalid("缺少锁定后正常复查记录")
 		}
 		if sameActor(actor, retest.RegistrarUserID, name, retest.Registrar) {
@@ -189,15 +197,19 @@ func issuePPE(db *gorm.DB, ids []uint, r *PPEIssueLog) error {
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return db.Transaction(func(tx *gorm.DB) error {
+	var blocked error
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var p PPEIssue
 		if e := httputil.ApplyPlantScope(tx.Model(&PPEIssue{}), "plant_id", ids).Clauses(clause.Locking{Strength: "UPDATE"}).First(&p, "id = ? AND plant_id = ?", r.PPEIssueID, r.PlantID).Error; e != nil {
 			return e
 		}
 		now := time.Now()
 		if p.ExpiryDate != nil && p.ExpiryDate.Before(now) {
-			_ = httputil.ApplyPlantScope(tx.Model(&PPEIssue{}), "plant_id", ids).Where("id = ?", p.ID).Update("status", "已过期").Error
-			return invalid("装备已过期，禁止发放")
+			if e := httputil.ApplyPlantScope(tx.Model(&PPEIssue{}), "plant_id", ids).Where("id = ?", p.ID).Update("status", "已过期").Error; e != nil {
+				return e
+			}
+			blocked = invalid("装备已过期，禁止发放")
+			return nil
 		}
 		res := httputil.ApplyPlantScope(tx.Model(&PPEIssue{}), "plant_id", ids).Where("id = ? AND stock_qty >= ?", p.ID, r.Qty).Update("stock_qty", gorm.Expr("stock_qty - ?", r.Qty))
 		if res.Error != nil {
@@ -213,4 +225,8 @@ func issuePPE(db *gorm.DB, ids []uint, r *PPEIssueLog) error {
 		}
 		return httputil.ApplyPlantScope(tx.Model(&PPEIssue{}), "plant_id", ids).Where("id = ?", p.ID).Update("status", gorm.Expr("CASE WHEN stock_qty = 0 THEN ? ELSE ? END", "耗尽", "在库")).Error
 	})
+	if err != nil {
+		return err
+	}
+	return blocked
 }

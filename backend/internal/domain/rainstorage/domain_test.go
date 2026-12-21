@@ -1,6 +1,7 @@
 package rainstorage
 
 import (
+	"bytes"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -158,6 +159,54 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		}
 		if n != 1 {
 			t.Fatalf("%s rows=%d", table, n)
+		}
+	}
+}
+
+func TestExecuteDrainZeroCapacityGuardAndHandlerRequiredNos(t *testing.T) {
+	db := testDB(t)
+	if e := db.AutoMigrate(&model.Plant{}, &model.User{}); e != nil {
+		t.Fatal(e)
+	}
+	p := model.Plant{Name: "一厂"}
+	if e := db.Create(&p).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := db.Create(&model.User{Base: model.Base{ID: 3}, Username: "u3", Name: "操作员"}).Error; e != nil {
+		t.Fatal(e)
+	}
+	zeroCap := StorageTank{PlantID: p.ID, TankCode: "Z0", Name: "零容池", CapacityM3: 0, CurrentVolM3: 10, Status: "蓄水中"}
+	if e := db.Create(&zeroCap).Error; e != nil {
+		t.Fatal(e)
+	}
+	d := DrainOrder{PlantID: p.ID, TankID: zeroCap.ID, OrderNo: "D-ZERO", DrainVolM3: 5, PlantMarginM3: 10, Dispatcher: "甲", DispatcherUserID: 1, Status: "待执行"}
+	if e := db.Create(&d).Error; e != nil {
+		t.Fatal(e)
+	}
+	if e := executeDrain(db, d.ID, p.ID, httputil.Actor{UserID: 2, Name: "乙"}, time.Now()); e == nil {
+		t.Fatal("设计库容 <= 0 时应拒绝放空避免除零")
+	}
+
+	tank := StorageTank{PlantID: p.ID, TankCode: "TK-1", Name: "调蓄池1", CapacityM3: 100, CurrentVolM3: 50, LevelPct: 50, Status: "蓄水中"}
+	if e := db.Create(&tank).Error; e != nil {
+		t.Fatal(e)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	g := r.Group("", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 3, Role: "operator", PlantIDs: []uint{p.ID}})
+		c.Next()
+	})
+	Register(g, db)
+	for _, tc := range []struct{ path, body string }{
+		{"/captures", `{"plantId":1,"tankId":2,"eventNo":"","rainMM":5,"inflowM3":10}`},
+		{"/drains", `{"plantId":1,"tankId":2,"orderNo":"","plantMarginM3":20,"drainVolM3":10}`},
+		{"/flushes", `{"plantId":1,"tankId":2,"flushNo":"","sludgeTon":1}`},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", tc.path, bytes.NewBufferString(tc.body)))
+		if w.Code != 400 {
+			t.Fatalf("空单号 POST %s 应返回 400，实际 %d: %s", tc.path, w.Code, w.Body.String())
 		}
 	}
 }

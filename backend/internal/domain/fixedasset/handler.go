@@ -47,9 +47,6 @@ func (h *Handler) ids(c *gin.Context) []uint {
 	}
 	return ids
 }
-func (h *Handler) allowed(c *gin.Context, p uint) bool {
-	return p > 0 && httputil.ContainsPlant(h.ids(c), p)
-}
 func (h *Handler) list(c *gin.Context, m, out any, transfer bool) {
 	ids := h.ids(c)
 	if len(ids) == 0 {
@@ -117,25 +114,32 @@ func (h *Handler) fail(c *gin.Context, e error) {
 	}
 }
 
-type forbiddenError string
-
-func (e forbiddenError) Error() string { return string(e) }
 func (h *Handler) createCard(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	var r AssetCard
 	if !bind(c, &r) {
 		return
 	}
-	if !h.allowed(c, r.PlantID) {
+	if !httputil.ContainsPlant(ids, r.PlantID) {
 		resp.Fail(c, 403, "无权写入该厂站数据")
 		return
 	}
-	if e := CreateCard(h.DB.WithContext(c.Request.Context()), &r); e != nil {
+	if e := CreateCard(h.DB.WithContext(c.Request.Context()), ids, &r); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, r)
 }
 func (h *Handler) depreciate(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		h.fail(c, e)
@@ -147,16 +151,7 @@ func (h *Handler) depreciate(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
-	var a AssetCard
-	if e = h.DB.WithContext(c.Request.Context()).First(&a, id).Error; e != nil {
-		h.fail(c, e)
-		return
-	}
-	if !h.allowed(c, a.PlantID) {
-		resp.Fail(c, 403, "无权操作该厂站资产")
-		return
-	}
-	if e = AccrueDepreciation(h.DB.WithContext(c.Request.Context()), id, in.Amount); e != nil {
+	if e = AccrueDepreciation(h.DB.WithContext(c.Request.Context()), ids, id, in.Amount); e != nil {
 		h.fail(c, e)
 		return
 	}
@@ -170,76 +165,78 @@ func parseID(c *gin.Context) (uint, error) {
 	return uint(n), nil
 }
 func (h *Handler) createTransfer(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	var r AssetTransfer
 	if !bind(c, &r) {
 		return
 	}
-	if !h.allowed(c, r.PlantID) || !h.allowed(c, r.ToPlantID) {
+	if !httputil.ContainsPlant(ids, r.PlantID) || !httputil.ContainsPlant(ids, r.ToPlantID) {
 		resp.Fail(c, 403, "调出与调入厂站均须在授权范围内")
 		return
 	}
 	uid, name := h.actor(c)
 	r.ApplicantUserID = uid
 	r.Applicant = name
-	if e := CreateTransfer(h.DB.WithContext(c.Request.Context()), &r); e != nil {
+	if e := CreateTransfer(h.DB.WithContext(c.Request.Context()), ids, &r); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, r)
 }
 func (h *Handler) receive(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		h.fail(c, e)
 		return
 	}
-	var t AssetTransfer
-	if e = h.DB.WithContext(c.Request.Context()).First(&t, id).Error; e != nil {
-		h.fail(c, e)
-		return
-	}
-	if !h.allowed(c, t.PlantID) || !h.allowed(c, t.ToPlantID) {
-		resp.Fail(c, 403, "无权操作该调拨单")
-		return
-	}
 	uid, name := h.actor(c)
-	if e = ReceiveTransfer(h.DB.WithContext(c.Request.Context()), id, uid, name); e != nil {
+	if e = ReceiveTransfer(h.DB.WithContext(c.Request.Context()), ids, id, uid, name); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, gin.H{"id": id, "status": "已完成"})
 }
 func (h *Handler) createScrap(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	var r AssetScrap
 	if !bind(c, &r) {
 		return
 	}
-	if !h.allowed(c, r.PlantID) {
+	if !httputil.ContainsPlant(ids, r.PlantID) {
 		resp.Fail(c, 403, "无权写入该厂站数据")
 		return
 	}
 	uid, name := h.actor(c)
 	r.ApplicantUserID = uid
 	r.Applicant = name
-	if e := CreateScrap(h.DB.WithContext(c.Request.Context()), &r); e != nil {
+	if e := CreateScrap(h.DB.WithContext(c.Request.Context()), ids, &r); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, r)
 }
 func (h *Handler) approveScrap(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		h.fail(c, e)
-		return
-	}
-	var s AssetScrap
-	if e = h.DB.WithContext(c.Request.Context()).First(&s, id).Error; e != nil {
-		h.fail(c, e)
-		return
-	}
-	if !h.allowed(c, s.PlantID) {
-		resp.Fail(c, 403, "无权操作该厂站报废单")
 		return
 	}
 	var in struct {
@@ -252,47 +249,48 @@ func (h *Handler) approveScrap(c *gin.Context) {
 		return
 	}
 	uid, name := h.actor(c)
-	if e = ApproveScrap(h.DB.WithContext(c.Request.Context()), id, uid, name, in.TechAppraisalDocNo, in.ResolutionDocNo, in.SalvageVoucherNo, in.SalvageValue); e != nil {
+	if e = ApproveScrap(h.DB.WithContext(c.Request.Context()), ids, id, uid, name, in.TechAppraisalDocNo, in.ResolutionDocNo, in.SalvageVoucherNo, in.SalvageValue); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, gin.H{"id": id, "status": "已报废核销"})
 }
 func (h *Handler) createStocktake(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	var r AssetStocktake
 	if !bind(c, &r) {
 		return
 	}
-	if !h.allowed(c, r.PlantID) {
+	if !httputil.ContainsPlant(ids, r.PlantID) {
 		resp.Fail(c, 403, "无权写入该厂站数据")
 		return
 	}
 	uid, name := h.actor(c)
 	r.CounterUserID = uid
 	r.Counter = name
-	if e := CreateStocktake(h.DB.WithContext(c.Request.Context()), &r); e != nil {
+	if e := CreateStocktake(h.DB.WithContext(c.Request.Context()), ids, &r); e != nil {
 		h.fail(c, e)
 		return
 	}
 	resp.OK(c, r)
 }
 func (h *Handler) reviewStocktake(c *gin.Context) {
+	ids := h.ids(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问厂站数据")
+		return
+	}
 	id, e := parseID(c)
 	if e != nil {
 		h.fail(c, e)
 		return
 	}
-	var s AssetStocktake
-	if e = h.DB.WithContext(c.Request.Context()).First(&s, id).Error; e != nil {
-		h.fail(c, e)
-		return
-	}
-	if !h.allowed(c, s.PlantID) {
-		resp.Fail(c, 403, "无权操作该厂站盘点单")
-		return
-	}
 	uid, name := h.actor(c)
-	if e = ReviewStocktake(h.DB.WithContext(c.Request.Context()), id, uid, name); e != nil {
+	if e = ReviewStocktake(h.DB.WithContext(c.Request.Context()), ids, id, uid, name); e != nil {
 		h.fail(c, e)
 		return
 	}

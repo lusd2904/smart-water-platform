@@ -1,7 +1,6 @@
 package riversand
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -12,7 +11,10 @@ import (
 	"swplatform/internal/httputil"
 )
 
-var manifestGate sync.Mutex
+var (
+	manifestGate sync.Mutex
+	seizureGate  sync.Mutex
+)
 
 type RuleError string
 
@@ -172,7 +174,7 @@ func ApproveShoreline(db *gorm.DB, id uint, plantIDs []uint, actor httputil.Acto
 	})
 }
 func CreateSeizure(db *gorm.DB, p *PatrolSeizure) error {
-	if p == nil || p.PlantID == 0 || strings.TrimSpace(p.CaseNo) == "" || strings.TrimSpace(p.Officer) == "" || !finitePositive(p.SeizedM3) || p.FineAmount < 0 {
+	if p == nil || p.PlantID == 0 || strings.TrimSpace(p.CaseNo) == "" || strings.TrimSpace(p.Officer) == "" || !finitePositive(p.SeizedM3) || p.FineAmount < 0 || math.IsNaN(p.FineAmount) || math.IsInf(p.FineAmount, 0) {
 		return rule("查扣案件信息无效")
 	}
 	p.ID = 0
@@ -197,23 +199,27 @@ func CloseSeizure(db *gorm.DB, id, plantID uint, ids []uint, actor httputil.Acto
 	if strings.TrimSpace(voucher) == "" || actor.UserID == 0 || strings.TrimSpace(actor.Name) == "" {
 		return rule("结案需填写缴款凭证并绑定复核人")
 	}
-	var p PatrolSeizure
-	if e := httputil.ApplyPlantScope(db.Model(&PatrolSeizure{}), "plant_id", ids).First(&p, "id = ? AND plant_id = ?", id, plantID).Error; e != nil {
-		return e
-	}
-	if p.Status != "待缴款" {
-		return rule("案件不处于待缴款状态")
-	}
-	if (p.OfficerUserID > 0 && p.OfficerUserID == actor.UserID) || strings.EqualFold(strings.TrimSpace(p.Officer), strings.TrimSpace(actor.Name)) {
-		return rule("办案人与复核人必须不同")
-	}
-	now := time.Now()
-	res := httputil.ApplyPlantScope(db.Model(&PatrolSeizure{}), "plant_id", ids).Where("id = ? AND plant_id = ? AND status = ?", id, plantID, "待缴款").Updates(map[string]any{"status": "已结案", "payment_voucher": strings.TrimSpace(voucher), "reviewer": actor.Name, "reviewer_user_id": actor.UserID, "closed_at": now})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
-		return errors.New("案件状态已变化")
-	}
-	return nil
+	seizureGate.Lock()
+	defer seizureGate.Unlock()
+	return db.Transaction(func(tx *gorm.DB) error {
+		var p PatrolSeizure
+		if e := httputil.ApplyPlantScope(tx.Model(&PatrolSeizure{}), "plant_id", ids).Clauses(clause.Locking{Strength: "UPDATE"}).First(&p, "id = ? AND plant_id = ?", id, plantID).Error; e != nil {
+			return e
+		}
+		if p.Status != "待缴款" {
+			return rule("案件不处于待缴款状态")
+		}
+		if (p.OfficerUserID > 0 && p.OfficerUserID == actor.UserID) || strings.EqualFold(strings.TrimSpace(p.Officer), strings.TrimSpace(actor.Name)) {
+			return rule("办案人与复核人必须不同")
+		}
+		now := time.Now()
+		res := httputil.ApplyPlantScope(tx.Model(&PatrolSeizure{}), "plant_id", ids).Where("id = ? AND plant_id = ? AND status = ?", id, plantID, "待缴款").Updates(map[string]any{"status": "已结案", "payment_voucher": strings.TrimSpace(voucher), "reviewer": actor.Name, "reviewer_user_id": actor.UserID, "closed_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return rule("案件状态已变化")
+		}
+		return nil
+	})
 }

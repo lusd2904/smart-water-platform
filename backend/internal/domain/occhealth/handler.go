@@ -130,7 +130,7 @@ func (h *Handler) createPost(c *gin.Context) {
 	if !h.allowed(c, v.PlantID) {
 		return
 	}
-	if strings.TrimSpace(v.PostCode) == "" || strings.TrimSpace(v.PostName) == "" || v.LimitVal < 0 || (v.HazardFactor != "氯气" && v.HazardFactor != "硫化氢" && v.HazardFactor != "噪声" && v.HazardFactor != "粉尘") {
+	if strings.TrimSpace(v.PostCode) == "" || strings.TrimSpace(v.PostName) == "" || !finite(v.LimitVal) || v.LimitVal < 0 || (v.HazardFactor != "氯气" && v.HazardFactor != "硫化氢" && v.HazardFactor != "噪声" && v.HazardFactor != "粉尘") {
 		fail(c, invalid("岗位信息或危害因素无效"))
 		return
 	}
@@ -174,6 +174,14 @@ func (h *Handler) createExam(c *gin.Context) {
 	if !h.allowed(c, v.PlantID) {
 		return
 	}
+	if v.ExaminedAt == nil || v.ExaminedAt.IsZero() {
+		fail(c, invalid("员工信息和检查日期不能为空"))
+		return
+	}
+	if v.ExaminedAt.After(time.Now().Add(time.Minute)) {
+		fail(c, invalid("体检日期不得晚于当前时间"))
+		return
+	}
 	v.RegistrarUserID, v.Registrar = h.actor(c)
 	if v.Registrar == "" {
 		fail(c, invalid("无法识别当前登记人"))
@@ -193,13 +201,18 @@ func (h *Handler) id(c *gin.Context) (uint, error) {
 	return uint(n), nil
 }
 func (h *Handler) unlockPost(c *gin.Context) {
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := h.id(c)
 	uid, name := h.actor(c)
 	if e == nil && name == "" {
 		e = invalid("无法识别当前审批人")
 	}
 	if e == nil {
-		e = unlockPost(h.DB.WithContext(c.Request.Context()), scopePlantIDs(h.DB, c), id, uid, name)
+		e = unlockPost(h.DB.WithContext(c.Request.Context()), ids, id, uid, name)
 	}
 	if e != nil {
 		fail(c, e)
@@ -208,13 +221,18 @@ func (h *Handler) unlockPost(c *gin.Context) {
 	resp.OK(c, gin.H{"id": id, "status": "正常受控"})
 }
 func (h *Handler) unlockExam(c *gin.Context) {
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	id, e := h.id(c)
 	uid, name := h.actor(c)
 	if e == nil && name == "" {
 		e = invalid("无法识别当前审签人")
 	}
 	if e == nil {
-		e = unlockExam(h.DB.WithContext(c.Request.Context()), scopePlantIDs(h.DB, c), id, uid, name)
+		e = unlockExam(h.DB.WithContext(c.Request.Context()), ids, id, uid, name)
 	}
 	if e != nil {
 		fail(c, e)
