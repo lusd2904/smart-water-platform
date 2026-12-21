@@ -30,6 +30,7 @@ import (
 	"swplatform/internal/domain/contractorhse"
 	"swplatform/internal/domain/customerbi"
 	"swplatform/internal/domain/damtelemetry"
+	"swplatform/internal/domain/dataarch"
 	"swplatform/internal/domain/dataops"
 	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
@@ -53,6 +54,7 @@ import (
 	"swplatform/internal/domain/hotlineops"
 	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hsefire"
+	"swplatform/internal/domain/hydrodrought"
 	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
@@ -101,6 +103,7 @@ import (
 	"swplatform/internal/domain/spareparts"
 	"swplatform/internal/domain/stormsponge"
 	"swplatform/internal/domain/supplierperf"
+	"swplatform/internal/domain/supplychem"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
 	"swplatform/internal/domain/wateraudit"
@@ -112,6 +115,7 @@ import (
 	"swplatform/internal/domain/watershedbio"
 	"swplatform/internal/domain/watertariff"
 	"swplatform/internal/domain/watertheft"
+	"swplatform/internal/domain/wwtpenergy"
 	"swplatform/internal/handler"
 	"swplatform/internal/micro"
 	mw "swplatform/internal/middleware"
@@ -251,15 +255,15 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceAuthWork:
 		ensure = []func(*gorm.DB) error{grpaudit.EnsureSchema, hrtalent.EnsureSchema, rdinnov.EnsureSchema, contractlaw.EnsureSchema, shiftdispatch.EnsureSchema, orgtraining.EnsureSchema, authseal.EnsureSchema}
 	case micro.ServiceSupply:
-		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema, energymgt.EnsureSchema, waterloss.EnsureSchema, scadactrl.EnsureSchema, waterlab.EnsureSchema, seawaterdesal.EnsureSchema, directdrink.EnsureSchema, smartvalve.EnsureSchema, secwater.EnsureSchema, boosterops.EnsureSchema, wateraudit.EnsureSchema}
+		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema, energymgt.EnsureSchema, waterloss.EnsureSchema, scadactrl.EnsureSchema, waterlab.EnsureSchema, seawaterdesal.EnsureSchema, directdrink.EnsureSchema, smartvalve.EnsureSchema, secwater.EnsureSchema, boosterops.EnsureSchema, wateraudit.EnsureSchema, supplychem.EnsureSchema}
 	case micro.ServiceCIS:
 		ensure = []func(*gorm.DB) error{cisfin.EnsureSchema, customerbi.EnsureSchema, smartmeter.EnsureSchema, watertariff.EnsureSchema, meterverify.EnsureSchema, waterinstall.EnsureSchema, watertheft.EnsureSchema, ciscredit.EnsureSchema}
 	case micro.ServiceWWTP:
-		ensure = []func(*gorm.DB) error{limsqc.EnsureSchema, reclaimnet.EnsureSchema, odorcontrol.EnsureSchema, biosolids.EnsureSchema, indsewage.EnsureSchema, labwaste.EnsureSchema, labaccr.EnsureSchema, carbonchem.EnsureSchema, sludgegas.EnsureSchema}
+		ensure = []func(*gorm.DB) error{limsqc.EnsureSchema, reclaimnet.EnsureSchema, odorcontrol.EnsureSchema, biosolids.EnsureSchema, indsewage.EnsureSchema, labwaste.EnsureSchema, labaccr.EnsureSchema, carbonchem.EnsureSchema, sludgegas.EnsureSchema, wwtpenergy.EnsureSchema}
 	case micro.ServiceDrainage:
 		ensure = []func(*gorm.DB) error{draincarbon.EnsureSchema, drainmpc.EnsureSchema, pipeasset.EnsureSchema, dredgesludge.EnsureSchema, stormsponge.EnsureSchema, piperehab.EnsureSchema, rainstorage.EnsureSchema, misconnect.EnsureSchema, drainsilt.EnsureSchema}
 	case micro.ServiceHydro:
-		ensure = []func(*gorm.DB) error{hydrogov.EnsureSchema, hydromodel.EnsureSchema, hydrogate.EnsureSchema, watershedbio.EnsureSchema, groundwater.EnsureSchema, floodreservoir.EnsureSchema, riversand.EnsureSchema, leveeops.EnsureSchema, hydropower.EnsureSchema}
+		ensure = []func(*gorm.DB) error{hydrogov.EnsureSchema, hydromodel.EnsureSchema, hydrogate.EnsureSchema, watershedbio.EnsureSchema, groundwater.EnsureSchema, floodreservoir.EnsureSchema, riversand.EnsureSchema, leveeops.EnsureSchema, hydropower.EnsureSchema, hydrodrought.EnsureSchema}
 	case micro.ServiceRural:
 		ensure = []func(*gorm.DB) error{ruralrevital.EnsureSchema, ruralwq.EnsureSchema, ruralsewage.EnsureSchema, ruralpipe.EnsureSchema, ruralmeter.EnsureSchema, ruraltank.EnsureSchema, ruralfee.EnsureSchema}
 	case micro.ServiceEAMSCM:
@@ -269,7 +273,7 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceFinanceProj:
 		ensure = []func(*gorm.DB) error{groupgov.EnsureSchema, pipelineops.EnsureSchema, groupfinance.EnsureSchema, projsettle.EnsureSchema, fixedasset.EnsureSchema, waterinsure.EnsureSchema, projbid.EnsureSchema, budgetcap.EnsureSchema}
 	case micro.ServiceDataPlatform:
-		ensure = []func(*gorm.DB) error{openplatform.EnsureSchema, esgcarbon.EnsureSchema, dataprivacy.EnsureSchema, dataops.EnsureSchema, bimtwin.EnsureSchema, iotfirmware.EnsureSchema, damtelemetry.EnsureSchema, openapigov.EnsureSchema}
+		ensure = []func(*gorm.DB) error{openplatform.EnsureSchema, esgcarbon.EnsureSchema, dataprivacy.EnsureSchema, dataops.EnsureSchema, bimtwin.EnsureSchema, iotfirmware.EnsureSchema, damtelemetry.EnsureSchema, openapigov.EnsureSchema, dataarch.EnsureSchema}
 	case micro.ServiceAIPublic:
 		ensure = []func(*gorm.DB) error{citizenplus.EnsureSchema, publicnotice.EnsureSchema, aigovern.EnsureSchema, hotlineops.EnsureSchema, knowledgebase.EnsureSchema, citizenopen.EnsureSchema, aiagentops.EnsureSchema}
 	default:
@@ -289,15 +293,15 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceAuthWork:
 		polish = []func(*gorm.DB) error{grpaudit.PolishDemoData, hrtalent.PolishDemoData, rdinnov.PolishDemoData, contractlaw.PolishDemoData, shiftdispatch.PolishDemoData, orgtraining.PolishDemoData, authseal.PolishDemoData}
 	case micro.ServiceSupply:
-		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData, energymgt.PolishDemoData, waterloss.PolishDemoData, scadactrl.PolishDemoData, waterlab.PolishDemoData, seawaterdesal.PolishDemoData, directdrink.PolishDemoData, smartvalve.PolishDemoData, secwater.PolishDemoData, boosterops.PolishDemoData, wateraudit.PolishDemoData}
+		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData, energymgt.PolishDemoData, waterloss.PolishDemoData, scadactrl.PolishDemoData, waterlab.PolishDemoData, seawaterdesal.PolishDemoData, directdrink.PolishDemoData, smartvalve.PolishDemoData, secwater.PolishDemoData, boosterops.PolishDemoData, wateraudit.PolishDemoData, supplychem.PolishDemoData}
 	case micro.ServiceCIS:
 		polish = []func(*gorm.DB) error{cisfin.PolishDemoData, customerbi.PolishDemoData, smartmeter.PolishDemoData, watertariff.PolishDemoData, meterverify.PolishDemoData, waterinstall.PolishDemoData, watertheft.PolishDemoData, ciscredit.PolishDemoData}
 	case micro.ServiceWWTP:
-		polish = []func(*gorm.DB) error{limsqc.PolishDemoData, reclaimnet.PolishDemoData, odorcontrol.PolishDemoData, biosolids.PolishDemoData, indsewage.PolishDemoData, labwaste.PolishDemoData, labaccr.PolishDemoData, carbonchem.PolishDemoData, sludgegas.PolishDemoData}
+		polish = []func(*gorm.DB) error{limsqc.PolishDemoData, reclaimnet.PolishDemoData, odorcontrol.PolishDemoData, biosolids.PolishDemoData, indsewage.PolishDemoData, labwaste.PolishDemoData, labaccr.PolishDemoData, carbonchem.PolishDemoData, sludgegas.PolishDemoData, wwtpenergy.PolishDemoData}
 	case micro.ServiceDrainage:
 		polish = []func(*gorm.DB) error{draincarbon.PolishDemoData, drainmpc.PolishDemoData, pipeasset.PolishDemoData, dredgesludge.PolishDemoData, stormsponge.PolishDemoData, piperehab.PolishDemoData, rainstorage.PolishDemoData, misconnect.PolishDemoData, drainsilt.PolishDemoData}
 	case micro.ServiceHydro:
-		polish = []func(*gorm.DB) error{hydrogov.PolishDemoData, hydromodel.PolishDemoData, hydrogate.PolishDemoData, watershedbio.PolishDemoData, groundwater.PolishDemoData, floodreservoir.PolishDemoData, riversand.PolishDemoData, leveeops.PolishDemoData, hydropower.PolishDemoData}
+		polish = []func(*gorm.DB) error{hydrogov.PolishDemoData, hydromodel.PolishDemoData, hydrogate.PolishDemoData, watershedbio.PolishDemoData, groundwater.PolishDemoData, floodreservoir.PolishDemoData, riversand.PolishDemoData, leveeops.PolishDemoData, hydropower.PolishDemoData, hydrodrought.PolishDemoData}
 	case micro.ServiceRural:
 		polish = []func(*gorm.DB) error{ruralrevital.PolishDemoData, ruralwq.PolishDemoData, ruralsewage.PolishDemoData, ruralpipe.PolishDemoData, ruralmeter.PolishDemoData, ruraltank.PolishDemoData, ruralfee.PolishDemoData}
 	case micro.ServiceEAMSCM:
@@ -307,7 +311,7 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceFinanceProj:
 		polish = []func(*gorm.DB) error{groupgov.PolishDemoData, pipelineops.PolishDemoData, groupfinance.PolishDemoData, projsettle.PolishDemoData, fixedasset.PolishDemoData, waterinsure.PolishDemoData, projbid.PolishDemoData, budgetcap.PolishDemoData}
 	case micro.ServiceDataPlatform:
-		polish = []func(*gorm.DB) error{openplatform.PolishDemoData, esgcarbon.PolishDemoData, dataprivacy.PolishDemoData, dataops.PolishDemoData, bimtwin.PolishDemoData, iotfirmware.PolishDemoData, damtelemetry.PolishDemoData, openapigov.PolishDemoData}
+		polish = []func(*gorm.DB) error{openplatform.PolishDemoData, esgcarbon.PolishDemoData, dataprivacy.PolishDemoData, dataops.PolishDemoData, bimtwin.PolishDemoData, iotfirmware.PolishDemoData, damtelemetry.PolishDemoData, openapigov.PolishDemoData, dataarch.PolishDemoData}
 	case micro.ServiceAIPublic:
 		polish = []func(*gorm.DB) error{citizenplus.PolishDemoData, publicnotice.PolishDemoData, aigovern.PolishDemoData, hotlineops.PolishDemoData, knowledgebase.PolishDemoData, citizenopen.PolishDemoData, aiagentops.PolishDemoData}
 	default:

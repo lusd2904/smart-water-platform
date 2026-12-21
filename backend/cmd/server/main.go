@@ -34,6 +34,7 @@ import (
 	"swplatform/internal/domain/contractorhse"
 	"swplatform/internal/domain/customerbi"
 	"swplatform/internal/domain/damtelemetry"
+	"swplatform/internal/domain/dataarch"
 	"swplatform/internal/domain/dataops"
 	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
@@ -57,6 +58,7 @@ import (
 	"swplatform/internal/domain/hotlineops"
 	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hsefire"
+	"swplatform/internal/domain/hydrodrought"
 	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
@@ -105,6 +107,7 @@ import (
 	"swplatform/internal/domain/spareparts"
 	"swplatform/internal/domain/stormsponge"
 	"swplatform/internal/domain/supplierperf"
+	"swplatform/internal/domain/supplychem"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
 	"swplatform/internal/domain/wateraudit"
@@ -116,6 +119,7 @@ import (
 	"swplatform/internal/domain/watershedbio"
 	"swplatform/internal/domain/watertariff"
 	"swplatform/internal/domain/watertheft"
+	"swplatform/internal/domain/wwtpenergy"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -249,6 +253,7 @@ func main() {
 		{"contractorhse", contractorhse.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
 		{"damtelemetry", damtelemetry.EnsureSchema},
+		{"dataarch", dataarch.EnsureSchema},
 		{"dataops", dataops.EnsureSchema},
 		{"dataprivacy", dataprivacy.EnsureSchema},
 		{"directdrink", directdrink.EnsureSchema},
@@ -272,6 +277,7 @@ func main() {
 		{"hotlineops", hotlineops.EnsureSchema},
 		{"hrtalent", hrtalent.EnsureSchema},
 		{"hsefire", hsefire.EnsureSchema},
+		{"hydrodrought", hydrodrought.EnsureSchema},
 		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
@@ -319,6 +325,7 @@ func main() {
 		{"smartvalve", smartvalve.EnsureSchema},
 		{"spareparts", spareparts.EnsureSchema},
 		{"stormsponge", stormsponge.EnsureSchema},
+		{"supplychem", supplychem.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplierperf", supplierperf.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
@@ -331,6 +338,7 @@ func main() {
 		{"watershedbio", watershedbio.EnsureSchema},
 		{"watertariff", watertariff.EnsureSchema},
 		{"watertheft", watertheft.EnsureSchema},
+		{"wwtpenergy", wwtpenergy.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -576,6 +584,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T82水务AI智能体工具白名单高危双签与提示词注入熔断", aiagentops.PolishDemoData},
 		{"T82排水检查井清淤泥沙联单与防坠网双签验收", drainsilt.PolishDemoData},
 		{"T82集团预算科目刚性锁付追加双签与封账审计", budgetcap.PolishDemoData},
+		{"T83流域抗旱死水位锁分档配额核销与应急送水双签", hydrodrought.PolishDemoData},
+		{"T83污水厂吨水电耗红牌审计错峰曝气双签与定稿锁", wwtpenergy.PolishDemoData},
+		{"T83水厂混凝消毒投加红线锁高浊双签与药耗定稿", supplychem.PolishDemoData},
+		{"T83政务数据归档留存期禁删锁司法保全与销毁双签", dataarch.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

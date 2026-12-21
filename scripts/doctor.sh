@@ -424,7 +424,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t82-drain-silt/manifests
 /api/biz/t82-budget-cap/lines
 /api/biz/t82-budget-cap/spends
-/api/biz/t82-budget-cap/locks'
+/api/biz/t82-budget-cap/locks
+/api/biz/t83-hydro-drought/sources
+/api/biz/t83-hydro-drought/allocs
+/api/biz/t83-hydro-drought/tankers
+/api/biz/t83-wwtp-energy/units
+/api/biz/t83-wwtp-energy/logs
+/api/biz/t83-wwtp-energy/locks
+/api/biz/t83-supply-chem/lines
+/api/biz/t83-supply-chem/logs
+/api/biz/t83-supply-chem/month-locks
+/api/biz/t83-data-arch/batches
+/api/biz/t83-data-arch/holds
+/api/biz/t83-data-arch/certs'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then
