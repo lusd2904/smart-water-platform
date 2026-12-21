@@ -26,7 +26,7 @@ func PolishDemoData(db *gorm.DB) error {
 	}
 	now := time.Now()
 	for i, p := range plants {
-		code := []string{"演示-青禾村水厂", "演示-南溪村水厂"}[i]
+		code := []string{"RW-QH-001", "RW-NX-002"}[i]
 		w := RuralWaterWorks{}
 		if e := db.Where("plant_id = ? AND works_code = ?", p.ID, code).First(&w).Error; e != nil {
 			if !errors.Is(e, gorm.ErrRecordNotFound) {
@@ -62,31 +62,31 @@ func PolishDemoData(db *gorm.DB) error {
 			return e
 		}
 		truck := EmergencyTruckOrder{}
-		if e = db.Where("plant_id = ? AND order_no = ?", p.ID, "应急送水-演示-"+code).First(&truck).Error; e != nil {
+		if e = db.Where("plant_id = ? AND order_no = ?", p.ID, "TRK-2026-"+code).First(&truck).Error; e != nil {
 			if !errors.Is(e, gorm.ErrRecordNotFound) {
 				return e
 			}
-			truck = EmergencyTruckOrder{PlantID: p.ID, WorksID: w.ID, OrderNo: "应急送水-演示-" + code, AffectedPop: w.CoveredPop, TruckPlate: "苏A·WQ70", WaterTon: 5, Dispatcher: "调度员周宁", DispatcherUserID: 900, Status: "已送达签收", Receiver: "村干部李梅", ReceiverUserID: 901, ReceivedAt: ptrTime(now.Add(-30 * time.Minute))}
+			truck = EmergencyTruckOrder{PlantID: p.ID, WorksID: w.ID, OrderNo: "TRK-2026-" + code, AffectedPop: w.CoveredPop, TruckPlate: "苏A·WQ70", WaterTon: 5, Dispatcher: "调度员周宁", DispatcherUserID: 900, Status: "已送达签收", Receiver: "村干部李梅", ReceiverUserID: 901, ReceivedAt: ptrTime(now.Add(-30 * time.Minute))}
 			if e = db.Create(&truck).Error; e != nil {
 				return e
 			}
 		}
 		review := WorksRestoreReview{}
-		if e = db.Where("plant_id = ? AND review_no = ?", p.ID, "复供复核-演示-"+code).First(&review).Error; e != nil {
+		if e = db.Where("plant_id = ? AND review_no = ?", p.ID, "RST-2026-"+code).First(&review).Error; e != nil {
 			if !errors.Is(e, gorm.ErrRecordNotFound) {
 				return e
 			}
-			review = WorksRestoreReview{PlantID: p.ID, WorksID: w.ID, ReviewNo: "复供复核-演示-" + code, RectifyMeasure: "已校准加氯泵并冲洗末梢管网，连续复测合格", Applicant: "厂站负责人陈工", ApplicantUserID: 910, RetestSampleID: good.ID, Status: "待复核"}
+			review = WorksRestoreReview{PlantID: p.ID, WorksID: w.ID, ReviewNo: "RST-2026-" + code, RectifyMeasure: "已校准加氯泵并冲洗末梢管网，连续复测合格", Applicant: "厂站负责人陈工", ApplicantUserID: 910, RetestSampleID: good.ID, Status: "待复核"}
 			if e = db.Create(&review).Error; e != nil {
 				return e
 			}
 		}
 		approved := WorksRestoreReview{}
-		if e = db.Where("plant_id = ? AND review_no = ?", p.ID, "复供复核-已批准-演示-"+code).First(&approved).Error; e != nil {
+		if e = db.Where("plant_id = ? AND review_no = ?", p.ID, "RST-OK-2026-"+code).First(&approved).Error; e != nil {
 			if !errors.Is(e, gorm.ErrRecordNotFound) {
 				return e
 			}
-			approved = WorksRestoreReview{PlantID: p.ID, WorksID: w.ID, ReviewNo: "复供复核-已批准-演示-" + code, RectifyMeasure: "完成加氯设备校准和末梢管网冲洗，复检合格后双签复供", Applicant: "厂站负责人赵敏", ApplicantUserID: 912, Approver: "水务平台主管孙工", ApproverUserID: 913, RetestSampleID: good.ID, Status: "已准予复供", ApprovedAt: ptrTime(now.Add(-20 * time.Minute))}
+			approved = WorksRestoreReview{PlantID: p.ID, WorksID: w.ID, ReviewNo: "RST-OK-2026-" + code, RectifyMeasure: "完成加氯设备校准和末梢管网冲洗，复检合格后双签复供", Applicant: "厂站负责人赵敏", ApplicantUserID: 912, Approver: "水务平台主管孙工", ApproverUserID: 913, RetestSampleID: good.ID, Status: "已准予复供", ApprovedAt: ptrTime(now.Add(-20 * time.Minute))}
 			if e = db.Create(&approved).Error; e != nil {
 				return e
 			}

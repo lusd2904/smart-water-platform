@@ -181,7 +181,7 @@ func (h *H) wwEnsureUnitSensors(plants []model.Plant) {
 		}
 		rows := make([]WwUnitSensor, 0, len(specs))
 		for _, m := range specs {
-			rows = append(rows, WwUnitSensor{PlantID: p.ID, UnitID: m.u.ID, UnitName: m.u.Name, Stage: m.u.Stage, Group: m.group, Code: m.code, Name: m.name, Unit: m.unit, LoLimit: m.lo, HiLimit: m.hi, Source: "missing", Status: "offline", Q: int(iotQMissing), IotPropHint: m.hint})
+			rows = append(rows, WwUnitSensor{PlantID: p.ID, UnitID: m.u.ID, UnitName: m.u.Name, Stage: m.u.Stage, Group: m.group, Code: m.code, Name: m.name, Unit: m.unit, LoLimit: m.lo, HiLimit: m.hi, Source: "missing", Status: "offline", Q: int(iotQMissing), IotPropHint: m.hint, UpdatedAtTS: time.Now()})
 		}
 		if len(rows) > 0 {
 			h.DB.CreateInBatches(&rows, 300)

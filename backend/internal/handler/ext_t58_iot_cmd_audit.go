@@ -80,10 +80,10 @@ func (h *H) t58IotCommands(c *gin.Context) {
 	if ids := mw.Get(c).PlantIDs; len(ids) > 0 {
 		base = base.Where("plant_id IN ?", ids)
 	}
-	base.Select("status as key, count(*) as count").Group("status").Scan(&statuses)
-	base.Select("source as key, count(*) as count").Group("source").Scan(&channels)
+	base.Session(&gorm.Session{}).Select("status as `key`, count(*) as count").Group("status").Scan(&statuses)
+	base.Session(&gorm.Session{}).Select("source as `key`, count(*) as count").Group("source").Scan(&channels)
 	var timed []DispatchCommandRecord
-	_ = base.Select("issued_at", "ack_at").Where("issued_at IS NOT NULL AND ack_at IS NOT NULL").Find(&timed).Error
+	_ = base.Session(&gorm.Session{}).Select("issued_at", "ack_at").Where("issued_at IS NOT NULL AND ack_at IS NOT NULL").Find(&timed).Error
 	var avg *float64
 	if len(timed) > 0 {
 		var sum int64

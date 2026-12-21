@@ -21,7 +21,7 @@ func invalid(s string) error         { return requestError{400, s} }
 var writeMu sync.Mutex
 
 func sameActor(a string, aid uint, b string, bid uint) bool {
-	return (aid > 0 && bid > 0 && aid == bid) || strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+	return (aid > 0 && bid > 0 && aid == bid) || (strings.TrimSpace(a) != "" && strings.TrimSpace(b) != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)))
 }
 func archive(db *gorm.DB, id uint, actor httputil.Actor, name string, score float64, now time.Time) error {
 	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 || score > 100 {

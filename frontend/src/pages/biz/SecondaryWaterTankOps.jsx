@@ -35,6 +35,9 @@ export default function SecondaryWaterTankOps() {
     for (const k of ['plantId', 'tankId', 'orderId', 'cycleDays']) if (body[k] !== '' && body[k] != null) body[k] = Number(body[k])
     for (const k of ['volumeM3', 'residualChlorine', 'turbidityNtu', 'colonyCountCfu']) if (body[k] !== '' && body[k] != null) body[k] = Number(body[k])
     if (body.healthCertExpiry && String(body.healthCertExpiry).length === 10) body.healthCertExpiry += 'T23:59:59Z'
+    else if (!body.healthCertExpiry) delete body.healthCertExpiry
+    if (body.washDate && String(body.washDate).length === 10) body.washDate += 'T08:00:00Z'
+    else if (!body.washDate) delete body.washDate
     const ok = await run(() => biz.post(path, body), '记录已保存')
     if (ok) { setForm(null); reload() }
   }
@@ -45,7 +48,7 @@ export default function SecondaryWaterTankOps() {
   const columns = tab === 'tanks' ? [
     { k: 'tankCode', t: '水箱编号' }, { k: 'communityName', t: '服务社区' }, { k: 'pumpRoomName', t: '泵房' }, { k: 'volumeM3', t: '容积（m³）', num: true }, { k: 'cycleDays', t: '周期（天）', num: true }, { k: 'lastWashAt', t: '最近洗消', r: r => fmt(r.lastWashAt) }, { k: 'nextDueAt', t: '下次到期', r: r => fmt(r.nextDueAt) }, { k: 'status', t: '状态' },
   ] : tab === 'orders' ? [
-    { k: 'orderNo', t: '洗消工单' }, { k: 'tankId', t: '水箱', r: r => tankName(r.tankId) }, { k: 'vendorName', t: '服务商' }, { k: 'hygieneLicenseNo', t: '涉水资质' }, { k: 'healthCertExpiry', t: '健康证有效期', r: r => fmt(r.healthCertExpiry) }, { k: 'creator', t: '创建人' }, { k: 'status', t: '状态' }, { k: 'op', t: '操作', r: r => r.status === '待复检' ? <Btn sm kind="ok" onClick={() => verify(r)}>验收公示</Btn> : '—' },
+    { k: 'orderNo', t: '洗消工单' }, { k: 'tankId', t: '水箱', r: r => tankName(r.tankId) }, { k: 'vendorName', t: '服务商' }, { k: 'hygieneLicenseNo', t: '涉水资质' }, { k: 'healthCertExpiry', t: '健康证有效期', r: r => fmt(r.healthCertExpiry) }, { k: 'creator', t: '创建人' }, { k: 'status', t: '状态' }, { k: 'op', t: '操作', r: r => r.status === '待复检' ? <Btn sm kind="pri" onClick={() => verify(r)}>验收公示</Btn> : '—' },
   ] : tab === 'checks' ? [
     { k: 'orderId', t: '工单', r: r => orderName(r.orderId) }, { k: 'tankId', t: '水箱', r: r => tankName(r.tankId) }, { k: 'residualChlorine', t: '余氯（mg/L）', num: true }, { k: 'turbidityNtu', t: '浑浊度（NTU）', num: true }, { k: 'colonyCountCfu', t: '菌落（CFU/mL）', num: true }, { k: 'analyst', t: '分析人' }, { k: 'passed', t: '结论', r: r => r.passed ? '合格' : '不合格' }, { k: 'sampledAt', t: '采样时间', r: r => fmt(r.sampledAt) },
   ] : [

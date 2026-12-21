@@ -30,6 +30,7 @@ import (
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
+	"swplatform/internal/domain/envdrill"
 	"swplatform/internal/domain/esgcarbon"
 	"swplatform/internal/domain/floodreservoir"
 	"swplatform/internal/domain/groundwater"
@@ -46,12 +47,15 @@ import (
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
+	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
 	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/ruralrevital"
+	"swplatform/internal/domain/ruralwq"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/seawaterdesal"
+	"swplatform/internal/domain/secwater"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/smartmeter"
@@ -193,6 +197,7 @@ func main() {
 		{"eampro", eampro.EnsureSchema},
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
+		{"envdrill", envdrill.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
 		{"floodreservoir", floodreservoir.EnsureSchema},
 		{"groupfinance", groupfinance.EnsureSchema},
@@ -209,12 +214,15 @@ func main() {
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
+		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
+		{"ruralwq", ruralwq.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"seawaterdesal", seawaterdesal.EnsureSchema},
+		{"secwater", secwater.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
 		{"smartmeter", smartmeter.EnsureSchema},
@@ -420,6 +428,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T69管网非开挖修复有限空间气体门禁与复检销号", piperehab.PolishDemoData},
 		{"T69数据分级脱敏共享令牌原子配额与水印审计", dataprivacy.PolishDemoData},
 		{"T69供水水质月报审签公开停水公示与复水回访", publicnotice.PolishDemoData},
+		{"T70二供水箱半年强制洗消涉水资质门禁与复检公示", secwater.PolishDemoData},
+		{"T70农村水厂末梢消毒超标停供应急送水与双签复供", ruralwq.PolishDemoData},
+		{"T70突发水环境预案备案跨厂演练评估与隐患销号", envdrill.PolishDemoData},
+		{"T70基建变更超概10%三重一大红线与竣工决算防超付", projsettle.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

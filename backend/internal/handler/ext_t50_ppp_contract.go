@@ -2657,7 +2657,7 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 		for _, seed := range conSeeds {
 			seed.RemainingYears = t50PppConCalcRemainingYears(seed.HandbackDate, seed.ProjStatus)
 			var cur T50PppConcession
-			if err := tx.Unscoped().Where("project_code = ?", seed.ProjectCode).FirstOrCreate(&cur, seed).Error; err != nil {
+			if err := tx.Unscoped().Where("project_code = ?", seed.ProjectCode).Attrs(seed).FirstOrCreate(&cur).Error; err != nil {
 				return err
 			}
 			conByCode[cur.ProjectCode] = cur

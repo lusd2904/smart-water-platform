@@ -151,11 +151,12 @@ func (h Handler) createDrill(c *gin.Context) {
 	if actor.Name != "" {
 		x.Organizer = actor.Name
 	}
+	ids := h.scopePlantIDs(c)
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	e := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var p EnvContingencyPlan
-		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&EnvContingencyPlan{}), "plant_id", h.scopePlantIDs(c)).Where("plant_id = ?", x.PlantID).First(&p, x.PlanID).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&EnvContingencyPlan{}), "plant_id", ids).Where("plant_id = ?", x.PlantID).First(&p, x.PlanID).Error; e != nil {
 			return e
 		}
 		if p.Status != "有效备案" || p.ReviewDueAt == nil || !p.ReviewDueAt.After(time.Now()) {
@@ -217,11 +218,17 @@ func (h Handler) createDefect(c *gin.Context) {
 	if !h.allowed(c, x.PlantID) {
 		return
 	}
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	x.OwnerUserID = actor.UserID
+	if strings.TrimSpace(x.OwnerName) == "" && actor.Name != "" {
+		x.OwnerName = actor.Name
+	}
+	ids := h.scopePlantIDs(c)
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	e := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var d DrillExercise
-		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&DrillExercise{}), "plant_id", h.scopePlantIDs(c)).Where("plant_id = ?", x.PlantID).First(&d, x.DrillID).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&DrillExercise{}), "plant_id", ids).Where("plant_id = ?", x.PlantID).First(&d, x.DrillID).Error; e != nil {
 			return e
 		}
 		if d.Status == "已归档" {

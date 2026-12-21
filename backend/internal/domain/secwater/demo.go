@@ -41,7 +41,7 @@ func PolishDemoData(db *gorm.DB) error {
 			return err
 		}
 		if count < int64(i+1) {
-			if err := db.Create(&SecWaterTank{PlantID: p.ID, TankCode: fmt.Sprintf("二供水箱-%02d", i+1), CommunityName: []string{"清源社区", "南溪社区", "白鹭社区"}[i%3], PumpRoomName: fmt.Sprintf("泵房-%02d", i+1), VolumeM3: 120 + float64(i)*30, CycleDays: 180, LastWashAt: timePtr(last.Add(time.Duration(-i) * 24 * time.Hour)), NextDueAt: timePtr(due.Add(time.Duration(i) * 24 * time.Hour)), Status: "正常"}).Error; err != nil {
+			if err := db.Create(&SecWaterTank{PlantID: p.ID, TankCode: fmt.Sprintf("SW-TK-%02d", i+1), CommunityName: []string{"清源社区", "南溪社区", "白鹭社区"}[i%3], PumpRoomName: fmt.Sprintf("泵房-%02d", i+1), VolumeM3: 120 + float64(i)*30, CycleDays: 180, LastWashAt: timePtr(last.Add(time.Duration(-i) * 24 * time.Hour)), NextDueAt: timePtr(due.Add(time.Duration(i) * 24 * time.Hour)), Status: "正常"}).Error; err != nil {
 				return err
 			}
 		}
@@ -62,7 +62,7 @@ func PolishDemoData(db *gorm.DB) error {
 			wd := now.Add(-45 * 24 * time.Hour)
 			ex := now.Add(240 * 24 * time.Hour)
 			vf := now.Add(-44 * 24 * time.Hour)
-			if err := db.Create(&WashOrder{PlantID: t.PlantID, TankID: t.ID, OrderNo: fmt.Sprintf("洗消演示-%02d", i+1), VendorName: "洁源涉水服务有限公司", HygieneLicenseNo: "浙卫水字2026-001", WorkerName: "洗消员李师傅", HealthCertNo: "健康证-HZ-2026-001", HealthCertExpiry: timePtr(ex), WashDate: timePtr(wd), Creator: "运维员陈宁", CreatorUserID: uint(100 + i), Verifier: "复核员赵峰", VerifierUserID: uint(200 + i), Status: "已验收公示", VerifiedAt: timePtr(vf)}).Error; err != nil {
+			if err := db.Create(&WashOrder{PlantID: t.PlantID, TankID: t.ID, OrderNo: fmt.Sprintf("SW-WO-2026-%02d", i+1), VendorName: "洁源涉水服务有限公司", HygieneLicenseNo: "浙卫水字2026-001", WorkerName: "洗消员李师傅", HealthCertNo: "健康证-HZ-2026-001", HealthCertExpiry: timePtr(ex), WashDate: timePtr(wd), Creator: "运维员陈宁", CreatorUserID: uint(100 + i), Verifier: "复核员赵峰", VerifierUserID: uint(200 + i), Status: "已验收公示", VerifiedAt: timePtr(vf)}).Error; err != nil {
 				return err
 			}
 		}
