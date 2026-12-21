@@ -221,3 +221,65 @@ func TestSameUserSpoofedNameBlocked(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestExpiredLotCannotUnfreezeByInboundOrStocktake(t *testing.T) {
+	db := testDB(t)
+	b := bay(t, db, 1, "一般药剂")
+	l := lot(t, db, 1, b, "一般药剂", 1, time.Now().Add(-time.Hour))
+	if l.Status != "过期冻结" {
+		t.Fatalf("期望过期冻结，得到 %s", l.Status)
+	}
+	in := ChemTxn{PlantID: 1, BayID: b.ID, LotID: l.ID, TxnNo: "IN-EXP", TxnType: "入库", QtyTon: 0.5, Handler: "A"}
+	if e := CreateTxn(db, &in); e != nil {
+		t.Fatal(e)
+	}
+	if e := ConfirmTxn(db, in.ID, "B"); e != nil {
+		t.Fatal(e)
+	}
+	var got ChemLot
+	if e := db.First(&got, l.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if got.Status != "过期冻结" {
+		t.Fatalf("入库确认后过期批次被解冻：%s", got.Status)
+	}
+	out1 := ChemTxn{PlantID: 1, BayID: b.ID, LotID: l.ID, TxnNo: "OUT-EXP-1", TxnType: "出库", QtyTon: 0.2, Handler: "A"}
+	if e := CreateTxn(db, &out1); e != nil {
+		t.Fatal(e)
+	}
+	if e := ConfirmTxn(db, out1.ID, "B"); e == nil {
+		t.Fatal("入库后过期批次不应允许出库")
+	}
+	st := StocktakeAudit{PlantID: 1, LotID: l.ID, AuditNo: "ST-EXP", CountedQtyTon: 2.0, Counter: "C"}
+	if e := CreateStocktake(db, &st); e != nil {
+		t.Fatal(e)
+	}
+	if e := ApproveStocktake(db, st.ID, "D"); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.First(&got, l.ID).Error; e != nil {
+		t.Fatal(e)
+	}
+	if got.Status != "过期冻结" {
+		t.Fatalf("正数盘点后过期批次被解冻：%s", got.Status)
+	}
+	out2 := ChemTxn{PlantID: 1, BayID: b.ID, LotID: l.ID, TxnNo: "OUT-EXP-2", TxnType: "出库", QtyTon: 0.2, Handler: "A"}
+	if e := CreateTxn(db, &out2); e != nil {
+		t.Fatal(e)
+	}
+	if e := ConfirmTxn(db, out2.ID, "B"); e == nil {
+		t.Fatal("盘点后过期批次不应允许出库")
+	}
+	// 原本为“在库”但有效期已过的批次，出库时也必须按有效期拦截。
+	past := time.Now().Add(-2 * time.Hour)
+	stale := ChemLot{PlantID: 1, BayID: b.ID, LotNo: "STALE-IN-STOCK", ChemName: "药剂", HazardClass: "一般药剂", QtyTon: 1, ExpiryDate: &past, Status: "在库"}
+	if e := db.Create(&stale).Error; e != nil {
+		t.Fatal(e)
+	}
+	out3 := ChemTxn{PlantID: 1, BayID: b.ID, LotID: stale.ID, TxnNo: "OUT-STALE", TxnType: "出库", QtyTon: 0.1, Handler: "A"}
+	if e := CreateTxn(db, &out3); e != nil {
+		t.Fatal(e)
+	}
+	if e := ConfirmTxn(db, out3.ID, "B"); e == nil {
+		t.Fatal("在库但已过期的批次不应允许出库")
+	}
+}

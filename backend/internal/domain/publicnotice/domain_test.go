@@ -221,3 +221,28 @@ func TestSameUserSpoofedNameBlocked(t *testing.T) {
 		t.Fatalf("异用户闭环返回 %d", code)
 	}
 }
+func TestRestoreNoticeBindsAuthenticatedActor(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	u := model.User{Base: model.Base{ID: 201}, Username: "duty201", Name: "真实值班员"}
+	if err := db.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	notice := OutageNotice{PlantID: 41, NoticeNo: "N-ACTOR", NoticeType: "应急抢修停水", AffectedArea: "西区", RepairOrderNo: "R-A", NotifyAt: time.Now(), StartAt: time.Now(), EndAt: time.Now().Add(time.Hour), Publisher: "调度", Status: "公示中"}
+	if err := db.Create(&notice).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := router(db, &mw.Scope{UserID: 201, PlantIDs: []uint{41}})
+	if code := call(r, "PUT", fmt.Sprintf("/api/biz/t69-water-public/outage-notices/%d/restore", notice.ID), gin.H{"restoreNo": "RR-ACTOR", "operator": "冒充他人", "note": "已恢复供水"}); code != 200 {
+		t.Fatalf("复水登记返回 %d", code)
+	}
+	var log RestoreLog
+	if err := db.Where("restore_no = ?", "RR-ACTOR").First(&log).Error; err != nil {
+		t.Fatal(err)
+	}
+	if log.Operator != "真实值班员" || log.OperatorUserID != 201 {
+		t.Fatalf("复水日志未绑定真实操作人：%+v", log)
+	}
+}

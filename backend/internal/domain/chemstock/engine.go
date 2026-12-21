@@ -26,6 +26,18 @@ func Round2(v float64) float64 { return math.Round(v*100) / 100 }
 func EnsureSchema(db *gorm.DB) error {
 	return db.AutoMigrate(&StorageBay{}, &ChemLot{}, &ChemTxn{}, &StocktakeAudit{})
 }
+func isExpired(l ChemLot, now time.Time) bool {
+	return l.ExpiryDate != nil && !l.ExpiryDate.IsZero() && l.ExpiryDate.Before(now)
+}
+func lotStatus(l ChemLot, qty float64, now time.Time) string {
+	if qty <= 0 {
+		return "耗尽"
+	}
+	if l.Status == "过期冻结" || isExpired(l, now) {
+		return "过期冻结"
+	}
+	return "在库"
+}
 func CreateLot(db *gorm.DB, r *ChemLot) error {
 	gate.Lock()
 	defer gate.Unlock()
@@ -53,10 +65,8 @@ func CreateLot(db *gorm.DB, r *ChemLot) error {
 			}
 		}
 		r.ID = 0
-		r.Status = "在库"
-		if r.ExpiryDate != nil && !r.ExpiryDate.IsZero() && r.ExpiryDate.Before(time.Now()) {
-			r.Status = "过期冻结"
-		}
+		r.Status = ""
+		r.Status = lotStatus(*r, r.QtyTon, time.Now())
 		return tx.Create(r).Error
 	})
 }
@@ -100,8 +110,9 @@ func ConfirmTxnByActor(db *gorm.DB, id uint, reviewer string, actorUserID uint) 
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND plant_id=? AND bay_id=?", t.LotID, t.PlantID, t.BayID).First(&l).Error; e != nil {
 			return bad("批次不存在")
 		}
+		now := time.Now()
 		if t.TxnType == "出库" {
-			if l.Status == "过期冻结" || l.QtyTon < t.QtyTon {
+			if l.Status == "过期冻结" || isExpired(l, now) || l.QtyTon < t.QtyTon {
 				return bad("批次冻结或库存不足")
 			}
 			res := tx.Model(&ChemLot{}).Where("id=? AND qty_ton >= ?", l.ID, t.QtyTon).Update("qty_ton", gorm.Expr("qty_ton - ?", t.QtyTon))
@@ -117,11 +128,11 @@ func ConfirmTxnByActor(db *gorm.DB, id uint, reviewer string, actorUserID uint) 
 				}
 			}
 		} else {
-			if e := tx.Model(&ChemLot{}).Where("id=?", l.ID).Updates(map[string]any{"qty_ton": gorm.Expr("qty_ton + ?", t.QtyTon), "status": "在库"}).Error; e != nil {
+			newQty := l.QtyTon + t.QtyTon
+			if e := tx.Model(&ChemLot{}).Where("id=?", l.ID).Updates(map[string]any{"qty_ton": gorm.Expr("qty_ton + ?", t.QtyTon), "status": lotStatus(l, newQty, now)}).Error; e != nil {
 				return e
 			}
 		}
-		now := time.Now()
 		res := tx.Model(&ChemTxn{}).Where("id=? AND status=?", id, "待复核").Updates(map[string]any{"reviewer": reviewer, "reviewer_user_id": actorUserID, "status": "已完成", "confirmed_at": now})
 		if res.Error != nil {
 			return res.Error
@@ -176,14 +187,11 @@ func ApproveStocktakeByActor(db *gorm.DB, id uint, approver string, actorUserID 
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND plant_id=?", a.LotID, a.PlantID).First(&l).Error; e != nil {
 			return bad("批次不存在")
 		}
-		st := "在库"
-		if a.CountedQtyTon == 0 {
-			st = "耗尽"
-		}
+		now := time.Now()
+		st := lotStatus(l, a.CountedQtyTon, now)
 		if e := tx.Model(&ChemLot{}).Where("id=?", l.ID).Updates(map[string]any{"qty_ton": a.CountedQtyTon, "status": st}).Error; e != nil {
 			return e
 		}
-		now := time.Now()
 		res := tx.Model(&StocktakeAudit{}).Where("id=? AND status=?", id, "待审核").Updates(map[string]any{"approver": approver, "approver_user_id": actorUserID, "status": "已核销", "approved_at": now})
 		if res.Error != nil {
 			return res.Error

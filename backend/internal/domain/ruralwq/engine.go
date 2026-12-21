@@ -31,9 +31,11 @@ func createSample(db *gorm.DB, row *DisinfectSample) error {
 		return invalid("检测数值无效")
 	}
 	row.Passed = row.ResidualChlorine >= 0.05 && row.TurbidityNTU <= 1 && row.ColiformMPN == 0
-	if row.SampledAt == nil {
-		now := time.Now()
+	now := time.Now()
+	if row.SampledAt == nil || row.SampledAt.IsZero() {
 		row.SampledAt = &now
+	} else if row.SampledAt.After(now.Add(time.Minute)) {
+		return invalid("采样时间不得晚于当前时间")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()

@@ -1,6 +1,8 @@
 package ruralwq
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -157,5 +159,65 @@ func TestDemoDataIdempotent(t *testing.T) {
 	db.Model(&RuralWaterWorks{}).Count(&n)
 	if n != 2 {
 		t.Fatalf("重复运行后水厂数=%d", n)
+	}
+}
+func TestCreateSampleIgnoresForgedFutureTimestamp(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if e := db.AutoMigrate(&model.User{}); e != nil {
+		t.Fatal(e)
+	}
+	u := model.User{Base: model.Base{ID: 301}, Username: "analyst301", Name: "化验员甲"}
+	if e := db.Create(&u).Error; e != nil {
+		t.Fatal(e)
+	}
+	w := RuralWaterWorks{PlantID: 1, WorksCode: "W-FUTURE", Status: "超标停供"}
+	if e := db.Create(&w).Error; e != nil {
+		t.Fatal(e)
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 301, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/api/biz/t70-rural-wq"), db)
+	future := time.Now().Add(24 * time.Hour)
+	body, _ := json.Marshal(gin.H{
+		"plantId":          1,
+		"worksId":          w.ID,
+		"samplePoint":      "末梢监测点-伪造时间",
+		"residualChlorine": 0.5,
+		"turbidityNtu":     0.3,
+		"coliformMpn":      0,
+		"sampledAt":        future,
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/biz/t70-rural-wq/samples", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("期望 200，得到 %d: %s", rec.Code, rec.Body.String())
+	}
+	var got DisinfectSample
+	if e := db.Where("sample_point = ?", "末梢监测点-伪造时间").First(&got).Error; e != nil {
+		t.Fatal(e)
+	}
+	if got.SampledAt == nil || got.SampledAt.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("服务端未覆盖未来采样时间：%v", got.SampledAt)
+	}
+	// 引擎层纵深防御：直接传入未来 2 小时时间应拒绝。
+	engFuture := time.Now().Add(2 * time.Hour)
+	err := createSample(db, &DisinfectSample{
+		PlantID:          1,
+		WorksID:          w.ID,
+		SamplePoint:      "末梢监测点-引擎未来时间",
+		ResidualChlorine: 0.5,
+		TurbidityNTU:     0.3,
+		ColiformMPN:      0,
+		SampledAt:        &engFuture,
+	})
+	var re requestError
+	if !errors.As(err, &re) || re.code != 400 {
+		t.Fatalf("引擎应拒绝未来采样时间，得到 %v", err)
 	}
 }

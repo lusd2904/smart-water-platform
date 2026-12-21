@@ -12,6 +12,7 @@ import (
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
+	"time"
 )
 
 type Handler struct{ DB *gorm.DB }
@@ -163,6 +164,8 @@ func (h *Handler) createSample(c *gin.Context) {
 		return
 	}
 	r.ID = 0
+	now := time.Now()
+	r.SampledAt = &now
 	r.AnalystUserID, r.Analyst = h.actor(c)
 	if r.Analyst == "" {
 		fail(c, invalid("无法识别当前化验员"))

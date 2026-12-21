@@ -220,8 +220,19 @@ func restoreNotice(db *gorm.DB) gin.HandlerFunc {
 		if !bind(c, &in) {
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), scope(c))
 		in.RestoreNo = strings.TrimSpace(in.RestoreNo)
 		in.Operator = strings.TrimSpace(in.Operator)
+		if actor.UserID > 0 {
+			actorName := strings.TrimSpace(actor.Name)
+			if actorName == "" {
+				actorName = strings.TrimSpace(actor.Username)
+			}
+			if actorName == "" {
+				actorName = "用户#" + strconv.FormatUint(uint64(actor.UserID), 10)
+			}
+			in.Operator = actorName
+		}
 		if in.RestoreNo == "" || in.Operator == "" {
 			resp.Fail(c, 400, "复水编号和操作人不能为空")
 			return
@@ -244,7 +255,7 @@ func restoreNotice(db *gorm.DB) gin.HandlerFunc {
 			if res.RowsAffected != 1 {
 				return errConflict
 			}
-			log := RestoreLog{PlantID: row.PlantID, NoticeID: row.ID, RestoreNo: in.RestoreNo, Operator: in.Operator, Note: in.Note, RestoredAt: now}
+			log := RestoreLog{PlantID: row.PlantID, NoticeID: row.ID, RestoreNo: in.RestoreNo, Operator: in.Operator, OperatorUserID: actor.UserID, Note: in.Note, RestoredAt: now}
 			return tx.Create(&log).Error
 		})
 		if err != nil {

@@ -42,12 +42,13 @@ func (OutageNotice) TableName() string { return "t69_wp_outage_notices" }
 
 type RestoreLog struct {
 	model.Base
-	PlantID    uint      `gorm:"index" json:"plantId"`
-	NoticeID   uint      `gorm:"index" json:"noticeId"`
-	RestoreNo  string    `gorm:"size:64" json:"restoreNo"`
-	Operator   string    `gorm:"size:64" json:"operator"`
-	Note       string    `gorm:"type:text" json:"note"`
-	RestoredAt time.Time `json:"restoredAt"`
+	PlantID        uint      `gorm:"index" json:"plantId"`
+	NoticeID       uint      `gorm:"index" json:"noticeId"`
+	RestoreNo      string    `gorm:"size:64" json:"restoreNo"`
+	Operator       string    `gorm:"size:64" json:"operator"`
+	OperatorUserID uint      `json:"operatorUserId"`
+	Note           string    `gorm:"type:text" json:"note"`
+	RestoredAt     time.Time `json:"restoredAt"`
 }
 
 func (RestoreLog) TableName() string { return "t69_wp_restore_logs" }
