@@ -24,6 +24,7 @@ import (
 	"swplatform/internal/domain/carbonchem"
 	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/cisfin"
+	"swplatform/internal/domain/citizenopen"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/contractlaw"
 	"swplatform/internal/domain/contractorhse"
@@ -64,11 +65,13 @@ import (
 	"swplatform/internal/domain/misconnect"
 	"swplatform/internal/domain/occhealth"
 	"swplatform/internal/domain/odorcontrol"
+	"swplatform/internal/domain/openapigov"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/orgtraining"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/piperehab"
+	"swplatform/internal/domain/projbid"
 	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
@@ -80,6 +83,7 @@ import (
 	"swplatform/internal/domain/ruralpipe"
 	"swplatform/internal/domain/ruralrevital"
 	"swplatform/internal/domain/ruralsewage"
+	"swplatform/internal/domain/ruraltank"
 	"swplatform/internal/domain/ruralwq"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/seawaterdesal"
@@ -227,6 +231,7 @@ func main() {
 		{"carbonchem", carbonchem.EnsureSchema},
 		{"chemstock", chemstock.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
+		{"citizenopen", citizenopen.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"contractlaw", contractlaw.EnsureSchema},
 		{"contractorhse", contractorhse.EnsureSchema},
@@ -267,11 +272,13 @@ func main() {
 		{"misconnect", misconnect.EnsureSchema},
 		{"occhealth", occhealth.EnsureSchema},
 		{"odorcontrol", odorcontrol.EnsureSchema},
+		{"openapigov", openapigov.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
 		{"orgtraining", orgtraining.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"piperehab", piperehab.EnsureSchema},
+		{"projbid", projbid.EnsureSchema},
 		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
@@ -283,6 +290,7 @@ func main() {
 		{"ruralpipe", ruralpipe.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
 		{"ruralsewage", ruralsewage.EnsureSchema},
+		{"ruraltank", ruraltank.EnsureSchema},
 		{"ruralwq", ruralwq.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"seawaterdesal", seawaterdesal.EnsureSchema},
@@ -540,6 +548,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T79生态电站下泄红线锁机与上网电费核销", hydropower.PolishDemoData},
 		{"T79城市供水水平衡测试漏损整改与节水评定", wateraudit.PolishDemoData},
 		{"T79水库大坝安全监测红警复测与季度归档", damtelemetry.PolishDemoData},
+		{"T80水厂公众开放日容量原子预约与安全双签", citizenopen.PolishDemoData},
+		{"T80农村高位水池液位防干烧投氯与洗消复供", ruraltank.PolishDemoData},
+		{"T80政务OpenAPI配额原子扣减密钥轮换与熔断解封", openapigov.PolishDemoData},
+		{"T80涉水工程投标保证金红线质疑冻结与防重退付", projbid.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
