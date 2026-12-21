@@ -104,8 +104,12 @@ func ArchiveProject(db *gorm.DB, id uint, plantIDs []uint) error {
 			return invalid("最新径流核查未达标，禁止项目归档")
 		}
 		now := time.Now()
-		if err := tx.Model(&project).Where("status = ?", "建设中").Updates(map[string]any{"status": "已归档", "archived_at": now}).Error; err != nil {
-			return err
+		res := tx.Model(&project).Where("status = ?", "建设中").Updates(map[string]any{"status": "已归档", "archived_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return invalid("海绵项目状态已变化，不能重复归档")
 		}
 		return nil
 	})
@@ -142,8 +146,12 @@ func CloseRectifyPlan(db *gorm.DB, id uint, verifier string, rainMM, depthCM flo
 			return invalid("复核人不能为空且不得与整改责任人相同")
 		}
 		now := time.Now()
-		if err := tx.Model(&plan).Updates(map[string]any{"verifier": verifier, "verify_rain_mm": rainMM, "max_depth_cm": depthCM, "status": "已销号", "closed_at": now}).Error; err != nil {
-			return err
+		res := tx.Model(&plan).Where("status = ?", "整改中").Updates(map[string]any{"verifier": verifier, "verify_rain_mm": rainMM, "max_depth_cm": depthCM, "status": "已销号", "closed_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return invalid("整改方案状态已变化，不能重复销号")
 		}
 		return tx.Model(&point).Update("status", "已销号").Error
 	})

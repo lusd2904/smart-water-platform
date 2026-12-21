@@ -21,7 +21,11 @@ export default function GroupCapitalReitsOps() {
   const states = { instruments, drawdowns, repayments, 'dscr-tests': dscr }
   const rows = key => states[key]?.data?.list || []
   const set = (key, value) => setForm(current => current ? { ...current, [key]: value } : current)
-  const open = (kind, row = {}) => setForm({ kind, plantId: plantId || String(plants[0]?.id || ''), purposeType: '涉水工程', ...row })
+  const open = (kind, row = {}) => {
+    const defPlant = plantId || String(plants[0]?.id || '')
+    const candidates = rows('instruments').filter(r => String(r.plantId) === defPlant && (kind !== 'drawdown' || r.status === '有效'))
+    setForm({ kind, plantId: defPlant, instrumentId: candidates[0]?.id ? String(candidates[0].id) : '', purposeType: '涉水工程', amountWan: '', ebitdaWan: '', debtServiceWan: '', ...row })
+  }
   const submit = async () => {
     if (!form) return
     const current = { ...form }
@@ -29,6 +33,14 @@ export default function GroupCapitalReitsOps() {
     delete current.kind
     current.plantId = Number(current.plantId)
     current.instrumentId = Number(current.instrumentId)
+    const numFields = kind === 'drawdown' ? ['amountWan'] : ['ebitdaWan', 'debtServiceWan']
+    for (const k of numFields) {
+      if (current[k] === '' || current[k] == null || !Number.isFinite(Number(current[k]))) {
+        toast.err('请填写有效数值')
+        return
+      }
+      current[k] = Number(current[k])
+    }
     const ok = await run(() => biz.post(ROOT + '/' + (kind === 'drawdown' ? 'drawdowns' : 'dscr-tests'), current), '办理成功')
     if (ok) { setForm(null); setTick(value => value + 1) }
   }
@@ -64,7 +76,7 @@ export default function GroupCapitalReitsOps() {
           <Field label="融资工具" req><Select value={form.instrumentId || ''} onChange={value => set('instrumentId', value)} options={rows('instruments').filter(row => String(row.plantId) === String(form.plantId) && row.status === '有效').map(row => ({ v: String(row.id), n: row.name + ' · ' + row.instrumentNo }))} /></Field>
           <Field label="拨付编号" req><Input value={form.drawdownNo || ''} onChange={value => set('drawdownNo', value)} /></Field>
           <Field label="专款用途" req><Select value={form.purposeType || '涉水工程'} onChange={value => set('purposeType', value)} options={['涉水工程', '管网改造', '设备购置', '项目资本金', '其他支出'].map(value => ({ v: value, n: value }))} /></Field>
-          <Field label="金额（万元）" req><Input type="number" value={form.amountWan ?? ''} onChange={value => set('amountWan', Number(value))} /></Field>
+          <Field label="金额（万元）" req><Input type="number" value={form.amountWan ?? ''} onChange={value => set('amountWan', value)} /></Field>
           <Field label="审核单号" req><Input value={form.auditDocNo || ''} onChange={value => set('auditDocNo', value)} /></Field>
           <Field label="申请人" req><Input value={form.applicant || ''} onChange={value => set('applicant', value)} /></Field>
           <Field label="审批人" req><Input value={form.approver || ''} onChange={value => set('approver', value)} /></Field>
@@ -72,8 +84,8 @@ export default function GroupCapitalReitsOps() {
           <Field label="融资工具" req><Select value={form.instrumentId || ''} onChange={value => set('instrumentId', value)} options={rows('instruments').filter(row => String(row.plantId) === String(form.plantId)).map(row => ({ v: String(row.id), n: row.name + ' · ' + row.instrumentNo }))} /></Field>
           <Field label="测试编号" req><Input value={form.testNo || ''} onChange={value => set('testNo', value)} /></Field>
           <Field label="压力场景" req><Input value={form.scenarioName || ''} onChange={value => set('scenarioName', value)} /></Field>
-          <Field label="EBITDA（万元）" req><Input type="number" value={form.ebitdaWan ?? ''} onChange={value => set('ebitdaWan', Number(value))} /></Field>
-          <Field label="偿债服务额（万元）" req><Input type="number" value={form.debtServiceWan ?? ''} onChange={value => set('debtServiceWan', Number(value))} /></Field>
+          <Field label="EBITDA（万元）" req><Input type="number" value={form.ebitdaWan ?? ''} onChange={value => set('ebitdaWan', value)} /></Field>
+          <Field label="偿债服务额（万元）" req><Input type="number" value={form.debtServiceWan ?? ''} onChange={value => set('debtServiceWan', value)} /></Field>
         </>}
       </>}
     </Modal>}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { Area, Btn, Card, Field, FilterBar, Input, Modal, PlantSelect, Select, Table, Tabs, Tag, toast, useAct, useLoad, usePlants, biz } from './kit'
 
 const TABS = [
@@ -18,7 +18,6 @@ export default function SpongeFloodPointOps() {
   const [modal, setModal] = useState(null)
   const [form, setForm] = useState(null)
   const [run, busy] = useAct()
-  useEffect(() => { if (!plantId && plants.length) setPlantId(String(plants[0].id)) }, [plants, plantId])
   const endpoint = tab === 'projects' ? 'projects' : tab === 'checks' ? 'runoff-checks' : tab === 'points' ? 'waterlog-points' : 'rectify-plans'
   const load = useLoad(() => biz.get('/t66-sponge-flood/' + endpoint, { plantId }), [endpoint, plantId])
   const rows = load.data?.list || []
@@ -29,7 +28,7 @@ export default function SpongeFloodPointOps() {
   const projectMap = useMemo(() => Object.fromEntries(projects.map(x => [x.id, x])), [projects])
   const pointMap = useMemo(() => Object.fromEntries(points.map(x => [x.id, x])), [points])
   const change = (k, v) => setForm(x => ({ ...(x || emptyForm), [k]: v }))
-  const openNew = () => { setForm({ ...emptyForm, plantId: plantId || (plants[0]?.id ? String(plants[0].id) : '') }); setModal({ kind: 'new' }) }
+  const openNew = () => { setForm({ ...emptyForm, plantId: plantId || (plants[0]?.id ? String(plants[0].id) : ''), projectId: projects[0]?.id ? String(projects[0].id) : '', pointId: points[0]?.id ? String(points[0].id) : '' }); setModal({ kind: 'new' }) }
   const openAction = (kind, row) => setModal({ kind, row, verifier: '', verifyRainMM: '', maxDepthCM: '' })
   const reload = () => { load.reload(); projectRows.reload(); pointRows.reload() }
   const save = async () => {

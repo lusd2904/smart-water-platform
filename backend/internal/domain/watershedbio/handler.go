@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"math"
 	"strconv"
 	"strings"
 	"swplatform/internal/httputil"
@@ -68,6 +69,7 @@ func (h *Handler) createAlert(c *gin.Context) {
 		return
 	}
 	uid := mw.Get(c).UserID
+	v.ID = 0
 	if e := CreateBloomAlert(h.DB.WithContext(c.Request.Context()), &v, uid); e != nil {
 		if errors.Is(e, ErrDenied) {
 			resp.Fail(c, 400, "指标或参数不符合门禁")
@@ -141,7 +143,7 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 			resp.Fail(c, 403, "无权访问该厂站数据")
 			return
 		}
-		if v.StationID == 0 || v.FlowM3S <= 0 || v.TargetLevelM <= 0 || strings.TrimSpace(v.Issuer) == "" {
+		if v.StationID == 0 || math.IsNaN(v.FlowM3S) || math.IsInf(v.FlowM3S, 0) || math.IsNaN(v.TargetLevelM) || math.IsInf(v.TargetLevelM, 0) || v.FlowM3S <= 0 || v.TargetLevelM <= 0 || strings.TrimSpace(v.Issuer) == "" {
 			resp.Fail(c, 400, "补水方案参数无效")
 			return
 		}
@@ -150,6 +152,9 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 			resp.Fail(c, 400, "断面不存在或已停测")
 			return
 		}
+		v.ID = 0
+		v.Approver = ""
+		v.ApprovedAt = nil
 		v.Status = "待审批"
 		if e := db.WithContext(c.Request.Context()).Create(&v).Error; e != nil {
 			resp.Fail(c, 500, "创建失败")

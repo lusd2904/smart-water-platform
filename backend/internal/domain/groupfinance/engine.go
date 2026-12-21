@@ -67,7 +67,7 @@ func createDrawdown(db *gorm.DB, in *Drawdown) error {
 		if cap.UsedAmountWan+in.AmountWan > cap.TotalAmountWan {
 			return invalid("拨付金额超过剩余额度")
 		}
-		cap.UsedAmountWan += in.AmountWan
+		cap.UsedAmountWan = httputil.Round2(cap.UsedAmountWan + in.AmountWan)
 		if cap.UsedAmountWan >= cap.TotalAmountWan {
 			cap.Status = "已结清"
 		}

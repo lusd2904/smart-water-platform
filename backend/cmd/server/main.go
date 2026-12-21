@@ -27,6 +27,7 @@ import (
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/esgcarbon"
+	"swplatform/internal/domain/groupfinance"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
 	"swplatform/internal/domain/hrtalent"
@@ -40,14 +41,17 @@ import (
 	"swplatform/internal/domain/pumphealth"
 	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/scadactrl"
+	"swplatform/internal/domain/seawaterdesal"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/smartmeter"
+	"swplatform/internal/domain/stormsponge"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
 	"swplatform/internal/domain/waterlab"
 	"swplatform/internal/domain/waterloss"
 	"swplatform/internal/domain/watersafety"
+	"swplatform/internal/domain/watershedbio"
 	"swplatform/internal/handler"
 	"swplatform/internal/middleware"
 	"swplatform/internal/migrate"
@@ -174,6 +178,7 @@ func main() {
 		{"emergencycmd", emergencycmd.EnsureSchema},
 		{"energymgt", energymgt.EnsureSchema},
 		{"esgcarbon", esgcarbon.EnsureSchema},
+		{"groupfinance", groupfinance.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
 		{"grpaudit", grpaudit.EnsureSchema},
 		{"hrtalent", hrtalent.EnsureSchema},
@@ -187,14 +192,17 @@ func main() {
 		{"pumphealth", pumphealth.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
+		{"seawaterdesal", seawaterdesal.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
 		{"smartmeter", smartmeter.EnsureSchema},
+		{"stormsponge", stormsponge.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
 		{"waterlab", waterlab.EnsureSchema},
 		{"waterloss", waterloss.EnsureSchema},
 		{"watersafety", watersafety.EnsureSchema},
+		{"watershedbio", watershedbio.EnsureSchema},
 	} {
 		if err := s.fn(g); err != nil {
 			log.Fatalf("[migrate] 领域表结构[%s]初始化失败: %v", s.name, err)
@@ -372,6 +380,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T65工业园区再生水专网退水门禁与冷却置换", reclaimnet.PolishDemoData},
 		{"T65灌区排涝泵闸孔流核算与机电联锁", hydrogate.PolishDemoData},
 		{"T65集团ISO14064碳盘查绿证核销与年报锁", esgcarbon.PolishDemoData},
+		{"T66流域蓝藻水华预警打捞核销与生态补水双签", watershedbio.PolishDemoData},
+		{"T66海水淡化SWRO膜组能效CIP验收与浓盐水排放", seawaterdesal.PolishDemoData},
+		{"T66海绵城市年径流归档与积水点暴雨复核销号", stormsponge.PolishDemoData},
+		{"T66集团专项债REITs专款拨付与DSCR压力测试", groupfinance.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

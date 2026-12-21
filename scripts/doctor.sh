@@ -220,7 +220,19 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t65-hydro-gate/flow-calcs
 /api/biz/t65-esg-carbon/factors
 /api/biz/t65-esg-carbon/inventories
-/api/biz/t65-esg-carbon/report-locks'
+/api/biz/t65-esg-carbon/report-locks
+/api/biz/t66-algae-eco/stations
+/api/biz/t66-algae-eco/bloom-alerts
+/api/biz/t66-algae-eco/salvage-tasks
+/api/biz/t66-desalination/trains
+/api/biz/t66-desalination/ro-logs
+/api/biz/t66-desalination/cip-orders
+/api/biz/t66-sponge-flood/projects
+/api/biz/t66-sponge-flood/runoff-checks
+/api/biz/t66-sponge-flood/rectify-plans
+/api/biz/t66-cap-finance/instruments
+/api/biz/t66-cap-finance/drawdowns
+/api/biz/t66-cap-finance/dscr-tests'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

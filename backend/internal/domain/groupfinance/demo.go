@@ -71,7 +71,7 @@ func PolishDemoData(db *gorm.DB) error {
 			levels := []string{"红色预警", "黄色关注", "健康"}
 			rows := make([]DscrTest, 3)
 			for i := range rows {
-				ratio, e := buildDscr(DscrTest{PlantID: caps[0].PlantID, InstrumentID: caps[0].ID, TestNo: "偿债压力测试二〇二六〇" + string(rune('一'+i)), ScenarioName: names[i], EbitdaWan: values[i], DebtServiceWan: 1000})
+				ratio, e := buildDscr(DscrTest{PlantID: caps[0].PlantID, InstrumentID: caps[0].ID, TestNo: "偿债压力测试二〇二六〇" + []string{"一", "二", "三"}[i], ScenarioName: names[i], EbitdaWan: values[i], DebtServiceWan: 1000})
 				if e != nil {
 					return e
 				}
