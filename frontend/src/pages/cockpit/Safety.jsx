@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable, Drawer } from '../../components/ui'
 import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudTag, HudAiCard, levelTag } from '../../components/hud'
@@ -27,6 +27,7 @@ export default function Safety() {
   const { ver } = useApp()
   const st = useApi(() => ck.safety(), [ver]), d = st.data
   const mapSt = useApi(() => ck.safetyMap(), [ver]), sm = mapSt.data
+  const panorama = useApi(() => http.get('/cockpit/panorama/safety').catch(() => null), [ver]).data
   const [pane, setPane] = useState('risk')
   const [hs, setHs] = useState('open')
   const [onlyCritical, setOnlyCritical] = useState(false)
@@ -197,6 +198,7 @@ export default function Safety() {
         sv={[{ k: '有毒气体超限', v: cnt(k.gasOver.length), unit: '点', n: 0, color: k.gasOver.length ? 'var(--hud-danger)' : 'var(--hud-ok)' },
           { k: '视频AI事件', v: cnt(video.length), unit: '起', n: 0, color: 'var(--hud-ai)' }]} />
     </HudKpis>
+    <div className="ck-note" style={{ flex: 'none', padding: '0 4px' }}>集团安全全景 · 四色风险 {panorama?.risks?.red == null ? '--' : fmt(panorama.risks.red, 0)}/{panorama?.risks?.orange == null ? '--' : fmt(panorama.risks.orange, 0)}/{panorama?.risks?.yellow == null ? '--' : fmt(panorama.risks.yellow, 0)} / {panorama?.risks?.blue == null ? '--' : fmt(panorama.risks.blue, 0)} · 在办八大票 {panorama?.permits?.activeHighRisk == null ? '--' : fmt(panorama.permits.activeHighRisk, 0)} · 电气两票 {panorama?.permits?.activeElectric == null ? '--' : fmt(panorama.permits.activeElectric, 0)} · 阻塞/中断 {panorama?.permits?.blocked == null ? '--' : fmt(panorama.permits.blocked, 0)} · 排污许可 {panorama?.environment?.validPermits == null ? '--' : fmt(panorama.environment.validPermits, 0)} · 配额预警 {panorama?.environment?.quotaWarnings == null ? '--' : fmt(panorama.environment.quotaWarnings, 0)} · 执行报告归档 {panorama?.environment?.archivedRatePct == null ? '--' : `${fmt(panorama.environment.archivedRatePct, 1)}%`} · 演练 {panorama?.response?.drills == null ? '--' : fmt(panorama.response.drills, 0)} · 消防完好 {panorama?.response?.fireGoodPct == null ? '--' : `${fmt(panorama.response.fireGoodPct, 1)}%`} · SOS {panorama?.response?.openFenceSos == null ? '--' : fmt(panorama.response.openFenceSos, 0)}</div>
 
     {pane === 'risk' && <SafetyRiskMatrix st={st} data={matrixData} onFocusHazard={h => focusOnMap('hazard', h)} onFocusPermit={p => focusOnMap('permit', p)} />}
     {pane === 'map' && <div className="ck-row" style={{ flex: 1, gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)' }}>

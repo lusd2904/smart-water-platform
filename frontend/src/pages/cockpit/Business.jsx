@@ -1,6 +1,6 @@
 import { Insights, useSettlement } from './P5Insights'
 import React, { useMemo, useState } from 'react'
-import { api, useApi } from '../../api'
+import { api, http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, DataTable } from '../../components/ui'
 import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudSeg, HudBar, HudKv } from '../../components/hud'
@@ -25,6 +25,7 @@ export default function Business() {
   const [pane, setPane] = useState('decision')
   const settlement = useSettlement(preset, pane === 'settle')
   const biz = useApi(() => ck.businessDetail({ preset }), [ver, preset]).data
+  const panorama = useApi(() => http.get('/cockpit/panorama/business').catch(() => null), [ver]).data
   const totSt = useApi(() => api.metricQuery({ metrics: METRICS, timeRange: { preset } }), [ver, preset])
   const bpSt = useApi(() => api.metricQuery({ metrics: METRICS, groupBy: 'plant', timeRange: { preset } }), [ver, preset])
   const costSt = useApi(() => ck.cost(preset), [ver, preset])
@@ -122,10 +123,11 @@ export default function Business() {
       <span>统计范围</span><HudSeg items={RANGES.map(r => ({ k: r.v, t: r.n }))} value={preset} onChange={setPreset} />
       <HudSeg items={[{ k: 'decision', t: '全成本决策' }, { k: 'cost', t: '费用分析' }, { k: 'settle', t: '结算与故障' }]} value={pane} onChange={setPane} />
       <Insights preset={preset} /><Insights preset={preset} carbon />
+      <span className="ck-note">集团全景 · 预算/实际 {panorama?.budget == null ? '--' : fmt(panorama.budget, 1)}/{panorama?.actual == null ? '--' : fmt(panorama.actual, 1)}万 · 执行 {panorama?.executionPct == null ? '--' : `${fmt(panorama.executionPct, 1)}%`} · 吨水全成本 {panorama?.unitCost?.unitCostYuan == null ? '--' : `${fmt(panorama.unitCost.unitCostYuan, 3)}元/m³`} · 电/药/人工/折旧 {panorama?.unitCost?.powerWan == null ? '--' : fmt(panorama.unitCost.powerWan, 1)}/{panorama?.unitCost?.chemicalWan == null ? '--' : fmt(panorama.unitCost.chemicalWan, 1)}/{panorama?.unitCost?.laborWan == null ? '--' : fmt(panorama.unitCost.laborWan, 1)}/{panorama?.unitCost?.depreciationWan == null ? '--' : fmt(panorama.unitCost.depreciationWan, 1)}万 · 实收/应收 {panorama?.cis?.collectedWan == null ? '--' : fmt(panorama.cis.collectedWan, 1)}/{panorama?.cis?.receivableBalanceWan == null ? '--' : fmt(panorama.cis.receivableBalanceWan, 1)}万 · 收缴 {panorama?.cis?.collectionPct == null ? '--' : `${fmt(panorama.cis.collectionPct, 1)}%`} · 90天+ {panorama?.cis?.over90DaysWan == null ? '--' : `${fmt(panorama.cis.over90DaysWan, 1)}万`} · PPP保底履约 {panorama?.ppp?.fulfillmentPct == null ? '--' : `${fmt(panorama.ppp.fulfillmentPct, 1)}%`} / 调价 {panorama?.ppp?.priceAdjusting == null ? '--' : fmt(panorama.ppp.priceAdjusting, 0)} · 碳排 {panorama?.carbon?.grossTco2e == null ? '--' : `${fmt(panorama.carbon.grossTco2e, 1)}吨`} · 绿电占比 {panorama?.carbon?.greenSharePct == null ? '--' : `${fmt(panorama.carbon.greenSharePct, 1)}%`} · 碳资产 {panorama?.carbon?.certifiedAssetsTco2e == null ? '--' : `${fmt(panorama.carbon.certifiedAssetsTco2e, 1)}吨`}</span>
     </CtxBar>
     <HudKpis>
       <HudKpi k="处理水量" icon="drop" v={g ? g.inflow / 1e4 : null} n={1} unit="万m³" sub={rn} />
-      <HudKpi k="水费收入（估算）" icon="money" v={g ? w(g.revenue) : null} n={1} unit="万元" sub={`结算单价 ${TARIFF} 元/m³`} />
+      <HudKpi k="水费收入（估算）" icon="money" v={g ? w(g.revenue) : null} n={1} unit="万元" sub={panorama?.cis?.collectedWan == null ? `结算单价 ${TARIFF} 元/m³ · 集团实收 --` : `集团实收 ${fmt(panorama.cis.collectedWan, 1)} 万元`} />
       <HudKpi k="运营成本（不含折旧）" icon="file" v={g ? w(g.total) : null} n={1} unit="万元" color="var(--hud-warn)" sub={g ? `人工维修 ${fmt(w(g.labor + g.repair), 1)} 万元` : ''} />
       <HudKpi k="吨水运营成本" icon="gauge" v={g?.ton} n={3} unit="元/m³" color="var(--hud-primary)"
         sub={g ? `直接 ${fmt((g.power + g.drug + g.sludge) / g.inflow, 3)} · 人工维修 ${fmt((g.labor + g.repair) / g.inflow, 3)}` : ''} />

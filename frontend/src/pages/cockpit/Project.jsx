@@ -2,7 +2,7 @@ import { ProjectDelivery } from './P5Insights'
 import InfrastructureBoard from './subpro/InfrastructureBoard'
 import React, { useCallback, useMemo, useState } from 'react'
 import * as echarts from 'echarts/core' // 仅用 graphic 工具；图表注册见 components/ui.jsx
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { useApp } from '../../ctx'
 import { fmt, Drawer } from '../../components/ui'
 import { Icon, HudKpis, HudKpi, HudPanel, HudChart, HudDropdown, HudSeg, HudTag, HudAiCard } from '../../components/hud'
@@ -20,6 +20,7 @@ const isRiskyProject = p => Boolean(p?.delayed || p?.delayRisk > 0)
 export default function Project() {
   const { ver } = useApp()
   const st = useApi(() => ck.projects(), [ver]), d = st.data
+  const panorama = useApi(() => http.get('/cockpit/panorama/project').catch(() => null), [ver]).data
   const [view, setView] = useState('priority')
   const [tp, setTp] = useState('')
   const [ps, setPs] = useState('')
@@ -113,6 +114,7 @@ export default function Project() {
         <Icon n="alert" s={13} />仅看滞后/延期风险项目 ({riskyFilterCount})
       </button>
       <ProjectDelivery list={list} />
+      <span className="ck-note">集团涉水工程 · 在建 {panorama?.waterProjects?.building == null ? '--' : fmt(panorama.waterProjects.building, 0)} · 概算 {panorama?.waterProjects?.budgetWan == null ? '--' : `${fmt(panorama.waterProjects.budgetWan / 1e4, 2)}亿元`} · 超概预警 {panorama?.waterProjects?.budgetWarnings == null ? '--' : fmt(panorama.waterProjects.budgetWarnings, 0)} · 变更 {panorama?.waterProjects?.approvedChanges == null ? '--' : fmt(panorama.waterProjects.approvedChanges, 0)} · 转固率 {panorama?.waterProjects?.assetTransferRatePct == null ? '--' : `${fmt(panorama.waterProjects.assetTransferRatePct, 1)}%`} · 合同总额 {panorama?.contracts?.currentAmountWan == null ? '--' : `${fmt(panorama.contracts.currentAmountWan / 1e4, 2)}亿元`} · 履约支付 {panorama?.contracts?.paymentPct == null ? '--' : `${fmt(panorama.contracts.paymentPct, 1)}%`} · 防超付拦截 {panorama?.contracts?.blockedPayments == null ? '--' : fmt(panorama.contracts.blockedPayments, 0)} · 数字移交 {panorama?.handover?.total == null ? '--' : fmt(panorama.handover.total, 0)}单 / 齐套 {panorama?.handover?.completeRatePct == null ? '--' : `${fmt(panorama.handover.completeRatePct, 1)}%`}</span>
     </CtxBar>
     <HudKpis>
       <HudKpi k="项目总数" icon="folder" v={d ? s.count : null} n={0} unit="个" sub={d ? `在建 ${s.byStatus?.['在建'] || 0} · 规划/招标 ${(s.byStatus?.['规划'] || 0) + (s.byStatus?.['招标'] || 0)}` : ''} />

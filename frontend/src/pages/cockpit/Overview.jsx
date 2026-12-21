@@ -103,6 +103,8 @@ export default function Overview() {
   const hydResSt = useApi(() => http.get('/hydro/reservoir/overview').catch(() => null), [ver])
   const hydFloodSt = useApi(() => http.get('/hydro/flood/overview').catch(() => null), [ver])
   const carbonSt = useApi(() => http.get('/p5/cockpit/resources', { params: { preset: 'yesterday' } }).catch(() => null), [ver])
+  const governanceSt = useApi(() => http.get('/cockpit/panorama/governance').catch(() => null), [ver])
+  const governance = governanceSt.data
 
   const supOv = supOvSt.data
   const supT25 = supT25St.data
@@ -642,7 +644,7 @@ export default function Overview() {
             v={ydKwhT}
             n={3}
             unit="kWh/m³"
-            sub={`用电 ${ydPowerWan != null ? fmt(ydPowerWan, 2) + ' 万kWh' : '缺测'} · 基准 ≤${INDUSTRY_KWH_BENCH}`}
+            sub={`用电 ${ydPowerWan != null ? fmt(ydPowerWan, 2) + ' 万kWh' : '缺测'} · 数据质量 ${governance?.warehouse?.qualityScore == null ? '--' : fmt(governance.warehouse.qualityScore, 1) + '分'} · 数据日 ${governance?.warehouse?.statDay ?? '--'} · 绿电占比 ${governance?.greenSharePct == null ? '--' : fmt(governance.greenSharePct, 1) + '%'} · 基准 ≤${INDUSTRY_KWH_BENCH}`}
           />
           <HudKpi
             k="出水四项达标率"
@@ -651,7 +653,7 @@ export default function Overview() {
             n={1}
             unit="%"
             glow={glowComp}
-            sub={`COD/氨氮/TN/TP · 30日许可 ${permitDailyRate != null ? fmt(permitDailyRate, 1) + '%' : '缺测'}`}
+            sub={`COD/氨氮/TN/TP · 监管上报 ${governance?.reports?.submittedRatePct == null ? '--' : fmt(governance.reports.submittedRatePct, 1) + '%'} · ESG ${governance?.esg?.latest?.rating ?? '--'} / ${governance?.esg?.latest?.score == null ? '--' : fmt(governance.esg.latest.score, 1)}`}
           />
           <HudKpi
             kind="dual"
