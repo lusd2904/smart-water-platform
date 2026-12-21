@@ -2,6 +2,7 @@ package ruralmeter
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -9,6 +10,10 @@ import (
 )
 
 func PolishDemoData(db *gorm.DB) error {
+	return polishDemoDataAt(db, time.Now())
+}
+
+func polishDemoDataAt(db *gorm.DB, now time.Time) error {
 	if db == nil {
 		return errors.New("数据库不能为空")
 	}
@@ -23,11 +28,9 @@ func PolishDemoData(db *gorm.DB) error {
 		if err := tx.Order("id").Limit(2).Find(&plants).Error; err != nil {
 			return err
 		}
-		now := time.Now()
 		period := now.Format("2006-01")
 		towns := []string{"青山镇", "绿水镇"}
 		villages := []string{"溪口行政村", "南坪行政村"}
-		codes := []string{"RM-V-001", "RM-V-002"}
 		meters := []string{"ZM-2026-001", "ZM-2026-002"}
 		households := []int{328, 264}
 		supplies := []float64{4200, 3800}
@@ -36,26 +39,26 @@ func PolishDemoData(db *gorm.DB) error {
 		alerts := []bool{false, true}
 		nrwStatuses := []string{"正常", "超差待复核"}
 		operators := []string{"抄表员陈建国", "抄表员刘春梅"}
-		reliefNos := []string{"RM-RL-001", "RM-RL-002"}
 		hhNos := []string{"HH-330101", "HH-330202"}
 		hhNames := []string{"陈德顺", "周桂芳"}
 		reliefTypes := []string{"低保", "特困"}
 		reliefAmts := []float64{36, 48}
 		applicants := []string{"农水专员赵明", "农水专员孙霞"}
-		subNos := []string{"RM-PS-001", "RM-PS-002"}
 		kwhs := []float64{18600, 14200}
 		normalFees := []float64{14880, 11360}
 		subYuans := []float64{3720, 2840}
 		creators := []string{"财务核算员吴涛", "财务核算员钱芳"}
 
 		for i, p := range plants {
+			idx := i % 2
+			villageCode := fmt.Sprintf("RM-V-%03d", p.ID)
 			vSeed := VillageMeter{
 				PlantID:        p.ID,
-				VillageCode:    codes[i],
-				TownName:       towns[i],
-				VillageName:    villages[i],
-				MasterMeterNo:  meters[i],
-				HouseholdCount: households[i],
+				VillageCode:    villageCode,
+				TownName:       towns[idx],
+				VillageName:    villages[idx],
+				MasterMeterNo:  meters[idx],
+				HouseholdCount: households[idx],
 				Status:         "在用",
 			}
 			var village VillageMeter
@@ -63,34 +66,36 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			logNo := fmt.Sprintf("RM-NRW-%s-%03d", period, p.ID)
 			nrwSeed := VillageNrwLog{
 				PlantID:        p.ID,
 				VillageID:      village.ID,
-				LogNo:          "RM-NRW-" + codes[i],
+				LogNo:          logNo,
 				PeriodMonth:    period,
-				SupplyM3:       supplies[i],
-				BilledM3:       billeds[i],
-				NrwPct:         nrws[i],
-				HighAlert:      alerts[i],
+				SupplyM3:       supplies[idx],
+				BilledM3:       billeds[idx],
+				NrwPct:         nrws[idx],
+				HighAlert:      alerts[idx],
 				RecordedAt:     timePtr(now.Add(-2 * time.Hour)),
-				Operator:       operators[i],
+				Operator:       operators[idx],
 				OperatorUserID: uint(7601 + i),
-				Status:         nrwStatuses[i],
+				Status:         nrwStatuses[idx],
 			}
 			var nrw VillageNrwLog
 			if err := tx.Unscoped().Where("log_no = ?", nrwSeed.LogNo).Attrs(nrwSeed).FirstOrCreate(&nrw).Error; err != nil {
 				return err
 			}
 
+			reliefNo := fmt.Sprintf("RM-RL-%s-%03d", period, p.ID)
 			relSeed := HardshipRelief{
 				PlantID:         p.ID,
-				HouseholdNo:     hhNos[i],
+				HouseholdNo:     hhNos[idx],
 				PeriodMonth:     period,
-				ReliefNo:        reliefNos[i],
-				HouseholdName:   hhNames[i],
-				ReliefType:      reliefTypes[i],
-				AmountYuan:      reliefAmts[i],
-				Applicant:       applicants[i],
+				ReliefNo:        reliefNo,
+				HouseholdName:   hhNames[idx],
+				ReliefType:      reliefTypes[idx],
+				AmountYuan:      reliefAmts[idx],
+				Applicant:       applicants[idx],
 				ApplicantUserID: uint(7621 + i),
 				Status:          "待核销",
 			}
@@ -99,14 +104,15 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 
+			subNo := fmt.Sprintf("RM-PS-%s-%03d", period, p.ID)
 			subSeed := PowerSubsidy{
 				PlantID:       p.ID,
-				SubNo:         subNos[i],
+				SubNo:         subNo,
 				PeriodMonth:   period,
-				PowerKwh:      kwhs[i],
-				NormalFeeYuan: normalFees[i],
-				SubsidyYuan:   subYuans[i],
-				Creator:       creators[i],
+				PowerKwh:      kwhs[idx],
+				NormalFeeYuan: normalFees[idx],
+				SubsidyYuan:   subYuans[idx],
+				Creator:       creators[idx],
 				CreatorUserID: uint(7641 + i),
 				Status:        "待审批",
 			}

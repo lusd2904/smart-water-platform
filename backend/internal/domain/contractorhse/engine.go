@@ -52,6 +52,20 @@ func validCategory(cat string) bool {
 	}
 }
 
+func isDuplicateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "error 1062") ||
+		strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key")
+}
+
 func isLicenseValid(c *ContractorProfile, now time.Time) bool {
 	return c != nil && c.LicenseDueAt != nil && c.LicenseDueAt.After(now)
 }
@@ -125,7 +139,8 @@ func CreateTraining(db *gorm.DB, row *SafetyTraining, now time.Time) error {
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return db.Transaction(func(tx *gorm.DB) error {
+	expiredLocked := false
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var contractor ContractorProfile
 		if err := httputil.ApplyPlantScope(tx.Model(&ContractorProfile{}), "plant_id", []uint{row.PlantID}).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -135,8 +150,18 @@ func CreateTraining(db *gorm.DB, row *SafetyTraining, now time.Time) error {
 		if contractor.Status == StatusContractorSuspended {
 			return invalid("承包商处于熔断停工状态，禁止办理三级教育入场证")
 		}
-		if contractor.Status == StatusContractorExpired || !isLicenseValid(&contractor, now) {
+		if contractor.Status == StatusContractorExpired {
 			return invalid("承包商资质或安全生产许可证已过期锁定，禁止签发入场证")
+		}
+		if !isLicenseValid(&contractor, now) {
+			res := httputil.ApplyPlantScope(tx.Model(&ContractorProfile{}), "plant_id", []uint{row.PlantID}).
+				Where("id = ? AND plant_id = ? AND status = ?", contractor.ID, contractor.PlantID, StatusContractorActive).
+				Update("status", StatusContractorExpired)
+			if res.Error != nil {
+				return res.Error
+			}
+			expiredLocked = true
+			return nil
 		}
 
 		row.ID = 0
@@ -151,6 +176,13 @@ func CreateTraining(db *gorm.DB, row *SafetyTraining, now time.Time) error {
 		}
 		return tx.Create(row).Error
 	})
+	if err != nil {
+		return err
+	}
+	if expiredLocked {
+		return invalid("承包商安全生产许可证已过期，已自动锁定为资质过期状态，禁止签发入场证")
+	}
+	return nil
 }
 
 // CreateViolation 登记违章记分并在事务内原子累加，累计满 12 分自动熔断停工。
@@ -176,6 +208,9 @@ func CreateViolation(db *gorm.DB, row *ViolationRecord, now time.Time) error {
 	}
 	if row.Points <= 0 || row.Points > suspendThreshold {
 		return invalid("单次违章记分必须在 1 到 12 分之间")
+	}
+	if row.Category == ViolationRedline && row.Points != suspendThreshold {
+		return invalid("红线违章记分必须固定为 12 分")
 	}
 	if row.Reporter == "" {
 		return invalid("无法识别当前违章登记人")

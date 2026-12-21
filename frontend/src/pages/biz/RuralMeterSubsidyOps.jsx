@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   Area,
   Btn,
@@ -185,6 +185,12 @@ export default function RuralMeterSubsidyOps() {
     }))
     setModal('reviewNrw')
   }
+
+  useEffect(() => {
+    if (modal && modal !== 'reviewNrw' && !form.plantId && plants.length > 0) {
+      setForm(prev => (prev.plantId ? prev : { ...prev, plantId: String(plantId || plants[0].id) }))
+    }
+  }, [modal, form.plantId, plants, plantId])
 
   const handleSubmit = async () => {
     if (modal === 'reviewNrw') {
@@ -496,7 +502,7 @@ export default function RuralMeterSubsidyOps() {
             <>
               <Field label="归属厂站" req>
                 <PlantSelect
-                  all={false}
+                  all="请选择归属厂站"
                   plants={plants}
                   value={form.plantId}
                   onChange={v => setForm(prev => ({ ...prev, plantId: v, villageId: '' }))}

@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  biz, useLoad, useAct, usePlants, PlantSelect, FilterBar,
+  biz, useLoad, useAct, usePlants, toast, PlantSelect, FilterBar,
   Stat, Tabs, Card, Table, Tag, Btn, Modal, Field, Input, Area, Select, fmtT, thisMonth,
 } from './kit'
 
@@ -59,7 +59,6 @@ function makeBlankForm(plantId) {
     docId: '',
     chunkCode: '',
     seqNo: '1',
-    charLen: '120',
     overlapPct: '10',
     content: '',
     chunkId: '',
@@ -120,8 +119,18 @@ export default function AiKnowledgeBaseOps() {
     setModal(kind)
   }
 
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      setForm(prev => (prev.plantId ? prev : { ...prev, plantId: String(plantId || plants[0].id) }))
+    }
+  }, [modal, form.plantId, plants, plantId])
+
   const submitForm = async () => {
     const pid = Number(form.plantId)
+    if (!pid) {
+      toast.err('请先选择归属厂站')
+      return
+    }
     let ok = false
     if (modal === 'doc') {
       ok = await run(() => biz.post('/t76-knowledge-base/docs', {
@@ -138,7 +147,6 @@ export default function AiKnowledgeBaseOps() {
         docId: Number(form.docId),
         chunkCode: form.chunkCode,
         seqNo: Number(form.seqNo),
-        charLen: Number(form.charLen),
         overlapPct: Number(form.overlapPct),
         content: form.content,
       }), 'RAG 切片已登记，等待异人审核')
@@ -307,7 +315,7 @@ export default function AiKnowledgeBaseOps() {
           <div className="biz-grid">
             <Field label="所属厂站" req>
               <PlantSelect
-                all={false}
+                all="请选择归属厂站"
                 plants={plants}
                 value={form.plantId}
                 onChange={v => setForm(x => ({ ...x, plantId: v, docId: '', chunkId: '' }))}
@@ -342,8 +350,8 @@ export default function AiKnowledgeBaseOps() {
               <Field label="切片序号" req>
                 <Input type="number" min="1" value={form.seqNo} onChange={v => setForm(x => ({ ...x, seqNo: v }))} />
               </Field>
-              <Field label="字符长度（50-2000）" req>
-                <Input type="number" min="50" max="2000" value={form.charLen} onChange={v => setForm(x => ({ ...x, charLen: v }))} />
+              <Field label="字符长度（50-2000，按正文自动统计）">
+                <Input readOnly disabled value={String(form.content.trim().length)} onChange={() => {}} />
               </Field>
               <Field label="切片重叠率（0-30%）" req>
                 <Input type="number" min="0" max="30" step="0.5" value={form.overlapPct} onChange={v => setForm(x => ({ ...x, overlapPct: v }))} />
@@ -351,9 +359,9 @@ export default function AiKnowledgeBaseOps() {
               <Field label="切片正文内容" req full>
                 <Area
                   rows={4}
-                  placeholder="请输入经校核的水务知识切片文本"
+                  placeholder="请输入经校核的水务知识切片文本（50-2000字）"
                   value={form.content}
-                  onChange={v => setForm(x => ({ ...x, content: v, charLen: String(Math.max(Number(x.charLen) || 0, v.trim().length)) }))}
+                  onChange={v => setForm(x => ({ ...x, content: v }))}
                 />
               </Field>
             </>}

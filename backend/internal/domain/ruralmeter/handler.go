@@ -182,36 +182,33 @@ func (h *Handler) query(c *gin.Context, m any, allowMonth bool) (*gorm.DB, error
 	return q, nil
 }
 
-func (h *Handler) list(c *gin.Context, m, out any, allowMonth bool) {
+func listRows[T any](h *Handler, c *gin.Context, m any, allowMonth bool) {
 	q, err := h.query(c, m, allowMonth)
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": out})
+	resp.OK(c, gin.H{"list": rows})
 }
 
 func (h *Handler) villages(c *gin.Context) {
-	var rows []VillageMeter
-	h.list(c, &VillageMeter{}, &rows, false)
+	listRows[VillageMeter](h, c, &VillageMeter{}, false)
 }
 
 func (h *Handler) nrwLogs(c *gin.Context) {
-	var rows []VillageNrwLog
-	h.list(c, &VillageNrwLog{}, &rows, true)
+	listRows[VillageNrwLog](h, c, &VillageNrwLog{}, true)
 }
 
 func (h *Handler) reliefs(c *gin.Context) {
-	var rows []HardshipRelief
-	h.list(c, &HardshipRelief{}, &rows, true)
+	listRows[HardshipRelief](h, c, &HardshipRelief{}, true)
 }
 
 func (h *Handler) powerSubs(c *gin.Context) {
-	var rows []PowerSubsidy
-	h.list(c, &PowerSubsidy{}, &rows, true)
+	listRows[PowerSubsidy](h, c, &PowerSubsidy{}, true)
 }
 
 func (h *Handler) createVillage(c *gin.Context) {
@@ -296,11 +293,8 @@ func (h *Handler) reviewNrwLog(c *gin.Context) {
 		return
 	}
 	var row VillageNrwLog
-	q, err := h.query(c, &VillageNrwLog{}, false)
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&VillageNrwLog{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -360,11 +354,8 @@ func (h *Handler) verifyRelief(c *gin.Context) {
 		return
 	}
 	var row HardshipRelief
-	q, err := h.query(c, &HardshipRelief{}, false)
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&HardshipRelief{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -423,11 +414,8 @@ func (h *Handler) approvePowerSub(c *gin.Context) {
 		return
 	}
 	var row PowerSubsidy
-	q, err := h.query(c, &PowerSubsidy{}, false)
-	if err == nil {
-		err = q.First(&row, "id = ?", id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&PowerSubsidy{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"sync"
@@ -19,12 +20,20 @@ import (
 	"gorm.io/gorm"
 )
 
+var testDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	dsn := fmt.Sprintf("file:wi_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -454,5 +463,100 @@ func TestDemoDataIdempotent(t *testing.T) {
 		if cnt != ck.want {
 			t.Fatalf("%T 记录数不符：期望 %d，实际 %d", ck.model, ck.want, cnt)
 		}
+	}
+}
+
+// 8. 未起保保单禁理赔 + 重复待复核回单拦截 + 未结待理赔禁续保归档 + Round2 前置校验
+func TestFutureStartPolicyDuplicatePayoutRenewalGuardAndRound2(t *testing.T) {
+	db := testDB(t)
+	now := time.Now()
+
+	// 8.1 金额 0.001 经 Round2 舍入为 0.00 必须拒绝
+	start := now.Add(-time.Hour)
+	end := now.AddDate(1, 0, 0)
+	if err := createPolicy(db, []uint{1}, &InsurePolicy{
+		PlantID: 1, PolicyNo: "POL-TINY", InsurerName: "测试险企", PolicyType: PolicyTypeProperty,
+		CoverageYuan: 0.001, DeductibleYuan: 0, StartAt: &start, EndAt: &end,
+	}, now); err == nil {
+		t.Fatal("coverage=0.001 rounding to 0.00 must be rejected")
+	}
+
+	// 8.2 未来起保保单不得标为有效在保，且禁止报案与核赔
+	futureStart := now.Add(24 * time.Hour)
+	futureEnd := now.AddDate(1, 0, 1)
+	futurePol := InsurePolicy{
+		PlantID: 1, PolicyNo: "POL-FUT-START", InsurerName: "测试险企", PolicyType: PolicyTypeProperty,
+		CoverageYuan: 500000, DeductibleYuan: 5000, StartAt: &futureStart, EndAt: &futureEnd,
+	}
+	if err := createPolicy(db, []uint{1}, &futurePol, now); err != nil {
+		t.Fatalf("create future-start policy failed: %v", err)
+	}
+	if futurePol.Status != StatusPolicyPending {
+		t.Fatalf("expected future-start policy status=%s, got %s", StatusPolicyPending, futurePol.Status)
+	}
+	if err := createClaim(db, []uint{1}, &InsureClaim{
+		PlantID: 1, PolicyID: futurePol.ID, ClaimNo: "CLM-FUT-1", IncidentDesc: "未起保出险",
+		AssessedLossYuan: 20000, Reporter: "运维甲", ReporterUserID: 901,
+	}, now); err == nil {
+		t.Fatal("claim on unstarted policy must be rejected")
+	}
+	// 即使历史脏数据标了有效在保但 StartAt > now，approveClaim 也必须拒绝
+	dirtyPol := seedPolicy(t, db, 1, "POL-DIRTY-FUT", 500000, 5000, futureStart, futureEnd, StatusPolicyActive)
+	dirtyClaim := InsureClaim{
+		PlantID: 1, PolicyID: dirtyPol.ID, ClaimNo: "CLM-DIRTY-FUT", IncidentDesc: "脏数据报案",
+		AssessedLossYuan: 20000, DeductibleApplied: 5000, PayableYuan: 15000,
+		OccurredAt: &now, Reporter: "运维甲", ReporterUserID: 901, Status: StatusClaimPending,
+	}
+	if err := db.Create(&dirtyClaim).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approveClaim(db, dirtyClaim.ID, []uint{1}, "核赔乙", 902, now); err == nil {
+		t.Fatal("approveClaim on policy with StartAt > now must be rejected")
+	}
+
+	// 8.3 有效保单：未结待理赔案件禁止续保归档；同 ClaimID 已有待复核回单禁止重复建单
+	activePol := seedPolicy(t, db, 1, "POL-GUARD-01", 500000, 5000, now.Add(-time.Hour), now.AddDate(1, 0, 0), StatusPolicyActive)
+	c1 := InsureClaim{
+		PlantID: 1, PolicyID: activePol.ID, ClaimNo: "CLM-GUARD-01", IncidentDesc: "待理赔案件阻断续保",
+		AssessedLossYuan: 25000, Reporter: "运维甲", ReporterUserID: 901,
+	}
+	if err := createClaim(db, []uint{1}, &c1, now); err != nil {
+		t.Fatal(err)
+	}
+	newEnd := now.AddDate(2, 0, 0)
+	rn := PolicyRenewal{
+		PlantID: 1, OldPolicyID: activePol.ID, NewPolicyNo: "POL-GUARD-NEW",
+		NewCoverageYuan: 600000, NewDeductibleYuan: 5000, NewEndAt: &newEnd,
+		Proposer: "资产员甲", ProposerUserID: 903,
+	}
+	if err := createRenewal(db, []uint{1}, &rn, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := approveRenewal(db, rn.ID, []uint{1}, "财务总监", 904, now); err == nil {
+		t.Fatal("approveRenewal must fail while old policy still has pending claims")
+	}
+
+	// 核赔 c1 后，创建回单，再尝试给同 c1 创建第二笔待复核回单必须被拦截
+	if _, err := approveClaim(db, c1.ID, []uint{1}, "核赔乙", 902, now); err != nil {
+		t.Fatal(err)
+	}
+	p1 := InsurePayout{
+		PlantID: 1, ClaimID: c1.ID, BankReceiptNo: "RCPT-GUARD-01",
+		AmountYuan: 20000, Creator: "出纳甲", CreatorUserID: 905,
+	}
+	if err := createPayout(db, []uint{1}, &p1); err != nil {
+		t.Fatal(err)
+	}
+	p2 := InsurePayout{
+		PlantID: 1, ClaimID: c1.ID, BankReceiptNo: "RCPT-GUARD-02",
+		AmountYuan: 20000, Creator: "出纳乙", CreatorUserID: 906,
+	}
+	if err := createPayout(db, []uint{1}, &p2); err == nil {
+		t.Fatal("duplicate pending payout for same claimId must be rejected")
+	}
+
+	// c1 已脱离待理赔态后，续保审批可正常归档旧保单
+	if _, _, err := approveRenewal(db, rn.ID, []uint{1}, "财务总监", 904, now); err != nil {
+		t.Fatalf("approveRenewal should succeed after pending claim approved, got: %v", err)
 	}
 }

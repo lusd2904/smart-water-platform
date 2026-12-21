@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,13 +20,20 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "file:ruralmeter_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	dsn := fmt.Sprintf("file:ruralmeter_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), testDBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -354,5 +362,123 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		if cnt != 2 {
 			t.Fatalf("expected 2 rows for %T, got %d", m, cnt)
 		}
+	}
+
+	// 跨自然月重启执行 PolishDemoData 必须幂等且不撞 relief_no 唯一索引
+	nextMonth := time.Now().AddDate(0, 1, 0)
+	if err := polishDemoDataAt(db, nextMonth); err != nil {
+		t.Fatalf("cross-month polishDemoDataAt failed: %v", err)
+	}
+	if err := polishDemoDataAt(db, nextMonth); err != nil {
+		t.Fatalf("cross-month polishDemoDataAt second run failed: %v", err)
+	}
+	var relCnt int64
+	if err := db.Model(&HardshipRelief{}).Count(&relCnt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if relCnt != 4 {
+		t.Fatalf("expected 4 relief rows across two months, got %d", relCnt)
+	}
+}
+
+func TestPutReadbackIgnoresInvalidPlantQueryAndEmptyListsReturnJSONArray(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	db.Create(&model.User{Base: model.Base{ID: 61}, Username: "rev61", Name: "复核专员"})
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 61, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/api/biz/t76-rural-meter"), db)
+
+	// 1. 所有空列表接口必须返回 JSON 数组 []，严禁返回 null
+	for _, path := range []string{"/villages", "/nrw-logs", "/reliefs", "/power-subs"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t76-rural-meter"+path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d body=%s", path, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `"list":[]`) {
+			t.Fatalf("GET %s expected empty JSON array, got body=%s", path, w.Body.String())
+		}
+	}
+
+	// 2. PUT 接口带 ?plantId=abc 写后回读不得误报 400/403/404
+	v := VillageMeter{PlantID: 1, VillageCode: "V-PUT", TownName: "青山镇", VillageName: "测试村", MasterMeterNo: "M-PUT", HouseholdCount: 80}
+	if err := createVillage(db, &v); err != nil {
+		t.Fatal(err)
+	}
+	nrw := VillageNrwLog{PlantID: 1, VillageID: v.ID, LogNo: "NRW-PUT", PeriodMonth: "2026-12", SupplyM3: 1000, BilledM3: 600, Operator: "抄表员甲", OperatorUserID: 60}
+	if err := createNrwLog(db, &nrw); err != nil {
+		t.Fatal(err)
+	}
+	rel := HardshipRelief{PlantID: 1, ReliefNo: "RL-PUT", HouseholdNo: "HH-PUT", HouseholdName: "王大爷", PeriodMonth: "2026-12", ReliefType: "低保", AmountYuan: 40, Applicant: "农水员甲", ApplicantUserID: 60}
+	if err := createRelief(db, &rel); err != nil {
+		t.Fatal(err)
+	}
+	sub := PowerSubsidy{PlantID: 1, SubNo: "PS-PUT", PeriodMonth: "2026-12", PowerKwh: 5000, NormalFeeYuan: 4000, SubsidyYuan: 1000, Creator: "财务甲", CreatorUserID: 60}
+	if err := createPowerSubsidy(db, &sub); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t76-rural-meter/nrw-logs/%d/review?plantId=abc", nrw.ID), bytes.NewBufferString(`{"reviewNote":"支管排查修复"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT review with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t76-rural-meter/reliefs/%d/verify?plantId=abc", rel.ID), bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT verify with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t76-rural-meter/power-subs/%d/approve?plantId=abc", sub.ID), bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approve with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestRound2BeforePositiveValidationBlocksSubCentValues(t *testing.T) {
+	db := testDB(t)
+	v := VillageMeter{PlantID: 1, VillageCode: "V-RND", TownName: "青山镇", VillageName: "舍入村", MasterMeterNo: "M-RND", HouseholdCount: 50}
+	if err := createVillage(db, &v); err != nil {
+		t.Fatal(err)
+	}
+	if err := createNrwLog(db, &VillageNrwLog{
+		PlantID: 1, VillageID: v.ID, LogNo: "NRW-TINY", PeriodMonth: "2026-12",
+		SupplyM3: 0.001, BilledM3: 0, Operator: "张三", OperatorUserID: 10,
+	}); err == nil {
+		t.Fatal("supplyM3=0.001 rounding to 0.00 must be rejected")
+	}
+	if err := createRelief(db, &HardshipRelief{
+		PlantID: 1, ReliefNo: "RL-TINY", HouseholdNo: "HH-TINY", HouseholdName: "李四",
+		PeriodMonth: "2026-12", ReliefType: "低保", AmountYuan: 0.001, Applicant: "赵明", ApplicantUserID: 11,
+	}); err == nil {
+		t.Fatal("amountYuan=0.001 rounding to 0.00 must be rejected")
+	}
+	if err := createNrwLog(db, &VillageNrwLog{
+		PlantID: 1, VillageID: v.ID, LogNo: "NRW-OK-RND", PeriodMonth: "2026-12",
+		SupplyM3: 1000, BilledM3: 800, Operator: "张三", OperatorUserID: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := createPowerSubsidy(db, &PowerSubsidy{
+		PlantID: 1, SubNo: "PS-TINY", PeriodMonth: "2026-12",
+		PowerKwh: 100, NormalFeeYuan: 100, SubsidyYuan: 0.001, Creator: "吴涛", CreatorUserID: 12,
+	}); err == nil {
+		t.Fatal("subsidyYuan=0.001 rounding to 0.00 must be rejected")
 	}
 }

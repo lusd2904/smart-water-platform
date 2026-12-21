@@ -77,24 +77,30 @@ func createPolicy(db *gorm.DB, plantIDs []uint, row *InsurePolicy, now time.Time
 	if row.PolicyNo == "" || row.InsurerName == "" || !validPolicyType(row.PolicyType) {
 		return invalid("保单号、承保机构或险种类型无效")
 	}
-	if !finite(row.CoverageYuan) || row.CoverageYuan <= 0 {
+	if !finite(row.CoverageYuan) || !finite(row.DeductibleYuan) {
+		return invalid("保额与免赔额必须为有效数值")
+	}
+	cov := httputil.Round2(row.CoverageYuan)
+	ded := httputil.Round2(row.DeductibleYuan)
+	if cov <= 0 {
 		return invalid("保额必须大于 0")
 	}
-	if !finite(row.DeductibleYuan) || row.DeductibleYuan < 0 || row.DeductibleYuan >= row.CoverageYuan {
+	if ded < 0 || ded >= cov {
 		return invalid("免赔额必须大于等于 0 且小于保额")
 	}
 	if row.StartAt == nil || row.EndAt == nil || !row.EndAt.After(*row.StartAt) {
 		return invalid("保单起止时间无效，到期时间必须晚于起保时间")
 	}
-	cov := httputil.Round2(row.CoverageYuan)
-	ded := httputil.Round2(row.DeductibleYuan)
 	row.ID = 0
 	row.CoverageYuan = cov
 	row.RemainingYuan = cov
 	row.DeductibleYuan = ded
-	if !row.EndAt.After(now) {
+	switch {
+	case !row.EndAt.After(now):
 		row.Status = StatusPolicyLapsed
-	} else {
+	case row.StartAt.After(now):
+		row.Status = StatusPolicyPending
+	default:
 		row.Status = StatusPolicyActive
 	}
 	writeMu.Lock()
@@ -121,7 +127,11 @@ func createClaim(db *gorm.DB, plantIDs []uint, row *InsureClaim, now time.Time) 
 	if row.PolicyID == 0 || row.ClaimNo == "" || row.IncidentDesc == "" || row.Reporter == "" {
 		return invalid("理赔报案必填项不完整")
 	}
-	if !finite(row.AssessedLossYuan) || row.AssessedLossYuan <= 0 {
+	if !finite(row.AssessedLossYuan) {
+		return invalid("定损金额必须大于 0")
+	}
+	assessed := httputil.Round2(row.AssessedLossYuan)
+	if assessed <= 0 {
 		return invalid("定损金额必须大于 0")
 	}
 	if row.OccurredAt == nil || row.OccurredAt.IsZero() {
@@ -141,6 +151,17 @@ func createClaim(db *gorm.DB, plantIDs []uint, row *InsureClaim, now time.Time) 
 		if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).First(&policy, "id = ? AND plant_id = ?", row.PolicyID, row.PlantID).Error; err != nil {
 			return err
 		}
+		if policy.StartAt != nil && policy.StartAt.After(now) {
+			return invalid("保单尚未到达起保时间，禁止出险报案")
+		}
+		if policy.Status == StatusPolicyPending && policy.EndAt != nil && policy.EndAt.After(now) {
+			if err := httputil.ApplyPlantScope(tx.Model(&InsurePolicy{}), "plant_id", plantIDs).
+				Where("id = ? AND plant_id = ? AND status = ?", policy.ID, policy.PlantID, StatusPolicyPending).
+				Update("status", StatusPolicyActive).Error; err != nil {
+				return err
+			}
+			policy.Status = StatusPolicyActive
+		}
 		if policy.Status != StatusPolicyActive {
 			return invalid("保单非有效在保状态，禁止出险报案")
 		}
@@ -155,7 +176,6 @@ func createClaim(db *gorm.DB, plantIDs []uint, row *InsureClaim, now time.Time) 
 			return nil
 		}
 
-		assessed := httputil.Round2(row.AssessedLossYuan)
 		deductible := httputil.Round2(policy.DeductibleYuan)
 		payable := httputil.Round2(assessed - deductible)
 		if payable <= 0 {
@@ -228,6 +248,9 @@ func approveClaim(db *gorm.DB, claimID uint, plantIDs []uint, approver string, a
 			First(&policy, "id = ? AND plant_id = ?", claim.PolicyID, claim.PlantID).Error; err != nil {
 			return err
 		}
+		if policy.StartAt != nil && policy.StartAt.After(now) {
+			return invalid("关联保单尚未到达起保时间，禁止核赔扣减")
+		}
 		if policy.Status == StatusPolicyActive && policy.EndAt != nil && !policy.EndAt.After(now) {
 			res := httputil.ApplyPlantScope(tx.Model(&InsurePolicy{}), "plant_id", plantIDs).
 				Where("id = ? AND plant_id = ? AND status = ?", policy.ID, policy.PlantID, StatusPolicyActive).
@@ -291,7 +314,11 @@ func createPayout(db *gorm.DB, plantIDs []uint, row *InsurePayout) error {
 	if row.ClaimID == 0 || row.BankReceiptNo == "" || row.Creator == "" {
 		return invalid("理赔单、银行回单号及制单人不能为空")
 	}
-	if !finite(row.AmountYuan) || row.AmountYuan <= 0 {
+	if !finite(row.AmountYuan) {
+		return invalid("打款金额必须大于 0")
+	}
+	amt := httputil.Round2(row.AmountYuan)
+	if amt <= 0 {
 		return invalid("打款金额必须大于 0")
 	}
 
@@ -308,7 +335,15 @@ func createPayout(db *gorm.DB, plantIDs []uint, row *InsurePayout) error {
 		if claim.Status != StatusClaimApproved {
 			return invalid("仅已核赔待打款的理赔单允许登记银行回单")
 		}
-		amt := httputil.Round2(row.AmountYuan)
+		var pendingPayouts int64
+		if err := httputil.ApplyPlantScope(tx.Model(&InsurePayout{}), "plant_id", plantIDs).
+			Where("plant_id = ? AND claim_id = ? AND status = ?", claim.PlantID, claim.ID, StatusPayoutPending).
+			Count(&pendingPayouts).Error; err != nil {
+			return err
+		}
+		if pendingPayouts > 0 {
+			return conflict("该理赔单已存在待复核的银行回单，请勿重复登记")
+		}
 		if math.Abs(amt-httputil.Round2(claim.PayableYuan)) > 0.01 {
 			return invalid("回单金额必须与理赔核定应赔金额一致")
 		}
@@ -406,10 +441,15 @@ func createRenewal(db *gorm.DB, plantIDs []uint, row *PolicyRenewal, now time.Ti
 	if row.OldPolicyID == 0 || row.NewPolicyNo == "" || row.Proposer == "" {
 		return invalid("原保单、新保单号及发起人不能为空")
 	}
-	if !finite(row.NewCoverageYuan) || row.NewCoverageYuan <= 0 {
+	if !finite(row.NewCoverageYuan) || !finite(row.NewDeductibleYuan) {
+		return invalid("新保单保额与免赔额必须为有效数值")
+	}
+	newCov := httputil.Round2(row.NewCoverageYuan)
+	newDed := httputil.Round2(row.NewDeductibleYuan)
+	if newCov <= 0 {
 		return invalid("新保单保额必须大于 0")
 	}
-	if !finite(row.NewDeductibleYuan) || row.NewDeductibleYuan < 0 || row.NewDeductibleYuan >= row.NewCoverageYuan {
+	if newDed < 0 || newDed >= newCov {
 		return invalid("新保单免赔额必须大于等于 0 且小于新保额")
 	}
 	if row.NewEndAt == nil || !row.NewEndAt.After(now) {
@@ -434,8 +474,8 @@ func createRenewal(db *gorm.DB, plantIDs []uint, row *PolicyRenewal, now time.Ti
 		}
 
 		row.ID = 0
-		row.NewCoverageYuan = httputil.Round2(row.NewCoverageYuan)
-		row.NewDeductibleYuan = httputil.Round2(row.NewDeductibleYuan)
+		row.NewCoverageYuan = newCov
+		row.NewDeductibleYuan = newDed
 		row.Approver = ""
 		row.ApproverUserID = 0
 		row.ApprovedAt = nil
@@ -490,6 +530,15 @@ func approveRenewal(db *gorm.DB, renewalID uint, plantIDs []uint, approver strin
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&oldPolicy, "id = ? AND plant_id = ?", rn.OldPolicyID, rn.PlantID).Error; err != nil {
 			return err
+		}
+		var pendingClaimCount int64
+		if err := httputil.ApplyPlantScope(tx.Model(&InsureClaim{}), "plant_id", plantIDs).
+			Where("plant_id = ? AND policy_id = ? AND status = ?", oldPolicy.PlantID, oldPolicy.ID, StatusClaimPending).
+			Count(&pendingClaimCount).Error; err != nil {
+			return err
+		}
+		if pendingClaimCount > 0 {
+			return invalid("原保单仍存在未结待理赔案件，请先完成核赔后再执行续保归档")
 		}
 
 		res := httputil.ApplyPlantScope(tx.Model(&InsurePolicy{}), "plant_id", plantIDs).

@@ -90,7 +90,12 @@ func createNrwLog(db *gorm.DB, row *VillageNrwLog) error {
 	if row.PlantID == 0 || row.VillageID == 0 || row.LogNo == "" || !validPeriodMonth(row.PeriodMonth) || row.Operator == "" {
 		return invalid("产销差核算参数无效")
 	}
-	if !finite(row.SupplyM3) || !finite(row.BilledM3) || row.SupplyM3 <= 0 || row.BilledM3 < 0 || row.BilledM3 > row.SupplyM3 {
+	if !finite(row.SupplyM3) || !finite(row.BilledM3) {
+		return invalid("供水量须大于0，计费水量须介于0与供水量之间")
+	}
+	row.SupplyM3 = httputil.Round2(row.SupplyM3)
+	row.BilledM3 = httputil.Round2(row.BilledM3)
+	if row.SupplyM3 <= 0 || row.BilledM3 < 0 || row.BilledM3 > row.SupplyM3 {
 		return invalid("供水量须大于0，计费水量须介于0与供水量之间")
 	}
 	if row.RecordedAt != nil && !validEventTime(row.RecordedAt) {
@@ -200,12 +205,15 @@ func createRelief(db *gorm.DB, row *HardshipRelief) error {
 	if row.ReliefType != "低保" && row.ReliefType != "特困" && row.ReliefType != "重残" {
 		return invalid("减免类别仅支持低保、特困或重残")
 	}
-	if !finite(row.AmountYuan) || row.AmountYuan <= 0 {
+	if !finite(row.AmountYuan) {
+		return invalid("减免金额必须大于0")
+	}
+	row.AmountYuan = httputil.Round2(row.AmountYuan)
+	if row.AmountYuan <= 0 {
 		return invalid("减免金额必须大于0")
 	}
 
 	row.ID = 0
-	row.AmountYuan = httputil.Round2(row.AmountYuan)
 	row.Status = "待核销"
 	row.Reviewer = ""
 	row.ReviewerUserID = 0
@@ -275,14 +283,17 @@ func createPowerSubsidy(db *gorm.DB, row *PowerSubsidy) error {
 	if row.PlantID == 0 || row.SubNo == "" || !validPeriodMonth(row.PeriodMonth) || row.Creator == "" {
 		return invalid("优惠电价补贴申报参数无效")
 	}
-	if !finite(row.PowerKwh) || row.PowerKwh <= 0 || !finite(row.NormalFeeYuan) || row.NormalFeeYuan <= 0 || !finite(row.SubsidyYuan) || row.SubsidyYuan <= 0 || row.SubsidyYuan > row.NormalFeeYuan {
+	if !finite(row.PowerKwh) || !finite(row.NormalFeeYuan) || !finite(row.SubsidyYuan) {
+		return invalid("用电量、原电费须大于0，且补贴金额须大于0且不超过原电费")
+	}
+	row.PowerKwh = httputil.Round2(row.PowerKwh)
+	row.NormalFeeYuan = httputil.Round2(row.NormalFeeYuan)
+	row.SubsidyYuan = httputil.Round2(row.SubsidyYuan)
+	if row.PowerKwh <= 0 || row.NormalFeeYuan <= 0 || row.SubsidyYuan <= 0 || row.SubsidyYuan > row.NormalFeeYuan {
 		return invalid("用电量、原电费须大于0，且补贴金额须大于0且不超过原电费")
 	}
 
 	row.ID = 0
-	row.PowerKwh = httputil.Round2(row.PowerKwh)
-	row.NormalFeeYuan = httputil.Round2(row.NormalFeeYuan)
-	row.SubsidyYuan = httputil.Round2(row.SubsidyYuan)
 	row.Status = "待审批"
 	row.Approver = ""
 	row.ApproverUserID = 0

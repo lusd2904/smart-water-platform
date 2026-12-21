@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -19,13 +21,24 @@ import (
 	"swplatform/internal/model"
 )
 
+func sampleChunkText(n int) string {
+	return strings.Repeat("水", n)
+}
+
+var testDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "file:kb_" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	dsn := fmt.Sprintf("file:kb_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), testDBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,8 +149,8 @@ func TestPlantScopeIsolationAndEmptyScopeBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossChunk := KbChunk{
-		PlantID: 1, DocID: doc2.ID, ChunkCode: "CHK-CROSS", SeqNo: 1, CharLen: 120, OverlapPct: 10,
-		Content: "跨厂站关联文档测试切片内容，长度满足基础要求。", Creator: "林清", CreatorUserID: 101,
+		PlantID: 1, DocID: doc2.ID, ChunkCode: "CHK-CROSS", SeqNo: 1, OverlapPct: 10,
+		Content: sampleChunkText(60), Creator: "林清", CreatorUserID: 101,
 	}
 	if err := CreateChunk(db, &crossChunk); err == nil {
 		t.Fatal("expected cross-plant docId chunk creation to fail")
@@ -159,8 +172,8 @@ func TestUnapprovedDocCannotChunkAndChunkGates(t *testing.T) {
 
 	// 未生效文档禁止切片
 	err := CreateChunk(db, &KbChunk{
-		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-BEFORE", SeqNo: 1, CharLen: 100, OverlapPct: 10,
-		Content: "测试切片内容", Creator: "Alice", CreatorUserID: 10,
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-BEFORE", SeqNo: 1, OverlapPct: 10,
+		Content: sampleChunkText(60), Creator: "Alice", CreatorUserID: 10,
 	})
 	if err == nil {
 		t.Fatal("expected unapproved doc to reject chunk creation")
@@ -177,36 +190,40 @@ func TestUnapprovedDocCannotChunkAndChunkGates(t *testing.T) {
 		t.Fatalf("expected valid approval, got %v", err)
 	}
 
-	// 切片字符长度与重叠率门禁
+	// 切片真实字符长度与重叠率门禁（即便伪造 CharLen 也必须以正文真实 rune 数校验）
 	badCases := []struct {
-		name    string
-		charLen int
-		overlap float64
+		name       string
+		contentLen int
+		forgedLen  int
+		overlap    float64
 	}{
-		{"charLen<50", 49, 10},
-		{"charLen>2000", 2001, 10},
-		{"overlap<0", 120, -0.1},
-		{"overlap>30", 120, 30.1},
-		{"overlapNaN", 120, math.NaN()},
-		{"overlapInf", 120, math.Inf(1)},
+		{"realLen<50_forged120", 49, 120, 10},
+		{"realLen>2000_forged500", 2001, 500, 10},
+		{"overlap<0", 80, 80, -0.1},
+		{"overlap>30", 80, 80, 30.1},
+		{"overlapNaN", 80, 80, math.NaN()},
+		{"overlapInf", 80, 80, math.Inf(1)},
 	}
 	for i, tc := range badCases {
 		c := KbChunk{
 			PlantID: 1, DocID: doc.ID, ChunkCode: fmt.Sprintf("CHK-BAD-%d", i), SeqNo: i + 1,
-			CharLen: tc.charLen, OverlapPct: tc.overlap, Content: "水务规程切片测试内容", Creator: "Alice", CreatorUserID: 10,
+			CharLen: tc.forgedLen, OverlapPct: tc.overlap, Content: sampleChunkText(tc.contentLen), Creator: "Alice", CreatorUserID: 10,
 		}
 		if err := CreateChunk(db, &c); err == nil {
 			t.Fatalf("expected gate reject for %s", tc.name)
 		}
 	}
 
-	// 合法切片并异人审核发布
+	// 合法切片并异人审核发布（服务端必须以真实 rune 长度覆盖传入的 CharLen）
 	okChunk := KbChunk{
-		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-OK-1", SeqNo: 1, CharLen: 50, OverlapPct: 30,
-		Content: "合法边界值切片内容测试", Creator: "Alice", CreatorUserID: 10,
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-OK-1", SeqNo: 1, CharLen: 999, OverlapPct: 30,
+		Content: sampleChunkText(50), Creator: "Alice", CreatorUserID: 10,
 	}
 	if err := CreateChunk(db, &okChunk); err != nil {
 		t.Fatalf("expected valid boundary chunk, got %v", err)
+	}
+	if okChunk.CharLen != 50 {
+		t.Fatalf("expected server computed charLen=50, got %d", okChunk.CharLen)
 	}
 	if err := PublishChunk(db, okChunk.ID, []uint{1}, "ALICE", 20, time.Now()); err == nil {
 		t.Fatal("same-name publisher accepted")
@@ -246,8 +263,8 @@ func TestCorrectionAtomicLockAndConcurrentRaceApproval(t *testing.T) {
 	}
 
 	chunk := KbChunk{
-		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-RACE-1", SeqNo: 1, CharLen: 200, OverlapPct: 10,
-		Content: "好氧池溶解氧控制基准内容", Creator: "林清", CreatorUserID: 1,
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-RACE-1", SeqNo: 1, OverlapPct: 10,
+		Content: sampleChunkText(80), Creator: "林清", CreatorUserID: 1,
 	}
 	if err := CreateChunk(db, &chunk); err != nil {
 		t.Fatal(err)
@@ -313,8 +330,8 @@ func TestOpenCorrectionBlocksMonthAuditLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	chunk := KbChunk{
-		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-AUD-1", SeqNo: 1, CharLen: 300, OverlapPct: 12,
-		Content: "强降雨期间排水泵站预抽空联动要求", Creator: "林清", CreatorUserID: 1,
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-AUD-1", SeqNo: 1, OverlapPct: 12,
+		Content: sampleChunkText(90), Creator: "林清", CreatorUserID: 1,
 	}
 	if err := CreateChunk(db, &chunk); err != nil {
 		t.Fatal(err)
@@ -378,8 +395,8 @@ func TestFutureTimestampRejectionAndDTOForgeryDefense(t *testing.T) {
 		t.Fatal(err)
 	}
 	chunk := KbChunk{
-		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-TS-1", SeqNo: 1, CharLen: 150, OverlapPct: 5,
-		Content: "有限空间气体检测规范", Creator: "林清", CreatorUserID: 101,
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-TS-1", SeqNo: 1, OverlapPct: 5,
+		Content: sampleChunkText(70), Creator: "林清", CreatorUserID: 101,
 	}
 	if err := CreateChunk(db, &chunk); err != nil {
 		t.Fatal(err)
@@ -473,5 +490,208 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 	}
 	if err := PolishDemoData(db); err != nil {
 		t.Fatalf("PolishDemoData failed with soft-deleted record: %v", err)
+	}
+}
+
+func TestHTTPChunkCharLenForgeryBlocked(t *testing.T) {
+	db := testDB(t)
+	seedUsers(t, db)
+	doc := KbDocument{
+		PlantID: 1, DocCode: "DOC-FORGE-CHK", Title: "切片长度防伪造规程", DomainTag: "供水",
+		VersionTag: "V1.0", ContentHash: "h-chk", Author: "林清", AuthorUserID: 101,
+	}
+	if err := CreateDocument(db, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveDocument(db, doc.ID, []uint{1}, "陈岳", 102, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newTestRouter(db, &mw.Scope{UserID: 101, Role: "operator", PlantIDs: []uint{1}})
+	// 1. 短正文 + 伪造 charLen=120 必须被服务端 400 拦截
+	shortPayload := fmt.Sprintf(`{"plantId":1,"docId":%d,"chunkCode":"CHK-FORGE-SHORT","seqNo":1,"charLen":120,"overlapPct":10,"content":"只有十几个字"}`, doc.ID)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/biz/t76-knowledge-base/chunks", bytes.NewBufferString(shortPayload))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short content with forged charLen, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 2. 合法中文正文 + 伪造 charLen=1888 -> 服务端必须计算真实 rune 数覆写
+	realContent := "出厂水余氯控制目标为0.45至0.65mg/L，管网末梢余氯不得低于0.05mg/L；清水池液位低于警戒线时应联动二次加氯与调峰泵组自动切换。"
+	okPayload := fmt.Sprintf(`{"plantId":1,"docId":%d,"chunkCode":"CHK-FORGE-OK","seqNo":2,"charLen":1888,"overlapPct":10,"content":%q}`, doc.ID, realContent)
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/biz/t76-knowledge-base/chunks", bytes.NewBufferString(okPayload))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid content, got %d body=%s", w.Code, w.Body.String())
+	}
+	var respObj struct {
+		Data KbChunk `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &respObj); err != nil {
+		t.Fatal(err)
+	}
+	wantLen := utf8.RuneCountInString(realContent)
+	if respObj.Data.CharLen != wantLen {
+		t.Fatalf("expected charLen=%d, got %d", wantLen, respObj.Data.CharLen)
+	}
+}
+
+func TestDuplicateCorrectionBlockedAndLegacySiblingsMergedForAuditLock(t *testing.T) {
+	db := testDB(t)
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "一厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	doc := KbDocument{
+		PlantID: 1, DocCode: "DOC-DOS-1", Title: "防死锁规程", DomainTag: "供水",
+		VersionTag: "V1.0", ContentHash: "h-dos", Author: "林清", AuthorUserID: 1,
+	}
+	if err := CreateDocument(db, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveDocument(db, doc.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	chunk := KbChunk{
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-DOS-1", SeqNo: 1, OverlapPct: 10,
+		Content: sampleChunkText(75), Creator: "林清", CreatorUserID: 1,
+	}
+	if err := CreateChunk(db, &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishChunk(db, chunk.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	c1 := KbCorrection{
+		PlantID: 1, ChunkID: chunk.ID, CorrectionNo: "COR-DOS-1",
+		HallucinationDesc: "误答参数1", FixedText: "正确参数1", Reporter: "许安", ReporterUserID: 3,
+	}
+	if err := CreateCorrection(db, &c1); err != nil {
+		t.Fatal(err)
+	}
+	// 同切片重复提交待核准纠偏单必须被拦截
+	c2 := KbCorrection{
+		PlantID: 1, ChunkID: chunk.ID, CorrectionNo: "COR-DOS-2",
+		HallucinationDesc: "误答参数2", FixedText: "正确参数2", Reporter: "周明", ReporterUserID: 4,
+	}
+	if err := CreateCorrection(db, &c2); err == nil {
+		t.Fatal("expected duplicate pending correction on same chunk to be blocked")
+	}
+
+	// 模拟历史遗留的同切片第二条待核准纠偏单
+	now := time.Now()
+	legacy := KbCorrection{
+		PlantID: 1, ChunkID: chunk.ID, CorrectionNo: "COR-DOS-LEGACY",
+		HallucinationDesc: "历史遗留重复单", FixedText: "历史修正", Reporter: "周明", ReporterUserID: 4,
+		Status: corrStatusPending, ReportedAt: &now,
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	audit := KbMonthAudit{PlantID: 1, PeriodMonth: "2026-12", Creator: "沈静", CreatorUserID: 5}
+	if err := CreateMonthAudit(db, &audit); err != nil {
+		t.Fatal(err)
+	}
+	// 核准 c1 锁切片时，必须原子把遗留待核准单归并置为已驳回
+	if err := ApproveCorrection(db, c1.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatalf("approve c1 failed: %v", err)
+	}
+	var gotLegacy KbCorrection
+	if err := db.First(&gotLegacy, legacy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotLegacy.Status != corrStatusRejected || gotLegacy.ResolvedAt == nil || gotLegacy.Reviewer != "陈岳" {
+		t.Fatalf("expected legacy sibling correction closed as %s, got %+v", corrStatusRejected, gotLegacy)
+	}
+	// 归并关闭后，月度抽检应可正常定稿，不存在全厂永久死锁
+	if err := LockMonthAudit(db, audit.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatalf("expected audit lock to succeed after sibling corrections closed, got %v", err)
+	}
+}
+
+func TestConcurrentCreateCorrectionAndLockMonthAudit(t *testing.T) {
+	db := testDB(t)
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "并发厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	doc := KbDocument{
+		PlantID: 1, DocCode: "DOC-CONC-AUD", Title: "并发抽检规程", DomainTag: "污水",
+		VersionTag: "V1.0", ContentHash: "h-ca", Author: "林清", AuthorUserID: 1,
+	}
+	if err := CreateDocument(db, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveDocument(db, doc.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	chunk := KbChunk{
+		PlantID: 1, DocID: doc.ID, ChunkCode: "CHK-CONC-AUD", SeqNo: 1, OverlapPct: 10,
+		Content: sampleChunkText(80), Creator: "林清", CreatorUserID: 1,
+	}
+	if err := CreateChunk(db, &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishChunk(db, chunk.ID, []uint{1}, "陈岳", 2, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	audit := KbMonthAudit{PlantID: 1, PeriodMonth: "2026-12", Creator: "沈静", CreatorUserID: 5}
+	if err := CreateMonthAudit(db, &audit); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	var corrErr, lockErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		c := KbCorrection{
+			PlantID: 1, ChunkID: chunk.ID, CorrectionNo: "COR-CONC-LOCK",
+			HallucinationDesc: "并发上报幻觉", FixedText: "标准值", Reporter: "许安", ReporterUserID: 3,
+		}
+		corrErr = CreateCorrection(db, &c)
+	}()
+	go func() {
+		defer wg.Done()
+		lockErr = LockMonthAudit(db, audit.ID, []uint{1}, "陈岳", 2, time.Now())
+	}()
+	wg.Wait()
+
+	if corrErr != nil {
+		t.Fatalf("create correction failed: %v", corrErr)
+	}
+	// 两者按行锁串行化：若纠偏单先落库，则月报定稿必被拒；若月报先定稿，则无待核准纠偏单时完成锁定且后续纠偏单仍成功登记
+	var gotAudit KbMonthAudit
+	if err := db.First(&gotAudit, audit.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lockErr == nil && gotAudit.Status != auditStatusLocked {
+		t.Fatalf("expected locked audit when lockErr is nil, got %+v", gotAudit)
+	}
+	if lockErr != nil && gotAudit.Status != auditStatusDraft {
+		t.Fatalf("expected draft audit when lockErr != nil, got %+v", gotAudit)
+	}
+}
+
+func TestPutEndpointsCheckEmptyScopeBeforeActor(t *testing.T) {
+	db := testDB(t)
+	rEmpty := newTestRouter(db, &mw.Scope{UserID: 9999, Role: "operator", PlantIDs: []uint{}})
+	for _, path := range []string{
+		"/api/biz/t76-knowledge-base/docs/1/approve",
+		"/api/biz/t76-knowledge-base/chunks/1/publish",
+		"/api/biz/t76-knowledge-base/corrections/1/approve",
+		"/api/biz/t76-knowledge-base/audits/1/lock",
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, path, bytes.NewBufferString(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		rEmpty.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s with empty scope, got %d body=%s", path, w.Code, w.Body.String())
+		}
 	}
 }

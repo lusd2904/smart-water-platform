@@ -7,10 +7,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"swplatform/internal/httputil"
+	"swplatform/internal/model"
 )
 
 const (
@@ -37,6 +39,27 @@ func (e requestError) Error() string { return e.message }
 
 func invalid(msg string) error   { return requestError{code: 400, message: msg} }
 func forbidden(msg string) error { return requestError{code: 403, message: msg} }
+func conflict(msg string) error  { return requestError{code: 409, message: msg} }
+
+// lockPlantAuditAnchor 在多实例数据库事务中按固定顺序锁定厂站锚点与待定稿月报，
+// 确保 CreateCorrection 与 LockMonthAudit 串行化，避免跨实例并发绕过未闭环纠偏校验。
+func lockPlantAuditAnchor(tx *gorm.DB, plantID uint) error {
+	if tx.Migrator().HasTable(&model.Plant{}) {
+		var plantAnchor []uint
+		if err := tx.Model(&model.Plant{}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", plantID).
+			Pluck("id", &plantAnchor).Error; err != nil {
+			return err
+		}
+	}
+	var draftAuditIDs []uint
+	return httputil.ApplyPlantScope(tx.Model(&KbMonthAudit{}), "plant_id", []uint{plantID}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("plant_id = ? AND status = ?", plantID, auditStatusDraft).
+		Order("id ASC").
+		Pluck("id", &draftAuditIDs).Error
+}
 
 var (
 	writeMu       sync.Mutex
@@ -183,8 +206,10 @@ func CreateChunk(db *gorm.DB, row *KbChunk) error {
 	if row.Creator == "" {
 		return invalid("无法识别切片创建人")
 	}
+	// 严禁信任客户端传入的 charLen，始终以正文真实字符数（Unicode rune）为准。
+	row.CharLen = utf8.RuneCountInString(row.Content)
 	if row.CharLen < 50 || row.CharLen > 2000 {
-		return invalid("切片字符长度须在 50 至 2000 之间")
+		return invalid("切片正文真实字符长度须在 50 至 2000 之间")
 	}
 	if !finite(row.OverlapPct) || row.OverlapPct < 0 || row.OverlapPct > 30 {
 		return invalid("切片重叠率须在 0% 至 30% 之间")
@@ -306,6 +331,9 @@ func CreateCorrection(db *gorm.DB, row *KbCorrection) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := lockPlantAuditAnchor(tx, row.PlantID); err != nil {
+			return err
+		}
 		var chunk KbChunk
 		if err := httputil.ApplyPlantScope(tx.Model(&KbChunk{}), "plant_id", []uint{row.PlantID}).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -315,9 +343,20 @@ func CreateCorrection(db *gorm.DB, row *KbCorrection) error {
 		if chunk.Status == chunkStatusLocked {
 			return invalid("关联切片已处于纠偏锁定状态，请勿重复提交")
 		}
+		var pendingIDs []uint
+		if err := httputil.ApplyPlantScope(tx.Model(&KbCorrection{}), "plant_id", []uint{row.PlantID}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND chunk_id = ? AND status = ?", row.PlantID, row.ChunkID, corrStatusPending).
+			Order("id ASC").
+			Pluck("id", &pendingIDs).Error; err != nil {
+			return err
+		}
+		if len(pendingIDs) > 0 {
+			return conflict("该切片已存在待核准的幻觉纠偏单，请勿重复提交")
+		}
 		if err := tx.Create(row).Error; err != nil {
 			if isDuplicateErr(err) {
-				return invalid("纠偏单号已存在")
+				return conflict("纠偏单号已存在")
 			}
 			return err
 		}
@@ -325,7 +364,8 @@ func CreateCorrection(db *gorm.DB, row *KbCorrection) error {
 	})
 }
 
-// ApproveCorrection 异人核准幻觉纠偏单，事务内原子将纠偏单与关联错误切片一并置为已纠偏锁定。
+// ApproveCorrection 异人核准幻觉纠偏单，事务内原子将纠偏单与关联错误切片一并置为已纠偏锁定，
+// 同时归并关闭同切片其余遗留待核准纠偏单，避免月度定稿永久死锁。
 func ApproveCorrection(db *gorm.DB, id uint, plantIDs []uint, reviewer string, actorID uint, at time.Time) error {
 	if db == nil || id == 0 {
 		return invalid("纠偏单编号无效")
@@ -342,11 +382,22 @@ func ApproveCorrection(db *gorm.DB, id uint, plantIDs []uint, reviewer string, a
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var corrRef KbCorrection
+	if err := httputil.ApplyPlantScope(db.Model(&KbCorrection{}), "plant_id", plantIDs).
+		First(&corrRef, "id = ?", id).Error; err != nil {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
+		var chunk KbChunk
+		if err := httputil.ApplyPlantScope(tx.Model(&KbChunk{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&chunk, "id = ? AND plant_id = ?", corrRef.ChunkID, corrRef.PlantID).Error; err != nil {
+			return err
+		}
 		var corr KbCorrection
 		if err := httputil.ApplyPlantScope(tx.Model(&KbCorrection{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&corr, "id = ?", id).Error; err != nil {
+			First(&corr, "id = ? AND plant_id = ?", corrRef.ID, corrRef.PlantID).Error; err != nil {
 			return err
 		}
 		if corr.Status != corrStatusPending {
@@ -354,12 +405,6 @@ func ApproveCorrection(db *gorm.DB, id uint, plantIDs []uint, reviewer string, a
 		}
 		if sameActor(actorID, corr.ReporterUserID, reviewer, corr.Reporter) {
 			return invalid("核准人与幻觉上报人必须为不同人员")
-		}
-		var chunk KbChunk
-		if err := httputil.ApplyPlantScope(tx.Model(&KbChunk{}), "plant_id", plantIDs).
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&chunk, "id = ? AND plant_id = ?", corr.ChunkID, corr.PlantID).Error; err != nil {
-			return err
 		}
 		if chunk.Status == chunkStatusLocked {
 			return invalid("关联切片已纠偏锁定，无法重复锁定")
@@ -389,6 +434,18 @@ func ApproveCorrection(db *gorm.DB, id uint, plantIDs []uint, reviewer string, a
 		}
 		if resChunk.RowsAffected != 1 {
 			return invalid("关联切片状态已变化，原子锁定失败")
+		}
+		// 原子归并关闭同切片其余遗留待核准纠偏单，复用 corrStatusRejected 使状态机闭环。
+		resSiblings := httputil.ApplyPlantScope(tx.Model(&KbCorrection{}), "plant_id", plantIDs).
+			Where("plant_id = ? AND chunk_id = ? AND id <> ? AND status = ?", corr.PlantID, corr.ChunkID, corr.ID, corrStatusPending).
+			Updates(map[string]any{
+				"status":           corrStatusRejected,
+				"reviewer":         reviewer,
+				"reviewer_user_id": actorID,
+				"resolved_at":      at,
+			})
+		if resSiblings.Error != nil {
+			return resSiblings.Error
 		}
 		return nil
 	})
@@ -467,11 +524,19 @@ func LockMonthAudit(db *gorm.DB, id uint, plantIDs []uint, approver string, acto
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	var auditRef KbMonthAudit
+	if err := httputil.ApplyPlantScope(db.Model(&KbMonthAudit{}), "plant_id", plantIDs).
+		First(&auditRef, "id = ?", id).Error; err != nil {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := lockPlantAuditAnchor(tx, auditRef.PlantID); err != nil {
+			return err
+		}
 		var audit KbMonthAudit
 		if err := httputil.ApplyPlantScope(tx.Model(&KbMonthAudit{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&audit, "id = ?", id).Error; err != nil {
+			First(&audit, "id = ? AND plant_id = ?", auditRef.ID, auditRef.PlantID).Error; err != nil {
 			return err
 		}
 		if audit.Status != auditStatusDraft {
@@ -479,6 +544,18 @@ func LockMonthAudit(db *gorm.DB, id uint, plantIDs []uint, approver string, acto
 		}
 		if sameActor(actorID, audit.CreatorUserID, approver, audit.Creator) {
 			return invalid("定稿审批人与抽检发起人必须为不同人员")
+		}
+		// 当前读校验无待核准纠偏单，防止 MySQL RR 快照读遗漏已提交纠偏单。
+		var openCorrIDs []uint
+		if err := httputil.ApplyPlantScope(tx.Model(&KbCorrection{}), "plant_id", []uint{audit.PlantID}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND status = ?", audit.PlantID, corrStatusPending).
+			Order("id ASC").
+			Pluck("id", &openCorrIDs).Error; err != nil {
+			return err
+		}
+		if len(openCorrIDs) > 0 {
+			return invalid("同厂站仍存在待核准幻觉纠偏单，禁止锁定月度抽检")
 		}
 		docs, chunks, openCorrs, err := countPlantMetrics(tx, audit.PlantID)
 		if err != nil {

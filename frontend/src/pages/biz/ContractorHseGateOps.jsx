@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Table, Card, Stat,
   FilterBar, Tag, Btn, Modal, Field, Input, Select, Area, Check, fmtT, toast,
@@ -138,6 +138,12 @@ export default function ContractorHseGateOps() {
     })
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      setForm(prev => (prev.plantId ? prev : { ...prev, plantId: String(plantId || plants[0].id) }))
+    }
+  }, [modal, form.plantId, plants, plantId])
 
   const contractorOptions = useMemo(() => {
     const scoped = contractors.filter(c => !form.plantId || Number(c.plantId) === Number(form.plantId))
@@ -356,7 +362,7 @@ export default function ContractorHseGateOps() {
         >
           <Field label="归属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, contractorId: '' }))}
@@ -415,8 +421,15 @@ export default function ContractorHseGateOps() {
                   options={CATEGORY_OPTIONS}
                 />
               </Field>
-              <Field label="本次记分（1-12）" req hint="事务内原子累加，累计达到 12 分自动熔断停工">
-                <Input type="number" min="1" max="12" value={form.points} onChange={v => setField('points', v)} />
+              <Field label="本次记分（1-12）" req hint="事务内原子累加，红线违章固定记 12 分直接熔断停工">
+                <Input
+                  type="number"
+                  min="1"
+                  max="12"
+                  disabled={form.category === '红线违章'}
+                  value={form.category === '红线违章' ? '12' : form.points}
+                  onChange={v => setField('points', v)}
+                />
               </Field>
               <Field label="违章事实描述" req>
                 <Area rows={3} placeholder="描述现场违章行为、区域与风险点" value={form.detail} onChange={v => setField('detail', v)} />

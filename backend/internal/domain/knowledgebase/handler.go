@@ -94,6 +94,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isDuplicateErr(err) {
+		code, msg = http.StatusConflict, "单号或编码已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -198,7 +200,6 @@ type createChunkDTO struct {
 	DocID      uint    `json:"docId"`
 	ChunkCode  string  `json:"chunkCode"`
 	SeqNo      int     `json:"seqNo"`
-	CharLen    int     `json:"charLen"`
 	OverlapPct float64 `json:"overlapPct"`
 	Content    string  `json:"content"`
 }
@@ -248,14 +249,14 @@ func (h *Handler) createDoc(c *gin.Context) {
 }
 
 func (h *Handler) approveDoc(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -295,7 +296,6 @@ func (h *Handler) createChunk(c *gin.Context) {
 		DocID:         in.DocID,
 		ChunkCode:     in.ChunkCode,
 		SeqNo:         in.SeqNo,
-		CharLen:       in.CharLen,
 		OverlapPct:    in.OverlapPct,
 		Content:       in.Content,
 		Creator:       name,
@@ -309,14 +309,14 @@ func (h *Handler) createChunk(c *gin.Context) {
 }
 
 func (h *Handler) publishChunk(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -370,14 +370,14 @@ func (h *Handler) createCorrection(c *gin.Context) {
 }
 
 func (h *Handler) approveCorrection(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)
@@ -426,14 +426,14 @@ func (h *Handler) createAudit(c *gin.Context) {
 }
 
 func (h *Handler) lockAudit(c *gin.Context) {
-	id, err := parseID(c)
-	if err != nil {
-		fail(c, err)
-		return
-	}
 	ids, ok := h.plantIDs(c)
 	if !ok || len(ids) == 0 {
 		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
+	id, err := parseID(c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
 	uid, name := h.actor(c)

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,12 +20,20 @@ import (
 	"swplatform/internal/model"
 )
 
+var testDBSeq atomic.Uint64
+
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	dsn := fmt.Sprintf("file:ch_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), testDBSeq.Add(1))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	if err = EnsureSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +100,13 @@ func TestLicenseExpiryAndSuspendedBlocksTraining(t *testing.T) {
 	}
 	if err := CreateTraining(db, &tr2, futureNow); err == nil {
 		t.Fatal("contractor whose license expired later should be blocked")
+	}
+	var refreshedSoon ContractorProfile
+	if err := db.First(&refreshedSoon, soon.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refreshedSoon.Status != StatusContractorExpired {
+		t.Fatalf("expected expired contractor status persisted as %s, got %s", StatusContractorExpired, refreshedSoon.Status)
 	}
 
 	// 熔断停工承包商禁办入场证
@@ -547,5 +564,99 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		if cnt != tc.want {
 			t.Fatalf("%T expected %d rows, got %d", tc.model, tc.want, cnt)
 		}
+	}
+}
+
+func TestRedlineRequires12PointsAndHTTPAuditRegressions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	if err := db.Create(&model.User{Base: model.Base{ID: 81}, Username: "hse81", Name: "安环审批人"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	c := seedContractor(t, db, 1, "RED-CHK", now.Add(365*24*time.Hour))
+
+	// 1. 红线违章必须固定 12 分
+	if err := CreateViolation(db, &ViolationRecord{
+		PlantID: 1, ContractorID: c.ID, RecordNo: "RED-BAD-PTS",
+		Category: ViolationRedline, Points: 6, Detail: "尝试用6分登记红线违章",
+		Reporter: "巡查员", ReporterUserID: 80,
+	}, now); err == nil {
+		t.Fatal("redline violation with points != 12 must be rejected")
+	}
+
+	// 2. 空范围调用 PUT /resumes/:id/approve 即使无用户记录也必须优先返回 403
+	rEmpty := gin.New()
+	gEmpty := rEmpty.Group("/api/biz/t76-contractor-hse", func(ctx *gin.Context) {
+		ctx.Set("sw.scope", &mw.Scope{UserID: 9999, Role: "operator", PlantIDs: []uint{}})
+		ctx.Next()
+	})
+	Register(gEmpty, db)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, "/api/biz/t76-contractor-hse/resumes/1/approve", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	rEmpty.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on empty scope PUT approveResume, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 3. 合法范围路由器
+	r := gin.New()
+	g := r.Group("/api/biz/t76-contractor-hse", func(ctx *gin.Context) {
+		ctx.Set("sw.scope", &mw.Scope{UserID: 81, Role: "operator", PlantIDs: []uint{1}})
+		ctx.Next()
+	})
+	Register(g, db)
+
+	// 4. GET /contractors?contractorId=1 不得触发 Unknown column 'contractor_id' 500
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t76-contractor-hse/contractors?contractorId=1", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /contractors?contractorId=1 expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 5. 空列表接口统一返回 JSON [] 而非 null
+	for _, p := range []string{"/trainings", "/violations", "/resumes"} {
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/biz/t76-contractor-hse"+p, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"list":[]`) {
+			t.Fatalf("GET %s expected 200 with empty array [], got %d body=%s", p, w.Code, w.Body.String())
+		}
+	}
+
+	// 6. 唯一键冲突返回 HTTP 409
+	dupBody := fmt.Sprintf(`{"plantId":1,"unitCode":"RED-CHK","unitName":"重复编码单位","licenseNo":"L-DUP","licenseDueAt":"%s"}`, now.Add(24*time.Hour).Format(time.RFC3339))
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/biz/t76-contractor-hse/contractors", bytes.NewBufferString(dupBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate unitCode, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 7. PUT /resumes/:id/approve?plantId=abc 写后回读成功返回 200
+	tSuspend := now.Add(-5 * time.Minute)
+	if err := CreateViolation(db, &ViolationRecord{
+		PlantID: 1, ContractorID: c.ID, RecordNo: "RED-OK-12",
+		Category: ViolationRedline, Points: 12, Detail: "触发红线12分熔断",
+		Reporter: "巡查员", ReporterUserID: 80,
+	}, tSuspend); err != nil {
+		t.Fatal(err)
+	}
+	res := ResumeApproval{
+		PlantID: 1, ContractorID: c.ID, ResumeNo: "RES-PUT-READBACK",
+		RectifySummary: "已整改复验通过", RectifyPassed: true,
+		Applicant: "申请人甲", ApplicantUserID: 80,
+	}
+	if err := CreateResume(db, &res, tSuspend.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/biz/t76-contractor-hse/resumes/%d/approve?plantId=abc", res.ID), bytes.NewBufferString(`{"reject":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT approveResume with ?plantId=abc expected 200, got %d body=%s", w.Code, w.Body.String())
 	}
 }

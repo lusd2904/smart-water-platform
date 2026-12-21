@@ -11,6 +11,7 @@ const (
 	PolicyTypeMachinery = "机损险"
 	PolicyTypeProject   = "工程险"
 
+	StatusPolicyPending  = "待生效"
 	StatusPolicyActive   = "有效在保"
 	StatusPolicyLapsed   = "已脱保"
 	StatusPolicyArchived = "已续保归档"

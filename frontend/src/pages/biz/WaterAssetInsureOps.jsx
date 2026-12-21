@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Card, Stat, Tabs, Table, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT,
@@ -9,6 +9,7 @@ const API = '/t76-water-insure'
 const POLICY_TYPES = ['财产一切险', '公众责任险', '机损险', '工程险']
 
 const STATUS_LABEL = {
+  待生效: '待生效',
   有效在保: '有效在保',
   已脱保: '已脱保',
   已续保归档: '已续保归档',
@@ -23,6 +24,7 @@ const STATUS_LABEL = {
 }
 
 const STATUS_TONE = {
+  待生效: 'blue',
   有效在保: 'green',
   已脱保: 'red',
   已续保归档: 'gray',
@@ -138,6 +140,12 @@ export default function WaterAssetInsureOps() {
     })
     setModal(kind)
   }
+
+  useEffect(() => {
+    if (modal && !form.plantId && plants.length > 0) {
+      setForm(prev => (prev.plantId ? prev : { ...prev, plantId: String(plantId || plants[0].id) }))
+    }
+  }, [modal, form.plantId, plants, plantId])
 
   const scopedPolicies = useMemo(
     () => policies.filter(p => !form.plantId || Number(p.plantId) === Number(form.plantId)),
@@ -383,7 +391,7 @@ export default function WaterAssetInsureOps() {
         >
           <Field label="所属厂站" req>
             <PlantSelect
-              all={false}
+              all="请选择归属厂站"
               plants={plants}
               value={form.plantId}
               onChange={v => setForm(prev => ({ ...prev, plantId: v, policyId: '', claimId: '', oldPolicyId: '' }))}

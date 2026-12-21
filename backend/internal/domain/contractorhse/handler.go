@@ -170,6 +170,8 @@ func fail(c *gin.Context, err error) {
 		code, msg = re.code, re.message
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		code, msg = http.StatusNotFound, "记录不存在"
+	} else if isDuplicateErr(err) {
+		code, msg = http.StatusConflict, "单号或编码已存在，请勿重复提交"
 	}
 	resp.Fail(c, code, msg)
 }
@@ -211,46 +213,46 @@ func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, error) {
 		}
 		q = q.Where("plant_id = ?", uint(n))
 	}
-	if raw := strings.TrimSpace(c.Query("contractorId")); raw != "" {
-		n, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil || n == 0 {
-			return nil, invalid("承包商编号无效")
-		}
-		q = q.Where("contractor_id = ?", uint(n))
-	}
 	return q, nil
 }
 
-func listRows[T any](h *Handler, c *gin.Context, m any, out *[]T) {
+func listRows[T any](h *Handler, c *gin.Context, m any, filterContractor bool) {
 	q, err := h.query(c, m)
+	if err == nil && filterContractor {
+		if raw := strings.TrimSpace(c.Query("contractorId")); raw != "" {
+			n, parseErr := strconv.ParseUint(raw, 10, 32)
+			if parseErr != nil || n == 0 {
+				err = invalid("承包商编号无效")
+			} else {
+				q = q.Where("contractor_id = ?", uint(n))
+			}
+		}
+	}
+	rows := make([]T, 0)
 	if err == nil {
-		err = q.Order("id DESC").Find(out).Error
+		err = q.Order("id DESC").Find(&rows).Error
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	resp.OK(c, gin.H{"list": out})
+	resp.OK(c, gin.H{"list": rows})
 }
 
 func (h *Handler) listContractors(c *gin.Context) {
-	var rows []ContractorProfile
-	listRows(h, c, &ContractorProfile{}, &rows)
+	listRows[ContractorProfile](h, c, &ContractorProfile{}, false)
 }
 
 func (h *Handler) listTrainings(c *gin.Context) {
-	var rows []SafetyTraining
-	listRows(h, c, &SafetyTraining{}, &rows)
+	listRows[SafetyTraining](h, c, &SafetyTraining{}, true)
 }
 
 func (h *Handler) listViolations(c *gin.Context) {
-	var rows []ViolationRecord
-	listRows(h, c, &ViolationRecord{}, &rows)
+	listRows[ViolationRecord](h, c, &ViolationRecord{}, true)
 }
 
 func (h *Handler) listResumes(c *gin.Context) {
-	var rows []ResumeApproval
-	listRows(h, c, &ResumeApproval{}, &rows)
+	listRows[ResumeApproval](h, c, &ResumeApproval{}, true)
 }
 
 func (h *Handler) createContractor(c *gin.Context) {
@@ -375,6 +377,11 @@ func (h *Handler) createResume(c *gin.Context) {
 }
 
 func (h *Handler) approveResume(c *gin.Context) {
+	ids := h.plantIDs(c)
+	if bizScope(c) == nil || len(ids) == 0 {
+		fail(c, forbidden("无权访问该厂站数据"))
+		return
+	}
 	id, err := parseID(c)
 	if err != nil {
 		fail(c, err)
@@ -392,21 +399,13 @@ func (h *Handler) approveResume(c *gin.Context) {
 		fail(c, invalid("无法识别当前审批人"))
 		return
 	}
-	ids := h.plantIDs(c)
-	if len(ids) == 0 {
-		fail(c, forbidden("无权访问该厂站数据"))
-		return
-	}
 	if err = ApproveResume(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, in.Reject, time.Now()); err != nil {
 		fail(c, err)
 		return
 	}
 	var row ResumeApproval
-	q, err := h.query(c, &ResumeApproval{})
-	if err == nil {
-		err = q.First(&row, id).Error
-	}
-	if err != nil {
+	if err = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ResumeApproval{}), "plant_id", ids).
+		First(&row, "id = ?", id).Error; err != nil {
 		fail(c, err)
 		return
 	}
