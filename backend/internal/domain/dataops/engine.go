@@ -43,9 +43,11 @@ func scoreRun(r *QualityCheckRun, p DataPipelineSla) error {
 	s = math.Max(0, math.Min(100, s))
 	r.Score = math.Round(s*100) / 100
 	r.Passed = r.Score >= p.MinScore && r.DupKeyCount == 0
-	if r.ExecutedAt == nil {
-		n := time.Now()
-		r.ExecutedAt = &n
+	now := time.Now()
+	if r.ExecutedAt == nil || r.ExecutedAt.IsZero() {
+		r.ExecutedAt = &now
+	} else if r.ExecutedAt.After(now.Add(time.Minute)) {
+		return invalid("批次执行时间不得晚于当前时间")
 	}
 	return nil
 }
@@ -186,7 +188,7 @@ func approveRelease(tx *gorm.DB, id uint, plantIDs []uint, actor httputil.Actor)
 		return invalid("没有失败批次，无法校验重跑")
 	}
 	var good int64
-	if e := tx.Model(&QualityCheckRun{}).Where("pipeline_id = ? AND plant_id = ? AND passed = ? AND executed_at > ?", p.ID, p.PlantID, true, lastFail.ExecutedAt).Count(&good).Error; e != nil {
+	if e := tx.Model(&QualityCheckRun{}).Where("pipeline_id = ? AND plant_id = ? AND passed = ? AND executed_at > ? AND id > ?", p.ID, p.PlantID, true, lastFail.ExecutedAt, lastFail.ID).Count(&good).Error; e != nil {
 		return e
 	}
 	if good == 0 {

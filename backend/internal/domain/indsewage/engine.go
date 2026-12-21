@@ -41,9 +41,11 @@ func CreateMonitor(db *gorm.DB, r *DischargeMonitor) error {
 	if r.PlantID == 0 || r.EnterpriseID == 0 || !finite(r.CodVal) || r.CodVal < 0 || !finite(r.Nh3nVal) || r.Nh3nVal < 0 || !finite(r.TpVal) || r.TpVal < 0 || !finite(r.FlowM3) || r.FlowM3 < 0 {
 		return invalid("监测值或流量无效")
 	}
-	if r.SampledAt == nil {
-		now := time.Now()
+	now := time.Now()
+	if r.SampledAt == nil || r.SampledAt.IsZero() {
 		r.SampledAt = &now
+	} else if r.SampledAt.After(now.Add(time.Minute)) {
+		return invalid("采样时间不得晚于当前时间")
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var ent IndEnterprise
@@ -161,7 +163,7 @@ func ApproveReopen(db *gorm.DB, id, actorID uint, actorName string) error {
 			return invalid("没有超标监测记录")
 		}
 		var pass DischargeMonitor
-		if e := tx.Where("enterprise_id = ? AND plant_id = ? AND passed = ? AND sampled_at > ?", o.EnterpriseID, o.PlantID, true, last.SampledAt).Order("sampled_at DESC, id DESC").First(&pass).Error; e != nil {
+		if e := tx.Where("enterprise_id = ? AND plant_id = ? AND passed = ? AND sampled_at > ? AND id > ?", o.EnterpriseID, o.PlantID, true, last.SampledAt, last.ID).Order("sampled_at DESC, id DESC").First(&pass).Error; e != nil {
 			return invalid("须有超标后的合格复测记录")
 		}
 		if actorID == 0 || o.ProposerUserID == 0 || actorID == o.ProposerUserID || pass.AnalystUserID == 0 || actorID == pass.AnalystUserID || strings.EqualFold(actorName, strings.TrimSpace(o.Proposer)) || strings.EqualFold(actorName, strings.TrimSpace(pass.Analyst)) {

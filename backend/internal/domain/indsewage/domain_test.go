@@ -1,13 +1,21 @@
 package indsewage
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"swplatform/internal/model"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	mw "swplatform/internal/middleware"
+	"swplatform/internal/model"
 )
 
 func testDB(t *testing.T) *gorm.DB {
@@ -142,5 +150,73 @@ func TestConcurrentMonitorRaceAndDemoIdempotence(t *testing.T) {
 		if err := db.Model(check.model).Where("plant_id = ? AND "+check.column+" = ?", p.ID, check.value).Count(&n).Error; err != nil || n != 1 {
 			t.Fatalf("demo table %T not seeded idempotently: count=%d err=%v", check.model, n, err)
 		}
+	}
+}
+
+func TestCreateMonitorIgnoresForgedFutureTimestamp(t *testing.T) {
+	db := testDB(t)
+	e := enterprise(t, db)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h := &Handler{DB: db}
+	r.POST("/monitors", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 55, Role: "operator", PlantIDs: []uint{1}})
+		h.createMonitor(c)
+	})
+	future := time.Now().Add(24 * time.Hour)
+	body, _ := json.Marshal(gin.H{
+		"plantId":      1,
+		"enterpriseId": e.ID,
+		"monitorNo":    "MON-FUTURE",
+		"codVal":       40,
+		"nh3nVal":      2,
+		"tpVal":        0.5,
+		"flowM3":       10,
+		"sampledAt":    future,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/monitors", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var got DischargeMonitor
+	if err := db.Where("monitor_no = ?", "MON-FUTURE").First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.SampledAt == nil || got.SampledAt.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("HTTP createMonitor must overwrite future sampledAt, got %v", got.SampledAt)
+	}
+	engFuture := time.Now().Add(2 * time.Hour)
+	err := CreateMonitor(db, &DischargeMonitor{PlantID: 1, EnterpriseID: e.ID, CodVal: 40, FlowM3: 10, SampledAt: &engFuture})
+	var re ruleError
+	if !errors.As(err, &re) {
+		t.Fatalf("engine must reject future sampledAt with ruleError, got %v", err)
+	}
+	// 超标前预建且时间晚于超标记录的合格样本不得绕过复排门禁。
+	preAt := time.Now().Add(10 * time.Minute)
+	prePass := DischargeMonitor{PlantID: 1, EnterpriseID: e.ID, MonitorNo: "MON-PRE", CodVal: 30, Passed: true, Analyst: "复测员", AnalystUserID: 55, SampledAt: &preAt}
+	if err := db.Create(&prePass).Error; err != nil {
+		t.Fatal(err)
+	}
+	failAt := time.Now()
+	bad := DischargeMonitor{PlantID: 1, EnterpriseID: e.ID, MonitorNo: "MON-BAD", CodVal: 220, FlowM3: 10, Analyst: "分析员", AnalystUserID: 11, SampledAt: &failAt}
+	if err := CreateMonitor(db, &bad); err != nil {
+		t.Fatal(err)
+	}
+	var bill SurchargeBill
+	if err := db.Where("monitor_id = ?", bad.ID).First(&bill).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := SettleBill(db, bill.ID, 44, "财务"); err != nil {
+		t.Fatal(err)
+	}
+	order := ValveControlOrder{PlantID: 1, EnterpriseID: e.ID, Reason: "验证复测顺序"}
+	if err := ProposeReopen(db, &order, 22, "申请人"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveReopen(db, order.ID, 33, "审批人"); err == nil {
+		t.Fatal("pre-existing passing sample must not satisfy post-exceed retest gate")
 	}
 }

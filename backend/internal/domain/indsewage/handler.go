@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -40,6 +41,9 @@ func scopePlantIDs(db *gorm.DB, role string, ids []uint) []uint {
 }
 func (h *Handler) ids(c *gin.Context) []uint {
 	sc := mw.Get(c)
+	if sc == nil {
+		return nil
+	}
 	return scopePlantIDs(h.DB.WithContext(c.Request.Context()), sc.Role, sc.PlantIDs)
 }
 func fail(c *gin.Context, e error) {
@@ -137,6 +141,8 @@ func (h *Handler) createMonitor(c *gin.Context) {
 		return
 	}
 	a := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	now := time.Now()
+	r.SampledAt = &now
 	r.Analyst = a.Name
 	r.AnalystUserID = a.UserID
 	if e := CreateMonitor(h.DB.WithContext(c.Request.Context()), &r); e != nil {

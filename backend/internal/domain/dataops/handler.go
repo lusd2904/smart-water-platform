@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -42,6 +43,9 @@ func scopePlantIDs(db *gorm.DB, role string, ids []uint) []uint {
 }
 func (h *Handler) ids(c *gin.Context) []uint {
 	s := mw.Get(c)
+	if s == nil {
+		return nil
+	}
 	return scopePlantIDs(h.DB.WithContext(c.Request.Context()), s.Role, s.PlantIDs)
 }
 func (h *Handler) list(c *gin.Context, m any, out any) {
@@ -124,6 +128,8 @@ func (h *Handler) createRun(c *gin.Context) {
 	if !bind(c, &v) || !h.allowed(c, v.PlantID) {
 		return
 	}
+	now := time.Now()
+	v.ExecutedAt = &now
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	e := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error { return createRun(tx, &v) })

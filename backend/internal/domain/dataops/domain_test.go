@@ -200,3 +200,72 @@ func TestCreatePipelineRejectsCrossPlantAndEmptyScope(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateRunIgnoresForgedFutureExecutedAt(t *testing.T) {
+	db, pid := testDB(t)
+	p := DataPipelineSla{PlantID: pid, PipelineCode: "DWS-FUTURE", PipelineName: "未来时间防护", Layer: "DWS", SlaMinutes: 30, MinScore: 90, Status: "运行正常"}
+	if err := createPipeline(db, &p); err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	h := &Handler{DB: db}
+	r.POST("/runs", func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{Role: "operator", PlantIDs: []uint{pid}})
+		h.createRun(c)
+	})
+	future := time.Now().Add(24 * time.Hour)
+	body, _ := json.Marshal(gin.H{
+		"plantId":     pid,
+		"pipelineId":  p.ID,
+		"runNo":       "RUN-FUTURE-OK",
+		"nullRatePct": 0,
+		"dupKeyCount": 0,
+		"onTimePct":   100,
+		"executedAt":  future,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var preGood QualityCheckRun
+	if err := db.Where("run_no = ?", "RUN-FUTURE-OK").First(&preGood).Error; err != nil {
+		t.Fatal(err)
+	}
+	if preGood.ExecutedAt == nil || preGood.ExecutedAt.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("HTTP createRun must overwrite future executedAt, got %v", preGood.ExecutedAt)
+	}
+	// 引擎层纵深防御：直接传入未来 2 小时时间应被拒绝。
+	engFuture := time.Now().Add(2 * time.Hour)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return createRun(tx, &QualityCheckRun{PlantID: pid, PipelineID: p.ID, RunNo: "RUN-ENG-FUTURE", OnTimePct: 100, ExecutedAt: &engFuture})
+	}); err == nil {
+		t.Fatal("engine must reject future executedAt")
+	}
+	// 失败前预建且人为设为未来时间的合格记录不得绕过失败后的重跑门禁。
+	oldGood := time.Now().Add(10 * time.Minute)
+	prePass := QualityCheckRun{PlantID: pid, PipelineID: p.ID, RunNo: "RUN-PRE-FAIL", Passed: true, Score: 100, ExecutedAt: &oldGood}
+	if err := db.Create(&prePass).Error; err != nil {
+		t.Fatal(err)
+	}
+	failAt := time.Now()
+	badRun := QualityCheckRun{PlantID: pid, PipelineID: p.ID, RunNo: "RUN-FAIL-NOW", NullRatePct: 20, OnTimePct: 80, ExecutedAt: &failAt}
+	if err := db.Transaction(func(tx *gorm.DB) error { return createRun(tx, &badRun) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&QualityIncident{}).Where("pipeline_id = ?", p.ID).Update("status", "已闭环").Error; err != nil {
+		t.Fatal(err)
+	}
+	rel := PipelineRelease{PlantID: pid, PipelineID: p.ID, ReleaseNo: "REL-PRE", Reason: "验证重跑顺序", Applicant: "甲", ApplicantUserID: 11, Status: "待审批"}
+	if err := db.Create(&rel).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return approveRelease(tx, rel.ID, []uint{pid}, httputil.Actor{UserID: 22, Name: "乙"})
+	}); err == nil {
+		t.Fatal("pre-existing passing run must not satisfy post-failure rerun gate")
+	}
+}
