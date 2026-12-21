@@ -20,6 +20,7 @@ export default function PipelineConstructOps() {
       const payload = { ...form }
       ;['designPressureMPa', 'testPressureMPa', 'drop10MinMPa', 'allowedLeakM3', 'measuredLeakM3'].forEach(key => { if (payload[key] === '') delete payload[key]; else payload[key] = Number(payload[key]) })
       ;['plantId', 'excavationId', 'testId'].forEach(key => { if (payload[key] === '') delete payload[key]; else payload[key] = Number(payload[key]) })
+      ;['startDate', 'endDate'].forEach(key => { if (payload[key]) payload[key] = new Date(String(payload[key]).slice(0, 10) + 'T00:00:00Z').toISOString() })
       if (modal === 'excavation') await biz.post('/t64-pipeline-ops/excavations', payload)
       if (modal === 'pressure') await biz.post('/t64-pipeline-ops/pressure-tests', payload)
       if (modal === 'watertight') await biz.post('/t64-pipeline-ops/watertight-tests', payload)

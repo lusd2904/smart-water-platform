@@ -33,6 +33,7 @@ import (
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
+	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
@@ -171,6 +172,7 @@ func main() {
 		{"limsqc", limsqc.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
+		{"pipelineops", pipelineops.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
@@ -345,6 +347,7 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T63抢修泵车调度硬锁车与油耗里程审计", smartfleet.PolishDemoData},
 		{"T63PMZ压力管理FAVAD节水与MNF漏点闭环", waterloss.PolishDemoData},
 		{"T63SCADA四遥操作票防误联锁与强解审批", scadactrl.PolishDemoData},
+		{"T64管网开挖占道打压闭水与GIS移交", pipelineops.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

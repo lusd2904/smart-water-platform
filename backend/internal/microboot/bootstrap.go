@@ -29,6 +29,7 @@ import (
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
+	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
@@ -188,7 +189,7 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceHSEEnv:
 		ensure = []func(*gorm.DB) error{sitehse.EnsureSchema, emergencycmd.EnsureSchema}
 	case micro.ServiceFinanceProj:
-		ensure = []func(*gorm.DB) error{groupgov.EnsureSchema}
+		ensure = []func(*gorm.DB) error{groupgov.EnsureSchema, pipelineops.EnsureSchema}
 	case micro.ServiceDataPlatform:
 		ensure = []func(*gorm.DB) error{openplatform.EnsureSchema}
 	case micro.ServiceAIPublic:
@@ -224,7 +225,7 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceHSEEnv:
 		polish = []func(*gorm.DB) error{sitehse.PolishDemoData, emergencycmd.PolishDemoData}
 	case micro.ServiceFinanceProj:
-		polish = []func(*gorm.DB) error{groupgov.PolishDemoData}
+		polish = []func(*gorm.DB) error{groupgov.PolishDemoData, pipelineops.PolishDemoData}
 	case micro.ServiceDataPlatform:
 		polish = []func(*gorm.DB) error{openplatform.PolishDemoData}
 	case micro.ServiceAIPublic:
