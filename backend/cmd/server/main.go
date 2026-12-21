@@ -28,6 +28,7 @@ import (
 	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
+	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/sitehse"
@@ -160,6 +161,7 @@ func main() {
 		{"hrtalent", hrtalent.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
+		{"limsqc", limsqc.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
@@ -327,6 +329,7 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T62框架协议防超采涉水批件与管材召回处置", pipeasset.PolishDemoData},
 		{"T62能源管理错峰抽水最大需量与VPP", energymgt.PolishDemoData},
 		{"T62特种持证门禁防疲劳排班与计件津贴", hrtalent.PolishDemoData},
+		{"T62实验室CMA仪器锁标准曲线与质控三联", limsqc.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

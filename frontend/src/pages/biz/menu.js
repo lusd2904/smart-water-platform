@@ -48,6 +48,7 @@ export const BIZ_MENUS = [
       s('board', '工单看板'), s('messages', '消息中心')] },
   { code: 'report', name: '运行填报与合规', icon: 'clipboard', pic: 'flask', section: 'daily', desc: '化验录入、专业LIMS、电子交接班、排污许可与执行报告、三部委勾稽上报与碳资产ESG',
     subs: [s('lab', '化验录入'), s('lims', '专业 LIMS 实验室', { page: lazy(() => import('./LimsLab')) }),
+      s('lims-cma', 'CMA 仪器锁与计量质控', { page: lazy(() => import('./LimsQcCmaOps')) }),
       s('handover', '生产电子交接班', { page: lazy(() => import('./ShiftHandover')) }),
       s('env-permit', '排污许可与执行报告', { page: lazy(() => import('./EnvPermitOps')) }),
       s('gov-esg', '三部委勾稽上报与碳资产ESG', { page: lazy(() => import('./GovReportEsgOps')) }),

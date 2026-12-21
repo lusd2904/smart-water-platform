@@ -24,6 +24,7 @@ import (
 	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
+	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/sitehse"
@@ -172,7 +173,7 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceCIS:
 		ensure = []func(*gorm.DB) error{cisfin.EnsureSchema}
 	case micro.ServiceWWTP:
-		ensure = nil
+		ensure = []func(*gorm.DB) error{limsqc.EnsureSchema}
 	case micro.ServiceDrainage:
 		ensure = []func(*gorm.DB) error{draincarbon.EnsureSchema, drainmpc.EnsureSchema, pipeasset.EnsureSchema}
 	case micro.ServiceHydro:
@@ -208,7 +209,7 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	case micro.ServiceCIS:
 		polish = []func(*gorm.DB) error{cisfin.PolishDemoData}
 	case micro.ServiceWWTP:
-		polish = nil
+		polish = []func(*gorm.DB) error{limsqc.PolishDemoData}
 	case micro.ServiceDrainage:
 		polish = []func(*gorm.DB) error{draincarbon.PolishDemoData, drainmpc.PolishDemoData, pipeasset.PolishDemoData}
 	case micro.ServiceHydro:

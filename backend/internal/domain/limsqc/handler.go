@@ -201,6 +201,7 @@ func saveCurve(db *gorm.DB) gin.HandlerFunc {
 		in.Intercept = intercept
 		in.R2 = r2
 		in.Active = false
+		in.ActivatedAt = nil
 		in.Status = "待激活"
 		if e = db.Save(&in).Error; e != nil {
 			resp.Fail(c, 500, "保存标准曲线失败")
@@ -284,6 +285,8 @@ func saveBatch(db *gorm.DB) gin.HandlerFunc {
 		} else {
 			in.ID = 0
 			in.Status = "待签发"
+			in.CMAReportNo = ""
+			in.SignedAt = nil
 			if !allowed(c, in.PlantID) {
 				resp.Fail(c, 403, "无权写入该厂站数据")
 				return
@@ -336,6 +339,10 @@ func signBatch(db *gorm.DB) gin.HandlerFunc {
 		var row AnalysisBatch
 		if e := httputil.ApplyPlantScope(db, "plant_id", scopeIDs(c)).First(&row, id).Error; e != nil {
 			resp.Fail(c, 404, "分析批次不存在")
+			return
+		}
+		if row.Status == "已签发" {
+			resp.Fail(c, 400, "CMA报告已签发，禁止重复签发")
 			return
 		}
 		var inst Instrument
