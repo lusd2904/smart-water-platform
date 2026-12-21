@@ -83,7 +83,8 @@ export const BIZ_MENUS = [
       s('cctv', '一管一档与 CCTV 修复', { page: lazy(() => import('./DrainageCctvOps')) }),
       s('permit', '排水许可执法与排口整治', { page: lazy(() => import('./DrainagePermitOps')) }),
       s('pipe-gis', '管网 GIS 画像与 CSV 质检', { page: lazy(() => import('./PipeGisQuality')) }),
-      s('gas-cso', '井下气体联锁与CSO初雨调蓄', { page: lazy(() => import('./DrainGasMpcOps')) })] },
+      s('gas-cso', '井下气体联锁与CSO初雨调蓄', { page: lazy(() => import('./DrainGasMpcOps')) }),
+      s('sponge-carbon', '海绵LID、指纹溯源与零碳MRV', { page: lazy(() => import('./DrainSpongeZeroCarbonOps')) })] },
   // ---------------- 水利与农村（T48）
   { code: 'hydro', name: '水利四预与资源', icon: 'wave', pic: 'hydro', section: 'hydro_rural', desc: '水库矩阵、防洪调度令、山洪叫应、大坝安全监测联控、取水权生态基流与河湖长闸泵维养',
     subs: [s('matrix', '水库矩阵与安全鉴定', { page: lazy(() => import('./HydroMatrixOps')) }),

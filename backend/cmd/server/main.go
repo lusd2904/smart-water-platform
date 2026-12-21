@@ -18,6 +18,7 @@ import (
 	"swplatform/internal/config"
 	"swplatform/internal/db"
 	"swplatform/internal/domain/cisfin"
+	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
 	"swplatform/internal/domain/groupgov"
@@ -143,6 +144,7 @@ func main() {
 		fn   func(*gorm.DB) error
 	}{
 		{"cisfin", cisfin.EnsureSchema},
+		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
@@ -306,6 +308,7 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T61供水原水余氯爆管DMA与二供移交", supplydeep.PolishDemoData},
 		{"T61EAM状态检修VMI寄售电子招采与LCC", eampro.PolishDemoData},
 		{"T61危大工程位移扬尘与安全标准化一级", sitehse.PolishDemoData},
+		{"T61海绵LID污染指纹溯源与零碳MRV", draincarbon.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
