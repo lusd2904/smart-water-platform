@@ -34,7 +34,7 @@ func PolishDemoData(db *gorm.DB) error {
 	}
 	for _, seed := range catalogs {
 		var row SpareCatalog
-		if err := db.Where("plant_id = ? AND part_code = ?", seed.PlantID, seed.PartCode).Attrs(seed).FirstOrCreate(&row).Error; err != nil {
+		if err := db.Unscoped().Where("plant_id = ? AND part_code = ?", seed.PlantID, seed.PartCode).Attrs(seed).FirstOrCreate(&row).Error; err != nil {
 			return err
 		}
 	}
@@ -47,19 +47,19 @@ func PolishDemoData(db *gorm.DB) error {
 		return err
 	}
 	var issue StockIssueOrder
-	if err := db.Where("plant_id = ? AND order_no = ?", p, "领用-鼓风机-024").Attrs(StockIssueOrder{
+	if err := db.Unscoped().Where("plant_id = ? AND order_no = ?", p, "领用-鼓风机-024").Attrs(StockIssueOrder{
 		Base: model.Base{CreatedAt: now.Add(-24 * time.Hour), UpdatedAt: now.Add(-24 * time.Hour)}, PlantID: p, CatalogID: critical.ID, OrderNo: "领用-鼓风机-024", WorkOrderNo: "检修-鼓风机-024", IssueQty: 1, RequireOldReturn: true, Applicant: "机修班李强", ApplicantUserID: 0, Approver: "设备主管周宁", ApproverUserID: 0, Status: "已核销", ApprovedAt: ptrTime(now.Add(-20 * time.Hour)),
 	}).FirstOrCreate(&issue).Error; err != nil {
 		return err
 	}
 	var ret OldPartReturn
-	if err := db.Where("plant_id = ? AND return_no = ?", p, "还旧-鼓风机-024").Attrs(OldPartReturn{
+	if err := db.Unscoped().Where("plant_id = ? AND return_no = ?", p, "还旧-鼓风机-024").Attrs(OldPartReturn{
 		Base: model.Base{CreatedAt: now.Add(-18 * time.Hour), UpdatedAt: now.Add(-18 * time.Hour)}, PlantID: p, IssueID: issue.ID, ReturnNo: "还旧-鼓风机-024", OldSerialNo: "AX-OLD-24024", ScrapDisposal: "返修", Receiver: "仓管员宋洁", ReturnedAt: ptrTime(now.Add(-18 * time.Hour)),
 	}).FirstOrCreate(&ret).Error; err != nil {
 		return err
 	}
 	var replenish ReplenishReq
-	if err := db.Where("plant_id = ? AND req_no = ?", p, "补货-液位计-003").Attrs(ReplenishReq{
+	if err := db.Unscoped().Where("plant_id = ? AND req_no = ?", p, "补货-液位计-003").Attrs(ReplenishReq{
 		Base: model.Base{CreatedAt: now.Add(-12 * time.Hour), UpdatedAt: now.Add(-12 * time.Hour)}, PlantID: p, CatalogID: common.ID, ReqNo: "补货-液位计-003", RequestQty: 3, EstAmountYuan: 135, Proposer: "物资专员何敏", Status: "待审批",
 	}).FirstOrCreate(&replenish).Error; err != nil {
 		return err

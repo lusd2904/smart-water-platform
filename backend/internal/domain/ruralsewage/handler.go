@@ -11,6 +11,7 @@ import (
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
+	"time"
 )
 
 type Handler struct{ DB *gorm.DB }
@@ -166,6 +167,8 @@ func (h *Handler) createInspect(c *gin.Context) {
 		return
 	}
 	r.ID = 0
+	now := time.Now()
+	r.InspectedAt = &now
 	r.InspectorUserID, r.Inspector = h.actor(c)
 	if r.Inspector == "" {
 		fail(c, invalid("无法识别当前巡检人"))

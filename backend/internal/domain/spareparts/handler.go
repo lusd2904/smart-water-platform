@@ -49,6 +49,9 @@ func (h Handler) scopePlantIDs(c *gin.Context) []uint {
 		return nil
 	}
 	sc := mw.Get(c)
+	if sc == nil {
+		return nil
+	}
 	if strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil && h.DB != nil && h.DB.Migrator().HasTable(&model.Plant{}) {
 		var ids []uint
 		if err := h.DB.Model(&model.Plant{}).Select("id").Order("id").Find(&ids).Error; err != nil {

@@ -47,10 +47,10 @@ func CreateOrder(db *gorm.DB, row *VerifyOrder, ids []uint) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var m TradeMeter
-		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&TradeMeter{}), "plant_id", ids).Where("id = ? AND plant_id = ? AND status = ?", row.MeterID, row.PlantID, "正常计费").First(&m).Error; e != nil {
+		if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&TradeMeter{}), "plant_id", ids).Where("id = ? AND plant_id = ? AND status IN ?", row.MeterID, row.PlantID, []string{"正常计费", "超期预警"}).First(&m).Error; e != nil {
 			return e
 		}
-		res := httputil.ApplyPlantScope(tx.Model(&TradeMeter{}), "plant_id", ids).Where("id = ? AND status = ?", m.ID, "正常计费").Update("status", "拆检中")
+		res := httputil.ApplyPlantScope(tx.Model(&TradeMeter{}), "plant_id", ids).Where("id = ? AND status IN ?", m.ID, []string{"正常计费", "超期预警"}).Update("status", "拆检中")
 		if res.Error != nil {
 			return res.Error
 		}
@@ -84,9 +84,11 @@ func CreateCert(db *gorm.DB, row *VerifyCert, ids []uint) error {
 		row.ID = 0
 		row.MeterID = m.ID
 		row.Passed = math.Abs(row.ErrorPct) <= 2.0
-		if row.VerifiedAt == nil {
-			now := time.Now()
+		now := time.Now()
+		if row.VerifiedAt == nil || row.VerifiedAt.IsZero() {
 			row.VerifiedAt = &now
+		} else if row.VerifiedAt.After(now.Add(time.Minute)) {
+			return ErrDenied
 		}
 		if e := tx.Create(row).Error; e != nil {
 			return e

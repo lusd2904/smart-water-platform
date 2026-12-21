@@ -31,9 +31,11 @@ func createInspect(db *gorm.DB, row *SiteInspectLog) error {
 		return invalid("出水检测数值无效")
 	}
 	row.Passed = row.PowerOnline && row.EffluentCod <= 60 && row.EffluentNh3n <= 15
-	if row.InspectedAt == nil {
-		now := time.Now()
+	now := time.Now()
+	if row.InspectedAt == nil || row.InspectedAt.IsZero() {
 		row.InspectedAt = &now
+	} else if row.InspectedAt.After(now.Add(time.Minute)) {
+		return invalid("巡检时间不得晚于当前时间")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()

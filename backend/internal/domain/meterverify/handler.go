@@ -18,6 +18,9 @@ type Handler struct{ DB *gorm.DB }
 
 func (h *Handler) scopePlantIDs(c *gin.Context) []uint {
 	sc := mw.Get(c)
+	if sc == nil {
+		return nil
+	}
 	if sc.PlantIDs != nil {
 		return sc.PlantIDs
 	}
@@ -131,6 +134,8 @@ func (h *Handler) createCert(c *gin.Context) {
 		return
 	}
 	a := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	now := time.Now()
+	v.VerifiedAt = &now
 	v.Tester = a.Name
 	if strings.TrimSpace(v.Tester) == "" {
 		v.Tester = a.Username

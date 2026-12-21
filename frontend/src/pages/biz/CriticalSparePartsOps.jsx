@@ -67,9 +67,9 @@ export default function CriticalSparePartsOps() {
   const save = async () => {
     const data = payload(form)
     if (!data.plantId && !modal.row) { toast.err('请选择归属厂站'); return }
-    if (modal.kind === 'issues' && !data.catalogId) { toast.err('请选择备件'); return }
-    if (modal.kind === 'returns' && !data.issueId) { toast.err('请选择待还旧领用单'); return }
-    if (modal.kind === 'replenish' && !data.catalogId) { toast.err('请选择备件'); return }
+    if (!modal.action && modal.kind === 'issues' && !data.catalogId) { toast.err('请选择备件'); return }
+    if (!modal.action && modal.kind === 'returns' && !data.issueId) { toast.err('请选择待还旧领用单'); return }
+    if (!modal.action && modal.kind === 'replenish' && !data.catalogId) { toast.err('请选择备件'); return }
     const ok = await run(async () => {
       const path = modal.action === 'approve' ? ROOT + '/' + modal.kind + '/' + modal.row.id + '/approve' : ROOT + '/' + modal.kind
       await (modal.action === 'approve' ? biz.put(path, data) : biz.post(path, data))

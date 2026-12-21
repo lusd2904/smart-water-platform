@@ -15,13 +15,13 @@ export default function RuralSewageStationOps() {
   const loaded = useLoad(() => biz.get(base + paths[tab], plantId ? { plantId } : {}), [tab, plantId])
   const sites = useLoad(() => biz.get(base + '/sites', plantId ? { plantId } : {}), [plantId])
   const rows = loaded.data?.list || []
-  const siteOptions = (sites.data?.list || []).filter(s => !plantId || String(s.plantId) === plantId).map(s => ({ v: String(s.id), n: s.siteCode + ' · ' + s.villageName }))
+  const siteOptions = (sites.data?.list || []).filter(s => !form.plantId || String(s.plantId) === String(form.plantId)).map(s => ({ v: String(s.id), n: s.siteCode + ' · ' + s.villageName }))
   const open = kind => { setForm({ ...empty, plantId: plantId || (plants[0] ? String(plants[0].id) : '') }); setModal(kind) }
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const submit = async () => {
     const body = { ...form, plantId: Number(form.plantId), siteId: Number(form.siteId), designM3Day: Number(form.designM3Day || 0), monthlyFeeYuan: Number(form.monthlyFeeYuan || 0), effluentCod: Number(form.effluentCod || 0), effluentNh3n: Number(form.effluentNh3n || 0) }
     const ok = await run(() => biz.post(base + paths[modal], body), '保存成功')
-    if (ok) { setModal(''); loaded.reload() }
+    if (ok) { setModal(''); loaded.reload(); sites.reload() }
   }
   const action = async (row, type) => { const ok = await run(() => biz.put(base + '/' + type + '/' + row.id + '/' + (type === 'deductions' ? 'settle' : 'approve'), {}), type === 'deductions' ? '扣款已结算' : '站点已复运'); if (ok) loaded.reload() }
   const columns = useMemo(() => {

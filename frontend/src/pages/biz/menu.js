@@ -79,7 +79,8 @@ export const BIZ_MENUS = [
       s('einvoice-clearing', '数电票、银企清分与调价听证', { page: lazy(() => import('./CisEinvoiceClearingOps')) }),
       s('key-customer', '大客户定额加价与节水授牌', { page: lazy(() => import('./KeyCustomerWaterOps')) }),
       s('smart-meter', '远传水表生命周期与换表', { page: lazy(() => import('./SmartMeterLifecycleOps')) }),
-      s('water-tariff', '水价成本监审、听证与补贴', { page: lazy(() => import('./WaterTariffCostOps')) })] },
+      s('water-tariff', '水价成本监审、听证与补贴', { page: lazy(() => import('./WaterTariffCostOps')) }),
+      s('meter-verify', '大口径水表强检与退补水费', { page: lazy(() => import('./TradeMeterVerifyOps')) })] },
   // ---------------- 排水与污水（T48）
   { code: 'wwtp', name: '污水运营与再生水', icon: 'factory', pic: 'plant', section: 'drain_wwtp', desc: '污水月度生产计划、工艺变更、HJ 355 校准、工业纳管加价、膜系统 CIP、污泥资源化与再生水',
     subs: [s('process-plan', '生产计划、工艺变更与 HJ 355', { page: lazy(() => import('./WwtpProcessPlanOps')) }),
@@ -120,6 +121,7 @@ export const BIZ_MENUS = [
     subs: [s('ops', '一站一档、水费收缴与季节启停', { page: lazy(() => import('./RuralWaterOps')) }),
       s('county-manage', '县域网格管护与维修基金', { page: lazy(() => import('./RuralCountyManageOps')) }),
       s('rural-wq', '农村水厂消毒监管与复供', { page: lazy(() => import('./RuralWaterQualityOps')) }),
+      s('rural-sewage', '农村农污巡检与托管扣款', { page: lazy(() => import('./RuralSewageStationOps')) }),
       s('rural', '农污抽检登记', { from: '排水 › 农污（抽检登记）' }),
       s('fault', '农污故障登记', { from: '排水 › 农污（故障登记）' })] },
   // ---------------- 资产安全与经营
@@ -129,6 +131,7 @@ export const BIZ_MENUS = [
       s('cbm-lcc', 'CBM状态检修与ISO 55000全寿命', { page: lazy(() => import('./EamCbmIsoLifecycleOps')) }),
       s('smart-fleet', '抢修泵车调度与油耗审计', { page: lazy(() => import('./FleetPumpTruckOps')) }),
       s('pump-health', '泵组风机健康与PdM检修', { page: lazy(() => import('./PumpHealthPdmOps')) }), s('spares', '备品备件'),
+      s('spare-parts', '关键机电备件与以旧换新', { page: lazy(() => import('./CriticalSparePartsOps')) }),
       s('inspect', '巡检计划'), s('maint', '维保计划与报修', { page: lazy(() => import('./MaintPlanPanel')) }), s('bom', '设备 BOM')] },
   { code: 'safety', name: '安全应急', icon: 'shield', pic: 'shield', section: 'asset_biz', desc: '隐患排查治理、LEC四色双重预防、八大作业票、电气两票与应急演练、培训消防围栏SOS、危化品与防汛',
     subs: [s('hazards', '隐患排查治理'),
@@ -181,7 +184,8 @@ export const BIZ_MENUS = [
       s('group-audit', '三重一大、内审整改与阳光招采', { page: lazy(() => import('./GroupAuditLegalOps')) }),
       s('energy-vpp', '能源管理与虚拟电厂VPP', { page: lazy(() => import('./EnergyVppIsoOps')) }),
       s('esg-carbon', 'ISO 14064 碳盘查与年报审签', { page: lazy(() => import('./EsgCarbonAuditOps')) }),
-      s('cap-finance', '专项债与公募 REITs 资金门禁', { page: lazy(() => import('./GroupCapitalReitsOps')) })] },
+      s('cap-finance', '专项债与公募 REITs 资金门禁', { page: lazy(() => import('./GroupCapitalReitsOps')) }),
+      s('contract-law', '集团涉水合同法务与用印', { page: lazy(() => import('./GroupContractLawOps')) })] },
   // ---------------- 数字中台
   { code: 'data', name: '数据治理', icon: 'db', pic: 'db', section: 'platform', desc: '数据集成、资产血缘影响、质量调度与月报锁、指标版本、共享运维',
     subs: [s('integration', '数据集成'), s('asset', '数据资产'),

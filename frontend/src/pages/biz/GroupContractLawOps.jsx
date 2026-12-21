@@ -10,7 +10,7 @@ export default function GroupContractLawOps() {
   const params = plantId ? { plantId: Number(plantId) } : {}
   const drafts = useLoad(() => biz.get(base + '/drafts', params), [plantId]); const reviews = useLoad(() => biz.get(base + '/reviews', params), [plantId]); const seals = useLoad(() => biz.get(base + '/seals', params), [plantId]); const breaches = useLoad(() => biz.get(base + '/breaches', params), [plantId])
   const refresh = () => { drafts.reload(); reviews.reload(); seals.reload(); breaches.reload() }
-  const contracts = drafts.data?.list || []; const options = useMemo(() => contracts.map(x => ({ v: String(x.id), n: x.contractNo + ' · ' + x.contractName + '（' + x.status + '）' })), [contracts])
+  const contracts = drafts.data?.list || []; const options = useMemo(() => contracts.filter(x => !form.plantId || Number(x.plantId) === Number(form.plantId)).map(x => ({ v: String(x.id), n: x.contractNo + ' · ' + x.contractName + '（' + x.status + '）' })), [contracts, form.plantId])
   const open = type => { setForm({ ...empty, plantId: plantId ? Number(plantId) : (plants[0]?.id || '') }); setModal(type) }
   const patchForm = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const onPlant = v => { setPlantId(v); setForm(f => ({ ...f, plantId: v ? Number(v) : '', contractId: '' })) }
@@ -31,7 +31,7 @@ export default function GroupContractLawOps() {
     {modal && <Modal title={'新建' + (tabs.find(x => x.add === modal)?.title || '')} onClose={() => setModal('')} footer={<><Btn onClick={() => setModal('')}>取消</Btn><Btn kind="pri" loading={busy} onClick={submit}>提交</Btn></>}>
       <Field label="厂站" req><PlantSelect plants={plants} value={String(form.plantId || '')} onChange={onPlant} /></Field>
       {modal === 'draft' && <><Field label="合同编号" req><Input value={form.contractNo} onChange={v => patchForm('contractNo', v)} /></Field><Field label="合同名称" req><Input value={form.contractName} onChange={v => patchForm('contractName', v)} /></Field><Field label="合同类别"><Select value={form.category} onChange={v => patchForm('category', v)} options={categories.map(value => ({ v: value, n: value }))} /></Field><Field label="合同相对方" req><Input value={form.counterparty} onChange={v => patchForm('counterparty', v)} /></Field><Field label="金额（万元）" req><Input type="number" value={form.amountWan} onChange={v => patchForm('amountWan', v)} /></Field></>}
-      {modal !== 'draft' && <Field label="合同" req><Select value={String(form.contractId || '')} onChange={v => patchForm('contractId', Number(v))} options={options} /></Field>}
+      {modal !== 'draft' && <Field label="合同" req><Select all="请选择合同" value={String(form.contractId || '')} onChange={v => patchForm('contractId', Number(v))} options={options} /></Field>}
       {modal === 'review' && <><Field label="风险等级"><Select value={form.riskLevel} onChange={v => patchForm('riskLevel', v)} options={riskLevels.map(value => ({ v: value, n: value }))} /></Field><Field label="审查意见" req><Input value={form.findings} onChange={v => patchForm('findings', v)} /></Field></>}
       {modal === 'seal' && <Field label="印章类型"><Select value={form.sealType} onChange={v => patchForm('sealType', v)} options={['公章', '合同专用章'].map(value => ({ v: value, n: value }))} /></Field>}
       {modal === 'breach' && <><Field label="违约事项" req><Input value={form.breachDesc} onChange={v => patchForm('breachDesc', v)} /></Field><Field label="违约金额（万元）" req><Input type="number" value={form.penaltyWan} onChange={v => patchForm('penaltyWan', v)} /></Field></>}
