@@ -48,6 +48,8 @@ import (
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/indsewage"
+	"swplatform/internal/domain/iotfirmware"
+	"swplatform/internal/domain/labwaste"
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/meterverify"
 	"swplatform/internal/domain/occhealth"
@@ -70,12 +72,14 @@ import (
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/seawaterdesal"
 	"swplatform/internal/domain/secwater"
+	"swplatform/internal/domain/shiftdispatch"
 	"swplatform/internal/domain/sitehse"
 	"swplatform/internal/domain/smartfleet"
 	"swplatform/internal/domain/smartmeter"
 	"swplatform/internal/domain/smartvalve"
 	"swplatform/internal/domain/spareparts"
 	"swplatform/internal/domain/stormsponge"
+	"swplatform/internal/domain/supplierperf"
 	"swplatform/internal/domain/supplydeep"
 	"swplatform/internal/domain/supplymodel"
 	"swplatform/internal/domain/waterinstall"
@@ -231,6 +235,8 @@ func main() {
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"indsewage", indsewage.EnsureSchema},
+		{"iotfirmware", iotfirmware.EnsureSchema},
+		{"labwaste", labwaste.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
 		{"meterverify", meterverify.EnsureSchema},
 		{"occhealth", occhealth.EnsureSchema},
@@ -253,6 +259,7 @@ func main() {
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"seawaterdesal", seawaterdesal.EnsureSchema},
 		{"secwater", secwater.EnsureSchema},
+		{"shiftdispatch", shiftdispatch.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
 		{"smartfleet", smartfleet.EnsureSchema},
 		{"smartmeter", smartmeter.EnsureSchema},
@@ -260,6 +267,7 @@ func main() {
 		{"spareparts", spareparts.EnsureSchema},
 		{"stormsponge", stormsponge.EnsureSchema},
 		{"supplydeep", supplydeep.EnsureSchema},
+		{"supplierperf", supplierperf.EnsureSchema},
 		{"supplymodel", supplymodel.EnsureSchema},
 		{"waterinstall", waterinstall.EnsureSchema},
 		{"waterlab", waterlab.EnsureSchema},
@@ -480,6 +488,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T74农村管网防冻爆管与调水保供", ruralpipe.PolishDemoData},
 		{"T74BIM孪生竣工模型质检与升版归档", bimtwin.PolishDemoData},
 		{"T74获得用水报装勘察验收与三零减免", waterinstall.PolishDemoData},
+		{"T75化验室危化试剂与HW49危废转移管控", labwaste.PolishDemoData},
+		{"T75供应商履约评分黑名单与索赔核销", supplierperf.PolishDemoData},
+		{"T75集团联合调度交接快报与督办销号", shiftdispatch.PolishDemoData},
+		{"T75物联终端固件OTA灰度熔断与回滚", iotfirmware.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

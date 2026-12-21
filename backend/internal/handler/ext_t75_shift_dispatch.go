@@ -7,6 +7,6 @@ import (
 
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
-		shiftdispatch.Register(a.Group("/biz/t75-shift-dispatch", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("dispatch", "report", "duty")), h.DB)
+		shiftdispatch.Register(a.Group("/biz/t75-shift-dispatch", h.bizAudit(), h.bizLoad(), bizMenuGuardAny("order", "work", "report")), h.DB)
 	})
 }

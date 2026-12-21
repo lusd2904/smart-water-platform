@@ -186,7 +186,7 @@ func (h *Handler) createTxn(c *gin.Context) {
 		return
 	}
 	now := time.Now()
-	r.CreatedAt = &now
+	r.RequestedAt = &now
 	if e := createTxn(h.DB.WithContext(c.Request.Context()), &r); e != nil {
 		fail(c, e)
 		return

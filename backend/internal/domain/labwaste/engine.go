@@ -86,7 +86,7 @@ func createTxn(db *gorm.DB, row *ReagentTxn) error {
 	if row.PlantID == 0 || row.ReagentID == 0 || strings.TrimSpace(row.TxnNo) == "" || (row.TxnType != "领用" && row.TxnType != "归还") || !finite(row.QtyGram) || row.QtyGram <= 0 || strings.TrimSpace(row.Purpose) == "" {
 		return invalid("领用核销单信息无效")
 	}
-	if !validTime(row.CreatedAt) {
+	if !validTime(row.RequestedAt) {
 		return invalid("创建时间不得晚于当前时间")
 	}
 	row.Status = "待复核"
@@ -106,9 +106,9 @@ func createTxn(db *gorm.DB, row *ReagentTxn) error {
 		if row.TxnType == "领用" && r.StockGram < row.QtyGram {
 			return invalid("试剂库存不足")
 		}
-		if row.CreatedAt == nil || row.CreatedAt.IsZero() {
+		if row.RequestedAt == nil || row.RequestedAt.IsZero() {
 			n := time.Now()
-			row.CreatedAt = &n
+			row.RequestedAt = &n
 		}
 		return tx.Create(row).Error
 	})

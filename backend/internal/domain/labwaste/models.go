@@ -32,7 +32,7 @@ type ReagentTxn struct {
 	Reviewer        string     `gorm:"size:64" json:"reviewer"`
 	ReviewerUserID  uint       `json:"reviewerUserId"`
 	Status          string     `gorm:"size:24;index" json:"status"`
-	CreatedAt       *time.Time `json:"createdAt"`
+	RequestedAt     *time.Time `json:"requestedAt"`
 	ConfirmedAt     *time.Time `json:"confirmedAt"`
 }
 

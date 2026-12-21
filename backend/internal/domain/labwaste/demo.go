@@ -30,7 +30,7 @@ func PolishDemoData(db *gorm.DB) error {
 			if e := tx.Unscoped().Where("plant_id = ? AND reagent_code = ?", p.ID, code).Attrs(reagentSeed).FirstOrCreate(&reagent).Error; e != nil {
 				return e
 			}
-			txnSeed := ReagentTxn{PlantID: p.ID, ReagentID: reagent.ID, TxnNo: "LW-TX-" + code, TxnType: "领用", QtyGram: 2, Purpose: "水样分析", Applicant: "化验员林晓", ApplicantUserID: uint(700 + i), Status: "待复核", CreatedAt: ptr(now)}
+			txnSeed := ReagentTxn{PlantID: p.ID, ReagentID: reagent.ID, TxnNo: "LW-TX-" + code, TxnType: "领用", QtyGram: 2, Purpose: "水样分析", Applicant: "化验员林晓", ApplicantUserID: uint(700 + i), Status: "待复核", RequestedAt: ptr(now)}
 			var txn ReagentTxn
 			if e := tx.Unscoped().Where("plant_id = ? AND txn_no = ?", p.ID, txnSeed.TxnNo).Attrs(txnSeed).FirstOrCreate(&txn).Error; e != nil {
 				return e
