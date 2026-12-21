@@ -155,7 +155,10 @@ func (h *Handler) createExpense(c *gin.Context) {
 	a := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
 	name, uid := strings.TrimSpace(in.Collector), in.CollectorUserID
 	if a.UserID > 0 {
-		name, uid = a.Name, a.UserID
+		name, uid = strings.TrimSpace(a.Name), a.UserID
+		if name == "" {
+			name = strings.TrimSpace(a.Username)
+		}
 	}
 	if !finite(in.AmountWan) || in.AmountWan <= 0 || strings.TrimSpace(in.VoucherNo) == "" || name == "" || !oneOf(in.CostType, "人员人工", "直接投入", "折旧摊销", "委托研发") {
 		fail(c, invalid("费用、凭证号、归集人或费用类型无效"))
@@ -198,7 +201,11 @@ func (h *Handler) approveExpense(c *gin.Context) {
 			return e
 		}
 		a := httputil.ResolveActor(tx, mw.Get(c))
-		return approveExpense(tx, &x, &p, a.Name, a.UserID, time.Now())
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = strings.TrimSpace(a.Username)
+		}
+		return approveExpense(tx, &x, &p, name, a.UserID, time.Now())
 	})
 	if e != nil {
 		fail(c, e)
@@ -250,7 +257,10 @@ func (h *Handler) createClosure(c *gin.Context) {
 	a := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
 	name, uid := strings.TrimSpace(in.Applicant), in.ApplicantUserID
 	if a.UserID > 0 {
-		name, uid = a.Name, a.UserID
+		name, uid = strings.TrimSpace(a.Name), a.UserID
+		if name == "" {
+			name = strings.TrimSpace(a.Username)
+		}
 	}
 	if strings.TrimSpace(in.ClosureNo) == "" || name == "" || !finite(in.AchieveRatePct) {
 		fail(c, invalid("验收编号、申报人和成果达成率无效"))
@@ -286,7 +296,11 @@ func (h *Handler) approveClosure(c *gin.Context) {
 			return e
 		}
 		a := httputil.ResolveActor(tx, mw.Get(c))
-		return approveClosure(tx, &x, &p, a.Name, a.UserID, time.Now())
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = strings.TrimSpace(a.Username)
+		}
+		return approveClosure(tx, &x, &p, name, a.UserID, time.Now())
 	})
 	if e != nil {
 		fail(c, e)

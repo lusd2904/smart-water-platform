@@ -46,11 +46,11 @@ func PolishDemoData(db *gorm.DB) error {
 				return err
 			}
 		}
-		if err := db.Model(&RolloutDecision{}).Where("plant_id = ? AND model_id = ? AND decision_no = ?", p.ID, m.ID, fmt.Sprintf("灰度决策2026%04d", i+1)).FirstOrCreate(&RolloutDecision{PlantID: p.ID, ModelID: m.ID, DecisionNo: fmt.Sprintf("灰度决策2026%04d", i+1), TrafficPct: 10 + 10*i, Applicant: "水务算法负责人", Approver: "运行安全负责人", Status: "已生效", ApprovedAt: &now}).Error; err != nil {
+		if err := db.Where("plant_id = ? AND model_id = ? AND decision_no = ?", p.ID, m.ID, fmt.Sprintf("灰度决策2026%04d", i+1)).Attrs(RolloutDecision{PlantID: p.ID, ModelID: m.ID, DecisionNo: fmt.Sprintf("灰度决策2026%04d", i+1), TrafficPct: 10 + 10*i, Applicant: "水务算法负责人", Approver: "运行安全负责人", Status: "已生效", ApprovedAt: &now}).FirstOrCreate(&RolloutDecision{}).Error; err != nil {
 			return err
 		}
 		if i == 0 {
-			if err := db.Model(&CircuitBreakEvent{}).Where("plant_id = ? AND model_id = ? AND event_no = ?", p.ID, m.ID, "漂移监控事件20260001").FirstOrCreate(&CircuitBreakEvent{PlantID: p.ID, ModelID: m.ID, EventNo: "漂移监控事件20260001", DriftMetric: .08, Reason: "输入分布漂移进入观察区间", Operator: "值班工程师", RollbackVersion: "1.9.0", Status: "已恢复", TriggeredAt: &now}).Error; err != nil {
+			if err := db.Where("plant_id = ? AND model_id = ? AND event_no = ?", p.ID, m.ID, "漂移监控事件20260001").Attrs(CircuitBreakEvent{PlantID: p.ID, ModelID: m.ID, EventNo: "漂移监控事件20260001", DriftMetric: .08, Reason: "输入分布漂移进入观察区间", Operator: "值班工程师", RollbackVersion: "1.9.0", Status: "已恢复", TriggeredAt: &now}).FirstOrCreate(&CircuitBreakEvent{}).Error; err != nil {
 				return err
 			}
 		}

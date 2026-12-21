@@ -2826,7 +2826,7 @@ func PolishT50PppContractDemoData(db *gorm.DB) error {
 		for _, seed := range ctSeeds {
 			t50PppConCalcContract(&seed)
 			var cur T50GroupContract
-			if err := tx.Where("contract_no = ?", seed.ContractNo).FirstOrCreate(&cur, seed).Error; err != nil {
+			if err := tx.Unscoped().Where("contract_no = ?", seed.ContractNo).Attrs(seed).FirstOrCreate(&cur).Error; err != nil {
 				return err
 			}
 			ctByNo[cur.ContractNo] = cur

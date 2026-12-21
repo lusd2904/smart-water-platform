@@ -17,11 +17,13 @@ import (
 	"swplatform/internal/cache"
 	"swplatform/internal/config"
 	"swplatform/internal/db"
+	"swplatform/internal/domain/aigovern"
 	"swplatform/internal/domain/biosolids"
 	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/customerbi"
+	"swplatform/internal/domain/dataops"
 	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
 	"swplatform/internal/domain/draincarbon"
@@ -41,6 +43,7 @@ import (
 	"swplatform/internal/domain/hydrogate"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
+	"swplatform/internal/domain/indsewage"
 	"swplatform/internal/domain/limsqc"
 	"swplatform/internal/domain/odorcontrol"
 	"swplatform/internal/domain/openplatform"
@@ -50,6 +53,7 @@ import (
 	"swplatform/internal/domain/projsettle"
 	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
+	"swplatform/internal/domain/rdinnov"
 	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/ruralrevital"
 	"swplatform/internal/domain/ruralwq"
@@ -184,11 +188,13 @@ func main() {
 		name string
 		fn   func(*gorm.DB) error
 	}{
+		{"aigovern", aigovern.EnsureSchema},
 		{"biosolids", biosolids.EnsureSchema},
 		{"chemstock", chemstock.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
+		{"dataops", dataops.EnsureSchema},
 		{"dataprivacy", dataprivacy.EnsureSchema},
 		{"directdrink", directdrink.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
@@ -208,6 +214,7 @@ func main() {
 		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
+		{"indsewage", indsewage.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
 		{"odorcontrol", odorcontrol.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
@@ -217,6 +224,7 @@ func main() {
 		{"projsettle", projsettle.EnsureSchema},
 		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
+		{"rdinnov", rdinnov.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
 		{"ruralwq", ruralwq.EnsureSchema},
@@ -432,6 +440,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T70农村水厂末梢消毒超标停供应急送水与双签复供", ruralwq.PolishDemoData},
 		{"T70突发水环境预案备案跨厂演练评估与隐患销号", envdrill.PolishDemoData},
 		{"T70基建变更超概10%三重一大红线与竣工决算防超付", projsettle.PolishDemoData},
+		{"T71水务AI模型备案离线回测门禁与熔断回滚", aigovern.PolishDemoData},
+		{"T71水务科研立项研发费防超预算归集与专利结题", rdinnov.PolishDemoData},
+		{"T71数仓表级SLA质量熔断异常整改与双人解封", dataops.PolishDemoData},
+		{"T71工业企业纳管超标加价关阀令与复排双签", indsewage.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

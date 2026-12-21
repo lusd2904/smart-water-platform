@@ -24,7 +24,7 @@ func evalPassed(mape, recall float64, red bool) bool {
 	return finite(mape) && finite(recall) && mape >= 0 && mape <= 10 && recall >= 85 && recall <= 100 && red
 }
 func sameActor(name string, uid uint, other string, otherID uint) bool {
-	return uid > 0 && otherID > 0 && uid == otherID || strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(other))
+	return (uid > 0 && otherID > 0 && uid == otherID) || (strings.TrimSpace(name) != "" && strings.TrimSpace(other) != "" && strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(other)))
 }
 func approveRollout(tx *gorm.DB, r *RolloutDecision, m *AiModelRegistry, actorName string, actorID uint, at time.Time) error {
 	if r.Status != "待审批" || r.TrafficPct < 1 || r.TrafficPct > 100 {
