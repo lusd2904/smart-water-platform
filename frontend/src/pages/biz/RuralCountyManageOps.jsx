@@ -40,7 +40,8 @@ export default function RuralCountyManageOps() {
       if (form[key] === '' || !Number.isFinite(value) || value < 0) { toast.err('请填写有效的非负数值'); return }
       payload[key] = value
     }
-    if (modal !== 'restore' && (!Number.isInteger(payload.plantId) || payload.plantId <= 0 || (modal !== 'stewards' && (!Number.isInteger(payload.stewardId) || payload.stewardId <= 0)))) { toast.err('请选择厂站和对应管护员'); return }
+    if (modal === 'disburse' && !String(form.approver || '').trim()) { toast.err('请填写拨付审批人'); return }
+    if (modal !== 'restore' && modal !== 'disburse' && (!Number.isInteger(payload.plantId) || payload.plantId <= 0 || (modal !== 'stewards' && (!Number.isInteger(payload.stewardId) || payload.stewardId <= 0)))) { toast.err('请选择厂站和对应管护员'); return }
     const path = { stewards: '/grid-stewards', fees: '/fee-collects', grants: '/fund-grants', audits: '/quality-audits' }
     const ok = modal === 'disburse'
       ? await run(() => biz.put('/t67-rural-manage/fund-grants/' + form.id + '/disburse', { approver: form.approver }), '维修基金已核销拨付')
@@ -70,7 +71,7 @@ export default function RuralCountyManageOps() {
       <Table columns={columns[tab]} rows={rows(tab)} loading={active.loading} empty="暂无记录" />
     </Card>
     {modal && form && <Modal title={modal === 'disburse' ? '维修基金拨付核销' : modal === 'restore' ? '整改复核确认' : '新增' + titles[modal]} onClose={() => !busy && close()} footer={<><Btn onClick={close}>取消</Btn><Btn kind="pri" loading={busy} onClick={submit}>{modal === 'disburse' ? '确认核销' : modal === 'restore' ? '确认恢复' : '保存记录'}</Btn></>}>
-      <div className="biz-grid">{modal !== 'restore' && plantField}
+      <div className="biz-grid">{modal !== 'restore' && modal !== 'disburse' && plantField}
         {modal === 'stewards' && <><Field label="管护员编号" req><Input value={form.stewardCode} onChange={v => set('stewardCode', v)} /></Field><Field label="管护员姓名" req><Input value={form.stewardName} onChange={v => set('stewardName', v)} /></Field><Field label="服务村" req><Input value={form.villageName} onChange={v => set('villageName', v)} /></Field>{numberField('年度维修基金（万元）', 'annualFundWan')}</>}
         {modal === 'fees' && <>{stewardField}<Field label="考核周期" req><Input value={form.period} onChange={v => set('period', v)} /></Field>{numberField('应收水费（元）', 'dueYuan')}{numberField('实收水费（元）', 'collectedYuan')}</>}
         {modal === 'grants' && <>{stewardField}<Field label="申请编号" req><Input value={form.grantNo} onChange={v => set('grantNo', v)} /></Field><Field label="工程验收单号" req><Input value={form.acceptDocNo} onChange={v => set('acceptDocNo', v)} /></Field>{numberField('审核金额（万元）', 'auditedWan')}<Field label="申请人" req><Input value={form.applicant} onChange={v => set('applicant', v)} /></Field></>}

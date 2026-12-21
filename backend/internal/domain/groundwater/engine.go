@@ -23,6 +23,8 @@ func finite(v float64) bool          { return !math.IsNaN(v) && !math.IsInf(v, 0
 var wellMu sync.Mutex
 
 func recordLevel(db *gorm.DB, r *LevelLog) error {
+	wellMu.Lock()
+	defer wellMu.Unlock()
 	if !finite(r.MeasuredDepthM) || r.MeasuredDepthM < 0 {
 		return invalid("水位埋深须为有限非负数")
 	}

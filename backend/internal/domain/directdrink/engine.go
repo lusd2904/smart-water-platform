@@ -58,6 +58,8 @@ func judgeQuality(q *QualityTest) error {
 }
 
 func recordQuality(db *gorm.DB, q *QualityTest) error {
+	unlockMu.Lock()
+	defer unlockMu.Unlock()
 	if err := judgeQuality(q); err != nil {
 		return err
 	}

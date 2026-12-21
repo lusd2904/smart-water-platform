@@ -43,6 +43,8 @@ func evaluate(h, n, o float64) (bool, string) {
 var gateMu sync.Mutex
 
 func RecordMonitor(db *gorm.DB, row *MonitorLog, operator string) error {
+	gateMu.Lock()
+	defer gateMu.Unlock()
 	if row.PlantID == 0 || row.UnitID == 0 {
 		return invalid("请选择厂站及除臭设施")
 	}
@@ -57,6 +59,7 @@ func RecordMonitor(db *gorm.DB, row *MonitorLog, operator string) error {
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND plant_id = ?", row.UnitID, row.PlantID).First(&unit).Error; e != nil {
 			return invalid("所选厂站不存在该除臭设施")
 		}
+		row.ID = 0
 		row.Passed, row.FailReason = evaluate(row.H2SMgM3, row.NH3MgM3, row.OdorDimensionless)
 		if e := tx.Create(row).Error; e != nil {
 			return e
@@ -110,7 +113,14 @@ func VerifyReplace(db *gorm.DB, id uint, cert, verifier string) error {
 		if res.RowsAffected != 1 {
 			return invalid("该更换工单已验收或状态已变化")
 		}
-		return tx.Model(&OdorUnit{}).Where("id = ? AND plant_id = ?", unit.ID, order.PlantID).Update("status", "正常运行").Error
+		var pending int64
+		if e := tx.Model(&CarbonReplace{}).Where("plant_id = ? AND unit_id = ? AND status = ?", order.PlantID, order.UnitID, "待更换").Count(&pending).Error; e != nil {
+			return e
+		}
+		if pending == 0 {
+			return tx.Model(&OdorUnit{}).Where("id = ? AND plant_id = ?", unit.ID, order.PlantID).Update("status", "正常运行").Error
+		}
+		return nil
 	})
 }
 func CloseComplaint(db *gorm.DB, id uint, measure, satisfaction, reviewer, handler string) error {

@@ -41,6 +41,9 @@ func (h *Handler) plantIDs(c *gin.Context) []uint {
 	if sc.PlantIDs != nil || !strings.EqualFold(strings.TrimSpace(sc.Role), "admin") {
 		return sc.PlantIDs
 	}
+	if !h.DB.Migrator().HasTable("plants") {
+		return nil
+	}
 	var ids []uint
 	_ = h.DB.WithContext(c.Request.Context()).Table("plants").Order("id").Pluck("id", &ids).Error
 	return ids

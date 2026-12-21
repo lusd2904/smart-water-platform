@@ -47,6 +47,9 @@ func bind(c *gin.Context, v any) bool {
 func (h *Handler) plantIDs(c *gin.Context) []uint {
 	sc := mw.Get(c)
 	if strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil {
+		if !h.DB.Migrator().HasTable("plants") {
+			return nil
+		}
 		var ids []uint
 		h.DB.WithContext(c.Request.Context()).Table("plants").Pluck("id", &ids)
 		return ids
@@ -170,6 +173,8 @@ func (h *Handler) createComplaint(c *gin.Context) {
 		return
 	}
 	row.ID = 0
+	row.MeasureDesc = ""
+	row.Satisfaction = ""
 	row.Reviewer = ""
 	row.ClosedAt = nil
 	row.Status = "待处置"

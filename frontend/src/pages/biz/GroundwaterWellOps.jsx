@@ -3,7 +3,7 @@ import { biz, useLoad, useAct, usePlants, Card, Stat, Tag, Btn, Tabs, Table, Mod
 
 const API = '/t67-groundwater'
 const asList = value => Array.isArray(value) ? value : Array.isArray(value?.list) ? value.list : []
-const blank = { plantId: '', wellId: '', measuredDepthM: '', logNo: '' }
+const blank = { plantId: '', wellId: '', logNo: '', measuredDepthM: '', recordNo: '', extractM3: '', rechargeNo: '', rechargeM3: '', turbidityNtu: '', qualityPassed: true }
 const fmt = value => value == null || value === '' ? '--' : String(value)
 const num = value => Number.isFinite(Number(value)) ? Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '--'
 
@@ -34,13 +34,13 @@ export default function GroundwaterWellOps() {
   const plantWells = useMemo(() => wells.filter(w => String(w.plantId) === String(form?.plantId || '')), [wells, form?.plantId])
   const submit = () => {
     if (!form) return
-    const body = { ...form, plantId: Number(form.plantId), wellId: Number(form.wellId) }
+    const body = { plantId: Number(form.plantId), wellId: Number(form.wellId) }
     if (!body.plantId || !body.wellId) { toast.err('请选择厂站和机井'); return }
     const field = tab === 'levels' ? 'measuredDepthM' : tab === 'extracts' ? 'extractM3' : 'rechargeM3'
     const value = Number(form[field])
     if (form[field] === '' || !Number.isFinite(value) || value < 0 || (tab !== 'levels' && value <= 0)) { toast.err('请输入有效的非负数值'); return }
     body[field] = value
-    if (tab === 'levels') { if (!form.logNo.trim()) { toast.err('请填写监测编号'); return }; body.logNo = form.logNo.trim() }
+    if (tab === 'levels') { if (!form.logNo?.trim()) { toast.err('请填写监测编号'); return }; body.logNo = form.logNo.trim() }
     if (tab === 'extracts') { if (!form.recordNo?.trim()) { toast.err('请填写核销编号'); return }; body.recordNo = form.recordNo.trim() }
     if (tab === 'recharges') {
       const turbidity = Number(form.turbidityNtu)
@@ -81,7 +81,7 @@ export default function GroundwaterWellOps() {
     {form && <Modal title={tab === 'levels' ? '新增水位监测' : tab === 'extracts' ? '新增取水核销' : '新增生态回灌'} onClose={() => !busy && setForm(null)} footer={<><Btn disabled={busy} onClick={() => setForm(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={submit}>提交记录</Btn></>}>
       <Field label="所属厂站" req><PlantSelect all={false} value={String(form.plantId || '')} onChange={v => { const match = wells.find(w => String(w.plantId) === String(v)); setForm(f => ({ ...f, plantId: v, wellId: match ? String(match.id) : '' })) }} /></Field>
       <Field label="机井" req><Select value={String(form.wellId || '')} all="选择机井" options={plantWells.map(w => ({ v: String(w.id), n: w.wellCode + ' · ' + w.wellName }))} onChange={v => set('wellId', v)} /></Field>
-      {forms[tab].map(([key, label]) => <Field key={key} label={label} req><Input type={key === 'logNo' || key === 'recordNo' || key === 'rechargeNo' ? 'text' : 'number'} min={0} step="any" value={form[key] ?? ''} onChange={v => set(key, v)} /></Field>)}
+      {(forms[tab] || []).map(([key, label]) => <Field key={key} label={label} req><Input type={key === 'logNo' || key === 'recordNo' || key === 'rechargeNo' ? 'text' : 'number'} min={0} step="any" value={form[key] ?? ''} onChange={v => set(key, v)} /></Field>)}
       {tab === 'recharges' && <Field label="水质检测达标" req><Select value={form.qualityPassed ? 'yes' : 'no'} options={[{ v: 'yes', n: '达标' }, { v: 'no', n: '不达标' }]} onChange={v => set('qualityPassed', v === 'yes')} /></Field>}
     </Modal>}
     {unfreeze && <Modal title="机井解封审批" onClose={() => !busy && setUnfreeze(null)} footer={<><Btn disabled={busy} onClick={() => setUnfreeze(null)}>取消</Btn><Btn kind="pri" loading={busy} onClick={doUnfreeze}>审批并解封</Btn></>}>

@@ -20,6 +20,7 @@ import (
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/customerbi"
+	"swplatform/internal/domain/directdrink"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/dredgesludge"
@@ -27,6 +28,7 @@ import (
 	"swplatform/internal/domain/emergencycmd"
 	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/esgcarbon"
+	"swplatform/internal/domain/groundwater"
 	"swplatform/internal/domain/groupfinance"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
@@ -35,11 +37,13 @@ import (
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/limsqc"
+	"swplatform/internal/domain/odorcontrol"
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
 	"swplatform/internal/domain/pumphealth"
 	"swplatform/internal/domain/reclaimnet"
+	"swplatform/internal/domain/ruralrevital"
 	"swplatform/internal/domain/scadactrl"
 	"swplatform/internal/domain/seawaterdesal"
 	"swplatform/internal/domain/sitehse"
@@ -171,6 +175,7 @@ func main() {
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
+		{"directdrink", directdrink.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
 		{"dredgesludge", dredgesludge.EnsureSchema},
@@ -180,17 +185,20 @@ func main() {
 		{"esgcarbon", esgcarbon.EnsureSchema},
 		{"groupfinance", groupfinance.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
+		{"groundwater", groundwater.EnsureSchema},
 		{"grpaudit", grpaudit.EnsureSchema},
 		{"hrtalent", hrtalent.EnsureSchema},
 		{"hydrogate", hydrogate.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"limsqc", limsqc.EnsureSchema},
+		{"odorcontrol", odorcontrol.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
+		{"ruralrevital", ruralrevital.EnsureSchema},
 		{"scadactrl", scadactrl.EnsureSchema},
 		{"seawaterdesal", seawaterdesal.EnsureSchema},
 		{"sitehse", sitehse.EnsureSchema},
@@ -384,6 +392,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T66海水淡化SWRO膜组能效CIP验收与浓盐水排放", seawaterdesal.PolishDemoData},
 		{"T66海绵城市年径流归档与积水点暴雨复核销号", stormsponge.PolishDemoData},
 		{"T66集团专项债REITs专款拨付与DSCR压力测试", groupfinance.PolishDemoData},
+		{"T67管道直饮水站CJ94日检锁机双人复检与换芯批件", directdrink.PolishDemoData},
+		{"T67污水厂除臭除味GB18918门禁填料验收与投诉闭环", odorcontrol.PolishDemoData},
+		{"T67地下水井群红警锁井配额防超采与回灌解封", groundwater.PolishDemoData},
+		{"T67县域农村供水网格管护水费收缴与维修基金防重", ruralrevital.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return
