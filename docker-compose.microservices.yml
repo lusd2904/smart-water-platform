@@ -1,0 +1,233 @@
+name: sw-platform-microservices
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: ${SW_DB_NAME:-sw_platform}
+      TZ: Asia/Shanghai
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-}"]
+      interval: 5s
+      retries: 30
+    volumes: [microservices-mysql-data:/var/lib/mysql]
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 12
+  iot-platform:
+    build: ./iot-platform
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      IOT_HTTP_ADDR: "0.0.0.0:8090"
+      IOT_REDIS_URL: "redis://redis:6379/0"
+      IOT_MYSQL_URL: "mysql://${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@mysql:3306/${SW_DB_NAME:-sw_platform}"
+      IOT_INTERNAL_TOKEN: ${SW_IOT_INTERNAL_TOKEN:-}
+      IOT_AUTH_MODE: ${SW_IOT_AUTH_MODE:-enforce}
+  gateway:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-gateway"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports: ["${GATEWAY_PORT:-8080}:8080"]
+    environment: &backend-env
+      SW_ADDR: ":8080"
+      SW_DB_DRIVER: mysql
+      SW_DSN: "${SW_DB_USER:-root}:${SW_DB_PASSWORD:-}@tcp(mysql:3306)/${SW_DB_NAME:-sw_platform}?charset=utf8mb4&parseTime=True&loc=Local"
+      SW_JWT_SECRET: ${SW_JWT_SECRET:-change-me-in-production}
+      SW_REDIS_ADDR: redis:6379
+      SW_REDIS_PASSWORD: ${SW_REDIS_PASSWORD:-}
+      SW_CORS_ORIGINS: ${SW_CORS_ORIGINS:-*}
+      SW_SEED_DEMO: "${SW_SEED_DEMO:-true}"
+      SW_DP_ELT_INTERVAL_MIN: ${SW_DP_ELT_INTERVAL_MIN:-15}
+      SW_GW_SVC_AUTH_WORK: http://svc-auth-work:18101
+      SW_GW_SVC_SUPPLY: http://svc-supply:18102
+      SW_GW_SVC_CIS: http://svc-cis:18103
+      SW_GW_SVC_WWTP: http://svc-wwtp:18104
+      SW_GW_SVC_DRAINAGE: http://svc-drainage:18105
+      SW_GW_SVC_HYDRO: http://svc-hydro:18106
+      SW_GW_SVC_RURAL: http://svc-rural:18107
+      SW_GW_SVC_EAM_SCM: http://svc-eam-scm:18108
+      SW_GW_SVC_HSE_ENV: http://svc-hse-env:18109
+      SW_GW_SVC_FINANCE_PROJ: http://svc-finance-proj:18110
+      SW_GW_SVC_DATAPLATFORM: http://svc-dataplatform:18111
+      SW_GW_SVC_AI_PUBLIC: http://svc-ai-public:18112
+      SW_GW_SVC_IOT_PLATFORM: http://iot-platform:8090
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports: ["${WEB_PORT:-3000}:80"]
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["sed -i 's|http://backend:8080|http://gateway:8080|g' /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+
+  svc-auth-work:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-auth-work"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18101"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18101"
+  svc-supply:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-supply"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18102"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18102"
+  svc-cis:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-cis"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18103"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18103"
+  svc-wwtp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-wwtp"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18104"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18104"
+  svc-drainage:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-drainage"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18105"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18105"
+  svc-hydro:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-hydro"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18106"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18106"
+  svc-rural:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-rural"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18107"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18107"
+  svc-eam-scm:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-eam-scm"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18108"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18108"
+  svc-hse-env:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-hse-env"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18109"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18109"
+  svc-finance-proj:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-finance-proj"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18110"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18110"
+  svc-dataplatform:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-dataplatform"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18111"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18111"
+  svc-ai-public:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.microservices
+    command: ["/app/bin/sw-svc-ai-public"]
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    expose: ["18112"]
+    environment:
+      <<: *backend-env
+      SW_SVC_ADDR: ":18112"
+volumes:
+  microservices-mysql-data:

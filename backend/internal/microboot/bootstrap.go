@@ -1,0 +1,136 @@
+package microboot
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+
+	"swplatform/internal/ai"
+	"swplatform/internal/auth"
+	"swplatform/internal/cache"
+	"swplatform/internal/config"
+	"swplatform/internal/db"
+	"swplatform/internal/handler"
+	"swplatform/internal/micro"
+	mw "swplatform/internal/middleware"
+	"swplatform/internal/migrate"
+	"swplatform/internal/seed"
+	"swplatform/internal/ts"
+
+	"github.com/gin-gonic/gin"
+)
+
+func DomainIsolationMiddleware(self micro.ServiceID) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		path := c.Request.URL.Path
+		switch path {
+		case "/healthz", "/readyz", "/meta", "/api/healthz", "/api/readyz", "/api/meta", "/api/health":
+			c.Next()
+			return
+		}
+		if strings.HasPrefix(path, "/api/") {
+			owner := micro.RouteOwnership(path)
+			if owner.ID != self {
+				c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "请求路径不属于当前微服务域", "data": gin.H{"service": string(self), "owner": string(owner.ID)}})
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+func RunDomainService(ctx context.Context, self micro.ServiceID) error {
+	spec, ok := micro.GetService(self)
+	if !ok || spec.TechStack != "go" {
+		return fmt.Errorf("无效的 Go 微服务域: %s", self)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg := config.Load()
+	if err := cfg.ValidateSecurity(); err != nil {
+		return fmt.Errorf("安全配置错误: %w", err)
+	}
+	if err := handler.ValidateIotAuthConfig(); err != nil {
+		return fmt.Errorf("物联网认证配置错误: %w", err)
+	}
+	cacheStore, err := cache.Open(cfg)
+	if err != nil {
+		return fmt.Errorf("缓存初始化失败: %w", err)
+	}
+	handler.RegisterShutdown(func() { _ = cacheStore.Close() })
+	defer handler.ShutdownAll()
+	mw.SetCache(cacheStore)
+	g, err := db.Open(cfg)
+	if err != nil {
+		_ = cacheStore.Close()
+		return fmt.Errorf("数据库连接失败: %w", err)
+	}
+	sqlDB, err := g.DB()
+	if err != nil {
+		_ = cacheStore.Close()
+		return fmt.Errorf("数据库连接初始化失败: %w", err)
+	}
+	handler.RegisterShutdown(func() { _ = sqlDB.Close() })
+	seedDemo := cfg.SeedDemo
+	h := &handler.H{DB: g, Signer: auth.NewSigner(cfg.JWTSecret), TS: ts.Open(g), AI: ai.New(cfg), Cache: cacheStore, DemoSeed: &seedDemo, Config: &cfg}
+	if self == micro.ServiceAuthWork {
+		if !strings.EqualFold(strings.TrimSpace(os.Getenv("SW_SKIP_SQL_MIGRATE")), "true") {
+			result, migrateErr := migrate.Run(ctx, g)
+			if migrateErr != nil {
+				return fmt.Errorf("SQL 迁移失败: %w", migrateErr)
+			}
+			log.Printf("[migrate] SQL 迁移完成 version=%s applied=%v duration=%dms", result.LatestVersion, result.Applied, result.DurationMs)
+		} else {
+			log.Printf("[migrate] 已按 SW_SKIP_SQL_MIGRATE=true 跳过自动 SQL 迁移")
+		}
+		if h.DemoSeedEnabled() {
+			if err := seed.Run(g); err != nil {
+				return fmt.Errorf("演示数据初始化失败: %w", err)
+			}
+			if err := handler.PolishCockpitDemoData(g); err != nil {
+				return fmt.Errorf("驾驶舱演示数据校准失败: %w", err)
+			}
+			if err := handler.PolishSupplyDemoData(g); err != nil {
+				log.Printf("供水演示数据校准失败: %v", err)
+			} else {
+				handler.StartSupplyDemoHeartbeat(g)
+			}
+			if err := handler.PolishDemoRoleAccounts(g); err != nil {
+				log.Printf("演示角色账号口令校准失败: %v", err)
+			}
+		}
+	}
+	r := gin.New()
+	proxies := []string{"127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	if value := strings.TrimSpace(os.Getenv("SW_TRUSTED_PROXIES")); value != "" {
+		proxies = strings.Split(value, ",")
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
+		return fmt.Errorf("可信代理配置错误: %w", err)
+	}
+	r.Use(mw.SanitizedLogger(), gin.Recovery(), mw.MaxBodySize(cfg.MaxBodyBytes(), 50<<20), mw.CORSWithOrigins(cfg.CORSOrigins), DomainIsolationMiddleware(self))
+	r.GET("/api/readyz", func(c *gin.Context) {
+		if err := sqlDB.PingContext(c.Request.Context()); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "data": gin.H{"status": "unavailable", "ready": false}})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"status": "ready", "ready": true, "service": string(self)}})
+	})
+	h.Register(r)
+	bgCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if self == micro.ServiceDataPlatform {
+		handler.StartDataPlatformScheduler(bgCtx, g, cacheStore, cfg.DPELTIntervalMin)
+	}
+	addr := strings.TrimSpace(os.Getenv("SW_SVC_ADDR"))
+	if addr == "" {
+		addr = fmt.Sprintf(":%d", spec.DefaultPort)
+	}
+	log.Printf("%s listening on %s", spec.ID, addr)
+	return micro.RunServiceHTTP(ctx, spec, addr, r)
+}
