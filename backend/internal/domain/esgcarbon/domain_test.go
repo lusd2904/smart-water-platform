@@ -1,0 +1,139 @@
+package esgcarbon
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"swplatform/internal/httputil"
+	"swplatform/internal/model"
+)
+
+func testDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:esg_%p?mode=memory&cache=shared", t)), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+func TestInventoryIPCCAndGate(t *testing.T) {
+	db := testDB(t)
+	v := CarbonInventory{PlantID: 1, ReportYear: 2026, CH4Ton: 1.25, N2OTon: .5, Scope2TCO2e: 3.333, Scope3TCO2e: 4.444}
+	if err := CreateInventory(db, &v, true); err != nil {
+		t.Fatal(err)
+	}
+	if v.Scope1TCO2e != 171.38 || v.TotalTCO2e != 179.16 {
+		t.Fatalf("unexpected AR6 totals: %+v", v)
+	}
+	r := ReportLock{PlantID: 1, ReportYear: 2026, ReportNo: "R", Status: "已锁定"}
+	if err := db.Create(&r).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateInventory(db, &CarbonInventory{PlantID: 1, ReportYear: 2026}, true); err == nil {
+		t.Fatal("expected locked year inventory rejection")
+	}
+	voucher := OffsetVoucher{PlantID: 1, ReportYear: 2026, VoucherNo: "V", VoucherType: "绿证", OffsetTCO2e: 2, Status: "可用"}
+	db.Create(&voucher)
+	if err := RetireVoucher(db, voucher.ID, "审核员", true); err == nil {
+		t.Fatal("expected locked year retirement rejection")
+	}
+}
+func TestApprovalGuards(t *testing.T) {
+	db := testDB(t)
+	r := ReportLock{PlantID: 1, ReportYear: 2026, ReportNo: "R", Compiler: "李明", Status: "草稿"}
+	db.Create(&r)
+	if LockReport(db, r.ID, "核查机构", "证书", "李明", true) == nil {
+		t.Fatal("self approval accepted")
+	}
+	if LockReport(db, r.ID, "", "证书", "王强", true) == nil {
+		t.Fatal("missing verifier accepted")
+	}
+	if LockReport(db, r.ID, "核查机构", "", "王强", true) == nil {
+		t.Fatal("missing cert accepted")
+	}
+}
+func TestParallelRetireAndLock(t *testing.T) {
+	db := testDB(t)
+	v := OffsetVoucher{PlantID: 1, ReportYear: 2026, VoucherNo: "V", VoucherType: "CCER", OffsetTCO2e: 1, Status: "可用"}
+	db.Create(&v)
+	var wg sync.WaitGroup
+	ok := make(chan bool, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); ok <- RetireVoucher(db, v.ID, "审核", true) == nil }()
+	}
+	wg.Wait()
+	close(ok)
+	n := 0
+	for b := range ok {
+		if b {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("retire successes=%d", n)
+	}
+	r := ReportLock{PlantID: 2, ReportYear: 2026, ReportNo: "R", Compiler: "A", Status: "草稿"}
+	db.Create(&r)
+	ok = make(chan bool, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); ok <- LockReport(db, r.ID, "核查机构", "证书号", "B", true) == nil }()
+	}
+	wg.Wait()
+	close(ok)
+	n = 0
+	for b := range ok {
+		if b {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("lock successes=%d", n)
+	}
+}
+func TestPlantScopeFailClosedAndDemoIdempotent(t *testing.T) {
+	db := testDB(t)
+	if httputil.ContainsPlant(nil, 1) || httputil.ContainsPlant([]uint{}, 1) {
+		t.Fatal("empty scope allowed plant")
+	}
+	var n int64
+	db.Model(&EmissionFactor{}).Scopes(func(q *gorm.DB) *gorm.DB { return httputil.ApplyPlantScope(q, "plant_id", nil) }).Count(&n)
+	if n != 0 {
+		t.Fatal("empty query scope exposed rows")
+	}
+	if err := PolishDemoData(db); err != nil { // 数据库没有 plants 表时安全返回
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Plant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Plant{Name: "清源水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	var first int64
+	db.Model(&EmissionFactor{}).Count(&first)
+	if err := PolishDemoData(db); err != nil {
+		t.Fatal(err)
+	}
+	var second int64
+	db.Model(&EmissionFactor{}).Count(&second)
+	if first != second {
+		t.Fatal("demo data is not idempotent")
+	}
+	if err := CreateInventory(db, &CarbonInventory{PlantID: 2, ReportYear: 2026}, false); err == nil {
+		t.Fatal("unauthorized user accepted")
+	}
+	if err := CreateInventory(db, &CarbonInventory{PlantID: 1, ReportYear: 2026}, true); err != nil {
+		t.Fatal(err)
+	}
+}
