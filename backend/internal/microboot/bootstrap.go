@@ -13,6 +13,17 @@ import (
 	"swplatform/internal/cache"
 	"swplatform/internal/config"
 	"swplatform/internal/db"
+	"swplatform/internal/domain/cisfin"
+	"swplatform/internal/domain/draincarbon"
+	"swplatform/internal/domain/drainmpc"
+	"swplatform/internal/domain/eampro"
+	"swplatform/internal/domain/groupgov"
+	"swplatform/internal/domain/hydrogov"
+	"swplatform/internal/domain/hydromodel"
+	"swplatform/internal/domain/openplatform"
+	"swplatform/internal/domain/sitehse"
+	"swplatform/internal/domain/supplydeep"
+	"swplatform/internal/domain/supplymodel"
 	"swplatform/internal/handler"
 	"swplatform/internal/micro"
 	mw "swplatform/internal/middleware"
@@ -21,6 +32,7 @@ import (
 	"swplatform/internal/ts"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func DomainIsolationMiddleware(self micro.ServiceID) gin.HandlerFunc {
@@ -74,6 +86,16 @@ func RunDomainService(ctx context.Context, self micro.ServiceID) error {
 	if err != nil {
 		_ = cacheStore.Close()
 		return fmt.Errorf("数据库连接初始化失败: %w", err)
+	}
+	if err := ensureDomainSchema(self, g); err != nil {
+		_ = sqlDB.Close()
+		_ = cacheStore.Close()
+		return fmt.Errorf("微服务领域结构初始化失败: %w", err)
+	}
+	if cfg.SeedDemo {
+		if err := polishDomainData(self, g); err != nil {
+			log.Printf("微服务领域数据校准失败 service=%s error=%v", self, err)
+		}
 	}
 	handler.RegisterShutdown(func() { _ = sqlDB.Close() })
 	seedDemo := cfg.SeedDemo
@@ -133,4 +155,68 @@ func RunDomainService(ctx context.Context, self micro.ServiceID) error {
 	}
 	log.Printf("%s listening on %s", spec.ID, addr)
 	return micro.RunServiceHTTP(ctx, spec, addr, r)
+}
+
+func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
+	var ensure []func(*gorm.DB) error
+	switch self {
+	case micro.ServiceSupply:
+		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema}
+	case micro.ServiceCIS:
+		ensure = []func(*gorm.DB) error{cisfin.EnsureSchema}
+	case micro.ServiceWWTP:
+		ensure = nil
+	case micro.ServiceDrainage:
+		ensure = []func(*gorm.DB) error{draincarbon.EnsureSchema, drainmpc.EnsureSchema}
+	case micro.ServiceHydro:
+		ensure = []func(*gorm.DB) error{hydrogov.EnsureSchema, hydromodel.EnsureSchema}
+	case micro.ServiceEAMSCM:
+		ensure = []func(*gorm.DB) error{eampro.EnsureSchema}
+	case micro.ServiceHSEEnv:
+		ensure = []func(*gorm.DB) error{sitehse.EnsureSchema}
+	case micro.ServiceFinanceProj:
+		ensure = []func(*gorm.DB) error{groupgov.EnsureSchema}
+	case micro.ServiceDataPlatform:
+		ensure = []func(*gorm.DB) error{openplatform.EnsureSchema}
+	default:
+		return nil
+	}
+	for _, ensureSchema := range ensure {
+		if err := ensureSchema(g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
+	var polish []func(*gorm.DB) error
+	switch self {
+	case micro.ServiceSupply:
+		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData}
+	case micro.ServiceCIS:
+		polish = []func(*gorm.DB) error{cisfin.PolishDemoData}
+	case micro.ServiceWWTP:
+		polish = nil
+	case micro.ServiceDrainage:
+		polish = []func(*gorm.DB) error{draincarbon.PolishDemoData, drainmpc.PolishDemoData}
+	case micro.ServiceHydro:
+		polish = []func(*gorm.DB) error{hydrogov.PolishDemoData, hydromodel.PolishDemoData}
+	case micro.ServiceEAMSCM:
+		polish = []func(*gorm.DB) error{eampro.PolishDemoData}
+	case micro.ServiceHSEEnv:
+		polish = []func(*gorm.DB) error{sitehse.PolishDemoData}
+	case micro.ServiceFinanceProj:
+		polish = []func(*gorm.DB) error{groupgov.PolishDemoData}
+	case micro.ServiceDataPlatform:
+		polish = []func(*gorm.DB) error{openplatform.PolishDemoData}
+	default:
+		return nil
+	}
+	for _, polishData := range polish {
+		if err := polishData(g); err != nil {
+			return err
+		}
+	}
+	return nil
 }

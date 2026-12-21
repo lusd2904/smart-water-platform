@@ -11,6 +11,9 @@ func TestAllServicesHaveUniqueIDsPortsAndPrefixes(t *testing.T) {
 	ports := make(map[int]bool)
 	prefixes := make(map[string]ServiceID)
 	for _, spec := range services {
+		if spec.Name == "" || spec.Domain == "" || spec.Description == "" || spec.DefaultPort < 1 || spec.TechStack == "" || spec.HealthPath == "" || spec.ReadyPath == "" || len(spec.MenuGroups) == 0 {
+			t.Fatalf("service metadata incomplete: %+v", spec)
+		}
 		if ids[spec.ID] {
 			t.Fatalf("duplicate service id %q", spec.ID)
 		}
@@ -63,11 +66,32 @@ func TestRouteOwnershipUsesPathBoundaryAndLongestPrefix(t *testing.T) {
 		{"/api/biz/t61-site-hse/danger", ServiceHSEEnv},
 		{"/api/biz/t61-citizen/bills", ServiceAIPublic},
 		{"/api/biz/iot/dispatch-commands", ServiceIOTPlatform},
+		{"/api/biz/finance-budget/budgets", ServiceFinanceProj},
+		{"/api/biz/safety-tickets/two-tickets", ServiceHSEEnv},
+		{"/api/biz/drainage-maint/desilting", ServiceDrainage},
+		{"/api/biz/hydro-eco/eco-flows", ServiceHydro},
+		{"/api/biz/supply-plant/plant-logs", ServiceSupply},
+		{"/api/biz/rural-station/rural-stations", ServiceRural},
+		{"/api/biz/gov-report/gov-packages", ServiceDataPlatform},
+		{"/api/biz/hse-lec/risk-points", ServiceHSEEnv},
+		{"/api/biz/esg-carbon/carbon-assets", ServiceDataPlatform},
+		{"/api/biz/t62-group-audit/overview", ServiceAuthWork},
+		{"/api/biz/t62-energy-mgt/overview", ServiceSupply},
+		{"/api/biz/t62-hr-talent/overview", ServiceAuthWork},
+		{"/api/biz/t62-lims-qc/overview", ServiceWWTP},
+		{"/api/biz/t62-pipe-asset/overview", ServiceDrainage},
+		{"/api/internal/v1/health", ServiceAuthWork},
 	}
 	for _, tc := range cases {
 		if got := RouteOwnership(tc.path).ID; got != tc.want {
 			t.Fatalf("route %s owner = %q, want %q", tc.path, got, tc.want)
 		}
+	}
+	if got := RouteOwnership("/internal/v1/devices").ID; got != ServiceIOTPlatform {
+		t.Fatalf("内部物联网接口归属 = %q", got)
+	}
+	if pathBoundaryMatch("/api/internal/v10/devices", "/api/internal/v1") {
+		t.Fatal("内部 API 前缀必须按路径边界匹配")
 	}
 }
 
