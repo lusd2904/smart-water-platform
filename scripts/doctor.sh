@@ -158,7 +158,10 @@ if ! command -v curl >/dev/null 2>&1; then report FAIL 'HTTP 探活' '未找到 
 /api/biz/t61-site-hse/projects
 /api/biz/t61-site-hse/assessments
 /api/biz/t61-drain-carbon/lid
-/api/biz/t61-drain-carbon/mrv'
+/api/biz/t61-drain-carbon/mrv
+/api/biz/t61-hydro-gov/four-disorders
+/api/biz/t61-hydro-gov/canal-balances
+/api/biz/t61-hydro-gov/village-subsidies'
   while IFS= read -r endpoint; do
     [ -n "$token" ] || { report WARN "$endpoint" '未取得令牌，已跳过探测'; continue; }
     if request "$base_url$endpoint" "$token"; then

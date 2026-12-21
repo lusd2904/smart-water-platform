@@ -68,7 +68,7 @@ func PolishDemoData(db *gorm.DB) error {
 			return err
 		}
 		if n == 0 {
-			for _, v := range []DispatchOrder{{PlantID: id, PlanName: "汛期联合调度预案", Version: "2026.1", Frozen: true, Issuer: "张工", Reviewer: "李工", Receipt: "闸门按令开启", ReviewNote: "汛后偏差0.8%"}, {PlantID: id, PlanName: "生态补水调度令", Version: "2026.2", Issuer: "王工", Reviewer: "赵工"}, {PlantID: id, PlanName: "枯水期限取预案", Version: "2026.1", Frozen: true}} {
+			for _, v := range []DispatchOrder{{PlantID: id, PlanName: "汛期联合调度预案", Version: "2026.1", Issued: true, Frozen: true, Issuer: "张工", Reviewer: "李工", Receipt: "闸门按令开启", ReviewNote: "汛后偏差0.8%"}, {PlantID: id, PlanName: "生态补水调度令", Version: "2026.2", Issuer: "王工", Reviewer: "赵工"}, {PlantID: id, PlanName: "枯水期限取预案", Version: "2026.1", Issued: true, Frozen: true, Issuer: "周工", Reviewer: "陈工"}} {
 				if err := db.Create(&v).Error; err != nil {
 					return err
 				}

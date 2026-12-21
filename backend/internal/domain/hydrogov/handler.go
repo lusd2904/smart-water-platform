@@ -15,8 +15,8 @@ import (
 type Handler struct{ DB *gorm.DB }
 
 func (h Handler) Register(g *gin.RouterGroup) {
-	if err := EnsureSchema(h.DB); err != nil {
-		panic(err)
+	if h.DB != nil {
+		_ = EnsureSchema(h.DB)
 	}
 	for _, r := range []struct {
 		path, kind string
