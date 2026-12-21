@@ -7,7 +7,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { DataTable, fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudTag } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { supApi } from './api'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import QualityJourney from './pro/QualityJourney'
@@ -84,6 +84,14 @@ function QualityGisMap({ all, netData, kind, cur, setSel, d }) {
   }, [ready, map, cur?.id, kind])
   useSupFit3D(m, all.map(p => [p.lng, p.lat]), d && 'ok', { pad: SUP_FIT_PAD_PANEL })
   return <SupPanelMap3D m={m}><div className="sup-ovl bl"><div className="row"><span className="sup-lg"><i style={{ background: SUP_C.ok }} />合格</span><span className="sup-lg"><i style={{ background: SUP_C.danger }} />超标</span><span className="sup-lg"><i className="ln" style={{ background: '#2dd4bf' }} />供水管网</span></div></div></SupPanelMap3D>
+}
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
 }
 
 export default function Quality() {
@@ -346,6 +354,7 @@ export default function Quality() {
       </HudPanel>
 
       {!hideSide && <>
+    <T58Posture path="/cockpit/sector/supply-deep" title="供水工艺态势 · T48–T50" items={[["filterDisinfect","滤池反冲洗 / 消毒 CT"],["gb5749Reports","GB 5749 全分析"],["burstSimulations","爆管关阀仿真"]]} />
       <HudPanel title={rtab === 'points' ? '监测点判定（GB 5749-2022）' : rtab === 'closure' ? '末梢不合格闭环台账' : '出厂水 GB 5749-2022 全项'} icon="list"
         ext={<SupSeg value={rtab} onChange={setRtab} options={[['points', `点位判定(${list.length})`], ['closure', `闭环(${ck.openClosures ?? '--'})`], ['gb5749', 'GB 5749']]} />}>
         {rtab === 'points' && <div className="sup-tb"><DataTable columns={cols} rows={d ? list : undefined} onRow={r => setSel(r.id)} selected={cur?.id} /></div>}

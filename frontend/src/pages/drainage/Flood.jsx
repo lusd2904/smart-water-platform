@@ -4,7 +4,7 @@ import P5BPanel from './P5BPanel'
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudRankBar, HudAiCard, HudChart, Icon, CaliberPopover, CompactEmpty } from '../../components/hud'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { dapi } from './api'
 import { grad, aiProps, tsLabel, DEPTH_COLOR, LEVEL_NAME, LEVEL_COLOR, VideoPreviewModal } from './common'
 import Map3D from '../../components/map3d/Map3D'
@@ -44,6 +44,14 @@ const cellPoly = (lng, lat, dlng, dlat, props) => ({
   properties: props,
 })
 const kmCircle = (lng, lat, km, props) => circlePolygon(lng, lat, km * 1000, props, 36)
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
+}
 
 export default function Flood() {
   const [snapshotClock, setSnapshotClock] = useState(() => Date.now())
@@ -374,6 +382,7 @@ export default function Flood() {
 
     <div className='drh-grid' style={{ gridTemplateColumns: 'minmax(300px, 380px) minmax(420px, 1fr) minmax(320px, 400px)' }}>
       <div className='drh-col'>
+    <T58Posture path="/cockpit/sector/drainage-deep" title="内涝与 CSO 态势" items={[["floodCso","内涝 / CSO 事件"],["stormSimulations","暴雨推演预案"]]} />
         <HudPanel title='降雨过程' icon='cloudRain' ext={
           <span className='fl-panel-ext'>
             <HudTag c={rainLive ? 'green' : 'amber'} title='雨量数据有效率与来源'>

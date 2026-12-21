@@ -8,7 +8,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { fmt } from '../../components/ui'
 import { HudPanel, HudKpis, HudAlertList, HudRankBar, HudTag } from '../../components/hud'
 import { addLineLayer, addPointLayer, bindInteraction, setData, setVisible, startFlow, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { supApi } from './api'
 import { useStormSim } from '../../components/twin3d/stormSim'
 import {
@@ -113,6 +113,14 @@ function SecondaryGisBg({ all, tankMap, netData, showPipe, cur, pickRef, mapRef,
   }, [ready, map, ml, all])
   useSupFit3D(m, all.map(p => [p.lng, p.lat]), all.length ? 'ok' : '', { pad: SUP_FIT_PAD })
   return <Map3D m={m} right={panelsOpen ? 452 : 24} bottom={16} className={panelsOpen ? 'sup-safe-map sup-panels-open' : 'sup-safe-map'} />
+}
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
 }
 
 export default function Secondary() {
@@ -249,6 +257,7 @@ export default function Secondary() {
   </HudKpis>
 
   const left = <>
+    <T58Posture path="/cockpit/sector/supply-deep" title="二供合规态势" items={[["secondaryCleaning","水箱洗消合格"],["meterVerification","大表强检"],["meterVerifyLogs","检定记录"]]} />
     <HudPanel title={ltab === 'clean' ? '水箱定期清洗消毒与水质' : ltab === 'unit' ? `按${grp}运行状态` : '加压模式构成'} icon="drop"
       ext={<><SupSeg value={ltab} onChange={setLtab} options={[['clean', '水箱清洗'], ['unit', '运行分布'], ['mode', '模式']]} /><SupRole perm={perm} /></>} flex={1.25}>
       {ltab === 'clean' && <CleaningCountdown station={cur} tank={curTank} className="sup-pro-clean-panel num" />}

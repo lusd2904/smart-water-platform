@@ -9,7 +9,7 @@ import { HudStage, HudPanel, HudKpis, HudKpi, HudTag, Icon } from '../../compone
 import Map3D from '../../components/map3d/Map3D'
 import { applyCity3DStyle, addThreeLandmarkLayer } from '../../components/map3d/scene3d'
 import { addExtrusionLayer, addPointLayer, bindInteraction, circlePolygon, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { hydApi } from './api'
 import { hydF1Api } from './api_f1'
 import { F1Storage, F1GatePanel } from './f1'
@@ -176,6 +176,14 @@ function ReservoirGisBg({ m, res, gates, on }) {
   }, [ready, map, ml, res, gates, on])
   useSupFit3D(m, [...res, ...gates].map(p => [p.lng, p.lat]), res.length && 'ok', { pad: SUP_FIT_PAD })
   return <Map3D m={m} />
+}
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
 }
 
 export default function Reservoir() {
@@ -381,6 +389,7 @@ export default function Reservoir() {
   </HudKpis>
 
   const left = <>
+    <T58Posture path="/cockpit/sector/hydro-deep" title="水库安全与调度态势" items={[["damMonitorPoints","大坝渗压 / 位移测点"],["damIncidents","大坝险情处置"],["ecoFlows","生态流量记录"],["dispatchCommands","联合调度令"]]} />
     <HudPanel title="水库水位与汛限" icon="list" flex={0.95} bodyStyle={{ padding: '6px 8px' }}
       ext={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
         {d && <span style={{ fontSize: 11 }}><b style={{ color: SUP_C.ok }}>安全 {resSafeCount}</b> · <b style={{ color: resOverCount ? SUP_C.orange : 'var(--hud-t3)' }}>超汛限 {resOverCount}</b></span>}

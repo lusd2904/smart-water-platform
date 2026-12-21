@@ -1,6 +1,6 @@
 import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
-import { api } from '../../../api'
+import { api, http, useApi } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg } from '../../../components/hud'
 import { usePlants, NoPlant, toSeries, LEG } from '../shared/common'
@@ -39,6 +39,14 @@ function unitParam(u, L, sum, gas) {
 }
 
 // 生产运行 /wwtp/production（E 范式）：顶部厂站 / 周期条 + 5 张 KPI + 2 行 × 3 列卡片（5 图 + 1 表）
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
+}
+
 export default function Production() {
   const { plants, pid, plant, setPid } = usePlants()
   const [view, setView] = useState('run')
@@ -237,6 +245,7 @@ export default function Production() {
       <span className="t-muted" style={{ fontSize: 12 }}>{r.gran === 'hour' ? '小时粒度' : '日粒度'}</span>
       <HudRange value={rk} onChange={setRk} />
     </>} />
+    <T58Posture path="/cockpit/sector/wwtp-deep" title="污水工艺态势 · T48–T50" items={[["bioDiagnostics","生化镜检诊断"],["membraneTrains","膜组件 TMP / 衰减"],["membraneCipLogs","膜系统 CIP 清洗"],["surchargeBills","工业纳管加价"]]} />
 
     {view !== 'run' ? <T25Block key={pid} pid={pid} plant={plant} predict={view === 'predict'} /> : <>
     <HudKpis style={{ gridColumn: '1/-1' }}>

@@ -5,7 +5,7 @@ import { useChainFocus } from '../../components/waterchain/useChainFocus'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fmt } from '../../components/ui'
 import { HudStage, HudCols, HudPanel, HudKpis, HudKpi, HudKv, HudSeg, HudTag, HudAlertList, HudAiCard, HudChart, Icon } from '../../components/hud'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { api, dapi } from './api'
 import { MiniPager, aiProps, NET_COLOR, KIND_NET, PUMP_KIND, PUMP_STATUS, OUT_KIND, riskColor, riskTag, pieOpt, barOpt, GRADE_COLOR, CaliberNote } from './common'
 import Map3D from '../../components/map3d/Map3D'
@@ -126,6 +126,14 @@ function NetworkMapView({ onState, onViewport, ctlRight = 396 }) {
   const m = useMap3D({ zoom: 11, onViewport })
   useEffect(() => { onState(m) }, [m.map, m.ml, m.ready, m.lowEnd, m.mode, onState])
   return <Map3D m={m} right={ctlRight} bottom={84} className="drh-safe-map" />
+}
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
 }
 
 export default function Network() {
@@ -472,6 +480,7 @@ function NetworkContent({ stageMode, setStageMode, panelsOpen, setPanelsOpen, cl
   const t = sel?.trace, sg = t?.segment
 
   const left = <>
+    <T58Posture path="/cockpit/sector/drainage-deep" title="排水管网工艺态势" items={[["misconnections","雨污混错接整治"],["desiltingOrders","管网清疏工单"]]} />
     <HudPanel title="结构评估与诊断" icon="chart"
       ext={<HudSeg items={[{ k: 'struct', t: '构成' }, { k: 'cctv', t: 'RI/MI' }, { k: 'diag', t: '诊断' }, { k: 'press', t: '压力' }]} value={leftTopTab} onChange={setLeftTopTab} />}
       style={{ flex: 'none', height: 256 }}>

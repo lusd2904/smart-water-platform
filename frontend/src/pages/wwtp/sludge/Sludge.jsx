@@ -1,6 +1,6 @@
 import { PlantDetail } from '../shared/P5Plant'
 import React, { useEffect, useMemo, useState } from 'react'
-import { api, http } from '../../../api'
+import { api, http, useApi } from '../../../api'
 import { DataTable, fmt } from '../../../components/ui'
 import { HudPanel, HudKpis, HudKpi, HudChart, HudSeg, HudTag } from '../../../components/hud'
 import { toSeries, LEG } from '../shared/common'
@@ -63,6 +63,14 @@ const CMP = [
 ]
 
 // 污泥能源 /wwtp/sludge（E 范式）：顶部范围条 + 5 张 KPI + 物料平衡 + 趋势/对比/资源化闭环表
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
+}
+
 export default function Sludge() {
   const [rk, setRk] = useState('30d')
   const [ck, setCk] = useState('kwh')
@@ -203,6 +211,7 @@ export default function Sludge() {
       <WwCap k="含水率实测达标" v={summaryStats.moistMeasured ? `${summaryStats.pass80}/${summaryStats.moistMeasured}` : '待接入'} unit={summaryStats.moistMeasured ? '厂≤80%' : ''} color={summaryStats.moistMeasured ? 'var(--hud-ok)' : undefined} />
       <WwCap k="网电碳排因子" v={EF} unit="tCO₂/MWh" />
     </>} right={<><PlantDetail kind="sludge" preset={r.preset} /><HudRange value={rk} onChange={setRk} ranges={RANGES} /></>} />
+    <T58Posture path="/cockpit/sector/wwtp-deep" title="污泥与再生水协同态势" items={[["sludgeDisposals","污泥干基处置"],["reclaimedCustomers","再生水签约用户"],["reclaimedSupply","再生水供给记录"]]} />
 
     <HudKpis style={{ gridColumn: '1/-1' }}>
       <HudKpi k="湿泥产量 / 绝干泥量 / 含水率" icon="box" kind="dual" sv={[

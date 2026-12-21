@@ -5,7 +5,7 @@ import P5BPanel from '../drainage/P5BPanel'
 import { Chart, fmt } from '../../components/ui'
 import { CaliberPopover, CompactEmpty, HudPanel, HudKpis, HudKpi, HudAlertList, HudTag, HudStage, Icon } from '../../components/hud'
 import { addPointLayer, bindInteraction, setData, fc, pointFeature, escapeHtml, EMPTY_FC } from '../../components/map3d/layers'
-import { useApi } from '../../api'
+import { http, useApi } from '../../api'
 import { hydApi } from './api'
 import { hydF1Api } from './api_f1'
 import { F1SafetyChart, F1Exceed, F1DamPie, F1DamList } from './f1'
@@ -37,6 +37,14 @@ const rateC = v => v >= 90 ? SUP_C.ok : v >= 70 ? SUP_C.warn : SUP_C.danger
 const rateGlow = v => v == null || v >= 90 ? undefined : v >= 70 ? 'warn' : 'danger'
 const safeR = c => c >= 3 ? 6.5 : 5.5
 const DamSafety3D = lazy(() => import('./safety3d/DamSafety3D'))
+
+function T58Posture({ path, title, items }) {
+  const q = useApi(() => http.get(path), [])
+  return <section aria-label={title} style={{ display: 'grid', gridColumn: '1/-1', gap: 5, padding: '8px 10px', minWidth: 0, maxHeight: 152, overflowY: 'auto', overflowWrap: 'anywhere', border: '1px solid rgba(56,189,248,.2)', borderRadius: 8, background: 'rgba(5,16,34,.82)', color: '#dbeafe', fontSize: 11 }}>
+    <b>{title}</b>
+    {q.loading ? <span>读取中…</span> : q.error ? <span>态势暂不可用</span> : items.map(([key, label]) => { const row = q.data?.metrics?.[key]; const details = row ? Object.entries(row).filter(([metric]) => metric.startsWith('avg_') || metric.startsWith('passed_') || metric.endsWith('Counts')).map(([metric, value]) => metric.endsWith('Counts') ? Object.entries(value).map(([name, count]) => name + ' ' + count).join('/') : metric.replace('avg_', '') + ' ' + value).join(' · ') : ''; return <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: '2px 8px' }}><span>{label}</span><span>{row ? row.count + ' 条' : '--'}</span>{row && <small style={{ gridColumn: '1/-1', color: '#94a3b8' }}>{details || '--'}</small>}</div> })}
+  </section>
+}
 
 export default function Project() {
   const ov = useApi(() => hydApi.project(), [])
@@ -195,6 +203,7 @@ export default function Project() {
     boxSizing: 'border-box',
   }
   const left = <>
+    <T58Posture path="/cockpit/sector/hydro-deep" title="灌区配水与大坝安全" items={[["irrigationPlans","灌区配水计划"],["damIncidents","大坝险情处置"],["ecoFlows","生态流量"]]} />
     <HudPanel title="工程风险排名" icon="list" flex={1.2}
       bodyStyle={{ padding: '6px 8px', display: 'flex', flexDirection: 'column', minHeight: 0 }}
       ext={<SupSeg value={kind} onChange={v => { setKind(v); setSel(null); setPop(false) }} options={KINDS} />}>
