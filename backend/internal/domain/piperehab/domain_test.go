@@ -248,3 +248,34 @@ func TestDemoIdempotentAndEmptyPlants(t *testing.T) {
 		t.Fatalf("gas records have zero date: %d", invalid)
 	}
 }
+
+func TestSameUserSpoofedNameBlocked(t *testing.T) {
+	db := testDB(t)
+	p, x := projectSeed(t, db, "待开工")
+	addGas(t, db, p, true, time.Now())
+	if err := db.Model(&EntryPermit{}).Where("id = ?", x.ID).Update("applicant_user_id", 101).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&x, x.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := issuePermitByActor(db, &x, &p, "其他姓名", 101, time.Now()); err == nil {
+		t.Fatal("same user spoofed name issued permit")
+	}
+	if err := issuePermitByActor(db, &x, &p, "安全负责人", 102, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&p, p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	a := RehabAcceptance{PlantID: 1, ProjectID: p.ID, AcceptNo: "A-SPOOF", WaterTightPassed: true, CctvPassed: true, Operator: "操作员甲", OperatorUserID: 201, Status: "待复核"}
+	if err := db.Create(&a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := closeAcceptanceByActor(db, &a, &p, "复核员乙", 201, "复核", time.Now()); err == nil {
+		t.Fatal("same user spoofed name closed acceptance")
+	}
+	if err := closeAcceptanceByActor(db, &a, &p, "复核员乙", 202, "复核", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}

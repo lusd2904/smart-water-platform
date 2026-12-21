@@ -54,7 +54,7 @@ func CreateLot(db *gorm.DB, r *ChemLot) error {
 		}
 		r.ID = 0
 		r.Status = "在库"
-		if !r.ExpiryDate.IsZero() && r.ExpiryDate.Before(time.Now()) {
+		if r.ExpiryDate != nil && !r.ExpiryDate.IsZero() && r.ExpiryDate.Before(time.Now()) {
 			r.Status = "过期冻结"
 		}
 		return tx.Create(r).Error
@@ -70,11 +70,15 @@ func CreateTxn(db *gorm.DB, r *ChemTxn) error {
 	}
 	r.ID = 0
 	r.Reviewer = ""
+	r.ReviewerUserID = 0
 	r.Status = "待复核"
 	r.ConfirmedAt = nil
 	return db.Create(r).Error
 }
 func ConfirmTxn(db *gorm.DB, id uint, reviewer string) error {
+	return ConfirmTxnByActor(db, id, reviewer, 0)
+}
+func ConfirmTxnByActor(db *gorm.DB, id uint, reviewer string, actorUserID uint) error {
 	gate.Lock()
 	defer gate.Unlock()
 	reviewer = strings.TrimSpace(reviewer)
@@ -89,7 +93,7 @@ func ConfirmTxn(db *gorm.DB, id uint, reviewer string) error {
 		if t.Status != "待复核" {
 			return bad("流水已处理")
 		}
-		if strings.EqualFold(reviewer, strings.TrimSpace(t.Handler)) {
+		if (actorUserID > 0 && t.HandlerUserID > 0 && actorUserID == t.HandlerUserID) || strings.EqualFold(reviewer, strings.TrimSpace(t.Handler)) {
 			return bad("经办人与复核人必须不同")
 		}
 		var l ChemLot
@@ -118,7 +122,7 @@ func ConfirmTxn(db *gorm.DB, id uint, reviewer string) error {
 			}
 		}
 		now := time.Now()
-		res := tx.Model(&ChemTxn{}).Where("id=? AND status=?", id, "待复核").Updates(map[string]any{"reviewer": reviewer, "status": "已完成", "confirmed_at": now})
+		res := tx.Model(&ChemTxn{}).Where("id=? AND status=?", id, "待复核").Updates(map[string]any{"reviewer": reviewer, "reviewer_user_id": actorUserID, "status": "已完成", "confirmed_at": now})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -141,12 +145,16 @@ func CreateStocktake(db *gorm.DB, r *StocktakeAudit) error {
 		r.BookQtyTon = l.QtyTon
 		r.DiffTon = Round2(r.CountedQtyTon - r.BookQtyTon)
 		r.Approver = ""
+		r.ApproverUserID = 0
 		r.Status = "待审核"
 		r.ApprovedAt = nil
 		return tx.Create(r).Error
 	})
 }
 func ApproveStocktake(db *gorm.DB, id uint, approver string) error {
+	return ApproveStocktakeByActor(db, id, approver, 0)
+}
+func ApproveStocktakeByActor(db *gorm.DB, id uint, approver string, actorUserID uint) error {
 	gate.Lock()
 	defer gate.Unlock()
 	approver = strings.TrimSpace(approver)
@@ -161,7 +169,7 @@ func ApproveStocktake(db *gorm.DB, id uint, approver string) error {
 		if a.Status != "待审核" {
 			return bad("盘点已核销")
 		}
-		if strings.EqualFold(approver, strings.TrimSpace(a.Counter)) {
+		if (actorUserID > 0 && a.CounterUserID > 0 && actorUserID == a.CounterUserID) || strings.EqualFold(approver, strings.TrimSpace(a.Counter)) {
 			return bad("盘点人与审核人必须不同")
 		}
 		var l ChemLot
@@ -176,7 +184,7 @@ func ApproveStocktake(db *gorm.DB, id uint, approver string) error {
 			return e
 		}
 		now := time.Now()
-		res := tx.Model(&StocktakeAudit{}).Where("id=? AND status=?", id, "待审核").Updates(map[string]any{"approver": approver, "status": "已核销", "approved_at": now})
+		res := tx.Model(&StocktakeAudit{}).Where("id=? AND status=?", id, "待审核").Updates(map[string]any{"approver": approver, "approver_user_id": actorUserID, "status": "已核销", "approved_at": now})
 		if res.Error != nil {
 			return res.Error
 		}

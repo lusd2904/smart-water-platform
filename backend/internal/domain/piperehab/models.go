@@ -37,13 +37,15 @@ func (GasCheck) TableName() string { return "t69_pr_gas_checks" }
 
 type EntryPermit struct {
 	model.Base
-	PlantID   uint       `gorm:"index" json:"plantId"`
-	ProjectID uint       `gorm:"index" json:"projectId"`
-	PermitNo  string     `gorm:"size:64" json:"permitNo"`
-	Applicant string     `gorm:"size:64" json:"applicant"`
-	Approver  string     `gorm:"size:64" json:"approver"`
-	Status    string     `gorm:"size:32" json:"status"`
-	IssuedAt  *time.Time `json:"issuedAt"`
+	PlantID         uint       `gorm:"index" json:"plantId"`
+	ProjectID       uint       `gorm:"index" json:"projectId"`
+	PermitNo        string     `gorm:"size:64" json:"permitNo"`
+	Applicant       string     `gorm:"size:64" json:"applicant"`
+	ApplicantUserID uint       `json:"applicantUserId"`
+	Approver        string     `gorm:"size:64" json:"approver"`
+	ApproverUserID  uint       `json:"approverUserId"`
+	Status          string     `gorm:"size:32" json:"status"`
+	IssuedAt        *time.Time `json:"issuedAt"`
 }
 
 func (EntryPermit) TableName() string { return "t69_pr_entry_permits" }
@@ -56,7 +58,9 @@ type RehabAcceptance struct {
 	WaterTightPassed bool       `json:"waterTightPassed"`
 	CctvPassed       bool       `json:"cctvPassed"`
 	Operator         string     `gorm:"size:64" json:"operator"`
+	OperatorUserID   uint       `json:"operatorUserId"`
 	Verifier         string     `gorm:"size:64" json:"verifier"`
+	VerifierUserID   uint       `json:"verifierUserId"`
 	Note             string     `gorm:"type:text" json:"note"`
 	Status           string     `gorm:"size:32" json:"status"`
 	ClosedAt         *time.Time `json:"closedAt"`

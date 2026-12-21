@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"swplatform/internal/httputil"
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 )
@@ -17,6 +18,7 @@ import (
 var transitionMu sync.Mutex
 
 func Register(g *gin.RouterGroup, db *gorm.DB) {
+	_ = EnsureSchema(db)
 	g.GET("/quality-reports", list[QualityReport](db))
 	g.POST("/quality-reports", createQuality(db))
 	g.PUT("/quality-reports/:id/publish", publishQuality(db))
@@ -29,36 +31,43 @@ func Register(g *gin.RouterGroup, db *gorm.DB) {
 	g.PUT("/feedbacks/:id/close", closeFeedback(db))
 }
 func scope(c *gin.Context) *mw.Scope { return mw.Get(c) }
-func plantAllowed(db *gorm.DB, c *gin.Context, id uint) bool {
-	s := scope(c)
-	if s == nil || id == 0 {
-		return false
+func scopePlantIDs(db *gorm.DB, s *mw.Scope) []uint {
+	if s == nil {
+		return []uint{}
 	}
 	if s.PlantIDs != nil {
-		return containsPlant(s.PlantIDs, id)
+		return s.PlantIDs
 	}
 	if !strings.EqualFold(strings.TrimSpace(s.Role), "admin") || !db.Migrator().HasTable("plants") {
+		return []uint{}
+	}
+	var ids []uint
+	if err := db.Table("plants").Pluck("id", &ids).Error; err != nil {
+		return []uint{}
+	}
+	return ids
+}
+func plantAllowed(db *gorm.DB, c *gin.Context, id uint) bool {
+	if id == 0 {
 		return false
 	}
-	var n int64
-	return db.Table("plants").Where("id = ?", id).Count(&n).Error == nil && n == 1
+	return httputil.ContainsPlant(scopePlantIDs(db, scope(c)), id)
 }
 func scopedQuery(db *gorm.DB, c *gin.Context, model any) (*gorm.DB, bool) {
 	s := scope(c)
-	q := db.Model(model)
 	if s == nil {
 		resp.Fail(c, 403, "无权访问厂站数据")
 		return nil, false
 	}
-	if s.PlantIDs != nil {
-		q = q.Where("plant_id IN ?", s.PlantIDs)
-	} else if !strings.EqualFold(strings.TrimSpace(s.Role), "admin") || !db.Migrator().HasTable("plants") {
+	ids := scopePlantIDs(db, s)
+	if len(ids) == 0 {
 		resp.Fail(c, 403, "无权访问厂站数据")
 		return nil, false
 	}
+	q := httputil.ApplyPlantScope(db.Model(model), "plant_id", ids)
 	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
 		n, e := strconv.ParseUint(raw, 10, 32)
-		if e != nil || !plantAllowed(db, c, uint(n)) {
+		if e != nil || !httputil.ContainsPlant(ids, uint(n)) {
 			resp.Fail(c, 403, "无权访问该厂站数据")
 			return nil, false
 		}
@@ -93,8 +102,14 @@ func createQuality(db *gorm.DB) gin.HandlerFunc {
 		if !bind(c, &v) {
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), scope(c))
 		v.ID = 0
+		v.PreparerUserID = actor.UserID
+		if actor.Name != "" {
+			v.Preparer = actor.Name
+		}
 		v.Reviewer = ""
+		v.ReviewerUserID = 0
 		v.Status = "草稿"
 		v.PublishedAt = nil
 		if !plantAllowed(db, c, v.PlantID) {
@@ -125,6 +140,10 @@ func publishQuality(db *gorm.DB) gin.HandlerFunc {
 		if !bind(c, &in) {
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), scope(c))
+		if actor.Name != "" {
+			in.Reviewer = actor.Name
+		}
 		in.Reviewer = strings.TrimSpace(in.Reviewer)
 		if in.Reviewer == "" {
 			resp.Fail(c, 400, "审签人不能为空")
@@ -140,11 +159,11 @@ func publishQuality(db *gorm.DB) gin.HandlerFunc {
 			if !plantAllowed(tx, c, row.PlantID) {
 				return errForbidden
 			}
-			if strings.EqualFold(in.Reviewer, strings.TrimSpace(row.Preparer)) {
+			if (actor.UserID > 0 && row.PreparerUserID > 0 && actor.UserID == row.PreparerUserID) || strings.EqualFold(in.Reviewer, strings.TrimSpace(row.Preparer)) {
 				return errReviewer
 			}
 			now := time.Now()
-			res := tx.Model(&QualityReport{}).Where("id = ? AND status = ?", id, "草稿").Updates(map[string]any{"reviewer": in.Reviewer, "status": "已发布", "published_at": now})
+			res := tx.Model(&QualityReport{}).Where("id = ? AND status = ?", id, "草稿").Updates(map[string]any{"reviewer": in.Reviewer, "reviewer_user_id": actor.UserID, "status": "已发布", "published_at": now})
 			if res.Error != nil {
 				return res.Error
 			}
@@ -241,8 +260,14 @@ func createFeedback(db *gorm.DB) gin.HandlerFunc {
 		if !bind(c, &v) {
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), scope(c))
 		v.ID = 0
+		v.HandlerUserID = actor.UserID
+		if actor.Name != "" {
+			v.Handler = actor.Name
+		}
 		v.Reviewer = ""
+		v.ReviewerUserID = 0
 		v.Status = "待回访"
 		v.ClosedAt = nil
 		if !plantAllowed(db, c, v.PlantID) {
@@ -278,6 +303,10 @@ func closeFeedback(db *gorm.DB) gin.HandlerFunc {
 		if !bind(c, &in) {
 			return
 		}
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), scope(c))
+		if actor.Name != "" {
+			in.Reviewer = actor.Name
+		}
 		in.Reviewer = strings.TrimSpace(in.Reviewer)
 		if in.Reviewer == "" {
 			resp.Fail(c, 400, "复核人不能为空")
@@ -293,11 +322,11 @@ func closeFeedback(db *gorm.DB) gin.HandlerFunc {
 			if !plantAllowed(tx, c, row.PlantID) {
 				return errForbidden
 			}
-			if strings.EqualFold(in.Reviewer, strings.TrimSpace(row.Handler)) {
+			if (actor.UserID > 0 && row.HandlerUserID > 0 && actor.UserID == row.HandlerUserID) || strings.EqualFold(in.Reviewer, strings.TrimSpace(row.Handler)) {
 				return errReviewer
 			}
 			now := time.Now()
-			res := tx.Model(&PublicFeedback{}).Where("id = ? AND status = ?", id, "待回访").Updates(map[string]any{"reviewer": in.Reviewer, "status": "已闭环", "closed_at": now})
+			res := tx.Model(&PublicFeedback{}).Where("id = ? AND status = ?", id, "待回访").Updates(map[string]any{"reviewer": in.Reviewer, "reviewer_user_id": actor.UserID, "status": "已闭环", "closed_at": now})
 			if res.Error != nil {
 				return res.Error
 			}

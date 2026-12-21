@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"swplatform/internal/httputil"
 	"swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 )
@@ -50,48 +51,53 @@ func fail(c *gin.Context, err error) {
 	}
 	resp.Fail(c, 500, "数据库操作失败")
 }
-func (h *Handler) allowed(c *gin.Context, id uint) error {
-	sc := middleware.Get(c)
-	if sc.PlantIDs != nil && len(sc.PlantIDs) > 0 {
-		for _, v := range sc.PlantIDs {
-			if v == id {
-				return nil
-			}
+func scopePlantIDs(db *gorm.DB, sc *middleware.Scope) []uint {
+	if sc == nil {
+		return []uint{}
+	}
+	if strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil {
+		if !db.Migrator().HasTable("plants") {
+			return []uint{}
 		}
-		return requestError{403, "无权访问该厂站数据"}
+		var ids []uint
+		if err := db.Table("plants").Pluck("id", &ids).Error; err != nil {
+			return []uint{}
+		}
+		return ids
 	}
-	if !strings.EqualFold(strings.TrimSpace(sc.Role), "admin") || sc.PlantIDs != nil {
-		return requestError{403, "无权访问该厂站数据"}
+	if len(sc.PlantIDs) == 0 {
+		return []uint{}
 	}
-	if !h.DB.Migrator().HasTable("plants") {
-		return requestError{403, "无权访问该厂站数据"}
+	return sc.PlantIDs
+}
+func (h *Handler) reqDB(c *gin.Context) *gorm.DB {
+	if c != nil && c.Request != nil {
+		return h.DB.WithContext(c.Request.Context())
 	}
-	var n int64
-	if err := h.DB.Table("plants").Where("id = ?", id).Count(&n).Error; err != nil {
-		return err
-	}
-	if n == 0 {
+	return h.DB
+}
+func (h *Handler) allowed(c *gin.Context, id uint) error {
+	ids := scopePlantIDs(h.reqDB(c), middleware.Get(c))
+	if !httputil.ContainsPlant(ids, id) {
 		return requestError{403, "无权访问该厂站数据"}
 	}
 	return nil
 }
 func (h *Handler) scope(c *gin.Context, model any) (*gorm.DB, error) {
-	sc := middleware.Get(c)
-	q := h.DB.WithContext(c.Request.Context())
-	if !(strings.EqualFold(strings.TrimSpace(sc.Role), "admin") && sc.PlantIDs == nil) {
-		q = q.Where("plant_id IN ?", sc.PlantIDs)
-	}
+	db := h.reqDB(c)
+	ids := scopePlantIDs(db, middleware.Get(c))
+	q := httputil.ApplyPlantScope(db.Model(model), "plant_id", ids)
 	if raw := c.Query("plantId"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
 		if err != nil || n == 0 {
 			return nil, invalid("厂站编号无效")
 		}
-		if err := h.allowed(c, uint(n)); err != nil {
-			return nil, err
+		if !httputil.ContainsPlant(ids, uint(n)) {
+			return nil, requestError{403, "无权访问该厂站数据"}
 		}
 		q = q.Where("plant_id = ?", n)
 	}
-	return q.Model(model), nil
+	return q, nil
 }
 func (h *Handler) list(c *gin.Context, model any, rows any) {
 	q, err := h.scope(c, model)
@@ -191,11 +197,16 @@ func (h *Handler) createPermit(c *gin.Context) {
 		fail(c, requestError{403, "厂站与项目不匹配"})
 		return
 	}
-	if strings.TrimSpace(in.PermitNo) == "" || strings.TrimSpace(in.Applicant) == "" {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), middleware.Get(c))
+	applicant := strings.TrimSpace(in.Applicant)
+	if actor.Name != "" {
+		applicant = actor.Name
+	}
+	if strings.TrimSpace(in.PermitNo) == "" || applicant == "" {
 		fail(c, invalid("许可编号和申请人不能为空"))
 		return
 	}
-	x := EntryPermit{PlantID: p.PlantID, ProjectID: p.ID, PermitNo: strings.TrimSpace(in.PermitNo), Applicant: strings.TrimSpace(in.Applicant), Status: "待签发"}
+	x := EntryPermit{PlantID: p.PlantID, ProjectID: p.ID, PermitNo: strings.TrimSpace(in.PermitNo), Applicant: applicant, ApplicantUserID: actor.UserID, Status: "待签发"}
 	if err = h.DB.Create(&x).Error; err != nil {
 		fail(c, err)
 		return
@@ -233,7 +244,12 @@ func (h *Handler) issue(c *gin.Context) {
 		if err := lock(tx).Where("id = ? AND plant_id = ?", x.ProjectID, x.PlantID).First(&p).Error; err != nil {
 			return err
 		}
-		return issuePermit(tx, &x, &p, in.Approver, time.Now())
+		actor := httputil.ResolveActor(tx, middleware.Get(c))
+		approver := in.Approver
+		if actor.Name != "" {
+			approver = actor.Name
+		}
+		return issuePermitByActor(tx, &x, &p, approver, actor.UserID, time.Now())
 	})
 	if err != nil {
 		fail(c, err)
@@ -255,11 +271,16 @@ func (h *Handler) createAcceptance(c *gin.Context) {
 		fail(c, requestError{403, "厂站与项目不匹配"})
 		return
 	}
-	if strings.TrimSpace(in.AcceptNo) == "" || strings.TrimSpace(in.Operator) == "" {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), middleware.Get(c))
+	operator := strings.TrimSpace(in.Operator)
+	if actor.Name != "" {
+		operator = actor.Name
+	}
+	if strings.TrimSpace(in.AcceptNo) == "" || operator == "" {
 		fail(c, invalid("验收编号和施工操作人不能为空"))
 		return
 	}
-	x := RehabAcceptance{PlantID: p.PlantID, ProjectID: p.ID, AcceptNo: strings.TrimSpace(in.AcceptNo), WaterTightPassed: in.WaterTightPassed, CctvPassed: in.CctvPassed, Operator: strings.TrimSpace(in.Operator), Status: "待复核"}
+	x := RehabAcceptance{PlantID: p.PlantID, ProjectID: p.ID, AcceptNo: strings.TrimSpace(in.AcceptNo), WaterTightPassed: in.WaterTightPassed, CctvPassed: in.CctvPassed, Operator: operator, OperatorUserID: actor.UserID, Status: "待复核"}
 	if err = h.DB.Create(&x).Error; err != nil {
 		fail(c, err)
 		return
@@ -290,7 +311,12 @@ func (h *Handler) close(c *gin.Context) {
 		if err := lock(tx).Where("id = ? AND plant_id = ?", a.ProjectID, a.PlantID).First(&p).Error; err != nil {
 			return err
 		}
-		return closeAcceptance(tx, &a, &p, in.Verifier, in.Note, time.Now())
+		actor := httputil.ResolveActor(tx, middleware.Get(c))
+		verifier := in.Verifier
+		if actor.Name != "" {
+			verifier = actor.Name
+		}
+		return closeAcceptanceByActor(tx, &a, &p, verifier, actor.UserID, in.Note, time.Now())
 	})
 	if err != nil {
 		fail(c, err)

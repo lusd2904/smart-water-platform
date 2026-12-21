@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"swplatform/internal/httputil"
 )
 
 var writeMu sync.Mutex
@@ -73,6 +74,9 @@ func randomMaskedCode() (string, error) {
 	return "****" + x, nil
 }
 func approve(db *gorm.DB, id uint, approver string, plantIDs []uint) error {
+	return approveByActor(db, id, approver, 0, plantIDs)
+}
+func approveByActor(db *gorm.DB, id uint, approver string, approverUserID uint, plantIDs []uint) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	approver = strings.TrimSpace(approver)
@@ -81,7 +85,7 @@ func approve(db *gorm.DB, id uint, approver string, plantIDs []uint) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var req ShareRequest
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND plant_id IN ?", id, plantIDs).First(&req).Error; err != nil {
+		if err := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}), "plant_id", plantIDs).Where("id = ?", id).First(&req).Error; err != nil {
 			return errors.New("申请单不存在或无权访问")
 		}
 		if req.Status != "待审批" {
@@ -94,11 +98,11 @@ func approve(db *gorm.DB, id uint, approver string, plantIDs []uint) error {
 		if err := validateRequest(req, cat); err != nil {
 			return err
 		}
-		if strings.EqualFold(approver, strings.TrimSpace(req.Applicant)) {
+		if (approverUserID > 0 && req.ApplicantUserID > 0 && approverUserID == req.ApplicantUserID) || strings.EqualFold(approver, strings.TrimSpace(req.Applicant)) {
 			return errors.New("申请人与审批人必须为不同人员")
 		}
 		now := time.Now()
-		res := tx.Model(&ShareRequest{}).Where("id = ? AND plant_id = ? AND status = ?", id, req.PlantID, "待审批").Updates(map[string]any{"approver": approver, "status": "已批准", "approved_at": now})
+		res := tx.Model(&ShareRequest{}).Where("id = ? AND plant_id = ? AND status = ?", id, req.PlantID, "待审批").Updates(map[string]any{"approver": approver, "approver_user_id": approverUserID, "status": "已批准", "approved_at": now})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -106,6 +110,7 @@ func approve(db *gorm.DB, id uint, approver string, plantIDs []uint) error {
 			return errors.New("申请单状态已变化")
 		}
 		req.Approver = approver
+		req.ApproverUserID = approverUserID
 		req.Status = "已批准"
 		req.ApprovedAt = &now
 		return issueToken(tx, req)
@@ -120,7 +125,7 @@ func consume(db *gorm.DB, id uint, calledBy string, plantIDs []uint) error {
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		var tok ShareToken
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND plant_id IN ?", id, plantIDs).First(&tok).Error; err != nil {
+		if err := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}), "plant_id", plantIDs).Where("id = ?", id).First(&tok).Error; err != nil {
 			return errors.New("令牌不存在或无权访问")
 		}
 		if tok.Status != "生效中" || tok.UsedCalls >= tok.MaxCalls {

@@ -18,9 +18,11 @@ import (
 	"swplatform/internal/config"
 	"swplatform/internal/db"
 	"swplatform/internal/domain/biosolids"
+	"swplatform/internal/domain/chemstock"
 	"swplatform/internal/domain/cisfin"
 	"swplatform/internal/domain/citizenplus"
 	"swplatform/internal/domain/customerbi"
+	"swplatform/internal/domain/dataprivacy"
 	"swplatform/internal/domain/directdrink"
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
@@ -43,6 +45,8 @@ import (
 	"swplatform/internal/domain/openplatform"
 	"swplatform/internal/domain/pipeasset"
 	"swplatform/internal/domain/pipelineops"
+	"swplatform/internal/domain/piperehab"
+	"swplatform/internal/domain/publicnotice"
 	"swplatform/internal/domain/pumphealth"
 	"swplatform/internal/domain/reclaimnet"
 	"swplatform/internal/domain/ruralrevital"
@@ -177,9 +181,11 @@ func main() {
 		fn   func(*gorm.DB) error
 	}{
 		{"biosolids", biosolids.EnsureSchema},
+		{"chemstock", chemstock.EnsureSchema},
 		{"cisfin", cisfin.EnsureSchema},
 		{"citizenplus", citizenplus.EnsureSchema},
 		{"customerbi", customerbi.EnsureSchema},
+		{"dataprivacy", dataprivacy.EnsureSchema},
 		{"directdrink", directdrink.EnsureSchema},
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
@@ -202,6 +208,8 @@ func main() {
 		{"openplatform", openplatform.EnsureSchema},
 		{"pipeasset", pipeasset.EnsureSchema},
 		{"pipelineops", pipelineops.EnsureSchema},
+		{"piperehab", piperehab.EnsureSchema},
+		{"publicnotice", publicnotice.EnsureSchema},
 		{"pumphealth", pumphealth.EnsureSchema},
 		{"reclaimnet", reclaimnet.EnsureSchema},
 		{"ruralrevital", ruralrevital.EnsureSchema},
@@ -408,6 +416,10 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T68供水管网智慧调流调压阀消火栓水锤与工单闭环", smartvalve.PolishDemoData},
 		{"T68供排水价格成本监审调价听证门禁与财政补贴", watertariff.PolishDemoData},
 		{"T68水库防汛腾库预泄大流量双签与下游叫应红线", floodreservoir.PolishDemoData},
+		{"T69药剂危化品双人双锁MSDS禁配与月度盘点核销", chemstock.PolishDemoData},
+		{"T69管网非开挖修复有限空间气体门禁与复检销号", piperehab.PolishDemoData},
+		{"T69数据分级脱敏共享令牌原子配额与水印审计", dataprivacy.PolishDemoData},
+		{"T69供水水质月报审签公开停水公示与复水回访", publicnotice.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

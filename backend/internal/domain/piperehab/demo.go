@@ -47,6 +47,9 @@ func PolishDemoData(db *gorm.DB) error {
 		if err := tx.Create(&gas).Error; err != nil {
 			return err
 		}
-		return tx.Create(&EntryPermit{PlantID: projects[1].PlantID, ProjectID: projects[1].ID, PermitNo: "EP-2026-001", Applicant: "施工员乙", Status: "待签发"}).Error
+		if err := tx.Create(&EntryPermit{PlantID: projects[1].PlantID, ProjectID: projects[1].ID, PermitNo: "EP-2026-001", Applicant: "施工员乙", Status: "待签发"}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&RehabAcceptance{PlantID: projects[0].PlantID, ProjectID: projects[0].ID, AcceptNo: "AC-2026-001", WaterTightPassed: true, CctvPassed: true, Operator: "施工员甲", Status: "待复核"}).Error
 	})
 }

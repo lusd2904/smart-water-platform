@@ -41,6 +41,10 @@ func evaluateGas(g *GasCheck) {
 }
 
 func issuePermit(db *gorm.DB, permit *EntryPermit, project *RehabProject, approver string, now time.Time) error {
+	return issuePermitByActor(db, permit, project, approver, 0, now)
+}
+
+func issuePermitByActor(db *gorm.DB, permit *EntryPermit, project *RehabProject, approver string, approverUserID uint, now time.Time) error {
 	if permit.Status != "待签发" {
 		return invalid("仅待签发许可可签发")
 	}
@@ -48,7 +52,7 @@ func issuePermit(db *gorm.DB, permit *EntryPermit, project *RehabProject, approv
 		return invalid("项目状态不允许签发下井许可")
 	}
 	approver = strings.TrimSpace(approver)
-	if approver == "" || strings.EqualFold(approver, strings.TrimSpace(permit.Applicant)) {
+	if approver == "" || (approverUserID > 0 && permit.ApplicantUserID > 0 && approverUserID == permit.ApplicantUserID) || strings.EqualFold(approver, strings.TrimSpace(permit.Applicant)) {
 		return invalid("审批人须填写且不得与申请人相同")
 	}
 	var gas GasCheck
@@ -56,7 +60,7 @@ func issuePermit(db *gorm.DB, permit *EntryPermit, project *RehabProject, approv
 	if err != nil || !gas.Passed {
 		return invalid("缺少最新合格的有限空间气体检测，禁止签发")
 	}
-	res := db.Model(&EntryPermit{}).Where("id = ? AND status = ?", permit.ID, "待签发").Updates(map[string]any{"approver": approver, "status": "已签发", "issued_at": now})
+	res := db.Model(&EntryPermit{}).Where("id = ? AND status = ?", permit.ID, "待签发").Updates(map[string]any{"approver": approver, "approver_user_id": approverUserID, "status": "已签发", "issued_at": now})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -67,6 +71,10 @@ func issuePermit(db *gorm.DB, permit *EntryPermit, project *RehabProject, approv
 }
 
 func closeAcceptance(db *gorm.DB, a *RehabAcceptance, p *RehabProject, verifier, note string, now time.Time) error {
+	return closeAcceptanceByActor(db, a, p, verifier, 0, note, now)
+}
+
+func closeAcceptanceByActor(db *gorm.DB, a *RehabAcceptance, p *RehabProject, verifier string, verifierUserID uint, note string, now time.Time) error {
 	if a.Status != "待复核" {
 		return invalid("仅待复核验收可销号")
 	}
@@ -80,10 +88,10 @@ func closeAcceptance(db *gorm.DB, a *RehabAcceptance, p *RehabProject, verifier,
 	if note == "" {
 		return invalid("销号复核说明不能为空")
 	}
-	if verifier == "" || strings.EqualFold(verifier, strings.TrimSpace(a.Operator)) {
+	if verifier == "" || (verifierUserID > 0 && a.OperatorUserID > 0 && verifierUserID == a.OperatorUserID) || strings.EqualFold(verifier, strings.TrimSpace(a.Operator)) {
 		return invalid("复核人须填写且不得与施工操作人相同")
 	}
-	res := db.Model(&RehabAcceptance{}).Where("id = ? AND status = ?", a.ID, "待复核").Updates(map[string]any{"verifier": verifier, "note": note, "status": "已销号", "closed_at": now})
+	res := db.Model(&RehabAcceptance{}).Where("id = ? AND status = ?", a.ID, "待复核").Updates(map[string]any{"verifier": verifier, "verifier_user_id": verifierUserID, "note": note, "status": "已销号", "closed_at": now})
 	if res.Error != nil {
 		return res.Error
 	}

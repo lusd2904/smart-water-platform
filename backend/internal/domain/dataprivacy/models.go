@@ -19,17 +19,19 @@ func (DataCatalog) TableName() string { return "t69_dp_catalogs" }
 
 type ShareRequest struct {
 	model.Base
-	PlantID      uint       `gorm:"index" json:"plantId"`
-	CatalogID    uint       `gorm:"index" json:"catalogId"`
-	ReqNo        string     `gorm:"size:64;index" json:"reqNo"`
-	ConsumerName string     `gorm:"size:128" json:"consumerName"`
-	Purpose      string     `gorm:"type:text" json:"purpose"`
-	MaskRule     string     `gorm:"type:text" json:"maskRule"`
-	MaxCalls     int        `json:"maxCalls"`
-	Applicant    string     `gorm:"size:64" json:"applicant"`
-	Approver     string     `gorm:"size:64" json:"approver"`
-	Status       string     `gorm:"size:16;index" json:"status"`
-	ApprovedAt   *time.Time `json:"approvedAt"`
+	PlantID         uint       `gorm:"index" json:"plantId"`
+	CatalogID       uint       `gorm:"index" json:"catalogId"`
+	ReqNo           string     `gorm:"size:64;index" json:"reqNo"`
+	ConsumerName    string     `gorm:"size:128" json:"consumerName"`
+	Purpose         string     `gorm:"type:text" json:"purpose"`
+	MaskRule        string     `gorm:"type:text" json:"maskRule"`
+	MaxCalls        int        `json:"maxCalls"`
+	Applicant       string     `gorm:"size:64" json:"applicant"`
+	ApplicantUserID uint       `json:"applicantUserId"`
+	Approver        string     `gorm:"size:64" json:"approver"`
+	ApproverUserID  uint       `json:"approverUserId"`
+	Status          string     `gorm:"size:16;index" json:"status"`
+	ApprovedAt      *time.Time `json:"approvedAt"`
 }
 
 func (ShareRequest) TableName() string { return "t69_dp_share_reqs" }

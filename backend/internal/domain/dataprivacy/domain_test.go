@@ -161,3 +161,26 @@ func TestScopeAndDemoFailClosed(t *testing.T) {
 		t.Fatal("审批日期无效")
 	}
 }
+func TestSameUserSpoofedNameAndRevokeHandler(t *testing.T) {
+	db := testDB(t)
+	r := setupReq(t, db, 1, "一般数据", false, "", 2)
+	if err := db.Model(&ShareRequest{}).Where("id = ?", r.ID).Update("applicant_user_id", 101).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := approveByActor(db, r.ID, "其他姓名", 101, []uint{1}); err == nil {
+		t.Fatal("same user spoofed name approved share request")
+	}
+	if err := approveByActor(db, r.ID, "安全管理员", 102, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	var tok ShareToken
+	if err := db.Where("req_id = ?", r.ID).First(&tok).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := consume(db, tok.ID, "client", []uint{}); err == nil {
+		t.Fatal("empty plant scope consumed token")
+	}
+	if err := approveByActor(db, r.ID, "third", 103, []uint{}); err == nil {
+		t.Fatal("empty plant scope approved request")
+	}
+}

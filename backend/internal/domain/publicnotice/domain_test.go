@@ -192,3 +192,32 @@ func TestPolishDemoDataIdempotentAndEmptySafe(t *testing.T) {
 		t.Fatal("存在零值日期")
 	}
 }
+func TestSameUserSpoofedNameBlocked(t *testing.T) {
+	db := testDB(t)
+	r := router(db, &mw.Scope{UserID: 101, PlantIDs: []uint{41}})
+	q := QualityReport{PlantID: 41, ReportNo: "Q-SPOOF", PeriodMonth: "2026-12", WaterType: "出厂水", TotalCount: 10, PassedCount: 10, PassRatePct: 100, Preparer: "张三", PreparerUserID: 101, Status: "草稿"}
+	if err := db.Create(&q).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(r, "PUT", fmt.Sprintf("/api/biz/t69-water-public/quality-reports/%d/publish", q.ID), gin.H{"reviewer": "李四"}); code != 400 {
+		t.Fatalf("同用户伪造姓名发布返回 %d", code)
+	}
+	r2 := router(db, &mw.Scope{UserID: 102, PlantIDs: []uint{41}})
+	if code := call(r2, "PUT", fmt.Sprintf("/api/biz/t69-water-public/quality-reports/%d/publish", q.ID), gin.H{"reviewer": "李四"}); code != 200 {
+		t.Fatalf("异用户发布返回 %d", code)
+	}
+	notice := OutageNotice{PlantID: 41, NoticeNo: "N-SPOOF", NoticeType: "应急抢修停水", AffectedArea: "南区", RepairOrderNo: "R-S", NotifyAt: time.Now(), StartAt: time.Now(), EndAt: time.Now().Add(time.Hour), Publisher: "P", Status: "公示中"}
+	if err := db.Create(&notice).Error; err != nil {
+		t.Fatal(err)
+	}
+	f := PublicFeedback{PlantID: 41, NoticeID: notice.ID, FeedbackNo: "F-SPOOF", Satisfaction: "满意", Handler: "王五", HandlerUserID: 101, Status: "待回访"}
+	if err := db.Create(&f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(r, "PUT", fmt.Sprintf("/api/biz/t69-water-public/feedbacks/%d/close", f.ID), gin.H{"reviewer": "赵六"}); code != 400 {
+		t.Fatalf("同用户伪造姓名闭环返回 %d", code)
+	}
+	if code := call(r2, "PUT", fmt.Sprintf("/api/biz/t69-water-public/feedbacks/%d/close", f.ID), gin.H{"reviewer": "赵六"}); code != 200 {
+		t.Fatalf("异用户闭环返回 %d", code)
+	}
+}

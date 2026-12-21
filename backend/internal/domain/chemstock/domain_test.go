@@ -30,7 +30,8 @@ func bay(t *testing.T, db *gorm.DB, p uint, class string) StorageBay {
 }
 func lot(t *testing.T, db *gorm.DB, p uint, b StorageBay, class string, q float64, expiry time.Time) ChemLot {
 	t.Helper()
-	r := ChemLot{PlantID: p, BayID: b.ID, LotNo: time.Now().Format("150405.000000000"), ChemName: "药剂", HazardClass: class, QtyTon: q, ExpiryDate: expiry}
+	exp := expiry
+	r := ChemLot{PlantID: p, BayID: b.ID, LotNo: time.Now().Format("150405.000000000"), ChemName: "药剂", HazardClass: class, QtyTon: q, ExpiryDate: &exp}
 	if e := CreateLot(db, &r); e != nil {
 		t.Fatal(e)
 	}
@@ -193,5 +194,30 @@ func TestScopeNilPlantIDsFailClosed(t *testing.T) {
 	}
 	if got := scopePlantIDs(db, "operator", []uint{p.ID}); len(got) != 1 || got[0] != p.ID {
 		t.Fatalf("scoped ids = %v", got)
+	}
+}
+func TestSameUserSpoofedNameBlocked(t *testing.T) {
+	db := testDB(t)
+	b := bay(t, db, 1, "一般药剂")
+	l := lot(t, db, 1, b, "一般药剂", 2, time.Now().AddDate(1, 0, 0))
+	tx := ChemTxn{PlantID: 1, BayID: b.ID, LotID: l.ID, TxnNo: "TX-SPOOF", TxnType: "出库", QtyTon: 0.2, Handler: "张三", HandlerUserID: 101}
+	if e := CreateTxn(db, &tx); e != nil {
+		t.Fatal(e)
+	}
+	if e := ConfirmTxnByActor(db, tx.ID, "李四", 101); e == nil {
+		t.Fatal("same user spoofed name confirmed txn")
+	}
+	if e := ConfirmTxnByActor(db, tx.ID, "李四", 102); e != nil {
+		t.Fatal(e)
+	}
+	audit := StocktakeAudit{PlantID: 1, LotID: l.ID, AuditNo: "ST-SPOOF", CountedQtyTon: 1.7, Counter: "王五", CounterUserID: 201}
+	if e := CreateStocktake(db, &audit); e != nil {
+		t.Fatal(e)
+	}
+	if e := ApproveStocktakeByActor(db, audit.ID, "赵六", 201); e == nil {
+		t.Fatal("same user spoofed name approved stocktake")
+	}
+	if e := ApproveStocktakeByActor(db, audit.ID, "赵六", 202); e != nil {
+		t.Fatal(e)
 	}
 }

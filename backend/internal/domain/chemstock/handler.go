@@ -126,6 +126,11 @@ func (h *Handler) createTxn(c *gin.Context) {
 	if !h.check(c, r.PlantID) {
 		return
 	}
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	r.HandlerUserID = actor.UserID
+	if actor.Name != "" {
+		r.Handler = actor.Name
+	}
 	if e := CreateTxn(h.DB.WithContext(c.Request.Context()), &r); e != nil {
 		respondErr(c, e)
 		return
@@ -160,7 +165,12 @@ func (h *Handler) confirm(c *gin.Context) {
 	if !h.check(c, t.PlantID) {
 		return
 	}
-	if e = ConfirmTxn(h.DB.WithContext(c.Request.Context()), id, in.Reviewer); e != nil {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	reviewer := in.Reviewer
+	if actor.Name != "" {
+		reviewer = actor.Name
+	}
+	if e = ConfirmTxnByActor(h.DB.WithContext(c.Request.Context()), id, reviewer, actor.UserID); e != nil {
 		respondErr(c, e)
 		return
 	}
@@ -174,6 +184,11 @@ func (h *Handler) createStocktake(c *gin.Context) {
 	}
 	if !h.check(c, r.PlantID) {
 		return
+	}
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	r.CounterUserID = actor.UserID
+	if actor.Name != "" {
+		r.Counter = actor.Name
 	}
 	if e := CreateStocktake(h.DB.WithContext(c.Request.Context()), &r); e != nil {
 		respondErr(c, e)
@@ -202,7 +217,12 @@ func (h *Handler) approve(c *gin.Context) {
 	if !h.check(c, a.PlantID) {
 		return
 	}
-	if e = ApproveStocktake(h.DB.WithContext(c.Request.Context()), id, in.Approver); e != nil {
+	actor := httputil.ResolveActor(h.DB.WithContext(c.Request.Context()), mw.Get(c))
+	approver := in.Approver
+	if actor.Name != "" {
+		approver = actor.Name
+	}
+	if e = ApproveStocktakeByActor(h.DB.WithContext(c.Request.Context()), id, approver, actor.UserID); e != nil {
 		respondErr(c, e)
 		return
 	}

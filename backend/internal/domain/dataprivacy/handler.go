@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -13,8 +12,6 @@ import (
 	mw "swplatform/internal/middleware"
 	"swplatform/pkg/resp"
 )
-
-var scopeMu sync.Mutex
 
 func Register(g *gin.RouterGroup, db *gorm.DB) {
 	if err := EnsureSchema(db); err != nil {
@@ -140,7 +137,20 @@ func createRequest(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 		in.ID = 0
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), mw.Get(c))
+		in.ApplicantUserID = actor.UserID
+		if actor.Name != "" {
+			in.Applicant = actor.Name
+		} else {
+			in.Applicant = strings.TrimSpace(in.Applicant)
+		}
+		in.ConsumerName = strings.TrimSpace(in.ConsumerName)
+		if in.ConsumerName == "" || in.Applicant == "" {
+			fail(c, 400, "使用方和申请人不能为空")
+			return
+		}
 		in.Approver = ""
+		in.ApproverUserID = 0
 		in.Status = "待审批"
 		in.ApprovedAt = nil
 		if e := db.Create(&in).Error; e != nil {
@@ -169,7 +179,12 @@ func approveRequest(db *gorm.DB) gin.HandlerFunc {
 			fail(c, 400, "提交数据格式不正确")
 			return
 		}
-		if e := approve(db, id, in.Approver, ids); e != nil {
+		actor := httputil.ResolveActor(db.WithContext(c.Request.Context()), mw.Get(c))
+		approver := in.Approver
+		if actor.Name != "" {
+			approver = actor.Name
+		}
+		if e := approveByActor(db, id, approver, actor.UserID, ids); e != nil {
 			fail(c, 400, e.Error())
 			return
 		}
@@ -221,15 +236,28 @@ func revokeToken(db *gorm.DB) gin.HandlerFunc {
 			fail(c, 400, "提交数据格式不正确")
 			return
 		}
-		scopeMu.Lock()
-		defer scopeMu.Unlock()
-		res := httputil.ApplyPlantScope(db.Model(&ShareToken{}).Clauses(clause.Locking{Strength: "UPDATE"}), "plant_id", ids).Where("id = ? AND status = ?", id, "生效中").Update("status", "已吊销")
-		if res.Error != nil {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		txErr := db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+			var tok ShareToken
+			if e := httputil.ApplyPlantScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}), "plant_id", ids).Where("id = ?", id).First(&tok).Error; e != nil {
+				return gorm.ErrRecordNotFound
+			}
+			res := tx.Model(&ShareToken{}).Where("id = ? AND plant_id = ? AND status = ?", tok.ID, tok.PlantID, "生效中").Update("status", "已吊销")
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return gorm.ErrInvalidTransaction
+			}
+			return nil
+		})
+		if txErr != nil {
+			if txErr == gorm.ErrRecordNotFound || txErr == gorm.ErrInvalidTransaction {
+				fail(c, http.StatusBadRequest, "令牌不存在、无权访问或已失效")
+				return
+			}
 			fail(c, 500, "吊销令牌失败")
-			return
-		}
-		if res.RowsAffected != 1 {
-			fail(c, http.StatusBadRequest, "令牌不存在、无权访问或已失效")
 			return
 		}
 		resp.OK(c, gin.H{"revoked": true})
