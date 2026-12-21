@@ -22,8 +22,10 @@ import (
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
+	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
+	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/openplatform"
@@ -152,8 +154,10 @@ func main() {
 		{"draincarbon", draincarbon.EnsureSchema},
 		{"drainmpc", drainmpc.EnsureSchema},
 		{"eampro", eampro.EnsureSchema},
+		{"energymgt", energymgt.EnsureSchema},
 		{"groupgov", groupgov.EnsureSchema},
 		{"grpaudit", grpaudit.EnsureSchema},
+		{"hrtalent", hrtalent.EnsureSchema},
 		{"hydrogov", hydrogov.EnsureSchema},
 		{"hydromodel", hydromodel.EnsureSchema},
 		{"openplatform", openplatform.EnsureSchema},
@@ -321,6 +325,8 @@ func runPostRegisterDemoPolish(ctx context.Context, g *gorm.DB, ready *atomic.Bo
 		{"T61市民停水地图订阅电子账单听证与节水积分", citizenplus.PolishDemoData},
 		{"T62集团三重一大内审整改阳光招采与法务合规", grpaudit.PolishDemoData},
 		{"T62框架协议防超采涉水批件与管材召回处置", pipeasset.PolishDemoData},
+		{"T62能源管理错峰抽水最大需量与VPP", energymgt.PolishDemoData},
+		{"T62特种持证门禁防疲劳排班与计件津贴", hrtalent.PolishDemoData},
 	} {
 		if ctx.Err() != nil {
 			return

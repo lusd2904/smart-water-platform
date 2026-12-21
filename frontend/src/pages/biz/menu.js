@@ -129,6 +129,7 @@ export const BIZ_MENUS = [
     subs: [s('staff', '人员档案'), s('shifts', '班组排班'),
       s('certs', '证书管理'),
       s('contract-rural', '外委合同、扣款与农水考核', { page: lazy(() => import('./AssessContractRural')) }),
+      s('hr-talent', '特种持证与防疲劳排班', { page: lazy(() => import('./HrCertRosterOps')) }),
       s('indicators', '考核指标'), s('score', '月度考核')] },
   { code: 'public', name: '公众服务', icon: 'headset', pic: 'chat', section: 'asset_biz', desc: '诉求受理、信息公开与开放日预约',
     subs: [s('appeal', '诉求受理', { from: '公众服务 › 公众诉求' }),
@@ -144,7 +145,8 @@ export const BIZ_MENUS = [
       s('ops', '月度绩效扣款、峰谷电费与 PM 扫描', { page: lazy(() => import('./FinanceAssessOps')) }),
       s('carbon', '双碳核算与绿电核销', { page: lazy(() => import('./CarbonEnergyOps')) }),
       s('treasury-site', '集团司库与智慧工地劳务', { page: lazy(() => import('./GroupTreasurySiteOps')) }),
-      s('group-audit', '三重一大、内审整改与阳光招采', { page: lazy(() => import('./GroupAuditLegalOps')) })] },
+      s('group-audit', '三重一大、内审整改与阳光招采', { page: lazy(() => import('./GroupAuditLegalOps')) }),
+      s('energy-vpp', '能源管理与虚拟电厂VPP', { page: lazy(() => import('./EnergyVppIsoOps')) })] },
   // ---------------- 数字中台
   { code: 'data', name: '数据治理', icon: 'db', pic: 'db', section: 'platform', desc: '数据集成、资产血缘影响、质量调度与月报锁、指标版本、共享运维',
     subs: [s('integration', '数据集成'), s('asset', '数据资产'),

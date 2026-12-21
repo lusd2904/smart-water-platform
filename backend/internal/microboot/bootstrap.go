@@ -18,8 +18,10 @@ import (
 	"swplatform/internal/domain/draincarbon"
 	"swplatform/internal/domain/drainmpc"
 	"swplatform/internal/domain/eampro"
+	"swplatform/internal/domain/energymgt"
 	"swplatform/internal/domain/groupgov"
 	"swplatform/internal/domain/grpaudit"
+	"swplatform/internal/domain/hrtalent"
 	"swplatform/internal/domain/hydrogov"
 	"swplatform/internal/domain/hydromodel"
 	"swplatform/internal/domain/openplatform"
@@ -164,9 +166,9 @@ func ensureDomainSchema(self micro.ServiceID, g *gorm.DB) error {
 	var ensure []func(*gorm.DB) error
 	switch self {
 	case micro.ServiceAuthWork:
-		ensure = []func(*gorm.DB) error{grpaudit.EnsureSchema}
+		ensure = []func(*gorm.DB) error{grpaudit.EnsureSchema, hrtalent.EnsureSchema}
 	case micro.ServiceSupply:
-		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema}
+		ensure = []func(*gorm.DB) error{supplydeep.EnsureSchema, supplymodel.EnsureSchema, energymgt.EnsureSchema}
 	case micro.ServiceCIS:
 		ensure = []func(*gorm.DB) error{cisfin.EnsureSchema}
 	case micro.ServiceWWTP:
@@ -200,9 +202,9 @@ func polishDomainData(self micro.ServiceID, g *gorm.DB) error {
 	var polish []func(*gorm.DB) error
 	switch self {
 	case micro.ServiceAuthWork:
-		polish = []func(*gorm.DB) error{grpaudit.PolishDemoData}
+		polish = []func(*gorm.DB) error{grpaudit.PolishDemoData, hrtalent.PolishDemoData}
 	case micro.ServiceSupply:
-		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData}
+		polish = []func(*gorm.DB) error{supplydeep.PolishDemoData, supplymodel.PolishDemoData, energymgt.PolishDemoData}
 	case micro.ServiceCIS:
 		polish = []func(*gorm.DB) error{cisfin.PolishDemoData}
 	case micro.ServiceWWTP:

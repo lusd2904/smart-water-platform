@@ -3,7 +3,7 @@ import { biz, useLoad, useAct, usePlants, Card, Stat, FilterBar, PlantSelect, Mo
 
 const tabs = [{ k: 'pump', n: '错峰抽水' }, { k: 'demand', n: '最大需量' }, { k: 'vpp', n: '需求响应' }, { k: 'enpi', n: '工艺能效' }]
 const statusText = { planned: '已编计划', published: '已发布', normal: '正常', yellow: '黄色预警', red: '红色告警', 待核准: '待核准', 已结算: '已结算', 未达标: '未达标', 待评审: '待评审', 待改进审批: '待改进审批', 已批准: '已批准', '已编计划': '已编计划', '已发布': '已发布' }
-const badge = s => <Tag c={s === 'red' || s === '未达标' ? 'red' : s === 'yellow' || s === '待改进审批' ? 'orange' : s === '已结算' || s === '已批准' || s === 'published' || s === 'normal' ? 'green' : 'blue'}>{statusText[s] || '待处理'}</Tag>
+const badge = s => <Tag c={s === 'red' || s === '未达标' ? 'red' : s === 'yellow' || s === '待改进审批' ? 'orange' : s === '已结算' || s === '已批准' || s === 'published' || s === '已发布' || s === 'normal' ? 'green' : 'blue'}>{statusText[s] || '待处理'}</Tag>
 const blank = { plantId: '', name: '', peakPrice: '', flatPrice: '', valleyPrice: '', plannedVolume: '', predictedMinLevel: '', safetyLevel: '', worstPressure: '0.16', period: '', contractKw: '', measuredKw: '', peakShaving: '', eventName: '', declaredKw: '', durationHours: '', subsidyRate: '', processSection: '', baseline: '', measured: '', cause: '', improvement: '' }
 
 export default function EnergyVppIsoOps() {
@@ -21,7 +21,7 @@ export default function EnergyVppIsoOps() {
   const action = (row, suffix, label) => <Btn sm disabled={busy} onClick={async () => { const done = await run(() => biz.put('/t62-energy-mgt' + paths[tab] + '/' + row.id + '/' + suffix, {}), label + '完成'); if (done) reload() }}>{label}</Btn>
   const createLabel = { pump: '新增抽水计划', demand: '登记需量', vpp: '登记需求响应', enpi: '新增工艺评审' }[tab]
   const columns = tab === 'pump' ? [
-    { k: 'name', t: '计划名称' }, { k: 'plannedVolume', t: '计划抽水量（m³）' }, { k: 'predictedMinLevel', t: '预测最低液位（m）' }, { k: 'worstPressure', t: '最不利点压力（MPa）' }, { k: 'savingEstimate', t: '节省估算（元）' }, { k: 'status', t: '状态', r: r => badge(r.status) }, { k: 'op', t: '操作', r: r => r.status === 'published' ? badge(r.status) : action(r, 'publish', '发布') },
+    { k: 'name', t: '计划名称' }, { k: 'plannedVolume', t: '计划抽水量（m³）' }, { k: 'predictedMinLevel', t: '预测最低液位（m）' }, { k: 'worstPressure', t: '最不利点压力（MPa）' }, { k: 'savingEstimate', t: '节省估算（元）' }, { k: 'status', t: '状态', r: r => badge(r.status) }, { k: 'op', t: '操作', r: r => (r.status === 'published' || r.status === '已发布') ? badge(r.status) : action(r, 'publish', '发布') },
   ] : tab === 'demand' ? [
     { k: 'period', t: '统计期间' }, { k: 'contractKw', t: '合同需量（kW）' }, { k: 'measuredKw', t: '实测最大需量（kW）' }, { k: 'loadRate', t: '负荷率（%）' }, { k: 'status', t: '状态', r: r => badge(r.status) }, { k: 'peakShaving', t: '削峰措施' }, { k: 'op', t: '操作', r: r => r.archived ? badge('已批准') : action(r, 'archive', '闭环归档') },
   ] : tab === 'vpp' ? [
@@ -36,7 +36,7 @@ export default function EnergyVppIsoOps() {
     if (!Number(values.plantId || plantId)) { toast.err('请先选择所属厂站'); return }
     const payload = { ...values, plantId: Number(values.plantId || plantId) }
     const numberKeys = ['peakPrice','flatPrice','valleyPrice','plannedVolume','predictedMinLevel','safetyLevel','worstPressure','contractKw','measuredKw','declaredKw','durationHours','subsidyRate','baseline','measured']
-    numberKeys.forEach(k => { if (payload[k] !== '') payload[k] = Number(payload[k]) })
+    numberKeys.forEach(k => { if (payload[k] === '' || payload[k] == null) delete payload[k]; else payload[k] = Number(payload[k]) })
     const done = await run(() => biz.post('/t62-energy-mgt' + paths[tab], payload), '业务记录已保存')
     if (done) { setShow(false); setFormState(blank); reload() }
   }

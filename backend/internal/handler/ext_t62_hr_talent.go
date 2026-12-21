@@ -8,6 +8,6 @@ import (
 func init() {
 	AddRoutes(func(h *H, a *gin.RouterGroup) {
 		g := a.Group("/biz/t62-hr-talent", h.bizAudit(), h.bizLoad(), bizMenuGuard("assess"))
-		hrtalent.Register(g, h.DB, h.DemoSeedEnabled())
+		hrtalent.Register(g, h.DB, false)
 	})
 }

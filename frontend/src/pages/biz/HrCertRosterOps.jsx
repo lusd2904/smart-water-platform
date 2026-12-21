@@ -21,9 +21,9 @@ export default function HrCertRosterOps() {
   const save = () => run(async () => {
     const kind = modal.kind; const p = { ...form }
     if (!modal.row && !p.plantId) { toast.err('请选择归属厂站'); return }
-    if (kind === 'certificates' && p.validUntil) p.validUntil = new Date(p.validUntil + 'T23:59:59').toISOString()
-    if (kind === 'shifts') { p.startAt = new Date(p.startAt).toISOString(); p.endAt = new Date(p.endAt).toISOString() }
-    for (const k of ['plantId', 'practicalScore', 'quantity', 'unitPrice']) if (p[k] !== '' && p[k] != null) p[k] = Number(p[k])
+    if (kind === 'certificates' && p.validUntil) p.validUntil = new Date(String(p.validUntil).slice(0, 10) + 'T23:59:59').toISOString()
+    if (kind === 'shifts') { if (!p.startAt || !p.endAt) { toast.err('请填写排班开始与结束时间'); return } p.startAt = new Date(p.startAt).toISOString(); p.endAt = new Date(p.endAt).toISOString() }
+    for (const k of ['plantId', 'practicalScore', 'quantity', 'unitPrice']) if (p[k] !== '' && p[k] != null) p[k] = Number(p[k]); else delete p[k]
     p.isSpecial = !!p.isSpecial
     if (modal.row) await biz.put(ROOT + '/' + kind + '/' + modal.row.id, p); else await biz.post(ROOT + '/' + kind, p)
     toast.ok('已保存，服务端门禁校验通过'); setModal(null); setTick(v => v + 1)
