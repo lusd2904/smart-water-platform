@@ -199,21 +199,22 @@ func (h *Handler) reviewAsset(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if e = reviewAssetLink(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid); e != nil {
+	if e = reviewAssetLink(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
 	var row AssetLink
-	q, _ := h.query(c, &AssetLink{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&AssetLink{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -245,21 +246,22 @@ func (h *Handler) approveRelease(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := scopePlantIDs(h.DB, c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前批准人"))
 		return
 	}
-	if e = approveRelease(h.DB.WithContext(c.Request.Context()), id, scopePlantIDs(h.DB, c), name, uid); e != nil {
+	if e = approveRelease(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
 	var row ChangeRelease
-	q, _ := h.query(c, &ChangeRelease{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ChangeRelease{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

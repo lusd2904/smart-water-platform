@@ -202,14 +202,14 @@ func (h *Handler) approveSurvey(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	uid, name := h.actor(c)
-	if name == "" {
-		fail(c, invalid("无法识别当前审核人"))
-		return
-	}
 	plants := scopePlantIDs(h.DB, c)
 	if len(plants) == 0 {
 		h.deny(c)
+		return
+	}
+	uid, name := h.actor(c)
+	if name == "" {
+		fail(c, invalid("无法识别当前审核人"))
 		return
 	}
 	if e = approveSurvey(h.DB.WithContext(c.Request.Context()), id, plants, name, uid); e != nil {
@@ -217,8 +217,7 @@ func (h *Handler) approveSurvey(c *gin.Context) {
 		return
 	}
 	var r SiteSurvey
-	q, _ := h.query(c, &SiteSurvey{})
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&SiteSurvey{}), "plant_id", plants).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -260,14 +259,14 @@ func (h *Handler) acceptConnection(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	uid, name := h.actor(c)
-	if name == "" {
-		fail(c, invalid("无法识别当前验收人"))
-		return
-	}
 	plants := scopePlantIDs(h.DB, c)
 	if len(plants) == 0 {
 		h.deny(c)
+		return
+	}
+	uid, name := h.actor(c)
+	if name == "" {
+		fail(c, invalid("无法识别当前验收人"))
 		return
 	}
 	if e = acceptConnection(h.DB.WithContext(c.Request.Context()), id, plants, name, uid); e != nil {
@@ -275,8 +274,7 @@ func (h *Handler) acceptConnection(c *gin.Context) {
 		return
 	}
 	var r ConnectAcceptance
-	q, _ := h.query(c, &ConnectAcceptance{})
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&ConnectAcceptance{}), "plant_id", plants).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -316,14 +314,14 @@ func (h *Handler) reviewExemption(c *gin.Context) {
 		fail(c, e)
 		return
 	}
-	uid, name := h.actor(c)
-	if name == "" {
-		fail(c, invalid("无法识别当前核销人"))
-		return
-	}
 	plants := scopePlantIDs(h.DB, c)
 	if len(plants) == 0 {
 		h.deny(c)
+		return
+	}
+	uid, name := h.actor(c)
+	if name == "" {
+		fail(c, invalid("无法识别当前核销人"))
 		return
 	}
 	if e = reviewExemption(h.DB.WithContext(c.Request.Context()), id, plants, name, uid); e != nil {
@@ -331,8 +329,7 @@ func (h *Handler) reviewExemption(c *gin.Context) {
 		return
 	}
 	var r FeeExemption
-	q, _ := h.query(c, &FeeExemption{})
-	if e = q.First(&r, id).Error; e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&FeeExemption{}), "plant_id", plants).First(&r, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

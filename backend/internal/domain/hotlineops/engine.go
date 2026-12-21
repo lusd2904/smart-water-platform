@@ -47,6 +47,8 @@ func createTicket(db *gorm.DB, row *HotlineTicket) error {
 	}
 	now := time.Now()
 	row.ID = 0
+	row.CreatedAt = time.Time{}
+	row.UpdatedAt = time.Time{}
 	row.SlaHours = h
 	row.Status = "待派单"
 	row.ResolvedAt = nil
@@ -83,6 +85,13 @@ func createDispatch(db *gorm.DB, row *TicketDispatch) error {
 			return invalid("该工单已有处理中派单")
 		}
 		row.ID = 0
+		row.CreatedAt = time.Time{}
+		row.UpdatedAt = time.Time{}
+		row.Escalated = false
+		row.Resolver = ""
+		row.ResolverUserID = 0
+		row.ResultNote = ""
+		row.FinishedAt = nil
 		row.Status = "处理中"
 		row.DispatchedAt = &now
 		if err := tx.Create(row).Error; err != nil {
@@ -158,6 +167,11 @@ func createCallback(db *gorm.DB, row *CitizenCallback) error {
 			return invalid("仅已办结工单可回访")
 		}
 		row.ID = 0
+		row.CreatedAt = time.Time{}
+		row.UpdatedAt = time.Time{}
+		row.Reviewer = ""
+		row.ReviewerUserID = 0
+		row.ArchivedAt = nil
 		row.CalledAt = &now
 		if row.Satisfaction == "不满意" {
 			row.Status = "已打回"
@@ -231,21 +245,21 @@ func calculateSLA(db *gorm.DB, plantID uint, month string) (SlaEval, error) {
 	}
 	var total, ontime int64
 	q := db.Model(&HotlineTicket{}).Where("plant_id = ? AND created_at >= ? AND created_at < ?", plantID, start, end)
-	if e = q.Count(&total).Error; e != nil {
+	if e = q.Session(&gorm.Session{}).Count(&total).Error; e != nil {
 		return SlaEval{}, e
 	}
-	if e = q.Where("resolved_at IS NOT NULL AND due_at IS NOT NULL AND resolved_at <= due_at").Count(&ontime).Error; e != nil {
+	if e = q.Session(&gorm.Session{}).Where("resolved_at IS NOT NULL AND due_at IS NOT NULL AND resolved_at <= due_at").Count(&ontime).Error; e != nil {
 		return SlaEval{}, e
 	}
 	var cb, sat, rw int64
 	cq := db.Model(&CitizenCallback{}).Where("plant_id = ? AND called_at >= ? AND called_at < ?", plantID, start, end)
-	if e = cq.Count(&cb).Error; e != nil {
+	if e = cq.Session(&gorm.Session{}).Count(&cb).Error; e != nil {
 		return SlaEval{}, e
 	}
-	if e = cq.Where("satisfaction IN ?", []string{"满意", "基本满意"}).Count(&sat).Error; e != nil {
+	if e = cq.Session(&gorm.Session{}).Where("satisfaction IN ?", []string{"满意", "基本满意"}).Count(&sat).Error; e != nil {
 		return SlaEval{}, e
 	}
-	if e = cq.Where("satisfaction = ?", "不满意").Count(&rw).Error; e != nil {
+	if e = cq.Session(&gorm.Session{}).Where("satisfaction = ?", "不满意").Count(&rw).Error; e != nil {
 		return SlaEval{}, e
 	}
 	den := func(v int64) int64 {
@@ -260,31 +274,57 @@ func createSlaEval(db *gorm.DB, row *SlaEval) error {
 	if db == nil || row == nil {
 		return errors.New("参数不能为空")
 	}
-	calc, e := calculateSLA(db, row.PlantID, row.PeriodMonth)
-	if e != nil {
-		return e
+	if strings.TrimSpace(row.Calculator) == "" {
+		return invalid("无法识别考核计算人")
 	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	var old SlaEval
-	e = db.Where("plant_id = ? AND period_month = ?", row.PlantID, row.PeriodMonth).First(&old).Error
-	if e == nil && old.Status == "已定稿" {
-		return invalid("已定稿考核不可修改")
-	}
-	if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
-		return e
-	}
-	calc.ID = old.ID
-	calc.Calculator = row.Calculator
-	calc.CalculatorUserID = row.CalculatorUserID
-	*row = calc
-	if calc.Calculator == "" {
-		return invalid("无法识别考核计算人")
-	}
-	if old.ID > 0 {
-		return db.Model(&old).Updates(map[string]any{"total_count": calc.TotalCount, "on_time_count": calc.OnTimeCount, "on_time_rate_pct": calc.OnTimeRatePct, "satisfied_rate_pct": calc.SatisfiedRatePct, "rework_rate_pct": calc.ReworkRatePct, "calculator": calc.Calculator, "calculator_user_id": calc.CalculatorUserID, "status": "待复核", "reviewer": "", "reviewer_user_id": 0, "reviewed_at": nil}).Error
-	}
-	return db.Create(&calc).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		calc, e := calculateSLA(tx, row.PlantID, row.PeriodMonth)
+		if e != nil {
+			return e
+		}
+		var old SlaEval
+		e = httputil.ApplyPlantScope(tx.Model(&SlaEval{}), "plant_id", []uint{row.PlantID}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND period_month = ?", row.PlantID, row.PeriodMonth).
+			First(&old).Error
+		if e == nil && old.Status == "已定稿" {
+			return invalid("已定稿考核不可修改")
+		}
+		if e != nil && !errors.Is(e, gorm.ErrRecordNotFound) {
+			return e
+		}
+		calc.ID = old.ID
+		calc.Calculator = row.Calculator
+		calc.CalculatorUserID = row.CalculatorUserID
+		*row = calc
+		if old.ID > 0 {
+			res := httputil.ApplyPlantScope(tx.Model(&SlaEval{}), "plant_id", []uint{row.PlantID}).
+				Where("id = ? AND plant_id = ? AND status <> ?", old.ID, row.PlantID, "已定稿").
+				Updates(map[string]any{
+					"total_count":        calc.TotalCount,
+					"on_time_count":      calc.OnTimeCount,
+					"on_time_rate_pct":   calc.OnTimeRatePct,
+					"satisfied_rate_pct": calc.SatisfiedRatePct,
+					"rework_rate_pct":    calc.ReworkRatePct,
+					"calculator":         calc.Calculator,
+					"calculator_user_id": calc.CalculatorUserID,
+					"status":             "待复核",
+					"reviewer":           "",
+					"reviewer_user_id":   0,
+					"reviewed_at":        nil,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return invalid("考核状态已变化，无法覆盖")
+			}
+			return nil
+		}
+		return tx.Create(row).Error
+	})
 }
 func finalizeSlaEval(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewerID uint) error {
 	if id == 0 || len(plantIDs) == 0 || strings.TrimSpace(reviewer) == "" {

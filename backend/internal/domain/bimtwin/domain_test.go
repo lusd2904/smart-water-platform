@@ -182,3 +182,82 @@ func TestDemoDataIdempotent(t *testing.T) {
 		}
 	}
 }
+func TestLatestFailedCheckBlocksReleaseAndApproval(t *testing.T) {
+	db := testDB(t)
+	m := BimModel{PlantID: 1, ModelCode: "M-LATEST", VersionTag: "v1", Status: "草稿"}
+	db.Create(&m)
+	t1 := time.Now().Add(-10 * time.Minute)
+	t2 := time.Now().Add(-5 * time.Minute)
+	if e := createCheck(db, &HandoverCheck{PlantID: 1, ModelID: m.ID, CheckNo: "CK-PASS", GeometryScore: 95, AttributeScore: 95, CodingScore: 95, CheckedAt: &t1}); e != nil {
+		t.Fatal(e)
+	}
+	rel := ChangeRelease{PlantID: 1, ModelID: m.ID, ReleaseNo: "REL-L1", Proposer: "甲", ProposerUserID: 10}
+	if e := createRelease(db, &rel); e != nil {
+		t.Fatal(e)
+	}
+	// 最新一次复检不合格，必须阻断审批和新建发布单
+	if e := createCheck(db, &HandoverCheck{PlantID: 1, ModelID: m.ID, CheckNo: "CK-FAIL", GeometryScore: 70, AttributeScore: 70, CodingScore: 70, CheckedAt: &t2}); e != nil {
+		t.Fatal(e)
+	}
+	if e := approveRelease(db, rel.ID, []uint{1}, "乙", 20); e == nil {
+		t.Fatal("最新质检失败时不得放行发布审批")
+	}
+	if e := createRelease(db, &ChangeRelease{PlantID: 1, ModelID: m.ID, ReleaseNo: "REL-L2", Proposer: "甲", ProposerUserID: 10}); e == nil {
+		t.Fatal("最新质检失败时不得创建新发布单")
+	}
+}
+func TestEmptyNosAndPutEmptyScope403AndConcurrentDraftReleases(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	m1 := BimModel{PlantID: 1, ModelCode: "M-CONC", VersionTag: "v1", Status: "草稿"}
+	m2 := BimModel{PlantID: 1, ModelCode: "M-CONC", VersionTag: "v2", Status: "草稿"}
+	db.Create(&m1)
+	db.Create(&m2)
+	if e := createCheck(db, &HandoverCheck{PlantID: 1, ModelID: m1.ID, CheckNo: "", GeometryScore: 95, AttributeScore: 95, CodingScore: 95}); e == nil {
+		t.Fatal("空质检单号未拒绝")
+	}
+	if e := createRelease(db, &ChangeRelease{PlantID: 1, ModelID: m1.ID, ReleaseNo: " "}); e == nil {
+		t.Fatal("空发布单号未拒绝")
+	}
+	now := time.Now()
+	db.Create(&HandoverCheck{PlantID: 1, ModelID: m1.ID, CheckNo: "C-M1", Passed: true, TotalScore: 95, CheckedAt: &now})
+	db.Create(&HandoverCheck{PlantID: 1, ModelID: m2.ID, CheckNo: "C-M2", Passed: true, TotalScore: 95, CheckedAt: &now})
+	r1 := ChangeRelease{PlantID: 1, ModelID: m1.ID, ReleaseNo: "R-M1", Proposer: "甲", ProposerUserID: 1}
+	r2 := ChangeRelease{PlantID: 1, ModelID: m2.ID, ReleaseNo: "R-M2", Proposer: "甲", ProposerUserID: 1}
+	if e := createRelease(db, &r1); e != nil {
+		t.Fatal(e)
+	}
+	if e := createRelease(db, &r2); e != nil {
+		t.Fatal(e)
+	}
+	var wg sync.WaitGroup
+	for _, rid := range []uint{r1.ID, r2.ID} {
+		wg.Add(1)
+		go func(id uint) {
+			defer wg.Done()
+			_ = approveRelease(db, id, []uint{1}, "乙", 2)
+		}(rid)
+	}
+	wg.Wait()
+	var pubCount int64
+	db.Model(&BimModel{}).Where("plant_id = ? AND model_code = ? AND status = ?", 1, "M-CONC", "已发布").Count(&pubCount)
+	if pubCount != 1 {
+		t.Fatalf("同 model_code 并发发布后已发布版本数应为 1，实际=%d", pubCount)
+	}
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 99, Role: "operator", PlantIDs: nil})
+		c.Next()
+	})
+	Register(router.Group("/api/biz/t74-bim-twin"), db)
+	for _, path := range []string{"/api/biz/t74-bim-twin/asset-links/1/review", "/api/biz/t74-bim-twin/releases/1/approve"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PUT", path, bytes.NewReader([]byte(`{}`)))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Fatalf("PUT %s 空范围期望 403，实际 %d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+}

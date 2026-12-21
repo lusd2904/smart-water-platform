@@ -61,8 +61,8 @@ func (CitizenCallback) TableName() string { return "t74_hl_callbacks" }
 
 type SlaEval struct {
 	model.Base
-	PlantID          uint       `gorm:"index" json:"plantId"`
-	PeriodMonth      string     `gorm:"size:7;index" json:"periodMonth"`
+	PlantID          uint       `gorm:"uniqueIndex:ux_t74_hl_sla_pm,priority:1" json:"plantId"`
+	PeriodMonth      string     `gorm:"size:7;uniqueIndex:ux_t74_hl_sla_pm,priority:2" json:"periodMonth"`
 	TotalCount       int        `json:"totalCount"`
 	OnTimeCount      int        `json:"onTimeCount"`
 	OnTimeRatePct    float64    `json:"onTimeRatePct"`

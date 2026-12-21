@@ -11,6 +11,7 @@ import (
 	mw "swplatform/internal/middleware"
 	"swplatform/internal/model"
 	"swplatform/pkg/resp"
+	"time"
 )
 
 type Handler struct{ DB *gorm.DB }
@@ -149,10 +150,16 @@ func (h *Handler) createTicket(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
-	r.Receiver = ""
-	r.ReceiverUserID = 0
 	r.ID = 0
+	r.CreatedAt = time.Time{}
+	r.UpdatedAt = time.Time{}
 	r.DueAt = nil
+	r.ResolvedAt = nil
+	r.ReceiverUserID, r.Receiver = h.actor(c)
+	if r.Receiver == "" {
+		fail(c, invalid("无法识别当前受理人"))
+		return
+	}
 	if e := createTicket(h.DB.WithContext(c.Request.Context()), &r); e != nil {
 		fail(c, e)
 		return
@@ -168,8 +175,16 @@ func (h *Handler) createDispatch(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
+	r.ID = 0
+	r.CreatedAt = time.Time{}
+	r.UpdatedAt = time.Time{}
 	r.DispatcherUserID, r.Dispatcher = h.actor(c)
 	r.DispatchedAt = nil
+	r.Resolver = ""
+	r.ResolverUserID = 0
+	r.FinishedAt = nil
+	r.ResultNote = ""
+	r.Escalated = false
 	if r.Dispatcher == "" {
 		fail(c, invalid("无法识别当前派单人"))
 		return
@@ -186,6 +201,11 @@ func (h *Handler) finishDispatch(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前结单人"))
@@ -195,16 +215,12 @@ func (h *Handler) finishDispatch(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
-	if e = finishDispatch(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid, in.ResultNote); e != nil {
+	if e = finishDispatch(h.DB.WithContext(c.Request.Context()), id, ids, name, uid, in.ResultNote); e != nil {
 		fail(c, e)
 		return
 	}
 	var row TicketDispatch
-	q, _ := h.query(c, &TicketDispatch{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&TicketDispatch{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -219,8 +235,14 @@ func (h *Handler) createCallback(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
+	r.ID = 0
+	r.CreatedAt = time.Time{}
+	r.UpdatedAt = time.Time{}
 	r.CallerUserID, r.Caller = h.actor(c)
 	r.CalledAt = nil
+	r.Reviewer = ""
+	r.ReviewerUserID = 0
+	r.ArchivedAt = nil
 	if r.Caller == "" {
 		fail(c, invalid("无法识别当前回访人"))
 		return
@@ -237,21 +259,22 @@ func (h *Handler) reviewCallback(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if e = reviewCallback(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid); e != nil {
+	if e = reviewCallback(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
 	var row CitizenCallback
-	q, _ := h.query(c, &CitizenCallback{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&CitizenCallback{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -266,6 +289,9 @@ func (h *Handler) createEval(c *gin.Context) {
 		fail(c, requestError{403, "无权访问该厂站数据"})
 		return
 	}
+	r.ID = 0
+	r.CreatedAt = time.Time{}
+	r.UpdatedAt = time.Time{}
 	r.CalculatorUserID, r.Calculator = h.actor(c)
 	if r.Calculator == "" {
 		fail(c, invalid("无法识别当前核算人"))
@@ -276,7 +302,10 @@ func (h *Handler) createEval(c *gin.Context) {
 		return
 	}
 	var out SlaEval
-	h.DB.First(&out, r.ID)
+	if e := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&SlaEval{}), "plant_id", []uint{r.PlantID}).First(&out, r.ID).Error; e != nil {
+		fail(c, e)
+		return
+	}
 	resp.OK(c, out)
 }
 func (h *Handler) finalizeEval(c *gin.Context) {
@@ -285,21 +314,22 @@ func (h *Handler) finalizeEval(c *gin.Context) {
 		fail(c, e)
 		return
 	}
+	ids := h.plantIDs(c)
+	if len(ids) == 0 {
+		resp.Fail(c, 403, "无权访问该厂站数据")
+		return
+	}
 	uid, name := h.actor(c)
 	if name == "" {
 		fail(c, invalid("无法识别当前复核人"))
 		return
 	}
-	if e = finalizeSlaEval(h.DB.WithContext(c.Request.Context()), id, h.plantIDs(c), name, uid); e != nil {
+	if e = finalizeSlaEval(h.DB.WithContext(c.Request.Context()), id, ids, name, uid); e != nil {
 		fail(c, e)
 		return
 	}
 	var row SlaEval
-	q, _ := h.query(c, &SlaEval{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&SlaEval{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

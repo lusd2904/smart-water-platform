@@ -1,7 +1,6 @@
 package waterinstall
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -33,6 +32,9 @@ func validTime(t *time.Time) error {
 	return nil
 }
 func createSurvey(db *gorm.DB, row *SiteSurvey) error {
+	if strings.TrimSpace(row.SurveyNo) == "" {
+		return invalid("勘察单号不能为空")
+	}
 	if !finite(row.PipeLengthM) || row.PipeLengthM < 0 {
 		return invalid("管线长度无效")
 	}
@@ -100,6 +102,9 @@ func approveSurvey(db *gorm.DB, id uint, plants []uint, reviewer string, actorID
 	})
 }
 func createAcceptance(db *gorm.DB, row *ConnectAcceptance) error {
+	if strings.TrimSpace(row.AcceptNo) == "" {
+		return invalid("验收单号不能为空")
+	}
 	if !finite(row.PressureMpa) || !finite(row.FlushTurbidityNTU) || row.PressureMpa < 0 || row.FlushTurbidityNTU < 0 {
 		return invalid("验收指标无效")
 	}
@@ -118,14 +123,32 @@ func createAcceptance(db *gorm.DB, row *ConnectAcceptance) error {
 		if app.Status != "设计施工中" {
 			return invalid("仅设计施工中申请可提交验收")
 		}
-		var n int64
-		if err := tx.Model(&ConnectAcceptance{}).Where("app_id = ? AND plant_id = ?", row.AppID, row.PlantID).Count(&n).Error; err != nil {
+		var existing []ConnectAcceptance
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("app_id = ? AND plant_id = ?", row.AppID, row.PlantID).Find(&existing).Error; err != nil {
 			return err
 		}
-		if n > 0 {
-			return invalid("该申请已有验收单")
+		var staleIDs []uint
+		for _, item := range existing {
+			if item.Status == "已通水" {
+				return invalid("该申请已通水验收")
+			}
+			if item.Status == "待验收" {
+				if item.PressurePassed && item.QualityPassed && strings.TrimSpace(item.MeterNo) != "" {
+					return invalid("该申请已有待验收单")
+				}
+				staleIDs = append(staleIDs, item.ID)
+			}
 		}
-		row.Status = "待验收"
+		if len(staleIDs) > 0 {
+			if err := tx.Model(&ConnectAcceptance{}).Where("id IN ? AND plant_id = ? AND status = ?", staleIDs, row.PlantID, "待验收").Update("status", "不合格").Error; err != nil {
+				return err
+			}
+		}
+		if !row.PressurePassed || !row.QualityPassed {
+			row.Status = "不合格"
+		} else {
+			row.Status = "待验收"
+		}
 		return tx.Create(row).Error
 	})
 }
@@ -169,12 +192,15 @@ func acceptConnection(db *gorm.DB, id uint, plants []uint, acceptor string, acto
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			return errors.New("报装申请状态更新冲突")
+			return invalid("报装申请状态更新冲突")
 		}
 		return nil
 	})
 }
 func createExemption(db *gorm.DB, row *FeeExemption) error {
+	if strings.TrimSpace(row.ExemptNo) == "" {
+		return invalid("减免单号不能为空")
+	}
 	if !finite(row.OuterLineYuan) || row.OuterLineYuan < 0 {
 		return invalid("外线费用无效")
 	}

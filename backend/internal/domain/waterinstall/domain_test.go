@@ -1,8 +1,10 @@
 package waterinstall
 
 import (
+	"bytes"
 	"errors"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -184,5 +186,100 @@ func TestDemoDataIdempotent(t *testing.T) {
 	db.Model(&InstallApplication{}).Count(&n)
 	if n != 2 {
 		t.Fatalf("应用重复: %d", n)
+	}
+}
+func TestHTTPPutWithInvalidPlantIdQueryDoesNotPanic(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	_ = db.AutoMigrate(&model.User{})
+	db.Create(&model.User{Base: model.Base{ID: 502}, Username: "rev502", Name: "复核乙"})
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 502, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/api/biz/t74-water-install"), db)
+
+	a := app(db, "待勘察", "小微企业")
+	sv := SiteSurvey{PlantID: 1, AppID: a.ID, SurveyNo: "SV-Q1", PipeLengthM: 12, Surveyor: "甲", SurveyorUserID: 501, Status: "待审核"}
+	db.Create(&sv)
+	ex := FeeExemption{PlantID: 1, AppID: a.ID, ExemptNo: "EX-Q1", OuterLineYuan: 500, Applicant: "甲", ApplicantUserID: 501, Status: "待核销"}
+	db.Create(&ex)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("PUT", "/api/biz/t74-water-install/surveys/"+strconv.Itoa(int(sv.ID))+"/approve?plantId=abc", bytes.NewReader([]byte(`{}`)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("approveSurvey?plantId=abc failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	ac := ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: "AC-Q1", PressureMpa: 0.7, PressurePassed: true, FlushTurbidityNTU: 0.4, QualityPassed: true, MeterNo: "M-Q1", Submitter: "甲", SubmitterUserID: 501, Status: "待验收"}
+	db.Create(&ac)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("PUT", "/api/biz/t74-water-install/acceptances/"+strconv.Itoa(int(ac.ID))+"/accept?plantId=abc", bytes.NewReader([]byte(`{}`)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("acceptConnection?plantId=abc failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("PUT", "/api/biz/t74-water-install/fee-exempts/"+strconv.Itoa(int(ex.ID))+"/review?plantId=abc", bytes.NewReader([]byte(`{}`)))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("reviewExemption?plantId=abc failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+func TestAcceptanceCanResubmitAfterFailureAndEmptyNosRejected(t *testing.T) {
+	db := testDB(t)
+	a := app(db, "设计施工中", "小微企业")
+	// 空单号拦截
+	if e := createSurvey(db, &SiteSurvey{PlantID: 1, AppID: a.ID, SurveyNo: "", PipeLengthM: 10}); e == nil {
+		t.Fatal("空勘察单号未拒绝")
+	}
+	if e := createAcceptance(db, &ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: " ", PressureMpa: 0.7, FlushTurbidityNTU: 0.3}); e == nil {
+		t.Fatal("空验收单号未拒绝")
+	}
+	if e := createExemption(db, &FeeExemption{PlantID: 1, AppID: a.ID, ExemptNo: "", OuterLineYuan: 100}); e == nil {
+		t.Fatal("空减免单号未拒绝")
+	}
+
+	// 首次验收不达标
+	failAcc := ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: "AC-FAIL-1", PressureMpa: 0.4, FlushTurbidityNTU: 0.5, MeterNo: "M-1", Submitter: "甲", SubmitterUserID: 1}
+	if e := createAcceptance(db, &failAcc); e != nil {
+		t.Fatal(e)
+	}
+	if failAcc.Status != "不合格" {
+		t.Fatalf("不达标验收单应标记为不合格，实际=%s", failAcc.Status)
+	}
+
+	// 允许再次提交漏水表号的待验收单，然后再提交完整复验单把旧单作废为不合格
+	noMeterAcc := ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: "AC-NOMETER", PressureMpa: 0.7, FlushTurbidityNTU: 0.3, MeterNo: "", Submitter: "甲", SubmitterUserID: 1}
+	if e := createAcceptance(db, &noMeterAcc); e != nil {
+		t.Fatal(e)
+	}
+	recheckAcc := ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: "AC-RECHECK-OK", PressureMpa: 0.75, FlushTurbidityNTU: 0.2, MeterNo: "M-OK-2", Submitter: "甲", SubmitterUserID: 1}
+	if e := createAcceptance(db, &recheckAcc); e != nil {
+		t.Fatalf("复验单创建失败: %v", e)
+	}
+	var oldNoMeter ConnectAcceptance
+	db.First(&oldNoMeter, noMeterAcc.ID)
+	if oldNoMeter.Status != "不合格" {
+		t.Fatalf("旧未达标验收单应标为不合格，实际=%s", oldNoMeter.Status)
+	}
+	// 已有合格待验收单时禁止重复新建
+	if e := createAcceptance(db, &ConnectAcceptance{PlantID: 1, AppID: a.ID, AcceptNo: "AC-DUP-OK", PressureMpa: 0.8, FlushTurbidityNTU: 0.2, MeterNo: "M-3", Submitter: "甲", SubmitterUserID: 1}); e == nil {
+		t.Fatal("已有合格待验收单时不应允许重复新建")
+	}
+	// 最终异人验收通水成功
+	if e := acceptConnection(db, recheckAcc.ID, []uint{1}, "乙", 2); e != nil {
+		t.Fatalf("复验单通水验收失败: %v", e)
+	}
+	var gotApp InstallApplication
+	db.First(&gotApp, a.ID)
+	if gotApp.Status != "已通水归档" || gotApp.MeterNo != "M-OK-2" {
+		t.Fatalf("报装申请未通水归档: %+v", gotApp)
 	}
 }

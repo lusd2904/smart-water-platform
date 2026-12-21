@@ -43,6 +43,9 @@ func createModel(db *gorm.DB, row *BimModel) error {
 	return db.Create(row).Error
 }
 func createCheck(db *gorm.DB, row *HandoverCheck) error {
+	if strings.TrimSpace(row.CheckNo) == "" {
+		return invalid("质检单号不能为空")
+	}
 	if !finite(row.GeometryScore) || !finite(row.AttributeScore) || !finite(row.CodingScore) || row.GeometryScore < 0 || row.GeometryScore > 100 || row.AttributeScore < 0 || row.AttributeScore > 100 || row.CodingScore < 0 || row.CodingScore > 100 {
 		return invalid("质检分数必须在 0 到 100 之间")
 	}
@@ -105,11 +108,19 @@ func reviewAssetLink(db *gorm.DB, id uint, plantIDs []uint, name string, uid uin
 	})
 }
 func hasPassedCheck(tx *gorm.DB, plantID, modelID uint) bool {
-	var n int64
-	tx.Model(&HandoverCheck{}).Where("plant_id = ? AND model_id = ? AND passed = ?", plantID, modelID, true).Count(&n)
-	return n > 0
+	var latest HandoverCheck
+	if err := tx.Model(&HandoverCheck{}).
+		Where("plant_id = ? AND model_id = ?", plantID, modelID).
+		Order("checked_at DESC, id DESC").
+		First(&latest).Error; err != nil {
+		return false
+	}
+	return latest.Passed
 }
 func createRelease(db *gorm.DB, row *ChangeRelease) error {
+	if strings.TrimSpace(row.ReleaseNo) == "" {
+		return invalid("发布单号不能为空")
+	}
 	row.ID = 0
 	row.Status = "待批准"
 	row.Approver = ""
@@ -143,9 +154,29 @@ func approveRelease(db *gorm.DB, id uint, plantIDs []uint, name string, uid uint
 		if sameActor(uid, r.ProposerUserID, name, r.Proposer) {
 			return invalid("批准人必须与申请人不同")
 		}
-		var m BimModel
-		if err := httputil.ApplyPlantScope(tx.Model(&BimModel{}), "plant_id", plantIDs).Clauses(clause.Locking{Strength: "UPDATE"}).First(&m, "id = ? AND plant_id = ?", r.ModelID, r.PlantID).Error; err != nil {
+		var target BimModel
+		if err := httputil.ApplyPlantScope(tx.Model(&BimModel{}), "plant_id", plantIDs).First(&target, "id = ? AND plant_id = ?", r.ModelID, r.PlantID).Error; err != nil {
 			return err
+		}
+		var family []BimModel
+		if err := httputil.ApplyPlantScope(tx.Model(&BimModel{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("plant_id = ? AND model_code = ?", target.PlantID, target.ModelCode).
+			Order("id ASC").
+			Find(&family).Error; err != nil {
+			return err
+		}
+		var m BimModel
+		found := false
+		for _, item := range family {
+			if item.ID == r.ModelID {
+				m = item
+				found = true
+				break
+			}
+		}
+		if !found {
+			return gorm.ErrRecordNotFound
 		}
 		if m.Status != "草稿" {
 			return invalid("仅草稿模型可批准发布")

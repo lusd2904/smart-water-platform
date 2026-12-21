@@ -1,7 +1,6 @@
 package ruralpipe
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -41,6 +40,9 @@ func createSegment(db *gorm.DB, row *RuralPipeSegment) error {
 	return db.Create(row).Error
 }
 func createFreezeCheck(db *gorm.DB, row *FreezeCheck) error {
+	if strings.TrimSpace(row.CheckNo) == "" {
+		return invalid("排查单号不能为空")
+	}
 	if !finite(row.MeasuredDepthM) || row.MeasuredDepthM < 0 {
 		return invalid("排查埋深无效")
 	}
@@ -48,6 +50,7 @@ func createFreezeCheck(db *gorm.DB, row *FreezeCheck) error {
 		return e
 	}
 	row.Passed = row.MeasuredDepthM >= 0.6 && row.InsulationIntact
+	row.RectifyMeasure = ""
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -63,13 +66,13 @@ func createFreezeCheck(db *gorm.DB, row *FreezeCheck) error {
 		if e := tx.Create(row).Error; e != nil {
 			return e
 		}
-		if !row.Passed {
-			res := httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", []uint{row.PlantID}).Where("id = ? AND plant_id = ?", seg.ID, row.PlantID).Update("status", "防冻预警")
+		if !row.Passed && seg.Status == "正常" {
+			res := httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", []uint{row.PlantID}).Where("id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "正常").Update("status", "防冻预警")
 			if res.Error != nil {
 				return res.Error
 			}
 			if res.RowsAffected != 1 {
-				return errors.New("管段状态更新冲突")
+				return invalid("管段状态更新冲突")
 			}
 		}
 		return nil
@@ -104,17 +107,26 @@ func reviewFreeze(db *gorm.DB, id uint, plantIDs []uint, reviewer string, actorI
 		if res.RowsAffected != 1 {
 			return invalid("排查单状态已变化")
 		}
-		res = httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "防冻预警").Update("status", "正常")
-		if res.Error != nil {
-			return res.Error
+		var pending int64
+		if e := httputil.ApplyPlantScope(tx.Model(&FreezeCheck{}), "plant_id", plantIDs).Where("segment_id = ? AND plant_id = ? AND status = ? AND id <> ?", seg.ID, row.PlantID, "待复核", id).Count(&pending).Error; e != nil {
+			return e
 		}
-		if res.RowsAffected != 1 {
-			return invalid("管段状态已变化，无法解除预警")
+		if pending == 0 && seg.Status == "防冻预警" {
+			res = httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "防冻预警").Update("status", "正常")
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return invalid("管段状态已变化，无法解除预警")
+			}
 		}
 		return nil
 	})
 }
 func createBurstRepair(db *gorm.DB, row *BurstRepair) error {
+	if strings.TrimSpace(row.RepairNo) == "" {
+		return invalid("抢修单号不能为空")
+	}
 	if strings.TrimSpace(row.FaultDesc) == "" {
 		return invalid("故障描述不能为空")
 	}
@@ -132,6 +144,7 @@ func createBurstRepair(db *gorm.DB, row *BurstRepair) error {
 			return invalid("该管段已有抢修单")
 		}
 		row.Status = "抢修中"
+		row.PressureTestMpa = 0
 		row.PressurePassed = false
 		if e := tx.Create(row).Error; e != nil {
 			return e
@@ -178,7 +191,15 @@ func restoreBurstRepair(db *gorm.DB, id uint, plantIDs []uint, reviewer string, 
 		if res.RowsAffected != 1 {
 			return invalid("抢修单状态已变化")
 		}
-		res = httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "冻裂停水").Update("status", "正常")
+		var pendingChecks int64
+		if e := httputil.ApplyPlantScope(tx.Model(&FreezeCheck{}), "plant_id", plantIDs).Where("segment_id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "待复核").Count(&pendingChecks).Error; e != nil {
+			return e
+		}
+		nextStatus := "正常"
+		if pendingChecks > 0 {
+			nextStatus = "防冻预警"
+		}
+		res = httputil.ApplyPlantScope(tx.Model(&RuralPipeSegment{}), "plant_id", plantIDs).Where("id = ? AND plant_id = ? AND status = ?", seg.ID, row.PlantID, "冻裂停水").Update("status", nextStatus)
 		if res.Error != nil {
 			return res.Error
 		}

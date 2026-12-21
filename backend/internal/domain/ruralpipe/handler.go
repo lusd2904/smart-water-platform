@@ -182,6 +182,7 @@ func (h *Handler) createCheck(c *gin.Context) {
 	r.ReviewedAt = nil
 	r.Reviewer = ""
 	r.ReviewerUserID = 0
+	r.RectifyMeasure = ""
 	r.InspectorUserID, r.Inspector = h.actor(c)
 	if r.Inspector == "" {
 		fail(c, invalid("无法识别当前排查人"))
@@ -220,11 +221,7 @@ func (h *Handler) reviewCheck(c *gin.Context) {
 		return
 	}
 	var row FreezeCheck
-	q, _ := h.query(c, &FreezeCheck{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&FreezeCheck{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -249,6 +246,8 @@ func (h *Handler) createRepair(c *gin.Context) {
 	r.RestoredAt = nil
 	r.Reviewer = ""
 	r.ReviewerUserID = 0
+	r.PressureTestMpa = 0
+	r.PressurePassed = false
 	r.OperatorUserID, r.Operator = h.actor(c)
 	if r.Operator == "" {
 		fail(c, invalid("无法识别当前抢修人"))
@@ -287,11 +286,7 @@ func (h *Handler) restoreRepair(c *gin.Context) {
 		return
 	}
 	var row BurstRepair
-	q, _ := h.query(c, &BurstRepair{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&BurstRepair{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}
@@ -358,11 +353,7 @@ func (h *Handler) updatePlan(c *gin.Context, approve bool) {
 		return
 	}
 	var row DroughtPlan
-	q, _ := h.query(c, &DroughtPlan{})
-	if q != nil {
-		e = q.First(&row, id).Error
-	}
-	if e != nil {
+	if e = httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(&DroughtPlan{}), "plant_id", ids).First(&row, id).Error; e != nil {
 		fail(c, e)
 		return
 	}

@@ -201,4 +201,112 @@ func TestDemoIdempotent(t *testing.T) {
 			t.Fatalf("%T count=%d", m, n)
 		}
 	}
+	var segs []RuralPipeSegment
+	db.Find(&segs)
+	for _, s := range segs {
+		if s.Status != "冻裂停水" {
+			t.Fatalf("演示管段应与抢修中抢修单对齐为冻裂停水，实际=%s", s.Status)
+		}
+	}
+}
+func TestFreezeCheckPreservesBurstStatusAndWaitsForAllPendingChecks(t *testing.T) {
+	db := testDB(t)
+	seg := RuralPipeSegment{PlantID: 1, SegmentCode: "RP-STATE-1", FreezeRisk: "高", Status: "正常"}
+	if e := createSegment(db, &seg); e != nil {
+		t.Fatal(e)
+	}
+	// 1. 两条不合格排查同时存在，解除第一条后管段仍应为防冻预警，全部解除后才恢复正常
+	c1 := FreezeCheck{PlantID: 1, SegmentID: seg.ID, CheckNo: "FC-S1", MeasuredDepthM: 0.3, InsulationIntact: false, Inspector: "甲", InspectorUserID: 1}
+	c2 := FreezeCheck{PlantID: 1, SegmentID: seg.ID, CheckNo: "FC-S2", MeasuredDepthM: 0.4, InsulationIntact: false, Inspector: "甲", InspectorUserID: 1}
+	if e := createFreezeCheck(db, &c1); e != nil {
+		t.Fatal(e)
+	}
+	if e := createFreezeCheck(db, &c2); e != nil {
+		t.Fatal(e)
+	}
+	if e := reviewFreeze(db, c1.ID, []uint{1}, "乙", 2, "补做保温1"); e != nil {
+		t.Fatal(e)
+	}
+	var got RuralPipeSegment
+	db.First(&got, seg.ID)
+	if got.Status != "防冻预警" {
+		t.Fatalf("仍有其他待复核排查单时不应解除防冻预警，实际=%s", got.Status)
+	}
+	if e := reviewFreeze(db, c2.ID, []uint{1}, "乙", 2, "补做保温2"); e != nil {
+		t.Fatal(e)
+	}
+	db.First(&got, seg.ID)
+	if got.Status != "正常" {
+		t.Fatalf("全部待复核排查单解除后应恢复正常，实际=%s", got.Status)
+	}
+
+	// 2. 冻裂停水期间不合格排查不得覆盖为防冻预警，避免抢修单死锁
+	rep := BurstRepair{PlantID: 1, SegmentID: seg.ID, RepairNo: "BR-S1", FaultDesc: "冻裂", Operator: "抢修甲", OperatorUserID: 10}
+	if e := createBurstRepair(db, &rep); e != nil {
+		t.Fatal(e)
+	}
+	c3 := FreezeCheck{PlantID: 1, SegmentID: seg.ID, CheckNo: "FC-S3", MeasuredDepthM: 0.2, InsulationIntact: false, Inspector: "甲", InspectorUserID: 1}
+	if e := createFreezeCheck(db, &c3); e != nil {
+		t.Fatal(e)
+	}
+	db.First(&got, seg.ID)
+	if got.Status != "冻裂停水" {
+		t.Fatalf("不合格排查覆盖了冻裂停水状态: %s", got.Status)
+	}
+	if e := restoreBurstRepair(db, rep.ID, []uint{1}, "复核乙", 20, 0.7); e != nil {
+		t.Fatalf("抢修单复供失败: %v", e)
+	}
+	db.First(&got, seg.ID)
+	if got.Status != "防冻预警" {
+		t.Fatalf("复供后因尚有待复核排查单应回落防冻预警，实际=%s", got.Status)
+	}
+}
+func TestHTTPCheckRepairClearForgedFieldsAndRejectEmptyNos(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	_ = db.AutoMigrate(&model.User{})
+	db.Create(&model.User{Base: model.Base{ID: 401}, Username: "op401", Name: "巡检甲"})
+	seg := RuralPipeSegment{PlantID: 1, SegmentCode: "RP-FORGE", FreezeRisk: "中", Status: "正常"}
+	db.Create(&seg)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 401, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/api/biz/t74-rural-pipe"), db)
+
+	if e := createFreezeCheck(db, &FreezeCheck{PlantID: 1, SegmentID: seg.ID, CheckNo: "   ", MeasuredDepthM: 0.7, InsulationIntact: true}); e == nil {
+		t.Fatal("空排查单号未拒绝")
+	}
+	if e := createBurstRepair(db, &BurstRepair{PlantID: 1, SegmentID: seg.ID, RepairNo: "", FaultDesc: "冻裂"}); e == nil {
+		t.Fatal("空抢修单号未拒绝")
+	}
+
+	cb, _ := json.Marshal(gin.H{"plantId": 1, "segmentId": seg.ID, "checkNo": "FC-FORGE", "measuredDepthM": 0.4, "insulationIntact": false, "rectifyMeasure": "伪造措施"})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/biz/t74-rural-pipe/checks", bytes.NewReader(cb))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("POST checks failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var fc FreezeCheck
+	db.Where("check_no = ?", "FC-FORGE").First(&fc)
+	if fc.RectifyMeasure != "" {
+		t.Fatalf("POST /checks 未清空 rectifyMeasure: %q", fc.RectifyMeasure)
+	}
+
+	rb, _ := json.Marshal(gin.H{"plantId": 1, "segmentId": seg.ID, "repairNo": "BR-FORGE", "faultDesc": "冻裂", "pressureTestMpa": 0.95})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/api/biz/t74-rural-pipe/repairs", bytes.NewReader(rb))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("POST repairs failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var br BurstRepair
+	db.Where("repair_no = ?", "BR-FORGE").First(&br)
+	if br.PressureTestMpa != 0 || br.PressurePassed {
+		t.Fatalf("POST /repairs 未清空 pressureTestMpa: %+v", br)
+	}
 }

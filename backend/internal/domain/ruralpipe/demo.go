@@ -27,7 +27,7 @@ func PolishDemoData(db *gorm.DB) error {
 		for i, p := range plants {
 			code := []string{"RP-QH-001", "RP-NX-002"}[i]
 			var seg RuralPipeSegment
-			if err := tx.Unscoped().Where("plant_id = ? AND segment_code = ?", p.ID, code).Attrs(RuralPipeSegment{PlantID: p.ID, SegmentCode: code, TownName: []string{"清源镇", "南溪镇"}[i], VillageName: []string{"青禾村", "南溪村"}[i], Material: "PE100", BuryDepthM: 0.72, FreezeRisk: []string{"高", "中"}[i], Status: "防冻预警"}).FirstOrCreate(&seg).Error; err != nil {
+			if err := tx.Unscoped().Where("plant_id = ? AND segment_code = ?", p.ID, code).Attrs(RuralPipeSegment{PlantID: p.ID, SegmentCode: code, TownName: []string{"清源镇", "南溪镇"}[i], VillageName: []string{"青禾村", "南溪村"}[i], Material: "PE100", BuryDepthM: 0.72, FreezeRisk: []string{"高", "中"}[i], Status: "冻裂停水"}).FirstOrCreate(&seg).Error; err != nil {
 				return err
 			}
 			var check FreezeCheck
