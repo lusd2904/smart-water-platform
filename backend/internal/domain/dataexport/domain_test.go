@@ -922,3 +922,109 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditBatchBChineseRunesAndLastLockIDZeroFailClosed(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC()
+	exp := now.Add(24 * time.Hour)
+
+	// 1. P1-B1：22 个汉字（66 字节 > 64 字节，22 rune <= 64）与 64 个汉字编码/水印码/单号/人员姓名均合法放行；65 个汉字返回 400
+	cn22 := strings.Repeat("水", 22)
+	cn64 := strings.Repeat("政", 64)
+	cn65 := strings.Repeat("政", 65)
+
+	ds22 := ExportDataset{
+		PlantID:          1,
+		DatasetCode:      cn22,
+		DatasetName:      strings.Repeat("集", 128),
+		DomainName:       DomainSCADA,
+		SecLevel:         SecLevelCore,
+		MaxRowsPerExport: 5000,
+		RequireWatermark: true,
+		Creator:          cn64,
+		CreatorUserID:    901,
+	}
+	if err := CreateDataset(db, &ds22, []uint{1}); err != nil {
+		t.Fatalf("22-rune Chinese datasetCode & 64-rune Creator should succeed, got %v", err)
+	}
+	if err := CreateDataset(db, &ExportDataset{
+		PlantID: 1, DatasetCode: cn65, DomainName: DomainSCADA, SecLevel: SecLevelNormal,
+		MaxRowsPerExport: 1000, Creator: "建档员", CreatorUserID: 901,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune datasetCode must fail")
+	}
+	if err := CreateDataset(db, &ExportDataset{
+		PlantID: 1, DatasetCode: "DS-ACTOR-65", DomainName: DomainSCADA, SecLevel: SecLevelNormal,
+		MaxRowsPerExport: 1000, Creator: cn65, CreatorUserID: 901,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune Creator must fail")
+	}
+
+	ord22 := ExportOrder{
+		PlantID:       1,
+		OrderNo:       strings.Repeat("单", 22),
+		DatasetID:     ds22.ID,
+		TargetOrg:     "市水务数据中心",
+		RowCount:      200,
+		MaskVerified:  true,
+		WatermarkCode: strings.Repeat("印", 22),
+		MaxDownloads:  2,
+		ExpireAt:      &exp,
+		Creator:       strings.Repeat("申", 22),
+		CreatorUserID: 902,
+	}
+	if err := CreateOrder(db, &ord22, []uint{1}, now); err != nil {
+		t.Fatalf("22-rune Chinese orderNo & watermarkCode should succeed, got %v", err)
+	}
+	if _, err := ApproveOrder(db, ord22.ID, []uint{1}, cn65, 903, "超长审批人", now); err == nil {
+		t.Fatal("65-rune approver name must fail")
+	}
+	if _, err := ApproveOrder(db, ord22.ID, []uint{1}, strings.Repeat("核", 22), 903, "通过", now); err != nil {
+		t.Fatalf("22-rune approver name should succeed, got %v", err)
+	}
+
+	inc22 := LeakIncident{
+		PlantID:        1,
+		IncidentNo:     strings.Repeat("警", 22),
+		DatasetID:      ds22.ID,
+		OrderID:        ord22.ID,
+		Severity:       SeverityMajor,
+		EvidenceDesc:   "暗水印溯源命中",
+		Reporter:       strings.Repeat("报", 22),
+		ReporterUserID: 904,
+	}
+	if err := CreateIncident(db, &inc22, []uint{1}, now); err != nil {
+		t.Fatalf("22-rune Chinese incidentNo should succeed, got %v", err)
+	}
+	if _, err := CloseIncident(db, inc22.ID, []uint{1}, strings.Repeat("销", 22), 905, "已核销闭环", now); err != nil {
+		t.Fatalf("22-rune closer should succeed, got %v", err)
+	}
+
+	unf22 := DatasetUnfreezeReq{
+		PlantID:       1,
+		ReqNo:         strings.Repeat("解", 22),
+		DatasetID:     ds22.ID,
+		AuditNote:     "已完成脱敏策略加固",
+		Creator:       strings.Repeat("请", 22),
+		CreatorUserID: 906,
+	}
+	if err := CreateUnfreezeReq(db, &unf22, []uint{1}); err != nil {
+		t.Fatalf("22-rune Chinese reqNo should succeed, got %v", err)
+	}
+
+	// 2. P2-B3：当熔断数据集 ds.LastLockID == 0 时必须 fail-closed 拦截解封（哪怕底下已有已闭环事件）
+	if err := db.Model(&ExportDataset{}).Where("id = ?", ds22.ID).Update("last_lock_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveUnfreezeReq(db, unf22.ID, []uint{1}, "独立三方审批人", 907, "尝试在LastLockID=0时解封", now); err == nil {
+		t.Fatal("ApproveUnfreezeReq must fail-closed when ds.LastLockID == 0")
+	}
+
+	// 恢复真实 LastLockID 后，独立三方审批人核准解封正常通过
+	if err := db.Model(&ExportDataset{}).Where("id = ?", ds22.ID).Update("last_lock_id", inc22.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveUnfreezeReq(db, unf22.ID, []uint{1}, "独立三方审批人", 907, "锁基线有效允许解封", now); err != nil {
+		t.Fatalf("ApproveUnfreezeReq with valid LastLockID should succeed, got %v", err)
+	}
+}

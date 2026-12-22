@@ -746,3 +746,82 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditBatchBRegressions(t *testing.T) {
+	// 1. P1-B4：sameActor 双侧及单侧 uid == 0 严格 fail-closed
+	if !sameActor(0, 0, "Alice", "Bob") || !sameActor(0, 0, "", "") {
+		t.Fatal("sameActor(0, 0, ...) must fail-closed (return true)")
+	}
+	if !sameActor(101, 0, "Alice", "Bob") || !sameActor(0, 102, "Alice", "Bob") {
+		t.Fatal("sameActor with either uid == 0 must fail-closed (return true)")
+	}
+	if sameActor(101, 102, "Alice", "Bob") {
+		t.Fatal("distinct valid actors should return false")
+	}
+
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	q := seedQuota(t, db, 1, "CQ-AUDIT-B", 50.0, 6.0)
+
+	// 业务流验证：若存量补贴单 CreatorUserID == 0，异名审批人调用 ApproveRebateOrder 必须因 fail-closed 被拒
+	rbLegacy := SavingRebateOrder{
+		PlantID: 1, QuotaID: q.ID, RebateNo: "RBT-LEGACY-UID0", BankVoucher: "BV-LEGACY-UID0",
+		SavedWanM3: 5.0, UnitYuanPerWan: 1000.0, RebateYuan: 5000.0,
+		Status: RebateStatusPending, Creator: "历史导入员", CreatorUserID: 0,
+	}
+	if err := db.Create(&rbLegacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveRebateOrder(db, rbLegacy.ID, []uint{1}, "财务总工", 901, "审", now); err == nil {
+		t.Fatal("ApproveRebateOrder must fail-closed when order.CreatorUserID == 0")
+	}
+
+	// 2. P1-B5：demo.go SavingRebateOrder 双唯一键（rebate_no OR bank_voucher）Unscoped 幂等查重
+	dbDemo := testDB(t)
+	if err := dbDemo.AutoMigrate(&model.Plant{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = dbDemo.Create(&model.Plant{Base: model.Base{ID: 10}, OrgID: 1, Name: "灌区一厂"}).Error
+	qPre := seedQuota(t, dbDemo, 10, "CQ-PRE-EXISTING", 100.0, 10.0)
+
+	// 预置一条 rebate_no 不同但已占用 BV-CQ-P10-01 的存量记录，以及一条已软删除但占用 BV-CQ-P10-02 的存量记录
+	prePaid := SavingRebateOrder{
+		PlantID: 10, QuotaID: qPre.ID,
+		RebateNo:       "LEGACY-RBT-CUSTOM-01",
+		BankVoucher:    "BV-CQ-P10-01",
+		SavedWanM3:     10.0,
+		UnitYuanPerWan: 1200.0,
+		RebateYuan:     12000.0,
+		Status:         RebateStatusPaid,
+		Creator:        "存量经办人",
+		CreatorUserID:  801,
+	}
+	if err := dbDemo.Create(&prePaid).Error; err != nil {
+		t.Fatal(err)
+	}
+	preDeleted := SavingRebateOrder{
+		PlantID: 10, QuotaID: qPre.ID,
+		RebateNo:       "LEGACY-RBT-CUSTOM-02",
+		BankVoucher:    "BV-CQ-P10-02",
+		SavedWanM3:     8.0,
+		UnitYuanPerWan: 1200.0,
+		RebateYuan:     9600.0,
+		Status:         RebateStatusRejected,
+		Creator:        "存量经办人",
+		CreatorUserID:  801,
+	}
+	if err := dbDemo.Create(&preDeleted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dbDemo.Delete(&preDeleted).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 连续两次运行 PolishDemoData 必须零冲突幂等通过
+	if err := PolishDemoData(dbDemo); err != nil {
+		t.Fatalf("PolishDemoData with pre-existing bank_voucher failed: %v", err)
+	}
+	if err := PolishDemoData(dbDemo); err != nil {
+		t.Fatalf("second PolishDemoData with pre-existing bank_voucher failed: %v", err)
+	}
+}

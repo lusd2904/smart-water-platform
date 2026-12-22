@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -16,6 +17,12 @@ import (
 const (
 	defaultMinFluxRecoveryPct = 85.0
 	maxPermeateTurbNtu        = 0.5
+
+	// 业务数值安全上限（防超大浮点数溢出）。
+	maxFluxLmh      = 10000.0
+	maxTmpLimitKpa  = 10000.0
+	maxTurbLimitNtu = 10000.0
+	maxActorRunes   = 64
 )
 
 var writeMu sync.Mutex
@@ -62,11 +69,32 @@ func isFutureTime(t time.Time, now time.Time) bool {
 }
 
 func sameActor(idA, idB uint, nameA, nameB string) bool {
-	if idA > 0 && idB > 0 && idA == idB {
+	if idA == 0 || idB == 0 {
+		return true
+	}
+	if idA == idB {
 		return true
 	}
 	a, b := strings.TrimSpace(nameA), strings.TrimSpace(nameB)
-	return a != "" && b != "" && strings.EqualFold(a, b)
+	if a == "" {
+		return true
+	}
+	return b != "" && strings.EqualFold(a, b)
+}
+
+func isNewerCip(candidate, cur MbrCipOrder) bool {
+	switch {
+	case candidate.CleanedAt != nil && cur.CleanedAt != nil:
+		ca, cb := candidate.CleanedAt.UTC(), cur.CleanedAt.UTC()
+		if !ca.Equal(cb) {
+			return ca.After(cb)
+		}
+	case candidate.CleanedAt != nil && cur.CleanedAt == nil:
+		return true
+	case candidate.CleanedAt == nil && cur.CleanedAt != nil:
+		return false
+	}
+	return candidate.ID > cur.ID
 }
 
 func isUniqueConstraintErr(err error) bool {
@@ -98,36 +126,36 @@ func CreateTrain(db *gorm.DB, plantIDs []uint, row *MbrTrain) error {
 	row.TrainName = strings.TrimSpace(row.TrainName)
 	row.MembraneType = strings.TrimSpace(row.MembraneType)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.PlantID == 0 || row.TrainCode == "" || len(row.TrainCode) > 64 {
+	if row.PlantID == 0 || row.TrainCode == "" || utf8.RuneCountInString(row.TrainCode) > 64 {
 		return invalid("归属厂站与膜列编码不能为空且长度不超过64")
 	}
 	if row.TrainName == "" {
 		row.TrainName = row.TrainCode
 	}
-	if len(row.TrainName) > 128 {
+	if utf8.RuneCountInString(row.TrainName) > 128 {
 		return invalid("膜列名称长度不能超过128")
 	}
 	if !validMembraneType(row.MembraneType) {
 		return invalid("膜组件类型仅支持 PVDF中空纤维、PTFE平板膜 或 陶瓷超滤膜")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前建档操作人")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > maxActorRunes {
+		return invalid("无法识别当前建档操作人或姓名长度超过64")
 	}
 
-	if !finite(row.DesignFluxLmh) {
-		return invalid("设计产水通量必须为有效数字")
+	if !finite(row.DesignFluxLmh) || row.DesignFluxLmh > maxFluxLmh {
+		return invalid("设计产水通量必须为不超过合理业务上限的有效数字")
 	}
 	row.DesignFluxLmh = httputil.Round2(row.DesignFluxLmh)
-	if row.DesignFluxLmh <= 0 {
-		return invalid("设计产水通量舍入后必须大于 0 LMH")
+	if !finite(row.DesignFluxLmh) || row.DesignFluxLmh <= 0 || row.DesignFluxLmh > maxFluxLmh {
+		return invalid("设计产水通量舍入后必须大于 0 LMH 且不超过合理业务上限")
 	}
 
-	if !finite(row.MaxTmpKpa) {
-		return invalid("允许最大跨膜压差必须为有效数字")
+	if !finite(row.MaxTmpKpa) || row.MaxTmpKpa > maxTmpLimitKpa {
+		return invalid("允许最大跨膜压差必须为不超过合理业务上限的有效数字")
 	}
 	row.MaxTmpKpa = httputil.Round2(row.MaxTmpKpa)
-	if row.MaxTmpKpa <= 0 {
-		return invalid("允许最大跨膜压差舍入后必须大于 0 kPa")
+	if !finite(row.MaxTmpKpa) || row.MaxTmpKpa <= 0 || row.MaxTmpKpa > maxTmpLimitKpa {
+		return invalid("允许最大跨膜压差舍入后必须大于 0 kPa 且不超过合理业务上限")
 	}
 
 	if !finite(row.MinFluxRecoveryPct) {
@@ -187,38 +215,38 @@ func CreateTmpFluxLog(db *gorm.DB, plantIDs []uint, row *TmpFluxLog) error {
 	row.LogNo = strings.TrimSpace(row.LogNo)
 	row.Operator = strings.TrimSpace(row.Operator)
 	row.Remark = strings.TrimSpace(row.Remark)
-	if row.PlantID == 0 || row.TrainID == 0 || row.LogNo == "" || len(row.LogNo) > 64 {
-		return invalid("归属厂站、膜列与监测单号不能为空")
+	if row.PlantID == 0 || row.TrainID == 0 || row.LogNo == "" || utf8.RuneCountInString(row.LogNo) > 64 {
+		return invalid("归属厂站、膜列与监测单号不能为空且单号长度不超过64")
 	}
-	if len(row.Remark) > 255 {
+	if utf8.RuneCountInString(row.Remark) > 255 {
 		return invalid("备注长度不能超过255")
 	}
-	if row.OperatorUserID == 0 || row.Operator == "" {
-		return invalid("无法识别当前监测录入操作人")
+	if row.OperatorUserID == 0 || row.Operator == "" || utf8.RuneCountInString(row.Operator) > maxActorRunes {
+		return invalid("无法识别当前监测录入操作人或姓名长度超过64")
 	}
 
-	if !finite(row.TmpKpa) {
-		return invalid("跨膜压差 TMP 必须为有效数字")
+	if !finite(row.TmpKpa) || row.TmpKpa > maxTmpLimitKpa {
+		return invalid("跨膜压差 TMP 必须为不超过合理业务上限的有效数字")
 	}
 	row.TmpKpa = httputil.Round2(row.TmpKpa)
-	if row.TmpKpa <= 0 {
-		return invalid("跨膜压差 TMP 舍入后必须大于 0 kPa")
+	if !finite(row.TmpKpa) || row.TmpKpa <= 0 || row.TmpKpa > maxTmpLimitKpa {
+		return invalid("跨膜压差 TMP 舍入后必须大于 0 kPa 且不超过合理业务上限")
 	}
 
-	if !finite(row.FluxLmh) {
-		return invalid("产水通量必须为有效数字")
+	if !finite(row.FluxLmh) || row.FluxLmh > maxFluxLmh {
+		return invalid("产水通量必须为不超过合理业务上限的有效数字")
 	}
 	row.FluxLmh = httputil.Round2(row.FluxLmh)
-	if row.FluxLmh <= 0 {
-		return invalid("产水通量舍入后必须大于 0 LMH")
+	if !finite(row.FluxLmh) || row.FluxLmh <= 0 || row.FluxLmh > maxFluxLmh {
+		return invalid("产水通量舍入后必须大于 0 LMH 且不超过合理业务上限")
 	}
 
-	if !finite(row.PermeateTurbNtu) {
-		return invalid("产水浊度必须为有效数字")
+	if !finite(row.PermeateTurbNtu) || row.PermeateTurbNtu > maxTurbLimitNtu {
+		return invalid("产水浊度必须为不超过合理业务上限的有效数字")
 	}
 	row.PermeateTurbNtu = httputil.Round2(row.PermeateTurbNtu)
-	if row.PermeateTurbNtu < 0 {
-		return invalid("产水浊度不能为负数")
+	if !finite(row.PermeateTurbNtu) || row.PermeateTurbNtu < 0 || row.PermeateTurbNtu > maxTurbLimitNtu {
+		return invalid("产水浊度不能为负数且不得超过合理业务上限")
 	}
 
 	now := time.Now().UTC()
@@ -302,30 +330,30 @@ func CreateCipOrder(db *gorm.DB, plantIDs []uint, row *MbrCipOrder) error {
 	row.CipNo = strings.TrimSpace(row.CipNo)
 	row.ChemFormula = strings.TrimSpace(row.ChemFormula)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.PlantID == 0 || row.TrainID == 0 || row.CipNo == "" || len(row.CipNo) > 64 {
-		return invalid("归属厂站、膜列与 CIP 单号不能为空")
+	if row.PlantID == 0 || row.TrainID == 0 || row.CipNo == "" || utf8.RuneCountInString(row.CipNo) > 64 {
+		return invalid("归属厂站、膜列与 CIP 单号不能为空且单号长度不超过64")
 	}
 	if !validChemFormula(row.ChemFormula) {
 		return invalid("清洗药剂配方仅支持 次氯酸钠+柠檬酸、草酸+碱洗 或 次氯酸钠维护洗")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前 CIP 清洗登记人")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > maxActorRunes {
+		return invalid("无法识别当前 CIP 清洗登记人或姓名长度超过64")
 	}
 
-	if !finite(row.PreFluxLmh) {
-		return invalid("清洗前通量必须为有效数字")
+	if !finite(row.PreFluxLmh) || row.PreFluxLmh > maxFluxLmh {
+		return invalid("清洗前通量必须为不超过合理业务上限的有效数字")
 	}
 	row.PreFluxLmh = httputil.Round2(row.PreFluxLmh)
-	if row.PreFluxLmh < 0 {
-		return invalid("清洗前通量不能为负数")
+	if !finite(row.PreFluxLmh) || row.PreFluxLmh < 0 || row.PreFluxLmh > maxFluxLmh {
+		return invalid("清洗前通量不能为负数且不得超过合理业务上限")
 	}
 
-	if !finite(row.PostFluxLmh) {
-		return invalid("清洗后通量必须为有效数字")
+	if !finite(row.PostFluxLmh) || row.PostFluxLmh > maxFluxLmh {
+		return invalid("清洗后通量必须为不超过合理业务上限的有效数字")
 	}
 	row.PostFluxLmh = httputil.Round2(row.PostFluxLmh)
-	if row.PostFluxLmh <= 0 {
-		return invalid("清洗后通量舍入后必须大于 0 LMH")
+	if !finite(row.PostFluxLmh) || row.PostFluxLmh <= 0 || row.PostFluxLmh > maxFluxLmh {
+		return invalid("清洗后通量舍入后必须大于 0 LMH 且不超过合理业务上限")
 	}
 
 	now := time.Now().UTC()
@@ -394,10 +422,10 @@ func VerifyCipOrder(db *gorm.DB, id uint, plantIDs []uint, verifier string, veri
 	}
 	verifier = strings.TrimSpace(verifier)
 	note = strings.TrimSpace(note)
-	if verifierUserID == 0 || verifier == "" {
-		return nil, invalid("无法识别当前 CIP 核验人")
+	if verifierUserID == 0 || verifier == "" || utf8.RuneCountInString(verifier) > maxActorRunes {
+		return nil, invalid("无法识别当前 CIP 核验人或姓名长度超过64")
 	}
-	if len(note) > 255 {
+	if utf8.RuneCountInString(note) > 255 {
 		return nil, invalid("核验意见长度不能超过255")
 	}
 	now := time.Now().UTC()
@@ -412,14 +440,16 @@ func VerifyCipOrder(db *gorm.DB, id uint, plantIDs []uint, verifier string, veri
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
+	// 预查移至事务外，确保事务内首条 SQL 即锁定父表 MbrTrain FOR UPDATE。
+	var seed MbrCipOrder
+	if err := httputil.ApplyPlantScope(db.Model(&MbrCipOrder{}), "plant_id", plantIDs).
+		Select("id, plant_id, train_id").
+		First(&seed, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated MbrCipOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var seed MbrCipOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&MbrCipOrder{}), "plant_id", plantIDs).
-			First(&seed, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：MbrTrain -> MbrCipOrder
 		var train MbrTrain
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrTrain{}), "plant_id", plantIDs).
@@ -434,7 +464,7 @@ func VerifyCipOrder(db *gorm.DB, id uint, plantIDs []uint, verifier string, veri
 		var cip MbrCipOrder
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrCipOrder{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&cip, "id = ? AND plant_id = ?", seed.ID, seed.PlantID).Error; err != nil {
+			First(&cip, "id = ? AND plant_id = ? AND train_id = ?", seed.ID, train.PlantID, train.ID).Error; err != nil {
 			return err
 		}
 		if cip.Status != StatusCipPending {
@@ -485,17 +515,17 @@ func CreateResumeReq(db *gorm.DB, plantIDs []uint, row *MbrResumeReq) error {
 	row.DecisionType = strings.TrimSpace(row.DecisionType)
 	row.Reason = strings.TrimSpace(row.Reason)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.PlantID == 0 || row.TrainID == 0 || row.ReqNo == "" || len(row.ReqNo) > 64 {
-		return invalid("归属厂站、膜列与审批单号不能为空")
+	if row.PlantID == 0 || row.TrainID == 0 || row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
+		return invalid("归属厂站、膜列与审批单号不能为空且单号长度不超过64")
 	}
 	if !validDecisionType(row.DecisionType) {
 		return invalid("处置决策类型仅支持 恢复运行 或 转入报废更换")
 	}
-	if len(row.Reason) > 500 {
+	if utf8.RuneCountInString(row.Reason) > 500 {
 		return invalid("申请说明长度不能超过500")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前申请提交人")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > maxActorRunes {
+		return invalid("无法识别当前申请提交人或姓名长度超过64")
 	}
 
 	writeMu.Lock()
@@ -556,10 +586,10 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	}
 	approver = strings.TrimSpace(approver)
 	note = strings.TrimSpace(note)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前双签审批人")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > maxActorRunes {
+		return nil, invalid("无法识别当前双签审批人或姓名长度超过64")
 	}
-	if len(note) > 255 {
+	if utf8.RuneCountInString(note) > 255 {
 		return nil, invalid("审批意见长度不能超过255")
 	}
 	now := time.Now().UTC()
@@ -574,14 +604,16 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
+	// 预查移至事务外，确保事务内首条 SQL 即锁定父表 MbrTrain FOR UPDATE。
+	var seed MbrResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&MbrResumeReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, train_id").
+		First(&seed, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated MbrResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var seed MbrResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&MbrResumeReq{}), "plant_id", plantIDs).
-			First(&seed, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 1. 锁 MbrTrain
 		var train MbrTrain
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrTrain{}), "plant_id", plantIDs).
@@ -593,12 +625,12 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			return err
 		}
 
-		// 2. 锁 MbrCipOrder（按清洗时间倒序、ID倒序取全部，便于同时检查待核验与最新记录）
+		// 2. 锁 MbrCipOrder（按主键 id ASC 升序锁定，再在内存中选出最新清洗单）
 		var cips []MbrCipOrder
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrCipOrder{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND train_id = ?", train.PlantID, train.ID).
-			Order("cleaned_at DESC, id DESC").
+			Order("id ASC").
 			Find(&cips).Error; err != nil {
 			return err
 		}
@@ -619,7 +651,7 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		var req MbrResumeReq
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrResumeReq{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&req, "id = ? AND plant_id = ?", seed.ID, seed.PlantID).Error; err != nil {
+			First(&req, "id = ? AND plant_id = ? AND train_id = ?", seed.ID, train.PlantID, train.ID).Error; err != nil {
 			return err
 		}
 
@@ -630,10 +662,14 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			return invalid("关联膜列非 TMP超限锁列 状态，禁止核准")
 		}
 
-		// 检查该膜列下是否存在待核验 CIP 单
-		for _, c := range cips {
+		// 检查该膜列下是否存在待核验 CIP 单，并在内存中选出最新一条 CIP 单
+		var latestCip MbrCipOrder
+		for i, c := range cips {
 			if c.Status == StatusCipPending {
 				return invalid("该膜列下仍存在待核验的离线 CIP 清洗单，请先完成异人核验")
+			}
+			if i == 0 || isNewerCip(c, latestCip) {
+				latestCip = c
 			}
 		}
 
@@ -646,7 +682,6 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			if len(cips) == 0 {
 				return invalid("锁列后尚无离线 CIP 清洗核验记录，禁止复运解锁")
 			}
-			latestCip := cips[0]
 			if latestCip.Status != StatusCipPassed || latestCip.CleanedAt == nil || !latestCip.CleanedAt.After(*train.LastLockAt) {
 				return invalid("锁列后最新一条 CIP 清洗单必须为清洗达标且清洗时间晚于锁列时间，禁止复运解锁")
 			}
@@ -666,8 +701,11 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 			targetTrainStatus = StatusTrainNormal
 
 		case DecisionScrap:
-			if len(cips) == 0 || cips[0].Status != StatusCipIrreversible {
-				return invalid("最新一条已核验 CIP 清洗单必须为通量不可逆衰减，方可核准转入报废更换")
+			if train.LastLockAt == nil || train.LastLockID == 0 {
+				return invalid("膜列缺少有效锁列基线记录，禁止直接核准转入报废更换")
+			}
+			if len(cips) == 0 || latestCip.Status != StatusCipIrreversible || latestCip.CleanedAt == nil || !latestCip.CleanedAt.After(*train.LastLockAt) {
+				return invalid("锁列后最新一条已核验 CIP 清洗单必须为通量不可逆衰减且清洗时间晚于锁列时间，方可核准转入报废更换")
 			}
 			// 严格异人双签：审批人 != 申请人 且 != 红牌锁列人
 			if sameActor(approverUserID, req.CreatorUserID, approver, req.Creator) {
@@ -729,10 +767,10 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 	}
 	approver = strings.TrimSpace(approver)
 	note = strings.TrimSpace(note)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前审批驳回人")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > maxActorRunes {
+		return nil, invalid("无法识别当前审批驳回人或姓名长度超过64")
 	}
-	if len(note) > 255 {
+	if utf8.RuneCountInString(note) > 255 {
 		return nil, invalid("驳回说明长度不能超过255")
 	}
 	now := time.Now().UTC()
@@ -747,14 +785,16 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
+	// 预查移至事务外，确保事务内首条 SQL 即锁定父表 MbrTrain FOR UPDATE。
+	var seed MbrResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&MbrResumeReq{}), "plant_id", plantIDs).
+		Select("id, plant_id, train_id").
+		First(&seed, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated MbrResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var seed MbrResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&MbrResumeReq{}), "plant_id", plantIDs).
-			First(&seed, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：MbrTrain -> MbrResumeReq
 		var train MbrTrain
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrTrain{}), "plant_id", plantIDs).
@@ -769,7 +809,7 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 		var req MbrResumeReq
 		if err := httputil.ApplyPlantScope(tx.Model(&MbrResumeReq{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&req, "id = ? AND plant_id = ?", seed.ID, seed.PlantID).Error; err != nil {
+			First(&req, "id = ? AND plant_id = ? AND train_id = ?", seed.ID, train.PlantID, train.ID).Error; err != nil {
 			return err
 		}
 		if req.Status != StatusResumePending {

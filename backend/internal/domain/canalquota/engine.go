@@ -86,11 +86,17 @@ func validYear(y int) bool {
 }
 
 func sameActor(idA, idB uint, nameA, nameB string) bool {
-	if idA > 0 && idB > 0 && idA == idB {
+	if idA == 0 || idB == 0 {
+		return true
+	}
+	if idA == idB {
 		return true
 	}
 	a, b := strings.TrimSpace(nameA), strings.TrimSpace(nameB)
-	return a != "" && b != "" && strings.EqualFold(a, b)
+	if a == "" {
+		return true
+	}
+	return b != "" && strings.EqualFold(a, b)
 }
 
 func isDuplicateErr(err error) bool {
@@ -451,6 +457,7 @@ func CreateUnlockReq(db *gorm.DB, row *GateUnlockReq, plantIDs []uint) error {
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&GateUnlockReq{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND quota_id = ? AND status = ?", row.PlantID, row.QuotaID, UnlockStatusPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -735,6 +742,7 @@ func CreateRebateOrder(db *gorm.DB, row *SavingRebateOrder, plantIDs []uint) err
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&SavingRebateOrder{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND quota_id = ? AND status = ?", row.PlantID, row.QuotaID, RebateStatusPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err

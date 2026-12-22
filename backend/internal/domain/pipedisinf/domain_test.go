@@ -715,4 +715,165 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	}
 }
 
+func TestAuditBatchBRegressions(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "第一水厂", BizType: "supply"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 901}, Username: "u901", Name: "操作员九"}).Error
+
+	var curScope *mw.Scope
+	r := setupRouter(db, func(*gin.Context) *mw.Scope { return curScope })
+
+	// 1. P0-B1：缺失 scope（curScope == nil）时，4 个读列表接口必须全部返回 HTTP 403 而非 200 []
+	curScope = nil
+	for _, path := range []string{"/sections", "/tests", "/samples", "/permits"} {
+		w := doJSON(r, http.MethodGet, "/biz/t86-pipe-disinf"+path, nil)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("nil scope GET %s expected 403, got %d body=%s", path, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. P0-B2：业务上限校验与 CreateTest 乘法 +Inf 防护（杜绝 Round2(+Inf)==0 绕过 GB 50268 红线）
+	now := time.Now().UTC()
+	for _, badSec := range []PipeSection{
+		{PlantID: 1, SectionCode: "PD-CAP-MPA1", RoadName: "超压路", DNMm: 600, LengthM: 100, WorkMpa: 100.01, Creator: "甲", CreatorUserID: 901},
+		{PlantID: 1, SectionCode: "PD-CAP-MPA2", RoadName: "溢出路", DNMm: 600, LengthM: 100, WorkMpa: 1.5e308, Creator: "甲", CreatorUserID: 901},
+		{PlantID: 1, SectionCode: "PD-CAP-LEN", RoadName: "超长路", DNMm: 600, LengthM: MaxSectionLengthM + 1, WorkMpa: 0.6, Creator: "甲", CreatorUserID: 901},
+		{PlantID: 1, SectionCode: "PD-CAP-DN", RoadName: "超管径", DNMm: MaxDNMm + 1, LengthM: 100, WorkMpa: 0.6, Creator: "甲", CreatorUserID: 901},
+	} {
+		row := badSec
+		if err := CreateSection(db, &row, []uint{1}); err == nil {
+			t.Fatalf("expected CreateSection %s to fail upper bound check", badSec.SectionCode)
+		}
+	}
+	// 边界值 WorkMpa == 100.0 允许建档
+	edgeSec := seedSection(t, db, 1, "PD-CAP-OK", "边界路", 600, 500, 100.0)
+	if edgeSec.WorkMpa != 100.0 {
+		t.Fatalf("expected WorkMpa=100.0, got %v", edgeSec.WorkMpa)
+	}
+
+	// 模拟存量脏数据 WorkMpa = 1.5e308（1.5 * 1.5e308 = +Inf），CreateTest 必须在 Round2 前拦截而绝不判定合格
+	dirtySec := PipeSection{
+		PlantID: 1, SectionCode: "PD-DIRTY-INF", RoadName: "存量超大压力管段",
+		DNMm: 600, LengthM: 300, WorkMpa: 1.5e308, Status: SectionStatusPending,
+		Creator: "甲", CreatorUserID: 901,
+	}
+	if err := db.Create(&dirtySec).Error; err != nil {
+		t.Fatal(err)
+	}
+	infTest := PressureDisinf{
+		PlantID: 1, SectionID: dirtySec.ID, TestNo: "T-INF-BYPASS",
+		TestMpa: 0.01, DropMpa: 0.01, SoakHours: 25, ChlorineMgL: 25,
+		Inspector: "检验员", InspectorUserID: 901,
+	}
+	if err := CreateTest(db, &infTest, []uint{1}, now); err == nil {
+		t.Fatalf("CreateTest on WorkMpa=1.5e308 must reject +Inf requiredMpa, got passed=%v", infTest.Passed)
+	}
+
+	// 试压与水质化验指标上限拦截
+	sec := seedSection(t, db, 1, "PD-B-NORM", "常规路", 600, 500, 0.6)
+	for _, badT := range []PressureDisinf{
+		{PlantID: 1, SectionID: sec.ID, TestNo: "T-CAP-1", TestMpa: MaxTestPressureMpa + 1, DropMpa: 0.02, SoakHours: 24, ChlorineMgL: 25, Inspector: "甲", InspectorUserID: 901},
+		{PlantID: 1, SectionID: sec.ID, TestNo: "T-CAP-2", TestMpa: 0.95, DropMpa: MaxDropPressureMpa + 1, SoakHours: 24, ChlorineMgL: 25, Inspector: "甲", InspectorUserID: 901},
+		{PlantID: 1, SectionID: sec.ID, TestNo: "T-CAP-3", TestMpa: 0.95, DropMpa: 0.02, SoakHours: MaxSoakDurationHours + 1, ChlorineMgL: 25, Inspector: "甲", InspectorUserID: 901},
+		{PlantID: 1, SectionID: sec.ID, TestNo: "T-CAP-4", TestMpa: 0.95, DropMpa: 0.02, SoakHours: 24, ChlorineMgL: MaxDisinfChlorineMgL + 1, Inspector: "甲", InspectorUserID: 901},
+	} {
+		row := badT
+		if err := CreateTest(db, &row, []uint{1}, now); err == nil {
+			t.Fatalf("expected CreateTest %s to fail upper bound check", badT.TestNo)
+		}
+	}
+	for _, badS := range []FlushLabSample{
+		{PlantID: 1, SectionID: sec.ID, SampleNo: "S-CAP-1", TurbidityNtu: MaxSampleTurbidityNtu + 1, ResidualClMgL: 0.8, Analyst: "甲", AnalystUserID: 901},
+		{PlantID: 1, SectionID: sec.ID, SampleNo: "S-CAP-2", TurbidityNtu: 0.4, ResidualClMgL: MaxSampleResidualClMgL + 1, Analyst: "甲", AnalystUserID: 901},
+	} {
+		row := badS
+		if err := CreateSample(db, &row, []uint{1}, now); err == nil {
+			t.Fatalf("expected CreateSample %s to fail upper bound check", badS.SampleNo)
+		}
+	}
+
+	// 3. P0-B3：POST /tests 与 POST /samples 省略允许为 0 的 *float64 字段必须返回 HTTP 400，显式传 0 正常处理
+	curScope = &mw.Scope{UserID: 901, Role: "operator", PlantIDs: []uint{1}}
+	for _, tc := range []struct {
+		name string
+		path string
+		body map[string]any
+	}{
+		{"省略dropMpa", "/tests", map[string]any{"plantId": 1, "sectionId": sec.ID, "testNo": "T-NIL-1", "testMpa": 0.95, "soakHours": 24, "chlorineMgL": 25}},
+		{"省略chlorineMgL", "/tests", map[string]any{"plantId": 1, "sectionId": sec.ID, "testNo": "T-NIL-2", "testMpa": 0.95, "dropMpa": 0.02, "soakHours": 24}},
+		{"省略turbidityNtu", "/samples", map[string]any{"plantId": 1, "sectionId": sec.ID, "sampleNo": "S-NIL-1", "residualClMgL": 0.8}},
+		{"省略residualClMgL", "/samples", map[string]any{"plantId": 1, "sectionId": sec.ID, "sampleNo": "S-NIL-2", "turbidityNtu": 0.3}},
+	} {
+		w := doJSON(r, http.MethodPost, "/biz/t86-pipe-disinf"+tc.path, tc.body)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s expected 400, got %d body=%s", tc.name, w.Code, w.Body.String())
+		}
+	}
+	// 显式传 0（dropMpa=0、turbidityNtu=0）应正常返回 200
+	if w := doJSON(r, http.MethodPost, "/biz/t86-pipe-disinf/tests", map[string]any{
+		"plantId": 1, "sectionId": sec.ID, "testNo": "T-ZERO-OK",
+		"testMpa": 0.95, "dropMpa": 0, "soakHours": 24.5, "chlorineMgL": 25,
+	}); w.Code != http.StatusOK {
+		t.Fatalf("explicit zero dropMpa expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	if w := doJSON(r, http.MethodPost, "/biz/t86-pipe-disinf/samples", map[string]any{
+		"plantId": 1, "sectionId": sec.ID, "sampleNo": "S-ZERO-OK",
+		"turbidityNtu": 0, "residualClMgL": 0.8, "coliformDetected": false,
+	}); w.Code != http.StatusOK {
+		t.Fatalf("explicit zero turbidityNtu expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 4. P2-B1：连续两次合格化验防第 2 次（较早一条 latestSamples[1]）化验人同人双签，以及人员姓名 64 字符 rune 校验
+	secDual := seedSection(t, db, 1, "PD-B-DUAL2", "双检异人路", 600, 400, 0.6)
+	if err := CreateTest(db, &PressureDisinf{
+		PlantID: 1, SectionID: secDual.ID, TestNo: "T-DUAL2-1",
+		TestMpa: 0.95, DropMpa: 0.01, SoakHours: 25, ChlorineMgL: 25,
+		TestedAt: ptrT(now.Add(-30 * time.Minute)), Inspector: "检验员甲", InspectorUserID: 910,
+	}, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 第一次合格化验（较早 -> latestSamples[1]）：AnalystEarly (uid=911)
+	if err := CreateSample(db, &FlushLabSample{
+		PlantID: 1, SectionID: secDual.ID, SampleNo: "S-DUAL2-EARLY",
+		TurbidityNtu: 0.4, ResidualClMgL: 0.8, ColiformDetected: false,
+		SampledAt: ptrT(now.Add(-20 * time.Minute)), Analyst: "AnalystEarly", AnalystUserID: 911,
+	}, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 第二次合格化验（较新 -> latestSamples[0]）：AnalystLate (uid=912)
+	if err := CreateSample(db, &FlushLabSample{
+		PlantID: 1, SectionID: secDual.ID, SampleNo: "S-DUAL2-LATE",
+		TurbidityNtu: 0.35, ResidualClMgL: 0.75, ColiformDetected: false,
+		SampledAt: ptrT(now.Add(-10 * time.Minute)), Analyst: "AnalystLate", AnalystUserID: 912,
+	}, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	prmDual := TieInPermit{
+		PlantID: 1, SectionID: secDual.ID, PermitNo: "PRM-DUAL2-1",
+		TieInNote: "双化验异人核准测试", Creator: "ApplicantUser", CreatorUserID: 913,
+	}
+	if err := CreatePermit(db, &prmDual, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	// 审批人与 latestSamples[1]（AnalystEarly）同 UID 或忽略大小写同名均必须被拦截！
+	if _, err := ApprovePermit(db, prmDual.ID, []uint{1}, "OtherName", 911, now); err == nil {
+		t.Fatal("ApprovePermit must reject approver with same uid as 2nd latest sample analyst (latestSamples[1])")
+	}
+	if _, err := ApprovePermit(db, prmDual.ID, []uint{1}, "  analystearly ", 999, now); err == nil {
+		t.Fatal("ApprovePermit must reject approver with same name as 2nd latest sample analyst (latestSamples[1])")
+	}
+	// 人员姓名超 64 rune 拦截，满 64 rune 汉字放行
+	longName65 := strings.Repeat("审", 65)
+	okName64 := strings.Repeat("审", 64)
+	if _, err := ApprovePermit(db, prmDual.ID, []uint{1}, longName65, 920, now); err == nil {
+		t.Fatal("approver name with 65 runes must fail")
+	}
+	if _, err := ApprovePermit(db, prmDual.ID, []uint{1}, okName64, 920, now); err != nil {
+		t.Fatalf("independent approver with 64-rune Chinese name should succeed, got %v", err)
+	}
+}
+
 func ptrT(t time.Time) *time.Time { return &t }

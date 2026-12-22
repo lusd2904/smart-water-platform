@@ -56,7 +56,7 @@ type createLogReq struct {
 	LogNo           string     `json:"logNo"`
 	TmpKpa          float64    `json:"tmpKpa"`
 	FluxLmh         float64    `json:"fluxLmh"`
-	PermeateTurbNtu float64    `json:"permeateTurbNtu"`
+	PermeateTurbNtu *float64   `json:"permeateTurbNtu"`
 	LoggedAt        *time.Time `json:"loggedAt"`
 	Remark          string     `json:"remark"`
 }
@@ -66,7 +66,7 @@ type createCipReq struct {
 	TrainID     uint       `json:"trainId"`
 	CipNo       string     `json:"cipNo"`
 	ChemFormula string     `json:"chemFormula"`
-	PreFluxLmh  float64    `json:"preFluxLmh"`
+	PreFluxLmh  *float64   `json:"preFluxLmh"`
 	PostFluxLmh float64    `json:"postFluxLmh"`
 	CleanedAt   *time.Time `json:"cleanedAt"`
 }
@@ -331,6 +331,10 @@ func (h *Handler) createLog(c *gin.Context) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
+	if in.PermeateTurbNtu == nil {
+		fail(c, invalid("产水浊度不能为空"))
+		return
+	}
 	uid, name := h.actor(c)
 	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前监测录入操作人"))
@@ -342,7 +346,7 @@ func (h *Handler) createLog(c *gin.Context) {
 		LogNo:           in.LogNo,
 		TmpKpa:          in.TmpKpa,
 		FluxLmh:         in.FluxLmh,
-		PermeateTurbNtu: in.PermeateTurbNtu,
+		PermeateTurbNtu: *in.PermeateTurbNtu,
 		LoggedAt:        in.LoggedAt,
 		Operator:        name,
 		OperatorUserID:  uid,
@@ -398,6 +402,10 @@ func (h *Handler) createCip(c *gin.Context) {
 		fail(c, forbidden("无权访问该厂站数据"))
 		return
 	}
+	if in.PreFluxLmh == nil {
+		fail(c, invalid("清洗前通量不能为空"))
+		return
+	}
 	uid, name := h.actor(c)
 	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前 CIP 清洗登记人"))
@@ -408,7 +416,7 @@ func (h *Handler) createCip(c *gin.Context) {
 		TrainID:       in.TrainID,
 		CipNo:         in.CipNo,
 		ChemFormula:   in.ChemFormula,
-		PreFluxLmh:    in.PreFluxLmh,
+		PreFluxLmh:    *in.PreFluxLmh,
 		PostFluxLmh:   in.PostFluxLmh,
 		CleanedAt:     in.CleanedAt,
 		Creator:       name,

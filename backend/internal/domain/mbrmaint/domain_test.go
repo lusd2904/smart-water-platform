@@ -784,3 +784,176 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		t.Fatalf("PolishDemoData 非幂等：首次 %d/%d/%d/%d，二次 %d/%d/%d/%d", a1, a2, a3, a4, b1, b2, b3, b4)
 	}
 }
+
+// 7. T86 批次 B 红队审计回归单测：缺省 *float64 返 400、中文满字长放行与超长 400、DecisionScrap 锁后 CIP 门禁、双侧 uid==0 fail-closed
+func TestAuditBatchBRegressions(t *testing.T) {
+	db := openTestDB(t)
+	p1, _, u1, u2, u3, _, _, _, _ := seedBase(t, db)
+	rU1 := newTestRouter(db, &mw.Scope{UserID: u1.ID, Role: "operator", PlantIDs: []uint{p1.ID}})
+	rU2 := newTestRouter(db, &mw.Scope{UserID: u2.ID, Role: "operator", PlantIDs: []uint{p1.ID}})
+	rU3 := newTestRouter(db, &mw.Scope{UserID: u3.ID, Role: "operator", PlantIDs: []uint{p1.ID}})
+
+	// 1) P1-B4：sameActor 双侧及单侧 uid == 0 严格 fail-closed
+	if !sameActor(0, 0, "Alice", "Bob") || !sameActor(0, 0, "", "") {
+		t.Fatal("sameActor(0, 0, ...) must fail-closed (return true)")
+	}
+	if !sameActor(u1.ID, 0, "Alice", "Bob") || !sameActor(0, u2.ID, "Alice", "Bob") {
+		t.Fatal("sameActor with either uid == 0 must fail-closed (return true)")
+	}
+	if sameActor(u1.ID, u2.ID, "Alice", "Bob") {
+		t.Fatal("distinct valid actors should return false")
+	}
+
+	// 2) P1-B1：中文满字长（64/128/255/500 rune）全部合法放行，超长（65/129/256/501 rune）及超长人员姓名全部 400 拦截
+	code64 := strings.Repeat("膜", 64)
+	name128 := strings.Repeat("列", 128)
+	note255 := strings.Repeat("注", 255)
+	reason500 := strings.Repeat("因", 500)
+
+	c, res, raw := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/trains", map[string]any{
+		"plantId": p1.ID, "trainCode": code64, "trainName": name128,
+		"membraneType": MembranePvdfHollow, "designFluxLmh": 20, "maxTmpKpa": 35,
+	})
+	if c != http.StatusOK {
+		t.Fatalf("64个汉字 trainCode 与 128个汉字 trainName 应合法放行，实际 %d %s", c, raw)
+	}
+	var trCN MbrTrain
+	_ = json.Unmarshal(res.Data, &trCN)
+
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"65汉字trainCode", map[string]any{"plantId": p1.ID, "trainCode": strings.Repeat("膜", 65), "membraneType": MembranePvdfHollow, "designFluxLmh": 20, "maxTmpKpa": 35}},
+		{"129汉字trainName", map[string]any{"plantId": p1.ID, "trainCode": "TR-CN-OVER1", "trainName": strings.Repeat("列", 129), "membraneType": MembranePvdfHollow, "designFluxLmh": 20, "maxTmpKpa": 35}},
+		{"超上限designFluxLmh", map[string]any{"plantId": p1.ID, "trainCode": "TR-CAP-1", "membraneType": MembranePvdfHollow, "designFluxLmh": maxFluxLmh + 1, "maxTmpKpa": 35}},
+		{"超上限maxTmpKpa", map[string]any{"plantId": p1.ID, "trainCode": "TR-CAP-2", "membraneType": MembranePvdfHollow, "designFluxLmh": 20, "maxTmpKpa": maxTmpLimitKpa + 1}},
+	} {
+		if code, _, _ := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/trains", tc.body); code != http.StatusBadRequest {
+			t.Fatalf("%s 应返回 400，实际 %d", tc.name, code)
+		}
+	}
+	if err := CreateTrain(db, []uint{p1.ID}, &MbrTrain{
+		PlantID: p1.ID, TrainCode: "TR-ACTOR-65", MembraneType: MembranePvdfHollow,
+		DesignFluxLmh: 20, MaxTmpKpa: 35, Creator: strings.Repeat("人", 65), CreatorUserID: u1.ID,
+	}); err == nil {
+		t.Fatal("65汉字 Creator 应被拦截")
+	}
+
+	// 3) P0-B4：POST /logs 省略 permeateTurbNtu、POST /cips 省略 preFluxLmh 必须返回 400；显式传 0 及中文满字长放行
+	if code, _, _ := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/logs", map[string]any{
+		"plantId": p1.ID, "trainId": trCN.ID, "logNo": "LOG-NIL-TURB", "tmpKpa": 22, "fluxLmh": 18,
+	}); code != http.StatusBadRequest {
+		t.Fatalf("POST /logs 省略 permeateTurbNtu 应返回 400，实际 %d", code)
+	}
+	if code, _, _ := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/cips", map[string]any{
+		"plantId": p1.ID, "trainId": trCN.ID, "cipNo": "CIP-NIL-PRE", "chemFormula": ChemNaClOCitric, "postFluxLmh": 18,
+	}); code != http.StatusBadRequest {
+		t.Fatalf("POST /cips 省略 preFluxLmh 应返回 400，实际 %d", code)
+	}
+	// 显式传 0 且 64 汉字单号 + 255 汉字备注放行；256 汉字备注返回 400
+	if code, _, body := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/logs", map[string]any{
+		"plantId": p1.ID, "trainId": trCN.ID, "logNo": strings.Repeat("志", 64),
+		"tmpKpa": 22, "fluxLmh": 18, "permeateTurbNtu": 0, "remark": note255,
+	}); code != http.StatusOK {
+		t.Fatalf("显式 0 浊度与 64/255 汉字监测单应放行，实际 %d %s", code, body)
+	}
+	if code, _, _ := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/logs", map[string]any{
+		"plantId": p1.ID, "trainId": trCN.ID, "logNo": "LOG-REM-256",
+		"tmpKpa": 22, "fluxLmh": 18, "permeateTurbNtu": 0, "remark": strings.Repeat("注", 256),
+	}); code != http.StatusBadRequest {
+		t.Fatalf("256 汉字备注应返回 400，实际 %d", code)
+	}
+	if code, _, body := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/cips", map[string]any{
+		"plantId": p1.ID, "trainId": trCN.ID, "cipNo": strings.Repeat("洗", 64),
+		"chemFormula": ChemNaClOCitric, "preFluxLmh": 0, "postFluxLmh": 18,
+	}); code != http.StatusOK {
+		t.Fatalf("显式 0 洗前通量与 64 汉字 CIP 单号应放行，实际 %d %s", code, body)
+	}
+
+	// 4) P1-B3 + P2-B2：DecisionScrap 报废核准必须有晚于锁列基线的不可逆衰减 CIP（锁前历史不可逆 CIP 不得直接报废）
+	now := time.Now().UTC()
+	tBeforeLock := now.Add(-30 * time.Minute)
+	tAtLock := now.Add(-20 * time.Minute)
+	tAfterLock := now.Add(-10 * time.Minute)
+
+	_, res, _ = doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/trains", map[string]any{
+		"plantId": p1.ID, "trainCode": "TR-SCRAP-GATE", "membraneType": MembraneCeramicUf,
+		"designFluxLmh": 25, "maxTmpKpa": 40, "minFluxRecoveryPct": 85,
+	})
+	var trScrap MbrTrain
+	_ = json.Unmarshal(res.Data, &trScrap)
+
+	// 先在锁列前 tBeforeLock 登记并核验一条历史不可逆衰减 CIP（15/25=60% < 85%）
+	_, res, _ = doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/cips", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "cipNo": "CIP-OLD-IRR",
+		"chemFormula": ChemOxalicAlkali, "preFluxLmh": 9, "postFluxLmh": 15, "cleanedAt": tBeforeLock,
+	})
+	var oldCip MbrCipOrder
+	_ = json.Unmarshal(res.Data, &oldCip)
+	if code, _, _ := doReq(t, rU2, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/cips/%d/verify", oldCip.ID), map[string]any{"verifyNote": note255}); code != http.StatusOK {
+		t.Fatalf("核验历史 CIP 失败: %d", code)
+	}
+
+	// 在 tAtLock 触发 TMP 超限锁列
+	if code, _, _ := doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/logs", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "logNo": "LOG-GATE-LOCK",
+		"tmpKpa": 45, "fluxLmh": 10, "permeateTurbNtu": 0.2, "loggedAt": tAtLock,
+	}); code != http.StatusOK {
+		t.Fatalf("触发锁列失败: %d", code)
+	}
+
+	// 提交 64 汉字单号 + 500 汉字理由的报废申请单（501 汉字理由先测 400）
+	if code, _, _ := doReq(t, rU2, http.MethodPost, "/api/biz/t86-mbr-maint/resumes", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "reqNo": "REQ-REASON-501",
+		"decisionType": DecisionScrap, "reason": strings.Repeat("因", 501),
+	}); code != http.StatusBadRequest {
+		t.Fatalf("501 汉字 reason 应返回 400，实际 %d", code)
+	}
+	code, res, raw := doReq(t, rU2, http.MethodPost, "/api/biz/t86-mbr-maint/resumes", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "reqNo": strings.Repeat("审", 64),
+		"decisionType": DecisionScrap, "reason": reason500,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("64 汉字 reqNo 与 500 汉字 reason 应放行，实际 %d %s", code, raw)
+	}
+	var scrapReq MbrResumeReq
+	_ = json.Unmarshal(res.Data, &scrapReq)
+
+	// 未经锁后 CIP 清洗核验，仅有锁前 oldCip -> 必须拒绝核准报废（400）！
+	if code, _, _ := doReq(t, rU3, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/resumes/%d/approve", scrapReq.ID), map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("未经锁后 CIP 清洗核验直接报废应被拦截返回 400，实际 %d", code)
+	}
+
+	// 补录锁后 tAfterLock 不可逆衰减 CIP 并核验，同时再补录一条 ID 更大但 cleanedAt 更早（锁前）的历史达标 CIP，
+	// 验证 Order("id ASC") + 内存选最新 CleanedAt CIP 依然准确识别 tAfterLock 的不可逆衰减 CIP！
+	_, res, _ = doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/cips", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "cipNo": "CIP-NEW-IRR",
+		"chemFormula": ChemOxalicAlkali, "preFluxLmh": 8, "postFluxLmh": 14, "cleanedAt": tAfterLock,
+	})
+	var newIrrCip MbrCipOrder
+	_ = json.Unmarshal(res.Data, &newIrrCip)
+	if code, _, _ := doReq(t, rU2, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/cips/%d/verify", newIrrCip.ID), map[string]any{}); code != http.StatusOK {
+		t.Fatalf("核验锁后不可逆 CIP 失败: %d", code)
+	}
+	_, res, _ = doReq(t, rU1, http.MethodPost, "/api/biz/t86-mbr-maint/cips", map[string]any{
+		"plantId": p1.ID, "trainId": trScrap.ID, "cipNo": "CIP-BACKFILL-OLD-PASS",
+		"chemFormula": ChemNaClOCitric, "preFluxLmh": 15, "postFluxLmh": 23, "cleanedAt": tBeforeLock.Add(-10 * time.Minute),
+	})
+	var backfilledOldPass MbrCipOrder
+	_ = json.Unmarshal(res.Data, &backfilledOldPass)
+	if code, _, _ := doReq(t, rU2, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/cips/%d/verify", backfilledOldPass.ID), map[string]any{}); code != http.StatusOK {
+		t.Fatalf("核验补录旧 CIP 失败: %d", code)
+	}
+
+	// 若存量数据 LastLockerUserID 被置为 0，sameActor fail-closed 必须拒绝核准
+	db.Model(&MbrTrain{}).Where("id = ?", trScrap.ID).Update("last_locker_user_id", 0)
+	if code, _, _ := doReq(t, rU3, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/resumes/%d/approve", scrapReq.ID), map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("LastLockerUserID==0 时 sameActor fail-closed 应拒绝核准返回 400，实际 %d", code)
+	}
+	// 恢复真实 LastLockerUserID 后，第三方核准报废成功
+	db.Model(&MbrTrain{}).Where("id = ?", trScrap.ID).Update("last_locker_user_id", u1.ID)
+	if code, _, body := doReq(t, rU3, http.MethodPut, fmt.Sprintf("/api/biz/t86-mbr-maint/resumes/%d/approve", scrapReq.ID), map[string]any{"approveNote": note255}); code != http.StatusOK {
+		t.Fatalf("具备锁后不可逆 CIP 后第三方核准报废应成功，实际 %d %s", code, body)
+	}
+}

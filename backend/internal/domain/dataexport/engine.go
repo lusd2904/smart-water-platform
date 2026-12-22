@@ -116,7 +116,7 @@ func CreateDataset(db *gorm.DB, row *ExportDataset, plantIDs []uint) error {
 	row.SecLevel = strings.TrimSpace(row.SecLevel)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.DatasetCode == "" || utf8.RuneCountInString(row.DatasetCode) > 64 || len(row.DatasetCode) > 64 {
+	if row.DatasetCode == "" || utf8.RuneCountInString(row.DatasetCode) > 64 {
 		return invalid("数据集编码不能为空且不超过64个字符")
 	}
 	if row.DatasetName == "" {
@@ -134,8 +134,8 @@ func CreateDataset(db *gorm.DB, row *ExportDataset, plantIDs []uint) error {
 	if row.MaxRowsPerExport < 1 {
 		return invalid("单次最大导出行数必须大于等于 1")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前建档操作人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前建档操作人身份或姓名超过64个字符")
 	}
 
 	// 服务端强制：重要或核心密级数据集一律开启脱敏水印门禁，严禁信任前端勾选状态。
@@ -179,7 +179,7 @@ func CreateOrder(db *gorm.DB, row *ExportOrder, plantIDs []uint, now time.Time) 
 	if row.DatasetID == 0 {
 		return invalid("必须指定关联涉敏数据集")
 	}
-	if row.OrderNo == "" || utf8.RuneCountInString(row.OrderNo) > 64 || len(row.OrderNo) > 64 {
+	if row.OrderNo == "" || utf8.RuneCountInString(row.OrderNo) > 64 {
 		return invalid("导出单号不能为空且不超过64个字符")
 	}
 	if row.TargetOrg == "" || utf8.RuneCountInString(row.TargetOrg) > 128 {
@@ -188,7 +188,7 @@ func CreateOrder(db *gorm.DB, row *ExportOrder, plantIDs []uint, now time.Time) 
 	if row.RowCount < 1 {
 		return invalid("申请导出行数必须大于等于 1")
 	}
-	if utf8.RuneCountInString(row.WatermarkCode) > 64 || len(row.WatermarkCode) > 64 {
+	if utf8.RuneCountInString(row.WatermarkCode) > 64 {
 		return invalid("数字水印编码不能超过64个字符")
 	}
 	if row.MaxDownloads < MinMaxDownloads || row.MaxDownloads > MaxMaxDownloads {
@@ -203,8 +203,8 @@ func CreateOrder(db *gorm.DB, row *ExportOrder, plantIDs []uint, now time.Time) 
 	}
 	row.ExpireAt = &exp
 
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前导出申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前导出申请人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -259,8 +259,8 @@ func ApproveOrder(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前导出审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前导出审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
@@ -352,8 +352,8 @@ func RejectOrder(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前导出驳回人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前导出驳回人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
@@ -430,8 +430,8 @@ func DownloadOrder(db *gorm.DB, id uint, plantIDs []uint, operator string, opera
 		return nil, invalid("导出单编号无效")
 	}
 	operator = strings.TrimSpace(operator)
-	if operatorUID == 0 || operator == "" {
-		return nil, invalid("无法识别当前下载操作人身份")
+	if operatorUID == 0 || operator == "" || utf8.RuneCountInString(operator) > 64 {
+		return nil, invalid("无法识别当前下载操作人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
@@ -528,7 +528,7 @@ func CreateIncident(db *gorm.DB, row *LeakIncident, plantIDs []uint, now time.Ti
 	if row.DatasetID == 0 {
 		return invalid("必须指定关联涉敏数据集")
 	}
-	if row.IncidentNo == "" || utf8.RuneCountInString(row.IncidentNo) > 64 || len(row.IncidentNo) > 64 {
+	if row.IncidentNo == "" || utf8.RuneCountInString(row.IncidentNo) > 64 {
 		return invalid("外泄事件单号不能为空且不超过64个字符")
 	}
 	if !validSeverity(row.Severity) {
@@ -537,8 +537,8 @@ func CreateIncident(db *gorm.DB, row *LeakIncident, plantIDs []uint, now time.Ti
 	if row.EvidenceDesc == "" {
 		return invalid("水印溯源证据描述不能为空")
 	}
-	if row.ReporterUserID == 0 || row.Reporter == "" {
-		return invalid("无法识别当前外泄事件上报人身份")
+	if row.ReporterUserID == 0 || row.Reporter == "" || utf8.RuneCountInString(row.Reporter) > 64 {
+		return invalid("无法识别当前外泄事件上报人身份或姓名超过64个字符")
 	}
 
 	if row.DetectedAt == nil || row.DetectedAt.IsZero() {
@@ -589,11 +589,12 @@ func CreateIncident(db *gorm.DB, row *LeakIncident, plantIDs []uint, now time.Ti
 		}
 
 		if row.Severity == SeverityMajor {
-			// 在插入 LeakIncident 之前锁定关联导出单，严格维持 ExportDataset -> ExportOrder -> LeakIncident 锁序。
+			// 在插入 LeakIncident 之前按主键升序锁定关联导出单，严格维持 ExportDataset -> ExportOrder -> LeakIncident 锁序。
 			var approvedOrders []ExportOrder
 			if err := httputil.ApplyPlantScope(tx.Model(&ExportOrder{}), "plant_id", plantIDs).
 				Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("plant_id = ? AND dataset_id = ? AND status = ?", ds.PlantID, ds.ID, OrderStatusApproved).
+				Order("id ASC").
 				Find(&approvedOrders).Error; err != nil {
 				return err
 			}
@@ -657,8 +658,8 @@ func CloseIncident(db *gorm.DB, id uint, plantIDs []uint, closer string, closerU
 	}
 	closer = strings.TrimSpace(closer)
 	closeNote = strings.TrimSpace(closeNote)
-	if closerUID == 0 || closer == "" {
-		return nil, invalid("无法识别当前外泄事件核销人身份")
+	if closerUID == 0 || closer == "" || utf8.RuneCountInString(closer) > 64 {
+		return nil, invalid("无法识别当前外泄事件核销人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
@@ -739,14 +740,14 @@ func CreateUnfreezeReq(db *gorm.DB, row *DatasetUnfreezeReq, plantIDs []uint) er
 	if row.DatasetID == 0 {
 		return invalid("必须指定关联熔断数据集")
 	}
-	if row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 || len(row.ReqNo) > 64 {
+	if row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
 		return invalid("解封申请单号不能为空且不超过64个字符")
 	}
 	if row.AuditNote == "" {
 		return invalid("整改复核说明不能为空")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前解封申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > 64 {
+		return invalid("无法识别当前解封申请人身份或姓名超过64个字符")
 	}
 
 	row.ID = 0
@@ -777,6 +778,7 @@ func CreateUnfreezeReq(db *gorm.DB, row *DatasetUnfreezeReq, plantIDs []uint) er
 		if err := httputil.ApplyPlantScope(tx.Model(&DatasetUnfreezeReq{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND dataset_id = ? AND status = ?", row.PlantID, ds.ID, UnfreezeStatusPending).
+			Order("id ASC").
 			Find(&pending).Error; err != nil {
 			return err
 		}
@@ -809,8 +811,8 @@ func ApproveUnfreezeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, 
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前解封审批人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前解封审批人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 
@@ -839,7 +841,7 @@ func ApproveUnfreezeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, 
 		if err := httputil.ApplyPlantScope(tx.Model(&LeakIncident{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND dataset_id = ?", probe.PlantID, ds.ID).
-			Order("id DESC").
+			Order("id ASC").
 			Find(&incidents).Error; err != nil {
 			return err
 		}
@@ -860,8 +862,11 @@ func ApproveUnfreezeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, 
 			return conflict("数据集当前非安全熔断禁出状态，无法执行核准解封")
 		}
 
+		if ds.LastLockID == 0 {
+			return conflict("熔断数据集缺少关联严重外泄锁基线记录，禁止核准解封")
+		}
 		closedCount := 0
-		foundLockIncident := ds.LastLockID == 0
+		foundLockIncident := false
 		for _, inc := range incidents {
 			if inc.Status == IncidentStatusPending {
 				return conflict("该数据集下仍存在待处置外泄事件，必须全部核销闭环后方可核准解封")
@@ -869,7 +874,7 @@ func ApproveUnfreezeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, 
 			if inc.Status == IncidentStatusClosed {
 				closedCount++
 			}
-			if ds.LastLockID > 0 && inc.ID == ds.LastLockID {
+			if inc.ID == ds.LastLockID {
 				if inc.Status != IncidentStatusClosed {
 					return conflict("触发熔断的严重外泄事件尚未核销闭环，禁止核准解封")
 				}
@@ -938,8 +943,8 @@ func RejectUnfreezeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, a
 	}
 	approver = strings.TrimSpace(approver)
 	reviewNote = strings.TrimSpace(reviewNote)
-	if approverUID == 0 || approver == "" {
-		return nil, invalid("无法识别当前解封驳回人身份")
+	if approverUID == 0 || approver == "" || utf8.RuneCountInString(approver) > 64 {
+		return nil, invalid("无法识别当前解封驳回人身份或姓名超过64个字符")
 	}
 	now = normNow(now)
 

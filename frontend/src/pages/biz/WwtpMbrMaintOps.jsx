@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, PlantSelect, Tabs, Table, Card, Stat,
   FilterBar, Tag, Btn, Modal, Field, Input, Select, Area, fmtN, fmtT, toast,
@@ -56,10 +56,12 @@ const STATUS_TONE = {
 const showStatus = v => STATUS_LABEL[v] || '其他状态'
 const isWwtpPlant = p => ((p?.bizType || '').trim() || 'wwtp') === 'wwtp'
 
-const toIsoOrNull = v => {
-  if (!v || !String(v).trim()) return null
-  const d = new Date(v)
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+const toIsoOrNull = (v, label = '时间') => {
+  const text = String(v ?? '').trim()
+  if (!text) return null
+  const d = new Date(text)
+  if (Number.isNaN(d.getTime())) throw new Error(`${label}格式无效`)
+  return d.toISOString()
 }
 
 const parseRequiredNum = (raw, label) => {
@@ -122,10 +124,7 @@ export default function WwtpMbrMaintOps() {
     return list.length ? list : plants
   }, [plants])
 
-  const plantBizFilter = useMemo(
-    () => (plants.some(isWwtpPlant) ? 'wwtp' : undefined),
-    [plants],
-  )
+  const defaultPlantId = String(plantId || wwtpPlants[0]?.id || plants[0]?.id || '')
 
   const trainsSt = useLoad(() => biz.get(`${BASE}/trains`, { plantId, status: statusFilter }), [plantId, statusFilter])
   const logsSt = useLoad(() => biz.get(`${BASE}/logs`, { plantId }), [plantId])
@@ -207,10 +206,28 @@ export default function WwtpMbrMaintOps() {
     return { pct, passed }
   }, [selectedTrain, form.postFluxLmh])
 
+  // 厂站列表异步加载完成或弹窗打开时，自动补填默认归属厂站与默认候选膜列。
+  useEffect(() => {
+    if (!modal || form.plantId || !defaultPlantId) return
+    setForm(prev => {
+      if (prev.plantId) return prev
+      const candidates = trains.filter(t => {
+        if (Number(defaultPlantId) && Number(t.plantId) !== Number(defaultPlantId)) return false
+        if (modal === 'resume') return t.status === 'TMP超限锁列'
+        return t.status !== '待更换报废'
+      })
+      return {
+        ...prev,
+        plantId: defaultPlantId,
+        trainId: prev.trainId || (candidates[0] ? String(candidates[0].id) : ''),
+      }
+    })
+  }, [modal, form.plantId, defaultPlantId, trains])
+
   const openModal = (kind, presetTrain = null) => {
     const defaultPlant = presetTrain
       ? String(presetTrain.plantId)
-      : String(plantId || wwtpPlants[0]?.id || '')
+      : defaultPlantId
     const candidates = getSelectableTrains(defaultPlant, kind)
     const defaultTrainId = presetTrain
       ? String(presetTrain.id)
@@ -269,7 +286,7 @@ export default function WwtpMbrMaintOps() {
         designFluxLmh,
         maxTmpKpa,
         minFluxRecoveryPct,
-        installAt: toIsoOrNull(form.installAt),
+        installAt: toIsoOrNull(form.installAt, '膜组件安装时间'),
       })
     }, 'MBR/UF 膜列台账已登记')
     if (ok) {
@@ -293,7 +310,7 @@ export default function WwtpMbrMaintOps() {
         tmpKpa,
         fluxLmh,
         permeateTurbNtu,
-        loggedAt: toIsoOrNull(form.loggedAt),
+        loggedAt: toIsoOrNull(form.loggedAt, '监测时间'),
         remark: String(form.remark || '').trim(),
       })
     }, 'TMP 与通量监测记录已保存')
@@ -317,7 +334,7 @@ export default function WwtpMbrMaintOps() {
         chemFormula: form.chemFormula,
         preFluxLmh,
         postFluxLmh,
-        cleanedAt: toIsoOrNull(form.cleanedAt),
+        cleanedAt: toIsoOrNull(form.cleanedAt, '清洗完成时间'),
       })
     }, '离线 CIP 清洗记录已登记，等待异人核验')
     if (ok) {
@@ -532,7 +549,7 @@ export default function WwtpMbrMaintOps() {
         </>}
       >
         <FilterBar>
-          <PlantSelect plants={plants} bizType={plantBizFilter} value={plantId} onChange={setPlantId} />
+          <PlantSelect plants={plants} value={plantId} onChange={setPlantId} />
           <Select
             value={statusFilter}
             onChange={setStatusFilter}
@@ -573,7 +590,7 @@ export default function WwtpMbrMaintOps() {
         >
           <div className="biz-form">
             <Field label="归属污水厂" req>
-              <PlantSelect plants={plants} bizType={plantBizFilter} all="请选择归属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} />
+              <PlantSelect plants={plants} all="请选择归属污水厂" value={form.plantId} onChange={v => setField('plantId', v)} />
             </Field>
             <Field label="膜列编码" req>
               <Input value={form.trainCode} onChange={v => setField('trainCode', v)} placeholder="如 MM-TR-01" />
@@ -611,7 +628,7 @@ export default function WwtpMbrMaintOps() {
         >
           <div className="biz-form">
             <Field label="归属污水厂" req>
-              <PlantSelect plants={plants} bizType={plantBizFilter} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
+              <PlantSelect plants={plants} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
             </Field>
             <Field label="监测单号" req>
               <Input value={form.logNo} onChange={v => setField('logNo', v)} placeholder="如 MM-LOG-001" />
@@ -658,7 +675,7 @@ export default function WwtpMbrMaintOps() {
         >
           <div className="biz-form">
             <Field label="归属污水厂" req>
-              <PlantSelect plants={plants} bizType={plantBizFilter} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
+              <PlantSelect plants={plants} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
             </Field>
             <Field label="CIP单号" req>
               <Input value={form.cipNo} onChange={v => setField('cipNo', v)} placeholder="如 MM-CIP-001" />
@@ -701,7 +718,7 @@ export default function WwtpMbrMaintOps() {
         >
           <div className="biz-form">
             <Field label="归属污水厂" req>
-              <PlantSelect plants={plants} bizType={plantBizFilter} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
+              <PlantSelect plants={plants} all="请选择归属污水厂" value={form.plantId} onChange={handlePlantChangeInModal} />
             </Field>
             <Field label="审批单号" req>
               <Input value={form.reqNo} onChange={v => setField('reqNo', v)} placeholder="如 MM-REQ-001" />

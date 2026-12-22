@@ -32,6 +32,19 @@ const (
 	MinResidualClMgL = 0.3
 	MaxResidualClMgL = 4.0
 
+	// 物理与业务安全上限（防超大有限浮点数在乘法与 Round2 中溢出静默归零）。
+	MaxDNMm                = 10000
+	MaxSectionLengthM      = 1e6
+	MaxWorkPressureMpa     = 100.0
+	MaxTestPressureMpa     = 150.0
+	MaxDropPressureMpa     = 100.0
+	MaxSoakDurationHours   = 8760.0
+	MaxDisinfChlorineMgL   = 10000.0
+	MaxSampleTurbidityNtu  = 10000.0
+	MaxSampleResidualClMgL = 1000.0
+
+	maxPersonNameRunes = 64
+
 	eps = 1e-9
 )
 
@@ -141,22 +154,28 @@ func CreateSection(db *gorm.DB, row *PipeSection, plantIDs []uint) error {
 	if row.RoadName == "" || utf8.RuneCountInString(row.RoadName) > 128 {
 		return invalid("所在道路/管段名称不能为空且不超过 128 个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前有效建档人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > maxPersonNameRunes {
+		return invalid("无法识别当前有效建档人身份或建档人姓名超过 64 个字符")
 	}
-	if row.DNMm <= 0 {
-		return invalid("管径 DN(mm) 必须大于 0")
+	if row.DNMm <= 0 || row.DNMm > MaxDNMm {
+		return invalid("管径 DN(mm) 必须大于 0 且不超过合理业务上限")
 	}
 	if !isFinite(row.LengthM) || !isFinite(row.WorkMpa) {
 		return invalid("管段长度与工作压力必须为有效数值")
 	}
+	if row.LengthM > MaxSectionLengthM {
+		return invalid("管段长度（m）超出合理业务上限")
+	}
+	if row.WorkMpa > MaxWorkPressureMpa {
+		return invalid("设计工作压力（MPa）超出合理业务上限（100 MPa）")
+	}
 	lengthM := httputil.Round2(row.LengthM)
 	workMpa := httputil.Round2(row.WorkMpa)
-	if lengthM <= 0 {
-		return invalid("管段长度（m）经两位小数舍入后必须大于 0")
+	if !isFinite(lengthM) || lengthM <= 0 || lengthM > MaxSectionLengthM {
+		return invalid("管段长度（m）经两位小数舍入后必须大于 0 且不超过合理业务上限")
 	}
-	if workMpa <= 0 {
-		return invalid("设计工作压力（MPa）经两位小数舍入后必须大于 0")
+	if !isFinite(workMpa) || workMpa <= 0 || workMpa > MaxWorkPressureMpa {
+		return invalid("设计工作压力（MPa）经两位小数舍入后必须大于 0 且不超过 100 MPa")
 	}
 
 	row.ID = 0
@@ -205,28 +224,40 @@ func CreateTest(db *gorm.DB, row *PressureDisinf, plantIDs []uint, now time.Time
 	if utf8.RuneCountInString(row.Remark) > 255 {
 		return invalid("备注说明不能超过 255 个字符")
 	}
-	if row.InspectorUserID == 0 || row.Inspector == "" {
-		return invalid("无法识别当前有效检验人身份")
+	if row.InspectorUserID == 0 || row.Inspector == "" || utf8.RuneCountInString(row.Inspector) > maxPersonNameRunes {
+		return invalid("无法识别当前有效检验人身份或检验人姓名超过 64 个字符")
 	}
 	if !isFinite(row.TestMpa) || !isFinite(row.DropMpa) || !isFinite(row.SoakHours) || !isFinite(row.ChlorineMgL) {
 		return invalid("试验压力、压降、浸泡时长与有效氯浓度均必须为有效数值")
+	}
+	if row.TestMpa > MaxTestPressureMpa {
+		return invalid("水压试验压力（MPa）超出合理业务上限")
+	}
+	if row.DropMpa > MaxDropPressureMpa {
+		return invalid("稳压压降（MPa）超出合理业务上限")
+	}
+	if row.SoakHours > MaxSoakDurationHours {
+		return invalid("高氯浸泡时长（h）超出合理业务上限")
+	}
+	if row.ChlorineMgL > MaxDisinfChlorineMgL {
+		return invalid("消毒液有效氯浓度（mg/L）超出合理业务上限")
 	}
 	testMpa := httputil.Round2(row.TestMpa)
 	dropMpa := httputil.Round2(row.DropMpa)
 	soakHours := httputil.Round2(row.SoakHours)
 	chlorineMgL := httputil.Round2(row.ChlorineMgL)
 
-	if testMpa <= 0 {
-		return invalid("水压试验压力（MPa）经两位小数舍入后必须大于 0")
+	if !isFinite(testMpa) || testMpa <= 0 || testMpa > MaxTestPressureMpa {
+		return invalid("水压试验压力（MPa）经两位小数舍入后必须大于 0 且不超过合理业务上限")
 	}
-	if dropMpa < 0 {
-		return invalid("稳压压降（MPa）不能为负数")
+	if !isFinite(dropMpa) || dropMpa < 0 || dropMpa > MaxDropPressureMpa {
+		return invalid("稳压压降（MPa）不能为负数且不得超出合理业务上限")
 	}
-	if soakHours <= 0 {
-		return invalid("高氯浸泡时长（h）经两位小数舍入后必须大于 0")
+	if !isFinite(soakHours) || soakHours <= 0 || soakHours > MaxSoakDurationHours {
+		return invalid("高氯浸泡时长（h）经两位小数舍入后必须大于 0 且不超过合理业务上限")
 	}
-	if chlorineMgL < 0 {
-		return invalid("消毒液有效氯浓度（mg/L）不能为负数")
+	if !isFinite(chlorineMgL) || chlorineMgL < 0 || chlorineMgL > MaxDisinfChlorineMgL {
+		return invalid("消毒液有效氯浓度（mg/L）不能为负数且不得超出合理业务上限")
 	}
 
 	now = normNow(now)
@@ -261,7 +292,17 @@ func CreateTest(db *gorm.DB, row *PressureDisinf, plantIDs []uint, now time.Time
 			return invalid("该管段已获准并网通水，禁止再补录试压消毒记录")
 		}
 
-		requiredMpa := httputil.Round2(MinTestPressureFactor * sec.WorkMpa)
+		if !isFinite(sec.WorkMpa) || sec.WorkMpa <= 0 {
+			return invalid("关联管段设计工作压力配置异常，无法执行试压判定")
+		}
+		rawReq := MinTestPressureFactor * sec.WorkMpa
+		if !isFinite(rawReq) || rawReq <= 0 || sec.WorkMpa > MaxWorkPressureMpa {
+			return invalid("水压试验门限压力计算溢出或管段工作压力超出合理上限")
+		}
+		requiredMpa := httputil.Round2(rawReq)
+		if !isFinite(requiredMpa) || requiredMpa <= 0 {
+			return invalid("水压试验门限压力计算异常")
+		}
 		passed := testMpa+eps >= requiredMpa &&
 			dropMpa <= MaxDropMpa+eps &&
 			soakHours+eps >= MinSoakHours &&
@@ -330,19 +371,25 @@ func CreateSample(db *gorm.DB, row *FlushLabSample, plantIDs []uint, now time.Ti
 	if utf8.RuneCountInString(row.Remark) > 255 {
 		return invalid("备注说明不能超过 255 个字符")
 	}
-	if row.AnalystUserID == 0 || row.Analyst == "" {
-		return invalid("无法识别当前有效化验人身份")
+	if row.AnalystUserID == 0 || row.Analyst == "" || utf8.RuneCountInString(row.Analyst) > maxPersonNameRunes {
+		return invalid("无法识别当前有效化验人身份或化验人姓名超过 64 个字符")
 	}
 	if !isFinite(row.TurbidityNtu) || !isFinite(row.ResidualClMgL) {
 		return invalid("浊度与末梢余氯必须为有效数值")
 	}
+	if row.TurbidityNtu > MaxSampleTurbidityNtu {
+		return invalid("浊度（NTU）超出合理业务上限")
+	}
+	if row.ResidualClMgL > MaxSampleResidualClMgL {
+		return invalid("末梢余氯（mg/L）超出合理业务上限")
+	}
 	turbidity := httputil.Round2(row.TurbidityNtu)
 	residualCl := httputil.Round2(row.ResidualClMgL)
-	if turbidity < 0 {
-		return invalid("浊度（NTU）不能为负数")
+	if !isFinite(turbidity) || turbidity < 0 || turbidity > MaxSampleTurbidityNtu {
+		return invalid("浊度（NTU）不能为负数且不得超出合理业务上限")
 	}
-	if residualCl < 0 {
-		return invalid("末梢余氯（mg/L）不能为负数")
+	if !isFinite(residualCl) || residualCl < 0 || residualCl > MaxSampleResidualClMgL {
+		return invalid("末梢余氯（mg/L）不能为负数且不得超出合理业务上限")
 	}
 
 	now = normNow(now)
@@ -443,8 +490,8 @@ func CreatePermit(db *gorm.DB, row *TieInPermit, plantIDs []uint) error {
 	if utf8.RuneCountInString(row.TieInNote) > 500 {
 		return invalid("并网通水说明不能超过 500 个字符")
 	}
-	if row.CreatorUserID == 0 || row.Creator == "" {
-		return invalid("无法识别当前有效申请人身份")
+	if row.CreatorUserID == 0 || row.Creator == "" || utf8.RuneCountInString(row.Creator) > maxPersonNameRunes {
+		return invalid("无法识别当前有效申请人身份或申请人姓名超过 64 个字符")
 	}
 
 	row.ID = 0
@@ -501,8 +548,8 @@ func ApprovePermit(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		return nil, denied("无权访问该水厂数据")
 	}
 	approver = strings.TrimSpace(approver)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前有效审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > maxPersonNameRunes {
+		return nil, invalid("无法识别当前有效审批人身份或审批人姓名超过 64 个字符")
 	}
 	now = normNow(now)
 
@@ -600,8 +647,9 @@ func ApprovePermit(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 		if sameActor(approverUserID, latestTest.InspectorUserID, approver, latestTest.Inspector) {
 			return invalid("并网核准审批人与最新合格试压检验人必须为不同人员")
 		}
-		if sameActor(approverUserID, latestSamples[0].AnalystUserID, approver, latestSamples[0].Analyst) {
-			return invalid("并网核准审批人与最新合格水质化验人必须为不同人员")
+		if sameActor(approverUserID, latestSamples[0].AnalystUserID, approver, latestSamples[0].Analyst) ||
+			sameActor(approverUserID, latestSamples[1].AnalystUserID, approver, latestSamples[1].Analyst) {
+			return invalid("并网核准审批人与最新连续两次合格水质化验人必须为不同人员")
 		}
 
 		// 5. 原子更新许可单与管段状态，严格校验 RowsAffected == 1
@@ -656,8 +704,8 @@ func RejectPermit(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	}
 	approver = strings.TrimSpace(approver)
 	reason = strings.TrimSpace(reason)
-	if approverUserID == 0 || approver == "" {
-		return nil, invalid("无法识别当前有效审批人身份")
+	if approverUserID == 0 || approver == "" || utf8.RuneCountInString(approver) > maxPersonNameRunes {
+		return nil, invalid("无法识别当前有效审批人身份或审批人姓名超过 64 个字符")
 	}
 	if utf8.RuneCountInString(reason) > 255 {
 		return nil, invalid("驳回原因不能超过 255 个字符")

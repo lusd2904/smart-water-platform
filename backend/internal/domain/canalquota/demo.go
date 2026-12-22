@@ -89,14 +89,15 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			rebatePaidNo := fmt.Sprintf("CQ-RBT-%s-01", pidTag)
+			rebatePaidVoucher := fmt.Sprintf("BV-CQ-%s-01", pidTag)
 			var rebatePaid SavingRebateOrder
 			if err := tx.Unscoped().
-				Where("rebate_no = ?", rebatePaidNo).
+				Where("rebate_no = ? OR bank_voucher = ?", rebatePaidNo, rebatePaidVoucher).
 				Attrs(SavingRebateOrder{
 					PlantID:        p.ID,
 					QuotaID:        qNormal.ID,
 					RebateNo:       rebatePaidNo,
-					BankVoucher:    fmt.Sprintf("BV-CQ-%s-01", pidTag),
+					BankVoucher:    rebatePaidVoucher,
 					SavedWanM3:     20.0,
 					UnitYuanPerWan: 1500.0,
 					RebateYuan:     30000.0,
@@ -114,14 +115,15 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			rebatePendingNo := fmt.Sprintf("CQ-RBT-%s-02", pidTag)
+			rebatePendingVoucher := fmt.Sprintf("BV-CQ-%s-02", pidTag)
 			var rebatePending SavingRebateOrder
 			if err := tx.Unscoped().
-				Where("rebate_no = ?", rebatePendingNo).
+				Where("rebate_no = ? OR bank_voucher = ?", rebatePendingNo, rebatePendingVoucher).
 				Attrs(SavingRebateOrder{
 					PlantID:        p.ID,
 					QuotaID:        qNormal.ID,
 					RebateNo:       rebatePendingNo,
-					BankVoucher:    fmt.Sprintf("BV-CQ-%s-02", pidTag),
+					BankVoucher:    rebatePendingVoucher,
 					SavedWanM3:     15.0,
 					UnitYuanPerWan: 1500.0,
 					RebateYuan:     22500.0,

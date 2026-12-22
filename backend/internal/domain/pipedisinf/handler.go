@@ -147,6 +147,9 @@ func parseTimeField(raw string, required bool, label string) (*time.Time, error)
 
 // query 构建带厂站隔离的读查询（仅供 GET 列表接口使用，写接口严禁调用）。
 func (h *Handler) query(c *gin.Context, m any) (*gorm.DB, error) {
+	if h.bizScope(c) == nil {
+		return nil, denied("无权访问该水厂数据")
+	}
 	ids := h.plantIDs(c)
 	q := httputil.ApplyPlantScope(h.DB.WithContext(c.Request.Context()).Model(m), "plant_id", ids)
 	if raw := strings.TrimSpace(c.Query("plantId")); raw != "" {
@@ -286,15 +289,15 @@ func (h *Handler) createSection(c *gin.Context) {
 }
 
 type createTestInput struct {
-	PlantID     uint    `json:"plantId"`
-	SectionID   uint    `json:"sectionId"`
-	TestNo      string  `json:"testNo"`
-	TestMpa     float64 `json:"testMpa"`
-	DropMpa     float64 `json:"dropMpa"`
-	SoakHours   float64 `json:"soakHours"`
-	ChlorineMgL float64 `json:"chlorineMgL"`
-	TestedAt    string  `json:"testedAt"`
-	Remark      string  `json:"remark"`
+	PlantID     uint     `json:"plantId"`
+	SectionID   uint     `json:"sectionId"`
+	TestNo      string   `json:"testNo"`
+	TestMpa     float64  `json:"testMpa"`
+	DropMpa     *float64 `json:"dropMpa"`
+	SoakHours   float64  `json:"soakHours"`
+	ChlorineMgL *float64 `json:"chlorineMgL"`
+	TestedAt    string   `json:"testedAt"`
+	Remark      string   `json:"remark"`
 }
 
 func (h *Handler) createTest(c *gin.Context) {
@@ -316,6 +319,14 @@ func (h *Handler) createTest(c *gin.Context) {
 		fail(c, denied("无权访问该水厂数据"))
 		return
 	}
+	if in.DropMpa == nil {
+		fail(c, invalid("稳压压降（MPa）不能为空"))
+		return
+	}
+	if in.ChlorineMgL == nil {
+		fail(c, invalid("消毒液有效氯浓度（mg/L）不能为空"))
+		return
+	}
 	uid, name := h.actor(c)
 	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前有效检验人身份"))
@@ -331,9 +342,9 @@ func (h *Handler) createTest(c *gin.Context) {
 		SectionID:       in.SectionID,
 		TestNo:          in.TestNo,
 		TestMpa:         in.TestMpa,
-		DropMpa:         in.DropMpa,
+		DropMpa:         *in.DropMpa,
 		SoakHours:       in.SoakHours,
-		ChlorineMgL:     in.ChlorineMgL,
+		ChlorineMgL:     *in.ChlorineMgL,
 		TestedAt:        testedAt,
 		Inspector:       name,
 		InspectorUserID: uid,
@@ -347,14 +358,14 @@ func (h *Handler) createTest(c *gin.Context) {
 }
 
 type createSampleInput struct {
-	PlantID          uint    `json:"plantId"`
-	SectionID        uint    `json:"sectionId"`
-	SampleNo         string  `json:"sampleNo"`
-	TurbidityNtu     float64 `json:"turbidityNtu"`
-	ResidualClMgL    float64 `json:"residualClMgL"`
-	ColiformDetected bool    `json:"coliformDetected"`
-	SampledAt        string  `json:"sampledAt"`
-	Remark           string  `json:"remark"`
+	PlantID          uint     `json:"plantId"`
+	SectionID        uint     `json:"sectionId"`
+	SampleNo         string   `json:"sampleNo"`
+	TurbidityNtu     *float64 `json:"turbidityNtu"`
+	ResidualClMgL    *float64 `json:"residualClMgL"`
+	ColiformDetected bool     `json:"coliformDetected"`
+	SampledAt        string   `json:"sampledAt"`
+	Remark           string   `json:"remark"`
 }
 
 func (h *Handler) createSample(c *gin.Context) {
@@ -376,6 +387,14 @@ func (h *Handler) createSample(c *gin.Context) {
 		fail(c, denied("无权访问该水厂数据"))
 		return
 	}
+	if in.TurbidityNtu == nil {
+		fail(c, invalid("浊度（NTU）不能为空"))
+		return
+	}
+	if in.ResidualClMgL == nil {
+		fail(c, invalid("末梢余氯（mg/L）不能为空"))
+		return
+	}
 	uid, name := h.actor(c)
 	if uid == 0 || name == "" {
 		fail(c, invalid("无法识别当前有效化验人身份"))
@@ -390,8 +409,8 @@ func (h *Handler) createSample(c *gin.Context) {
 		PlantID:          in.PlantID,
 		SectionID:        in.SectionID,
 		SampleNo:         in.SampleNo,
-		TurbidityNtu:     in.TurbidityNtu,
-		ResidualClMgL:    in.ResidualClMgL,
+		TurbidityNtu:     *in.TurbidityNtu,
+		ResidualClMgL:    *in.ResidualClMgL,
 		ColiformDetected: in.ColiformDetected,
 		SampledAt:        sampledAt,
 		Analyst:          name,

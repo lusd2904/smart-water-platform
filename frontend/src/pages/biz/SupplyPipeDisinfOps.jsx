@@ -331,7 +331,10 @@ export default function SupplyPipeDisinfOps() {
   const submitSection = () => execAction(
     async () => {
       const pid = parseRequiredNum(sectionForm.plantId, '归属水厂')
-      const dnMm = Math.trunc(parseRequiredNum(sectionForm.dnMm, '管径 DN(mm)'))
+      const dnMm = parseRequiredNum(sectionForm.dnMm, '管径 DN(mm)')
+      if (!Number.isInteger(dnMm) || dnMm <= 0) {
+        throw new Error('管径 DN(mm) 必须为大于 0 的整数')
+      }
       const lengthM = parseRequiredNum(sectionForm.lengthM, '管段长度(m)')
       const workMpa = parseRequiredNum(sectionForm.workMpa, '工作压力(MPa)')
       return biz.post(`${ROOT}/sections`, {

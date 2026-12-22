@@ -351,7 +351,10 @@ export default function HydroCanalQuotaOps() {
     let payload
     try {
       const pid = parseRequiredNum(quotaForm.plantId, '归属水厂/灌区')
-      const year = Math.trunc(parseRequiredNum(quotaForm.year, '配水年度'))
+      const year = parseRequiredNum(quotaForm.year, '配水年度')
+      if (!Number.isInteger(year) || year < 2020 || year > 2100) {
+        throw new Error('配水年度必须为 2020 至 2100 之间的整数')
+      }
       const annualQuotaWanM3 = parseRequiredNum(quotaForm.annualQuotaWanM3, '年度农业配水定额')
       const maxFlowM3s = parseRequiredNum(quotaForm.maxFlowM3s, '渠首最大安全过流流量')
       const canalCode = quotaForm.canalCode.trim()
