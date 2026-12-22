@@ -837,3 +837,115 @@ func TestPolishDemoDataIsIdempotent(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditRegressionSameActorChineseRunesAndZeroLastLockID(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. sameActor 双侧/单侧 uid==0 fail-closed
+	if !sameActor(0, 0, "A", "B") || !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either uid == 0")
+	}
+	if sameActor(1, 2, "A", "B") {
+		t.Fatal("different actors must return false")
+	}
+
+	// 2. 中文满 64 字符编码（192 字节）放行，65 字符编码返 400（修复字节 len() 误拒 22 个汉字缺陷）
+	cn64 := strings.Repeat("话", 64)
+	cn65 := strings.Repeat("话", 65)
+	if err := CreateScript(db, &VoiceScript{
+		PlantID: 1, ScriptCode: cn65, SceneType: SceneOutageNotice, Content: validContent("超长编码"),
+		DailyCap: 100, Creator: "创建人", CreatorUserID: 901,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune scriptCode must fail")
+	}
+	if err := CreateScript(db, &VoiceScript{
+		PlantID: 1, ScriptCode: "SCR-CREATOR-65", SceneType: SceneOutageNotice, Content: validContent("超长姓名"),
+		DailyCap: 100, Creator: cn65, CreatorUserID: 901,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune creator must fail")
+	}
+
+	scrCN := VoiceScript{
+		PlantID: 1, ScriptCode: cn64, SceneType: SceneOutageNotice, Content: validContent("中文64字编码"),
+		DailyCap: 100, Creator: cn64, CreatorUserID: 901,
+	}
+	if err := CreateScript(db, &scrCN, []uint{1}); err != nil {
+		t.Fatalf("64-rune Chinese scriptCode & creator (192 bytes) must pass: %v", err)
+	}
+	if _, err := ApproveScript(db, scrCN.ID, []uint{1}, cn65, 902, "ok", now); err == nil {
+		t.Fatal("65-rune approver must fail")
+	}
+	if _, err := ApproveScript(db, scrCN.ID, []uint{1}, strings.Repeat("审", 64), 902, "ok", now); err != nil {
+		t.Fatalf("64-rune approver must pass: %v", err)
+	}
+
+	// 64-rune TaskNo 放行 / 65-rune 拒绝
+	if err := CreateOutboundTask(db, &OutboundTask{
+		PlantID: 1, TaskNo: cn65, ScriptID: scrCN.ID, TargetCount: 10, CallWindowHour: 10,
+		Creator: "调度员", CreatorUserID: 903,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("65-rune taskNo must fail")
+	}
+	tkCN := OutboundTask{
+		PlantID: 1, TaskNo: strings.Repeat("任", 64), ScriptID: scrCN.ID, TargetCount: 10, CallWindowHour: 10,
+		Creator: strings.Repeat("调", 64), CreatorUserID: 903,
+	}
+	if err := CreateOutboundTask(db, &tkCN, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune taskNo & creator must pass: %v", err)
+	}
+
+	// 64-rune ComplaintNo 放行 / 65-rune 拒绝
+	if err := CreateComplaint(db, &CallComplaint{
+		PlantID: 1, ComplaintNo: cn65, ScriptID: scrCN.ID, Severity: SeverityMajor, Detail: "重大投诉",
+		Reporter: "受理员", ReporterUserID: 904,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("65-rune complaintNo must fail")
+	}
+	cmpCN := CallComplaint{
+		PlantID: 1, ComplaintNo: strings.Repeat("投", 64), ScriptID: scrCN.ID, Severity: SeverityMajor, Detail: "重大投诉",
+		Reporter: strings.Repeat("受", 64), ReporterUserID: 904,
+	}
+	if err := CreateComplaint(db, &cmpCN, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune complaintNo & reporter must pass: %v", err)
+	}
+	if _, err := CloseComplaint(db, cmpCN.ID, []uint{1}, cn65, 905, "闭环", now); err == nil {
+		t.Fatal("65-rune closer must fail")
+	}
+	if _, err := CloseComplaint(db, cmpCN.ID, []uint{1}, strings.Repeat("核", 64), 905, "闭环", now); err != nil {
+		t.Fatalf("64-rune closer must pass: %v", err)
+	}
+
+	// 64-rune ReqNo 放行 / 65-rune 拒绝
+	if err := CreateResumeReq(db, &ScriptResumeReq{
+		PlantID: 1, ReqNo: cn65, ScriptID: scrCN.ID, RectifyNote: "已整改",
+		Creator: "申请人", CreatorUserID: 906,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune reqNo must fail")
+	}
+	resCN := ScriptResumeReq{
+		PlantID: 1, ReqNo: strings.Repeat("复", 64), ScriptID: scrCN.ID, RectifyNote: "已整改",
+		Creator: strings.Repeat("申", 64), CreatorUserID: 906,
+	}
+	if err := CreateResumeReq(db, &resCN, []uint{1}); err != nil {
+		t.Fatalf("64-rune reqNo & creator must pass: %v", err)
+	}
+	if _, err := ApproveResumeReq(db, resCN.ID, []uint{1}, cn65, 907, "核准", now); err == nil {
+		t.Fatal("65-rune resume approver must fail")
+	}
+
+	// 3. P2-A3：script.LastLockID == 0 必须 fail-closed 拒绝放行
+	if err := db.Model(&VoiceScript{}).Where("id = ?", scrCN.ID).Update("last_lock_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveResumeReq(db, resCN.ID, []uint{1}, strings.Repeat("准", 64), 907, "核准", now); err == nil {
+		t.Fatal("ApproveResumeReq must fail-closed when script.LastLockID == 0")
+	}
+	// 恢复 LastLockID 后由 64 字符审批人放行
+	if err := db.Model(&VoiceScript{}).Where("id = ?", scrCN.ID).Update("last_lock_id", cmpCN.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveResumeReq(db, resCN.ID, []uint{1}, strings.Repeat("准", 64), 907, "核准", now); err != nil {
+		t.Fatalf("ApproveResumeReq with valid LastLockID & 64-rune approver must pass: %v", err)
+	}
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Tabs, Card, Table, Stat, Tag, Btn, Modal,
@@ -148,7 +148,21 @@ export default function RuralSourceGuardOps() {
     setNoteModal(null)
     setNoteText('')
   }
-  const defaultPlant = () => String(plantId || '')
+  const defaultPlantId = String(plantId || plants[0]?.id || '')
+  const defaultPlant = () => defaultPlantId
+
+  useEffect(() => {
+    if (!modal || !defaultPlantId) return
+    if (modal === 'source' && !sourceForm.plantId) {
+      setSourceForm(s => (s.plantId ? s : { ...s, plantId: defaultPlantId }))
+    } else if (modal === 'patrol' && !patrolForm.plantId) {
+      setPatrolForm(s => (s.plantId ? s : { ...s, plantId: defaultPlantId }))
+    } else if (modal === 'switch' && !switchForm.plantId) {
+      setSwitchForm(s => (s.plantId ? s : { ...s, plantId: defaultPlantId }))
+    } else if (modal === 'resume' && !resumeForm.plantId) {
+      setResumeForm(s => (s.plantId ? s : { ...s, plantId: defaultPlantId }))
+    }
+  }, [modal, defaultPlantId, sourceForm.plantId, patrolForm.plantId, switchForm.plantId, resumeForm.plantId])
 
   const execAction = async (fn, okMsg, after) => {
     const ok = await run(fn, okMsg)

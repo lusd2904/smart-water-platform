@@ -60,11 +60,21 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
 	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
+func checkMaxRune(label, v string, maxLen int) error {
+	if utf8.RuneCountInString(v) > maxLen {
+		return invalid(label + "长度超出限制")
+	}
+	return nil
 }
 
 func isDuplicateErr(err error) bool {
@@ -95,7 +105,7 @@ func CreateScript(db *gorm.DB, row *VoiceScript, plantIDs []uint) error {
 	row.Content = strings.TrimSpace(row.Content)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.ScriptCode == "" || len(row.ScriptCode) > 64 {
+	if row.ScriptCode == "" || utf8.RuneCountInString(row.ScriptCode) > 64 {
 		return invalid("话术编码不能为空且不超过64个字符")
 	}
 	if !validSceneType(row.SceneType) {
@@ -110,6 +120,9 @@ func CreateScript(db *gorm.DB, row *VoiceScript, plantIDs []uint) error {
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前话术创建人身份")
+	}
+	if err := checkMaxRune("话术创建人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	row.ID = 0
@@ -160,6 +173,9 @@ func reviewScript(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	reviewNote = strings.TrimSpace(reviewNote)
 	if approverUserID == 0 || approver == "" {
 		return nil, invalid("无法识别当前话术审签人身份")
+	}
+	if err := checkMaxRune("话术审签人姓名", approver, 64); err != nil {
+		return nil, err
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -220,7 +236,7 @@ func CreateOutboundTask(db *gorm.DB, row *OutboundTask, plantIDs []uint, now tim
 	}
 	row.TaskNo = strings.TrimSpace(row.TaskNo)
 	row.Creator = strings.TrimSpace(row.Creator)
-	if row.ScriptID == 0 || row.TaskNo == "" || len(row.TaskNo) > 64 {
+	if row.ScriptID == 0 || row.TaskNo == "" || utf8.RuneCountInString(row.TaskNo) > 64 {
 		return invalid("关联话术与外呼任务单号不能为空且单号不超过64个字符")
 	}
 	if row.TargetCount < 1 {
@@ -231,6 +247,9 @@ func CreateOutboundTask(db *gorm.DB, row *OutboundTask, plantIDs []uint, now tim
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前外呼任务下发人身份")
+	}
+	if err := checkMaxRune("外呼任务下发人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	if now.IsZero() {
@@ -308,7 +327,7 @@ func CreateComplaint(db *gorm.DB, row *CallComplaint, plantIDs []uint, now time.
 	row.Detail = strings.TrimSpace(row.Detail)
 	row.Reporter = strings.TrimSpace(row.Reporter)
 
-	if row.ScriptID == 0 || row.ComplaintNo == "" || len(row.ComplaintNo) > 64 {
+	if row.ScriptID == 0 || row.ComplaintNo == "" || utf8.RuneCountInString(row.ComplaintNo) > 64 {
 		return invalid("关联话术与投诉单号不能为空且单号不超过64个字符")
 	}
 	if !validSeverity(row.Severity) {
@@ -319,6 +338,9 @@ func CreateComplaint(db *gorm.DB, row *CallComplaint, plantIDs []uint, now time.
 	}
 	if row.ReporterUserID == 0 || row.Reporter == "" {
 		return invalid("无法识别当前投诉上报人身份")
+	}
+	if err := checkMaxRune("投诉上报人姓名", row.Reporter, 64); err != nil {
+		return err
 	}
 
 	if now.IsZero() {
@@ -418,6 +440,9 @@ func CloseComplaint(db *gorm.DB, id uint, plantIDs []uint, closer string, closer
 	if closerUserID == 0 || closer == "" {
 		return nil, invalid("无法识别当前投诉核销人身份")
 	}
+	if err := checkMaxRune("投诉核销人姓名", closer, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -426,15 +451,17 @@ func CloseComplaint(db *gorm.DB, id uint, plantIDs []uint, closer string, closer
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外探测获取 script_id，确保事务首条 SQL 为父表 VoiceScript FOR UPDATE 当前读。
+	var probe CallComplaint
+	if err := httputil.ApplyPlantScope(db.Model(&CallComplaint{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "script_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated CallComplaint
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁探测获取 script_id，再按统一锁序 VoiceScript -> CallComplaint 加行锁。
-		var probe CallComplaint
-		if err := httputil.ApplyPlantScope(tx.Model(&CallComplaint{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var script VoiceScript
 		if err := httputil.ApplyPlantScope(tx.Model(&VoiceScript{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -495,7 +522,7 @@ func CreateResumeReq(db *gorm.DB, row *ScriptResumeReq, plantIDs []uint) error {
 	row.RectifyNote = strings.TrimSpace(row.RectifyNote)
 	row.Creator = strings.TrimSpace(row.Creator)
 
-	if row.ScriptID == 0 || row.ReqNo == "" || len(row.ReqNo) > 64 {
+	if row.ScriptID == 0 || row.ReqNo == "" || utf8.RuneCountInString(row.ReqNo) > 64 {
 		return invalid("关联话术与复呼申请单号不能为空且单号不超过64个字符")
 	}
 	if row.RectifyNote == "" {
@@ -503,6 +530,9 @@ func CreateResumeReq(db *gorm.DB, row *ScriptResumeReq, plantIDs []uint) error {
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前复呼申请人身份")
+	}
+	if err := checkMaxRune("复呼申请人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	row.ID = 0
@@ -564,6 +594,9 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	if approverUserID == 0 || approver == "" {
 		return nil, invalid("无法识别当前复呼审批人身份")
 	}
+	if err := checkMaxRune("复呼审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -572,15 +605,17 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外探测获取 script_id，确保事务首条 SQL 为父表 VoiceScript FOR UPDATE 当前读。
+	var probe ScriptResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&ScriptResumeReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "script_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated ScriptResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁探测获取 script_id，再严格按 VoiceScript -> CallComplaint -> ScriptResumeReq 加行锁。
-		var probe ScriptResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&ScriptResumeReq{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var script VoiceScript
 		if err := httputil.ApplyPlantScope(tx.Model(&VoiceScript{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -592,7 +627,7 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		if err := httputil.ApplyPlantScope(tx.Model(&CallComplaint{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND script_id = ?", probe.PlantID, script.ID).
-			Order("id DESC").
+			Order("id ASC").
 			Find(&complaints).Error; err != nil {
 			return err
 		}
@@ -612,24 +647,30 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 		if script.Status != ScriptStatusTripped {
 			return conflict("话术当前非投诉熔断停呼状态，无法执行核准复呼")
 		}
-
+		if script.LastLockID == 0 {
+			return conflict("话术缺少有效的熔断锁定基线，禁止核准复呼")
+		}
 		if len(complaints) == 0 {
 			return conflict("未检索到该熔断话术对应的闭环投诉记录，禁止核准复呼")
 		}
-		if complaints[0].Status != ComplaintStatusClosed {
-			return conflict("该话术最新一条投诉尚未核销闭环，禁止核准复呼")
-		}
-		foundLockComplaint := script.LastLockID == 0
+		latestComp := complaints[0]
+		foundLockComplaint := false
 		for _, comp := range complaints {
+			if comp.ID > latestComp.ID {
+				latestComp = comp
+			}
 			if comp.Status == ComplaintStatusPending {
 				return conflict("该话术下仍存在待核查投诉，必须全部核销闭环后方可核准复呼")
 			}
-			if script.LastLockID > 0 && comp.ID == script.LastLockID {
+			if comp.ID == script.LastLockID {
 				if comp.Status != ComplaintStatusClosed {
 					return conflict("触发熔断的投诉单尚未核销闭环，禁止核准复呼")
 				}
 				foundLockComplaint = true
 			}
+		}
+		if latestComp.Status != ComplaintStatusClosed {
+			return conflict("该话术最新一条投诉尚未核销闭环，禁止核准复呼")
 		}
 		if !foundLockComplaint {
 			return conflict("触发熔断的关联投诉记录缺失或未闭环，禁止核准复呼")
@@ -693,6 +734,9 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 	if approverUserID == 0 || approver == "" {
 		return nil, invalid("无法识别当前复呼驳回人身份")
 	}
+	if err := checkMaxRune("复呼驳回人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
@@ -701,14 +745,16 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, app
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var probe ScriptResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&ScriptResumeReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "script_id").
+		First(&probe, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated ScriptResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var probe ScriptResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&ScriptResumeReq{}), "plant_id", plantIDs).
-			First(&probe, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var script VoiceScript
 		if err := httputil.ApplyPlantScope(tx.Model(&VoiceScript{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).

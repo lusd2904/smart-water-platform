@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast,
   PlantSelect, FilterBar, Card, Stat, Tabs, Table, Tag, Btn, Modal, Field, Input, Select, Check, fmtN, fmtT,
@@ -111,11 +111,18 @@ export default function RiverOutfallTraceOps() {
   const [form, setForm] = useState(makeInitForm)
   const setField = (k, v) => setForm(prev => ({ ...prev, [k]: v }))
 
+  const defaultPlantId = String(plantId || plants[0]?.id || '')
+
+  useEffect(() => {
+    if (modal && !form.plantId && defaultPlantId) {
+      setForm(prev => (prev.plantId ? prev : { ...prev, plantId: defaultPlantId }))
+    }
+  }, [modal, form.plantId, defaultPlantId])
+
   const openModal = kind => {
-    const defPlant = String(plantId || plants[0]?.id || '')
     setForm({
       ...makeInitForm(),
-      plantId: defPlant,
+      plantId: defaultPlantId,
     })
     setModal(kind)
   }
@@ -364,7 +371,7 @@ export default function RiverOutfallTraceOps() {
         r: r => r.status === '待审批' ? (
           <div style={{ display: 'flex', gap: 6 }}>
             <Btn sm kind="pri" loading={busy} onClick={() => handleApproveClear(r)}>核准销号</Btn>
-            <Btn sm kind="bad" loading={busy} onClick={() => handleRejectClear(r)}>驳回</Btn>
+            <Btn sm kind="danger" loading={busy} onClick={() => handleRejectClear(r)}>驳回</Btn>
           </div>
         ) : null,
       },

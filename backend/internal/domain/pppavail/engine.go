@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -39,9 +40,10 @@ const (
 	RedCardScoreThreshold = 60.0
 	DeductRatePerPoint    = 0.02
 
-	MinYear  = 2020
-	MaxYear  = 2100
-	floatEps = 1e-9
+	MinYear    = 2020
+	MaxYear    = 2100
+	MaxCapYuan = 1e12
+	floatEps   = 1e-9
 )
 
 var quarterPattern = regexp.MustCompile(`^([0-9]{4})-Q([1-4])$`)
@@ -76,11 +78,24 @@ func roundPositiveYuan(v float64, label string) (float64, error) {
 	if !isFinite(v) {
 		return 0, invalid(label + "必须为有效数字")
 	}
+	if v > MaxCapYuan {
+		return 0, invalid(label + "超出合理业务上限")
+	}
 	r := httputil.Round2(v)
-	if r <= 0 {
+	if !isFinite(r) || r <= 0 {
 		return 0, invalid(label + "保留两位小数后必须大于 0")
 	}
+	if r > MaxCapYuan {
+		return 0, invalid(label + "超出合理业务上限")
+	}
 	return r, nil
+}
+
+func checkMaxRune(label, v string, maxLen int) error {
+	if utf8.RuneCountInString(v) > maxLen {
+		return invalid(label + "长度超出限制")
+	}
+	return nil
 }
 
 func validYear(y int) bool {
@@ -104,7 +119,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -131,26 +149,43 @@ func activeEvalKey(evalID uint) *string {
 	return &k
 }
 
-// calcKpiSettlement 按合同红线核算季度扣款、应付金额与初始状态。
-func calcKpiSettlement(baseFee, score, minPassScore float64) (deduct, payable float64, status string, redTriggered bool) {
+// calcKpiSettlement 按合同红线核算季度扣款、应付金额与初始状态；乘减后显式判有限防 +Inf 归零绕过。
+func calcKpiSettlement(baseFee, score, minPassScore float64) (deduct, payable float64, status string, redTriggered bool, err error) {
+	if !isFinite(baseFee) || baseFee <= 0 || baseFee > MaxCapYuan {
+		return 0, 0, "", false, invalid("季度基准可用性付费数值异常或超出上限")
+	}
 	if score < RedCardScoreThreshold {
-		return baseFee, 0, EvalStatusRedRejected, true
+		return baseFee, 0, EvalStatusRedRejected, true, nil
 	}
 	if score < minPassScore {
-		deduct = httputil.Round2(baseFee * (minPassScore - score) * DeductRatePerPoint)
+		rawDeduct := baseFee * (minPassScore - score) * DeductRatePerPoint
+		if !isFinite(rawDeduct) {
+			return 0, 0, "", false, invalid("绩效扣款金额计算溢出")
+		}
+		deduct = httputil.Round2(rawDeduct)
+		if !isFinite(deduct) {
+			return 0, 0, "", false, invalid("绩效扣款金额舍入异常")
+		}
 		if deduct > baseFee {
 			deduct = baseFee
 		}
 		if deduct < 0 {
 			deduct = 0
 		}
-		payable = httputil.Round2(baseFee - deduct)
+		rawPayable := baseFee - deduct
+		if !isFinite(rawPayable) {
+			return 0, 0, "", false, invalid("核定应付金额计算溢出")
+		}
+		payable = httputil.Round2(rawPayable)
+		if !isFinite(payable) {
+			return 0, 0, "", false, invalid("核定应付金额舍入异常")
+		}
 		if payable < 0 {
 			payable = 0
 		}
-		return deduct, payable, EvalStatusPending, false
+		return deduct, payable, EvalStatusPending, false, nil
 	}
-	return 0, baseFee, EvalStatusPending, false
+	return 0, baseFee, EvalStatusPending, false, nil
 }
 
 // CreateProject 登记 PPP/特许经营项目可用性付费年度额度台账。
@@ -167,11 +202,20 @@ func CreateProject(db *gorm.DB, row *PppProjectCap, plantIDs []uint) error {
 	if row.ProjCode == "" || row.SpvName == "" {
 		return invalid("项目编码与项目公司（SPV）名称均不能为空")
 	}
+	if err := checkMaxRune("项目编码", row.ProjCode, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("项目公司（SPV）名称", row.SpvName, 128); err != nil {
+		return err
+	}
 	if !validYear(row.Year) {
 		return invalid("考核年度必须在 2020 至 2100 之间")
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前登记人身份")
+	}
+	if err := checkMaxRune("登记人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 	capYuan, err := roundPositiveYuan(row.AnnualCapYuan, "年度可用性付费上限")
 	if err != nil {
@@ -226,12 +270,21 @@ func CreateEval(db *gorm.DB, row *QuarterKpiEval, plantIDs []uint, now time.Time
 	if row.ProjID == 0 || row.EvalNo == "" || row.Quarter == "" {
 		return invalid("关联项目、考评单号与考核季度均不能为空")
 	}
+	if err := checkMaxRune("考评单号", row.EvalNo, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("考核季度", row.Quarter, 16); err != nil {
+		return err
+	}
 	qYear, ok := parseQuarterYear(row.Quarter)
 	if !ok {
 		return invalid("考核季度格式须为 YYYY-Q1 至 YYYY-Q4")
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前考评人身份")
+	}
+	if err := checkMaxRune("考评人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 	baseFee, err := roundPositiveYuan(row.BaseFeeYuan, "季度基准可用性付费")
 	if err != nil {
@@ -275,7 +328,10 @@ func CreateEval(db *gorm.DB, row *QuarterKpiEval, plantIDs []uint, now time.Time
 			return invalid("该项目年度可用性付费已付清，禁止新增季度考评")
 		}
 
-		deduct, payable, status, redTriggered := calcKpiSettlement(baseFee, score, proj.MinPassScore)
+		deduct, payable, status, redTriggered, err := calcKpiSettlement(baseFee, score, proj.MinPassScore)
+		if err != nil {
+			return err
+		}
 		row.ID = 0
 		row.BaseFeeYuan = baseFee
 		row.KpiScore = score
@@ -326,6 +382,9 @@ func ReviewEval(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewer
 	if reviewerID == 0 || reviewer == "" {
 		return nil, invalid("无法识别当前复核人身份")
 	}
+	if err := checkMaxRune("复核人姓名", reviewer, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -333,14 +392,16 @@ func ReviewEval(db *gorm.DB, id uint, plantIDs []uint, reviewer string, reviewer
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek QuarterKpiEval
+	if err := httputil.ApplyPlantScope(db.Model(&QuarterKpiEval{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "proj_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out QuarterKpiEval
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek QuarterKpiEval
-		if err := httputil.ApplyPlantScope(tx.Model(&QuarterKpiEval{}), "plant_id", plantIDs).
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PppProjectCap -> QuarterKpiEval
 		var proj PppProjectCap
 		if err := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).
@@ -411,8 +472,14 @@ func CreateRectify(db *gorm.DB, row *RectifyAppeal, plantIDs []uint) error {
 	if row.ProjID == 0 || row.RectifyNo == "" || row.RectifyDesc == "" {
 		return invalid("关联项目、整改单号与整改说明均不能为空")
 	}
+	if err := checkMaxRune("整改单号", row.RectifyNo, 64); err != nil {
+		return err
+	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前整改申请人身份")
+	}
+	if err := checkMaxRune("整改申请人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	writeMu.Lock()
@@ -452,6 +519,7 @@ func CreateRectify(db *gorm.DB, row *RectifyAppeal, plantIDs []uint) error {
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&RectifyAppeal{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("proj_id = ? AND plant_id = ? AND status = ?", proj.ID, proj.PlantID, RectifyStatusPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -491,6 +559,9 @@ func ApproveRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 	if approverID == 0 || approver == "" {
 		return nil, invalid("无法识别当前解红审批人身份")
 	}
+	if err := checkMaxRune("解红审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -498,14 +569,16 @@ func ApproveRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek RectifyAppeal
+	if err := httputil.ApplyPlantScope(db.Model(&RectifyAppeal{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "proj_id", "eval_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out RectifyAppeal
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek RectifyAppeal
-		if err := httputil.ApplyPlantScope(tx.Model(&RectifyAppeal{}), "plant_id", plantIDs).
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PppProjectCap -> QuarterKpiEval -> RectifyAppeal
 		var proj PppProjectCap
 		if err := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).
@@ -534,6 +607,9 @@ func ApproveRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 		}
 		if proj.Status != ProjStatusRedPaused {
 			return invalid("关联 PPP 项目当前非红牌暂停付费状态，无需解红")
+		}
+		if proj.LastRedEvalID == 0 || rec.EvalID != proj.LastRedEvalID {
+			return invalid("该整改申诉单未对应项目最新红牌考评，禁止绕过新红牌解红")
 		}
 
 		// 严格三方异人双签：审批人 != 整改申请人 && 审批人 != 触发红牌考评人
@@ -568,7 +644,8 @@ func ApproveRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			nextProjStatus = ProjStatusPaidOff
 		}
 		resProj := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).
-			Where("id = ? AND plant_id = ? AND status = ?", proj.ID, proj.PlantID, ProjStatusRedPaused).
+			Where("id = ? AND plant_id = ? AND status = ? AND last_red_eval_id = ?",
+				proj.ID, proj.PlantID, ProjStatusRedPaused, proj.LastRedEvalID).
 			Update("status", nextProjStatus)
 		if resProj.Error != nil {
 			return resProj.Error
@@ -604,6 +681,9 @@ func RejectRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 	if approverID == 0 || approver == "" {
 		return nil, invalid("无法识别当前审批人身份")
 	}
+	if err := checkMaxRune("审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -611,14 +691,16 @@ func RejectRectify(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek RectifyAppeal
+	if err := httputil.ApplyPlantScope(db.Model(&RectifyAppeal{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "proj_id", "eval_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out RectifyAppeal
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek RectifyAppeal
-		if err := httputil.ApplyPlantScope(tx.Model(&RectifyAppeal{}), "plant_id", plantIDs).
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PppProjectCap -> QuarterKpiEval -> RectifyAppeal
 		var proj PppProjectCap
 		if err := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).
@@ -692,8 +774,17 @@ func CreatePayment(db *gorm.DB, row *FiscalPayOrder, plantIDs []uint) error {
 	if row.ProjID == 0 || row.EvalID == 0 || row.PayNo == "" || row.BankVoucher == "" {
 		return invalid("关联项目、考评单、请款单号与银行凭证号均不能为空")
 	}
+	if err := checkMaxRune("请款单号", row.PayNo, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("银行凭证号", row.BankVoucher, 64); err != nil {
+		return err
+	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前请款申请人身份")
+	}
+	if err := checkMaxRune("请款申请人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	writeMu.Lock()
@@ -719,8 +810,11 @@ func CreatePayment(db *gorm.DB, row *FiscalPayOrder, plantIDs []uint) error {
 		if ev.Status != EvalStatusFinalized {
 			return invalid("仅已定稿状态的季度考评单允许发起财政请款")
 		}
+		if !isFinite(ev.PayableYuan) || ev.PayableYuan > MaxCapYuan {
+			return invalid("季度考评应付金额异常或超出上限")
+		}
 		payable := httputil.Round2(ev.PayableYuan)
-		if !isFinite(payable) || payable <= 0 {
+		if !isFinite(payable) || payable <= 0 || payable > MaxCapYuan {
 			return invalid("季度考评应付金额必须大于 0 才允许请款")
 		}
 		if httputil.Round2(proj.RemainingYuan)+floatEps < payable {
@@ -729,6 +823,7 @@ func CreatePayment(db *gorm.DB, row *FiscalPayOrder, plantIDs []uint) error {
 
 		var dupCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&FiscalPayOrder{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("eval_id = ? AND plant_id = ? AND status IN ?", ev.ID, proj.PlantID, []string{PayStatusPending, PayStatusPaid}).
 			Count(&dupCnt).Error; err != nil {
 			return err
@@ -769,6 +864,9 @@ func ApprovePayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 	if approverID == 0 || approver == "" {
 		return nil, invalid("无法识别当前拨付审批人身份")
 	}
+	if err := checkMaxRune("拨付审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -776,14 +874,16 @@ func ApprovePayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek FiscalPayOrder
+	if err := httputil.ApplyPlantScope(db.Model(&FiscalPayOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "proj_id", "eval_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out FiscalPayOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek FiscalPayOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&FiscalPayOrder{}), "plant_id", plantIDs).
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PppProjectCap -> QuarterKpiEval -> RectifyAppeal -> FiscalPayOrder
 		var proj PppProjectCap
 		if err := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).
@@ -835,8 +935,11 @@ func ApprovePayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			return invalid("拨付审批人与季度考评定稿人不得为同一人员")
 		}
 
+		if !isFinite(pay.AmountYuan) || !isFinite(ev.PayableYuan) || !isFinite(proj.PaidYuan) || !isFinite(proj.AnnualCapYuan) || !isFinite(proj.RemainingYuan) {
+			return invalid("项目额度或请款金额数据异常，拒绝拨付")
+		}
 		amt := httputil.Round2(pay.AmountYuan)
-		if !isFinite(amt) || amt <= 0 {
+		if !isFinite(amt) || amt <= 0 || amt > MaxCapYuan {
 			return invalid("请款金额异常，拒绝拨付")
 		}
 		if math.Abs(amt-httputil.Round2(ev.PayableYuan)) > 0.005 {
@@ -846,10 +949,21 @@ func ApprovePayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appr
 			return conflict("项目年度可用性付费剩余额度不足，拒绝超付")
 		}
 
-		// Go 端计算字面量后写入，严禁 MySQL UPDATE SET 多列相互引用
-		newPaid := httputil.Round2(proj.PaidYuan + amt)
-		newRemaining := httputil.Round2(proj.AnnualCapYuan - newPaid)
-		if newRemaining < -floatEps {
+		// Go 端计算字面量后写入，严禁 MySQL UPDATE SET 多列相互引用；先判有限防 Round2(+Inf)==0 归零刷款
+		rawPaid := proj.PaidYuan + amt
+		if !isFinite(rawPaid) || rawPaid > MaxCapYuan {
+			return conflict("累计付费金额计算溢出或超出上限，拒绝拨付")
+		}
+		newPaid := httputil.Round2(rawPaid)
+		if !isFinite(newPaid) || newPaid > MaxCapYuan {
+			return conflict("累计付费金额舍入异常，拒绝拨付")
+		}
+		rawRemaining := proj.AnnualCapYuan - newPaid
+		if !isFinite(rawRemaining) {
+			return conflict("剩余可用额度计算溢出，拒绝拨付")
+		}
+		newRemaining := httputil.Round2(rawRemaining)
+		if !isFinite(newRemaining) || newRemaining < -floatEps {
 			return conflict("累计付费将超出年度可用性付费上限，拒绝拨付")
 		}
 		if newRemaining < floatEps {
@@ -918,6 +1032,9 @@ func RejectPayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 	if approverID == 0 || approver == "" {
 		return nil, invalid("无法识别当前审批人身份")
 	}
+	if err := checkMaxRune("审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -925,14 +1042,16 @@ func RejectPayment(db *gorm.DB, id uint, plantIDs []uint, approver string, appro
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek FiscalPayOrder
+	if err := httputil.ApplyPlantScope(db.Model(&FiscalPayOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "proj_id", "eval_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var out FiscalPayOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek FiscalPayOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&FiscalPayOrder{}), "plant_id", plantIDs).
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：PppProjectCap -> QuarterKpiEval -> FiscalPayOrder
 		var proj PppProjectCap
 		if err := httputil.ApplyPlantScope(tx.Model(&PppProjectCap{}), "plant_id", plantIDs).

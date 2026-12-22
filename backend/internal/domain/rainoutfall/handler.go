@@ -52,19 +52,19 @@ type createPatrolReq struct {
 	OutfallID   uint       `json:"outfallId"`
 	PatrolNo    string     `json:"patrolNo"`
 	Weather     string     `json:"weather"`
-	IsFlowing   bool       `json:"isFlowing"`
-	CodMgL      float64    `json:"codMgL"`
-	Nh3nMgL     float64    `json:"nh3nMgL"`
+	IsFlowing   *bool      `json:"isFlowing"`
+	CodMgL      *float64   `json:"codMgL"`
+	Nh3nMgL     *float64   `json:"nh3nMgL"`
 	PatrolledAt *time.Time `json:"patrolledAt"`
 }
 
 type createBlockReq struct {
-	PlantID     uint    `json:"plantId"`
-	OutfallID   uint    `json:"outfallId"`
-	BlockNo     string  `json:"blockNo"`
-	SourceUnit  string  `json:"sourceUnit"`
-	BlockMethod string  `json:"blockMethod"`
-	CostYuan    float64 `json:"costYuan"`
+	PlantID     uint     `json:"plantId"`
+	OutfallID   uint     `json:"outfallId"`
+	BlockNo     string   `json:"blockNo"`
+	SourceUnit  string   `json:"sourceUnit"`
+	BlockMethod string   `json:"blockMethod"`
+	CostYuan    *float64 `json:"costYuan"`
 }
 
 type createClearReq struct {
@@ -268,15 +268,27 @@ func (h *Handler) createPatrol(c *gin.Context) {
 		fail(c, invalid("无法识别当前巡测人"))
 		return
 	}
+	if in.IsFlowing == nil {
+		fail(c, invalid("排口出流情况不能为空"))
+		return
+	}
+	if in.CodMgL == nil {
+		fail(c, invalid("实测COD浓度不能为空"))
+		return
+	}
+	if in.Nh3nMgL == nil {
+		fail(c, invalid("实测氨氮浓度不能为空"))
+		return
+	}
 	now := time.Now().UTC()
 	row := OutfallPatrol{
 		PlantID:         in.PlantID,
 		OutfallID:       in.OutfallID,
 		PatrolNo:        in.PatrolNo,
 		Weather:         in.Weather,
-		IsFlowing:       in.IsFlowing,
-		CodMgL:          in.CodMgL,
-		Nh3nMgL:         in.Nh3nMgL,
+		IsFlowing:       *in.IsFlowing,
+		CodMgL:          *in.CodMgL,
+		Nh3nMgL:         *in.Nh3nMgL,
 		PatrolledAt:     in.PatrolledAt,
 		Inspector:       name,
 		InspectorUserID: uid,
@@ -307,13 +319,17 @@ func (h *Handler) createBlock(c *gin.Context) {
 		fail(c, invalid("无法识别当前工单派发人"))
 		return
 	}
+	if in.CostYuan == nil {
+		fail(c, invalid("封堵处置费用不能为空"))
+		return
+	}
 	row := OutfallBlockOrder{
 		PlantID:       in.PlantID,
 		OutfallID:     in.OutfallID,
 		BlockNo:       in.BlockNo,
 		SourceUnit:    in.SourceUnit,
 		BlockMethod:   in.BlockMethod,
-		CostYuan:      in.CostYuan,
+		CostYuan:      *in.CostYuan,
 		Creator:       name,
 		CreatorUserID: uid,
 	}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast, fmtN, fmtT,
   Tabs, Card, Table, Stat, Tag, Btn, FilterBar, PlantSelect, Modal, Field, Input, Select, Area,
@@ -195,6 +195,19 @@ export default function AiVoiceCallOps() {
   const taskMap = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks])
 
   const defaultPlantId = String(plantId || plants[0]?.id || '')
+
+  useEffect(() => {
+    if (!modal || !defaultPlantId) return
+    if (modal === 'script' && !scriptForm.plantId) {
+      setScriptForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'task' && !taskForm.plantId) {
+      setTaskForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'complaint' && !complaintForm.plantId) {
+      setComplaintForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'resume' && !resumeForm.plantId) {
+      setResumeForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    }
+  }, [modal, defaultPlantId, scriptForm.plantId, taskForm.plantId, complaintForm.plantId, resumeForm.plantId])
   const refresh = () => setTick(n => n + 1)
 
   const closeModal = () => {
@@ -441,7 +454,7 @@ export default function AiVoiceCallOps() {
     },
   ]
 
-  const liveCharCount = scriptForm.content.trim().length
+  const liveCharCount = [...scriptForm.content.trim()].length
   const liveCharValid = liveCharCount >= 20 && liveCharCount <= 500
   const selectedTaskScript = scriptMap.get(Number(taskForm.scriptId))
 
@@ -451,7 +464,8 @@ export default function AiVoiceCallOps() {
     const scriptCode = scriptForm.scriptCode.trim()
     if (!scriptCode) { toast.err('请填写话术编码'); return }
     const content = scriptForm.content.trim()
-    if (content.length < 20 || content.length > 500) {
+    const contentLen = [...content].length
+    if (contentLen < 20 || contentLen > 500) {
       toast.err('话术正文字符数必须在 20 至 500 字之间')
       return
     }

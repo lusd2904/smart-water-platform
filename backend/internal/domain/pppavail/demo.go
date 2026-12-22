@@ -85,20 +85,22 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var evalQ1 QuarterKpiEval
 			if err := tx.Unscoped().
-				Where("eval_no = ?", evalQ1No).
+				Where("eval_no = ? OR (plant_id = ? AND proj_id = ? AND quarter = ?)", evalQ1No, p.ID, projA.ID, "2026-Q1").
 				Attrs(evalQ1Seed).
 				FirstOrCreate(&evalQ1).Error; err != nil {
 				return err
 			}
 
 			payQ1No := fmt.Sprintf("PA-PAY-2026Q1-%d-A", p.ID)
+			payQ1Voucher := fmt.Sprintf("CZ-VCH-2026Q1-%d-A", p.ID)
+			payQ1Key := activeEvalKey(evalQ1.ID)
 			payQ1Seed := FiscalPayOrder{
 				PlantID:        p.ID,
 				PayNo:          payQ1No,
 				ProjID:         projA.ID,
 				EvalID:         evalQ1.ID,
-				ActiveEvalKey:  activeEvalKey(evalQ1.ID),
-				BankVoucher:    fmt.Sprintf("CZ-VCH-2026Q1-%d-A", p.ID),
+				ActiveEvalKey:  payQ1Key,
+				BankVoucher:    payQ1Voucher,
 				AmountYuan:     3000000.00,
 				Status:         PayStatusPaid,
 				Creator:        "项目财务专员林岚",
@@ -110,7 +112,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var payQ1 FiscalPayOrder
 			if err := tx.Unscoped().
-				Where("pay_no = ?", payQ1No).
+				Where("pay_no = ? OR bank_voucher = ? OR active_eval_key = ?", payQ1No, payQ1Voucher, *payQ1Key).
 				Attrs(payQ1Seed).
 				FirstOrCreate(&payQ1).Error; err != nil {
 				return err
@@ -138,20 +140,22 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var evalQ2 QuarterKpiEval
 			if err := tx.Unscoped().
-				Where("eval_no = ?", evalQ2No).
+				Where("eval_no = ? OR (plant_id = ? AND proj_id = ? AND quarter = ?)", evalQ2No, p.ID, projA.ID, "2026-Q2").
 				Attrs(evalQ2Seed).
 				FirstOrCreate(&evalQ2).Error; err != nil {
 				return err
 			}
 
 			payQ2No := fmt.Sprintf("PA-PAY-2026Q2-%d-A", p.ID)
+			payQ2Voucher := fmt.Sprintf("CZ-VCH-2026Q2-%d-A", p.ID)
+			payQ2Key := activeEvalKey(evalQ2.ID)
 			payQ2Seed := FiscalPayOrder{
 				PlantID:       p.ID,
 				PayNo:         payQ2No,
 				ProjID:        projA.ID,
 				EvalID:        evalQ2.ID,
-				ActiveEvalKey: activeEvalKey(evalQ2.ID),
-				BankVoucher:   fmt.Sprintf("CZ-VCH-2026Q2-%d-A", p.ID),
+				ActiveEvalKey: payQ2Key,
+				BankVoucher:   payQ2Voucher,
 				AmountYuan:    2700000.00,
 				Status:        PayStatusPending,
 				Creator:       "项目财务专员林岚",
@@ -159,7 +163,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var payQ2 FiscalPayOrder
 			if err := tx.Unscoped().
-				Where("pay_no = ?", payQ2No).
+				Where("pay_no = ? OR bank_voucher = ? OR active_eval_key = ?", payQ2No, payQ2Voucher, *payQ2Key).
 				Attrs(payQ2Seed).
 				FirstOrCreate(&payQ2).Error; err != nil {
 				return err
@@ -184,7 +188,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var evalQ3 QuarterKpiEval
 			if err := tx.Unscoped().
-				Where("eval_no = ?", evalQ3No).
+				Where("eval_no = ? OR (plant_id = ? AND proj_id = ? AND quarter = ?)", evalQ3No, p.ID, projA.ID, "2026-Q3").
 				Attrs(evalQ3Seed).
 				FirstOrCreate(&evalQ3).Error; err != nil {
 				return err
@@ -235,7 +239,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 			var evalRed QuarterKpiEval
 			if err := tx.Unscoped().
-				Where("eval_no = ?", evalRedNo).
+				Where("eval_no = ? OR (plant_id = ? AND proj_id = ? AND quarter = ?)", evalRedNo, p.ID, projB.ID, "2026-Q1").
 				Attrs(evalRedSeed).
 				FirstOrCreate(&evalRed).Error; err != nil {
 				return err

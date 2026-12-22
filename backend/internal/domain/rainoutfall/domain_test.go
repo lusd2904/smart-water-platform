@@ -758,3 +758,144 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 		t.Fatalf("expected demo pending clear to be approvable by admin, got %v", err)
 	}
 }
+
+func TestAuditRegressionMissingPtrFieldsSameActorLimitsAndRunes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. sameActor 对左侧/右侧/双侧 uid==0 严格 fail-closed
+	if !sameActor(0, 0, "Alice", "Bob") {
+		t.Fatal("sameActor(0, 0, Alice, Bob) must fail-closed (return true)")
+	}
+	if !sameActor(0, 10, "Alice", "Bob") {
+		t.Fatal("sameActor(0, 10, Alice, Bob) must fail-closed")
+	}
+	if !sameActor(10, 0, "Alice", "Bob") {
+		t.Fatal("sameActor(10, 0, Alice, Bob) must fail-closed")
+	}
+	if sameActor(10, 11, "Alice", "Bob") {
+		t.Fatal("different actors must return false")
+	}
+
+	// 2. 数值业务上限校验（防 1e308 聚合溢出）
+	if err := CreateOutfall(db, &RiverOutfall{
+		PlantID: 1, OutfallNo: "OF-MAX-COD", RiverName: "清溪河", OutfallType: OutfallTypeRain,
+		MaxCodMgL: MaxConcentrationMgL + 1, MaxNh3nMgL: 2, Creator: "建档员", CreatorUserID: 101,
+	}); err == nil {
+		t.Fatal("MaxCodMgL exceeding upper bound must fail")
+	}
+	of := seedOutfall(t, db, 1, "OF-AUD-1", OutfallTypeRain, 40, 2)
+	if err := CreatePatrol(db, &OutfallPatrol{
+		PlantID: 1, OutfallID: of.ID, PatrolNo: "PT-MAX", Weather: WeatherDry, IsFlowing: false,
+		CodMgL: 1e308, Nh3nMgL: 0.5, PatrolledAt: &now, Inspector: "巡测员", InspectorUserID: 102,
+	}, now); err == nil {
+		t.Fatal("CodMgL=1e308 must fail upper bound check")
+	}
+
+	// 3. HTTP 缺省 *float64 / *bool 返回 400，显式传 0/false 正常返回 200
+	if err := db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "排水一厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Base: model.Base{ID: 701}, Username: "u701", Name: "审计员甲"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("sw.scope", &mw.Scope{UserID: 701, Role: "operator", PlantIDs: []uint{1}})
+		c.Next()
+	})
+	Register(r.Group("/api"), db)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 缺少 isFlowing / codMgL / nh3nMgL 均必须返回 400
+	for _, tc := range []struct {
+		desc string
+		body string
+	}{
+		{"missing isFlowing", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"patrolNo":"PT-MISS-1","weather":"晴天","codMgL":0,"nh3nMgL":0}`, of.ID)},
+		{"missing codMgL", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"patrolNo":"PT-MISS-2","weather":"晴天","isFlowing":false,"nh3nMgL":0}`, of.ID)},
+		{"missing nh3nMgL", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"patrolNo":"PT-MISS-3","weather":"晴天","isFlowing":false,"codMgL":0}`, of.ID)},
+	} {
+		if rec := post("/patrols", tc.body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s expected 400, got %d body=%s", tc.desc, rec.Code, rec.Body.String())
+		}
+	}
+	// 显式传 false / 0 / 0 允许 200（使用早于后续红牌的时间戳，避免抢占最新巡测）
+	tEarly := now.Add(-10 * time.Minute)
+	if rec := post("/patrols", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"patrolNo":"PT-ZERO-OK","weather":"晴天","isFlowing":false,"codMgL":0,"nh3nMgL":0,"patrolledAt":"%s"}`, of.ID, tEarly.Format(time.RFC3339))); rec.Code != http.StatusOK {
+		t.Fatalf("explicit zero patrol expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 触发红牌后测试 POST /blocks 缺省 costYuan 返回 400，极大费用返 400，显式 0 返回 200
+	tLock := now.Add(-5 * time.Minute)
+	if err := CreatePatrol(db, &OutfallPatrol{
+		PlantID: 1, OutfallID: of.ID, PatrolNo: "PT-AUD-LOCK", Weather: WeatherDry, IsFlowing: true,
+		CodMgL: 120, Nh3nMgL: 5, PatrolledAt: &tLock, Inspector: "锁排人", InspectorUserID: 702,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post("/blocks", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"blockNo":"BK-MISS-COST","sourceUnit":"某厂","blockMethod":"砌墙封堵"}`, of.ID)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing costYuan expected 400, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := post("/blocks", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"blockNo":"BK-MAX-COST","sourceUnit":"某厂","blockMethod":"砌墙封堵","costYuan":1e15}`, of.ID)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("costYuan exceeding limit expected 400, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := post("/blocks", fmt.Sprintf(`{"plantId":1,"outfallId":%d,"blockNo":"BK-ZERO-OK","sourceUnit":"某厂","blockMethod":"砌墙封堵","costYuan":0}`, of.ID)); rec.Code != http.StatusOK {
+		t.Fatalf("explicit zero costYuan expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. 中文满 64 字符放行，65 字符拒绝（含审批人姓名）
+	name64 := strings.Repeat("水", 64)
+	name65 := strings.Repeat("水", 65)
+	ofCn := RiverOutfall{
+		PlantID: 1, OutfallNo: name64, RiverName: strings.Repeat("河", 128), OutfallType: OutfallTypeRain,
+		MaxCodMgL: 40, MaxNh3nMgL: 2, Creator: name64, CreatorUserID: 710,
+	}
+	if err := CreateOutfall(db, &ofCn); err != nil {
+		t.Fatalf("64-rune Chinese outfall fields should pass: %v", err)
+	}
+	var bk OutfallBlockOrder
+	if err := db.Where("block_no = ?", "BK-ZERO-OK").First(&bk).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyBlock(db, bk.ID, []uint{1}, name65, 703, now); err == nil {
+		t.Fatal("65-rune verifier name must be rejected")
+	}
+	if _, err := VerifyBlock(db, bk.ID, []uint{1}, name64, 703, now); err != nil {
+		t.Fatalf("64-rune verifier name should pass: %v", err)
+	}
+
+	// 复测 + 销号审批人 65 字拒 / 64 字放行
+	tRetest := now.Add(-1 * time.Minute)
+	pRetest := OutfallPatrol{
+		PlantID: 1, OutfallID: of.ID, PatrolNo: "PT-AUD-RETEST", Weather: WeatherDry, IsFlowing: false,
+		CodMgL: 10, Nh3nMgL: 0.4, PatrolledAt: &tRetest, Inspector: "复测员", InspectorUserID: 704,
+	}
+	if err := CreatePatrol(db, &pRetest, now); err != nil {
+		t.Fatal(err)
+	}
+	clr := OutfallClearReq{
+		PlantID: 1, OutfallID: of.ID, ReqNo: "CLR-AUD-1", RetestPatrolID: pRetest.ID,
+		Creator: "申请员", CreatorUserID: 705,
+	}
+	if err := CreateClear(db, &clr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveClear(db, clr.ID, []uint{1}, name65, 706, now); err == nil {
+		t.Fatal("65-rune approver name must be rejected")
+	}
+	if _, err := RejectClear(db, clr.ID, []uint{1}, name65, 706, now); err == nil {
+		t.Fatal("65-rune rejecter name must be rejected")
+	}
+	if _, err := ApproveClear(db, clr.ID, []uint{1}, name64, 706, now); err != nil {
+		t.Fatalf("64-rune approver name should pass: %v", err)
+	}
+}

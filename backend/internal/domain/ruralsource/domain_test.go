@@ -793,4 +793,178 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 	if _, err := ApproveResumeReq(db, p11Resume.ID, []uint{11}, "县农水中心主任", 9999, time.Now().UTC()); err != nil {
 		t.Fatalf("demo resume should be approvable by independent approver: %v", err)
 	}
+
+	// 验证 uidBase 按真实 p.ID 派生且两厂站互不相同
+	var s11, s23 RuralSource
+	if err := db.Where("source_code = ?", "RS-SRC-P11-01").First(&s11).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("source_code = ?", "RS-SRC-P23-01").First(&s23).Error; err != nil {
+		t.Fatal(err)
+	}
+	if s11.CreatorUserID != 10000+11*20+1 || s23.CreatorUserID != 10000+23*20+1 {
+		t.Fatalf("expected uidBase derived from real p.ID, got p11=%d p23=%d", s11.CreatorUserID, s23.CreatorUserID)
+	}
+}
+
+func TestAuditRegressionPtrFieldsLockingRunesLimitsAndSameActor(t *testing.T) {
+	db := testDB(t)
+	if err := db.AutoMigrate(&model.Plant{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Create(&model.Plant{Base: model.Base{ID: 1}, OrgID: 1, Name: "一水厂"}).Error
+	_ = db.Create(&model.User{Base: model.Base{ID: 801}, Username: "u801", Name: "审计甲"}).Error
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. sameActor 双侧/单侧 uid==0 fail-closed
+	if !sameActor(0, 0, "A", "B") || !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either uid == 0")
+	}
+	if sameActor(1, 2, "A", "B") {
+		t.Fatal("different actors must return false")
+	}
+
+	// 2. HTTP 缺省 turbidityNtu / nh3nMgL 返 400，显式传 0 返 200
+	src := seedSource(t, db, 1, "SRC-AUD-PTR")
+	r := setupRouter(db, func(*gin.Context) *mw.Scope {
+		return &mw.Scope{UserID: 801, Role: "operator", PlantIDs: []uint{1}}
+	})
+	if w := doJSONReq(r, http.MethodPost, "/biz/t85-rural-source/patrols", map[string]any{
+		"plantId": 1, "sourceId": src.ID, "patrolNo": "P-MISS-TURB", "fenceIntact": true, "nh3nMgL": 0,
+	}); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing turbidityNtu expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+	if w := doJSONReq(r, http.MethodPost, "/biz/t85-rural-source/patrols", map[string]any{
+		"plantId": 1, "sourceId": src.ID, "patrolNo": "P-MISS-NH3", "fenceIntact": true, "turbidityNtu": 0,
+	}); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing nh3nMgL expected 400, got %d body=%s", w.Code, w.Body.String())
+	}
+	if w := doJSONReq(r, http.MethodPost, "/biz/t85-rural-source/patrols", map[string]any{
+		"plantId": 1, "sourceId": src.ID, "patrolNo": "P-ZERO-OK", "fenceIntact": true, "turbidityNtu": 0, "nh3nMgL": 0,
+	}); w.Code != http.StatusOK {
+		t.Fatalf("explicit zero patrol expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	// 3. 数值业务上限校验
+	if err := CreateSource(db, &RuralSource{
+		PlantID: 1, SourceCode: "SRC-BIG", SourceType: SourceTypeStream, DesignM3Day: MaxDesignM3Day + 1,
+		BackupSourceName: "备井", Creator: "甲", CreatorUserID: 801,
+	}, []uint{1}); err == nil {
+		t.Fatal("designM3Day > MaxDesignM3Day must fail")
+	}
+	if err := CreatePatrol(db, &SourcePatrol{
+		PlantID: 1, SourceID: src.ID, PatrolNo: "P-BIG-T", FenceIntact: true,
+		TurbidityNtu: MaxTurbidityNtuLimit + 1, Nh3nMgL: 0.1, Inspector: "甲", InspectorUserID: 801,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("turbidity > limit must fail")
+	}
+	if err := CreatePatrol(db, &SourcePatrol{
+		PlantID: 1, SourceID: src.ID, PatrolNo: "P-BIG-N", FenceIntact: true,
+		TurbidityNtu: 1, Nh3nMgL: MaxNh3nMgLLimit + 1, Inspector: "甲", InspectorUserID: 801,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("nh3n > limit must fail")
+	}
+
+	// 4. 中文满字长放行，超长返 400（覆盖 64 / 128 / 255 字符上限）
+	cn64 := strings.Repeat("水", 64)
+	cn65 := strings.Repeat("水", 65)
+	cn128 := strings.Repeat("源", 128)
+	cn129 := strings.Repeat("源", 129)
+	cn255 := strings.Repeat("备", 255)
+	cn256 := strings.Repeat("备", 256)
+
+	srcCN := RuralSource{
+		PlantID: 1, SourceCode: cn64, SourceName: cn128, SourceType: SourceTypeWell,
+		DesignM3Day: 500, BackupSourceName: cn128, Creator: cn64, CreatorUserID: 801,
+	}
+	if err := CreateSource(db, &srcCN, []uint{1}); err != nil {
+		t.Fatalf("exact max Chinese rune lengths should pass: %v", err)
+	}
+	if err := CreateSource(db, &RuralSource{
+		PlantID: 1, SourceCode: cn65, SourceName: "名", SourceType: SourceTypeWell,
+		DesignM3Day: 500, BackupSourceName: "备", Creator: "甲", CreatorUserID: 801,
+	}, []uint{1}); err == nil {
+		t.Fatal("65-rune sourceCode must fail")
+	}
+	if err := CreateSource(db, &RuralSource{
+		PlantID: 1, SourceCode: "SRC-129", SourceName: cn129, SourceType: SourceTypeWell,
+		DesignM3Day: 500, BackupSourceName: "备", Creator: "甲", CreatorUserID: 801,
+	}, []uint{1}); err == nil {
+		t.Fatal("129-rune sourceName must fail")
+	}
+	if err := CreatePatrol(db, &SourcePatrol{
+		PlantID: 1, SourceID: srcCN.ID, PatrolNo: "P-REM-256", FenceIntact: false,
+		TurbidityNtu: 12, Nh3nMgL: 0.2, Remark: cn256, Inspector: "甲", InspectorUserID: 801,
+	}, []uint{1}, now); err == nil {
+		t.Fatal("256-rune remark must fail")
+	}
+	lockPat := SourcePatrol{
+		PlantID: 1, SourceID: srcCN.ID, PatrolNo: cn64, FenceIntact: false,
+		TurbidityNtu: 12, Nh3nMgL: 0.2, Remark: cn255, Inspector: cn64, InspectorUserID: 801,
+	}
+	if err := CreatePatrol(db, &lockPat, []uint{1}, now); err != nil {
+		t.Fatalf("255-rune remark & 64-rune patrolNo should pass: %v", err)
+	}
+
+	// 5. 事务外预查 + FOR UPDATE 门禁：多张保供单交替核准与终结，确保主水源与在途保供单状态严丝合缝
+	if err := CreateSwitchOrder(db, &BackupSwitchOrder{
+		PlantID: 1, SourceID: srcCN.ID, SwitchNo: "SW-BIG", BackupMode: BackupModeWell,
+		SupplyM3Day: MaxSupplyM3Day + 1, Creator: "调度甲", CreatorUserID: 802,
+	}, []uint{1}); err == nil {
+		t.Fatal("supplyM3Day > MaxSupplyM3Day must fail")
+	}
+	sw1 := BackupSwitchOrder{
+		PlantID: 1, SourceID: srcCN.ID, SwitchNo: "SW-GATE-1", BackupMode: BackupModeWell,
+		SupplyM3Day: 300, Remark: cn255, Creator: "调度甲", CreatorUserID: 802,
+	}
+	if err := CreateSwitchOrder(db, &sw1, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveSwitchOrder(db, sw1.ID, []uint{1}, cn65, 803, now); err == nil {
+		t.Fatal("65-rune switch approver must fail")
+	}
+	if _, err := ApproveSwitchOrder(db, sw1.ID, []uint{1}, cn64, 803, now); err != nil {
+		t.Fatalf("64-rune switch approver should pass: %v", err)
+	}
+
+	sw2 := BackupSwitchOrder{
+		PlantID: 1, SourceID: srcCN.ID, SwitchNo: "SW-GATE-2", BackupMode: BackupModeTruck,
+		SupplyM3Day: 200, Creator: "调度甲", CreatorUserID: 802,
+	}
+	if err := CreateSwitchOrder(db, &sw2, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	// 并发执行 FinishSwitchOrder(sw1) 与 ApproveSwitchOrder(sw2)，结束后必存在 sw2 保供执行中且水源仍为备源保供中
+	var wg sync.WaitGroup
+	wg.Add(2)
+	var errFin, errApp error
+	go func() {
+		defer wg.Done()
+		_, errFin = FinishSwitchOrder(db, sw1.ID, []uint{1}, "归档员", 804, "归档sw1", now)
+	}()
+	go func() {
+		defer wg.Done()
+		_, errApp = ApproveSwitchOrder(db, sw2.ID, []uint{1}, "审批员", 805, now)
+	}()
+	wg.Wait()
+	if errFin != nil || errApp != nil {
+		t.Fatalf("concurrent finish/approve failed: errFin=%v errApp=%v", errFin, errApp)
+	}
+	var gotSrc RuralSource
+	if err := db.First(&gotSrc, srcCN.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotSrc.Status != StatusSourceBackup {
+		t.Fatalf("source must remain %s while sw2 is active, got %s", StatusSourceBackup, gotSrc.Status)
+	}
+	// 终结最后一张在途单 sw2 -> 水源回退为异常停取切备
+	if _, err := FinishSwitchOrder(db, sw2.ID, []uint{1}, "归档员", 804, "归档sw2", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotSrc, srcCN.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotSrc.Status != StatusSourceStopped {
+		t.Fatalf("source must revert to %s after last active switch finishes, got %s", StatusSourceStopped, gotSrc.Status)
+	}
 }

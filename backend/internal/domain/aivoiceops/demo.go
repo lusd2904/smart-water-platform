@@ -33,12 +33,26 @@ func PolishDemoData(db *gorm.DB) error {
 		}
 		now := time.Now().UTC().Truncate(time.Second)
 
+		outageContents := []string{
+			"您好，这里是市供水集团96xxx智能客服。因主城区DN600供水干管紧急抢修，您所在片区将于今日14时至18时降压停水，请提前做好储水准备，如需送水支援请按1转人工坐席。",
+			"您好，这里是新区水务96xxx智能语音客服。因滨河路供水支管阀门更换施工，您所在小区预计今日13时至17时临时停水，请提前蓄水备用，恢复供水后请短暂排空再饮用。",
+		}
+		billContents := []string{
+			"您好，这里是市供水集团96xxx智能客服。您户号对应的本期居民生活用水账单已生成，请于本月25日前通过官方微信公众号或水务网厅完成缴费，避免产生滞纳金，感谢配合。",
+			"您好，这里是新区水务96xxx智能语音通知。您绑定的用水户号本期抄表账单已出账，请按期通过官方水务小程序核对水量并完成缴纳，如有水量疑问请拨打96xxx转人工复核。",
+		}
+		floodContents := []string{
+			"紧急防汛叫应通知：气象部门已发布暴雨红色预警，低洼积水风险区请立即停止地下车库作业并做好防涝挡水准备，发现排水井盖移位请立即远离并拨打96xxx水务抢险热线。",
+			"防汛应急叫应提示：受强降雨叠加河道高水位影响，沿河片区排水泵站已全面启动强排，请低洼商铺及地下空间值守人员立即撤离至安全区域，水务应急抢险队正在现场处置。",
+		}
+		wqContents := []string{
+			"您好，这里是市供水集团96xxx水质回访智能客服。近期我们完成了您所在片区管网末梢水浊度与余氯专项抽检，全部指标均符合国家饮用水卫生标准，现就用水体验向您开展回访。",
+			"您好，这里是新区水务96xxx水质公开回访专席。本月出厂水及二次供水泵房水质在线监测结果已公示，想了解您家中近期自来水清澈度与水压是否满意，欢迎按键评价。",
+		}
+
 		for i, p := range plants {
 			// 1. 已生效话术（停水抢修通知）+ 1 条日间外呼任务 + 1 条已闭环一般建议投诉
-			outageContent := []string{
-				"您好，这里是市供水集团96xxx智能客服。因主城区DN600供水干管紧急抢修，您所在片区将于今日14时至18时降压停水，请提前做好储水准备，如需送水支援请按1转人工坐席。",
-				"您好，这里是新区水务96xxx智能语音客服。因滨河路供水支管阀门更换施工，您所在小区预计今日13时至17时临时停水，请提前蓄水备用，恢复供水后请短暂排空再饮用。",
-			}[i]
+			outageContent := outageContents[i%len(outageContents)]
 			scrActiveSeed := VoiceScript{
 				PlantID:        p.ID,
 				ScriptCode:     fmt.Sprintf("AV-SCR-%d-A", p.ID),
@@ -98,10 +112,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 2. 投诉熔断停呼话术（水费账单提醒）+ 重大投诉（已闭环）+ 待审批整改复呼单
-			billContent := []string{
-				"您好，这里是市供水集团96xxx智能客服。您户号对应的本期居民生活用水账单已生成，请于本月25日前通过官方微信公众号或水务网厅完成缴费，避免产生滞纳金，感谢配合。",
-				"您好，这里是新区水务96xxx智能语音通知。您绑定的用水户号本期抄表账单已出账，请按期通过官方水务小程序核对水量并完成缴纳，如有水量疑问请拨打96xxx转人工复核。",
-			}[i]
+			billContent := billContents[i%len(billContents)]
 			lockAtB := now.Add(-6 * time.Hour)
 			scrTrippedReadySeed := VoiceScript{
 				PlantID:          p.ID,
@@ -184,10 +195,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 3. 待审签话术（应急防汛叫应，支持夜间应急叫应，待异人双签生效）
-			floodContent := []string{
-				"紧急防汛叫应通知：气象部门已发布暴雨红色预警，低洼积水风险区请立即停止地下车库作业并做好防涝挡水准备，发现排水井盖移位请立即远离并拨打96xxx水务抢险热线。",
-				"防汛应急叫应提示：受强降雨叠加河道高水位影响，沿河片区排水泵站已全面启动强排，请低洼商铺及地下空间值守人员立即撤离至安全区域，水务应急抢险队正在现场处置。",
-			}[i]
+			floodContent := floodContents[i%len(floodContents)]
 			scrPendingSeed := VoiceScript{
 				PlantID:       p.ID,
 				ScriptCode:    fmt.Sprintf("AV-SCR-%d-C", p.ID),
@@ -206,10 +214,7 @@ func PolishDemoData(db *gorm.DB) error {
 			}
 
 			// 4. 存在未闭环重大投诉的熔断停呼话术（水质公开回访）
-			wqContent := []string{
-				"您好，这里是市供水集团96xxx水质回访智能客服。近期我们完成了您所在片区管网末梢水浊度与余氯专项抽检，全部指标均符合国家饮用水卫生标准，现就用水体验向您开展回访。",
-				"您好，这里是新区水务96xxx水质公开回访专席。本月出厂水及二次供水泵房水质在线监测结果已公示，想了解您家中近期自来水清澈度与水压是否满意，欢迎按键评价。",
-			}[i]
+			wqContent := wqContents[i%len(wqContents)]
 			lockAtD := now.Add(-1 * time.Hour)
 			scrTrippedOpenSeed := VoiceScript{
 				PlantID:          p.ID,

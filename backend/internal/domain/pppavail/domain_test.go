@@ -747,4 +747,202 @@ func TestPolishDemoDataIdempotent(t *testing.T) {
 			t.Fatalf("%T count=%d, want %d", item.m, cnt, item.n)
 		}
 	}
+
+	// 验证多唯一键/联合唯一键已存在不同单号的存量记录时，重复执行 PolishDemoData 仍完全幂等不报 1062
+	db2 := testDB(t)
+	if err := db2.AutoMigrate(&model.Plant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.Create(&model.Plant{Base: model.Base{ID: 30}, OrgID: 1, Name: "存量水厂"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	existingProj := PppProjectCap{
+		PlantID: 30, ProjCode: "PPP-2026-30-A", SpvName: "存量项目公司", Year: 2026,
+		AnnualCapYuan: 12000000, PaidYuan: 3000000, RemainingYuan: 9000000, MinPassScore: 80,
+		Status: ProjStatusActive, Creator: "存量人", CreatorUserID: 1,
+	}
+	if err := db2.Create(&existingProj).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 相同 (plant_id, proj_id, quarter) 但不同 eval_no 的存量考评单
+	existingEval := QuarterKpiEval{
+		PlantID: 30, ProjID: existingProj.ID, Quarter: "2026-Q1", EvalNo: "LEGACY-EVAL-Q1",
+		BaseFeeYuan: 3000000, KpiScore: 90, DeductYuan: 0, PayableYuan: 3000000,
+		Status: EvalStatusFinalized, Creator: "存量人", CreatorUserID: 1,
+	}
+	if err := db2.Create(&existingEval).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 相同 active_eval_key / bank_voucher 但不同 pay_no 的存量请款单
+	existingPay := FiscalPayOrder{
+		PlantID: 30, PayNo: "LEGACY-PAY-Q1", ProjID: existingProj.ID, EvalID: existingEval.ID,
+		ActiveEvalKey: activeEvalKey(existingEval.ID), BankVoucher: "CZ-VCH-2026Q1-30-A",
+		AmountYuan: 3000000, Status: PayStatusPaid, Creator: "存量人", CreatorUserID: 1,
+	}
+	if err := db2.Create(&existingPay).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := PolishDemoData(db2); err != nil {
+		t.Fatalf("PolishDemoData must be idempotent when composite/multi unique keys already exist: %v", err)
+	}
+}
+
+func TestAuditRegressionOverflowStaleRectifySameActorAndRunes(t *testing.T) {
+	db := testDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. sameActor 双侧/单侧 uid==0 fail-closed
+	if !sameActor(0, 0, "A", "B") || !sameActor(0, 1, "A", "B") || !sameActor(1, 0, "A", "B") {
+		t.Fatal("sameActor must fail-closed when either uid == 0")
+	}
+	if sameActor(1, 2, "A", "B") {
+		t.Fatal("different actors must return false")
+	}
+
+	// 2. P0-A1：金额上限拦截 + calcKpiSettlement 乘法 +Inf 拦截 + ApprovePayment 加法 +Inf 拦截
+	assertStatusCode(t, CreateProject(db, &PppProjectCap{
+		PlantID: 1, ProjCode: "PPP-INF-1", SpvName: "溢出测试SPV", Year: 2026,
+		AnnualCapYuan: 1e308, MinPassScore: 80, Creator: "甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+	assertStatusCode(t, CreateProject(db, &PppProjectCap{
+		PlantID: 1, ProjCode: "PPP-MAX-1", SpvName: "超限测试SPV", Year: 2026,
+		AnnualCapYuan: MaxCapYuan + 1, MinPassScore: 80, Creator: "甲", CreatorUserID: 101,
+	}, []uint{1}), http.StatusBadRequest)
+
+	if _, _, _, _, err := calcKpiSettlement(1e308, 70, 100); err == nil {
+		t.Fatal("calcKpiSettlement(1e308, 70, 100) must reject overflow instead of returning deduct=0")
+	}
+
+	// 构造存量极端余额直接落库，验证 ApprovePayment 在 proj.PaidYuan + amt 溢出为 +Inf 时拒绝拨付且绝不归零
+	projInf := PppProjectCap{
+		PlantID: 1, ProjCode: "PPP-STORED-INF", SpvName: "存量极值SPV", Year: 2026,
+		AnnualCapYuan: 1e308, PaidYuan: 1e308, RemainingYuan: 1e308, MinPassScore: 80,
+		Status: ProjStatusActive, Creator: "甲", CreatorUserID: 101,
+	}
+	if err := db.Create(&projInf).Error; err != nil {
+		t.Fatal(err)
+	}
+	evInf := QuarterKpiEval{
+		PlantID: 1, ProjID: projInf.ID, Quarter: "2026-Q1", EvalNo: "EV-STORED-INF",
+		BaseFeeYuan: 1e308, KpiScore: 95, DeductYuan: 0, PayableYuan: 1e308,
+		Status: EvalStatusFinalized, Creator: "考评员", CreatorUserID: 101, Reviewer: "复核员", ReviewerUserID: 102,
+	}
+	if err := db.Create(&evInf).Error; err != nil {
+		t.Fatal(err)
+	}
+	payInf := FiscalPayOrder{
+		PlantID: 1, PayNo: "PAY-STORED-INF", ProjID: projInf.ID, EvalID: evInf.ID,
+		ActiveEvalKey: activeEvalKey(evInf.ID), BankVoucher: "BV-STORED-INF",
+		AmountYuan: 1e308, Status: PayStatusPending, Creator: "请款员", CreatorUserID: 103,
+	}
+	if err := db.Create(&payInf).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApprovePayment(db, payInf.ID, []uint{1}, "财政官", 104, "测试拦截", now); err == nil {
+		t.Fatal("ApprovePayment with overflowing PaidYuan + amt must be rejected")
+	}
+
+	// 3. P1-A2：旧整改单无法绕过新红牌解红
+	projRed := seedProject(t, db, 1, "PPP-STALE-REC", 2026, 2000000, 80)
+	evRed1 := QuarterKpiEval{
+		PlantID: 1, ProjID: projRed.ID, EvalNo: "EV-STALE-Q1", Quarter: "2026-Q1",
+		BaseFeeYuan: 500000, KpiScore: 55, Creator: "红牌员甲", CreatorUserID: 201,
+	}
+	if err := CreateEval(db, &evRed1, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	rec1 := RectifyAppeal{
+		PlantID: 1, ProjID: projRed.ID, EvalID: evRed1.ID, RectifyNo: "REC-STALE-1",
+		RectifyDesc: "针对Q1红牌整改", Creator: "整改员", CreatorUserID: 202,
+	}
+	if err := CreateRectify(db, &rec1, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	// Q2 再次触发新红牌 E2，项目 LastRedEvalID 推进至 evRed2.ID
+	evRed2 := QuarterKpiEval{
+		PlantID: 1, ProjID: projRed.ID, EvalNo: "EV-STALE-Q2", Quarter: "2026-Q2",
+		BaseFeeYuan: 500000, KpiScore: 50, Creator: "红牌员乙", CreatorUserID: 203,
+	}
+	if err := CreateEval(db, &evRed2, []uint{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	// 尝试核准旧整改单 rec1 -> 必须被拦截，项目维持红牌暂停付费
+	assertStatusCode(t, func() error {
+		_, err := ApproveRectify(db, rec1.ID, []uint{1}, "解红审批人", 204, "误核准旧单", now)
+		return err
+	}(), http.StatusBadRequest)
+	var gotProj PppProjectCap
+	if err := db.First(&gotProj, projRed.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotProj.Status != ProjStatusRedPaused || gotProj.LastRedEvalID != evRed2.ID {
+		t.Fatalf("stale rectify must not clear newer red card: %+v", gotProj)
+	}
+	// 驳回旧单并针对最新红牌 E2 提交新整改单后核准，方可恢复履约考核中
+	if _, err := RejectRectify(db, rec1.ID, []uint{1}, "解红审批人", 204, "旧单失效", now); err != nil {
+		t.Fatal(err)
+	}
+	rec2 := RectifyAppeal{
+		PlantID: 1, ProjID: projRed.ID, EvalID: evRed2.ID, RectifyNo: "REC-STALE-2",
+		RectifyDesc: "针对Q2新红牌完成彻底整改", Creator: "整改员", CreatorUserID: 202,
+	}
+	if err := CreateRectify(db, &rec2, []uint{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApproveRectify(db, rec2.ID, []uint{1}, "解红审批人", 204, "核准新单", now); err != nil {
+		t.Fatalf("new rectify matching LastRedEvalID should pass: %v", err)
+	}
+
+	// 4. 中文满字长放行与超长返 400
+	cn64 := strings.Repeat("水", 64)
+	cn65 := strings.Repeat("水", 65)
+	cn128 := strings.Repeat("企", 128)
+	cn129 := strings.Repeat("企", 129)
+
+	projCN := PppProjectCap{
+		PlantID: 1, ProjCode: cn64, SpvName: cn128, Year: 2026,
+		AnnualCapYuan: 1000000, MinPassScore: 80, Creator: cn64, CreatorUserID: 301,
+	}
+	if err := CreateProject(db, &projCN, []uint{1}); err != nil {
+		t.Fatalf("64/128-rune Chinese project should pass: %v", err)
+	}
+	assertStatusCode(t, CreateProject(db, &PppProjectCap{
+		PlantID: 1, ProjCode: cn65, SpvName: "名", Year: 2026,
+		AnnualCapYuan: 1000, MinPassScore: 80, Creator: "甲", CreatorUserID: 301,
+	}, []uint{1}), http.StatusBadRequest)
+	assertStatusCode(t, CreateProject(db, &PppProjectCap{
+		PlantID: 1, ProjCode: "PPP-129", SpvName: cn129, Year: 2026,
+		AnnualCapYuan: 1000, MinPassScore: 80, Creator: "甲", CreatorUserID: 301,
+	}, []uint{1}), http.StatusBadRequest)
+
+	evCN := QuarterKpiEval{
+		PlantID: 1, ProjID: projCN.ID, EvalNo: cn64, Quarter: "2026-Q1",
+		BaseFeeYuan: 200000, KpiScore: 90, Creator: cn64, CreatorUserID: 301,
+	}
+	if err := CreateEval(db, &evCN, []uint{1}, now); err != nil {
+		t.Fatalf("64-rune eval should pass: %v", err)
+	}
+	if _, err := ReviewEval(db, evCN.ID, []uint{1}, cn65, 302, "", now); err == nil {
+		t.Fatal("65-rune reviewer must fail")
+	}
+	if _, err := ReviewEval(db, evCN.ID, []uint{1}, strings.Repeat("复", 64), 302, "", now); err != nil {
+		t.Fatalf("64-rune reviewer should pass: %v", err)
+	}
+	assertStatusCode(t, CreatePayment(db, &FiscalPayOrder{
+		PlantID: 1, ProjID: projCN.ID, EvalID: evCN.ID, PayNo: cn65, BankVoucher: "BV-1",
+		Creator: "请款人", CreatorUserID: 303,
+	}, []uint{1}), http.StatusBadRequest)
+	payCN := FiscalPayOrder{
+		PlantID: 1, ProjID: projCN.ID, EvalID: evCN.ID, PayNo: cn64, BankVoucher: cn64,
+		Creator: strings.Repeat("请", 64), CreatorUserID: 303,
+	}
+	if err := CreatePayment(db, &payCN, []uint{1}); err != nil {
+		t.Fatalf("64-rune payment should pass: %v", err)
+	}
+	if _, err := ApprovePayment(db, payCN.ID, []uint{1}, cn65, 304, "", now); err == nil {
+		t.Fatal("65-rune payment approver must fail")
+	}
+	if _, err := ApprovePayment(db, payCN.ID, []uint{1}, strings.Repeat("审", 64), 304, "", now); err != nil {
+		t.Fatalf("64-rune payment approver should pass: %v", err)
+	}
 }

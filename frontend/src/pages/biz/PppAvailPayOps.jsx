@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   biz, useLoad, useAct, usePlants, toast, fmtN, fmtT,
   Tabs, Card, Table, Stat, Tag, Btn, FilterBar, PlantSelect, Modal, Field, Input, Select, Area,
@@ -162,6 +162,19 @@ export default function PppAvailPayOps() {
   const evalMap = useMemo(() => new Map(evals.map(e => [e.id, e])), [evals])
 
   const defaultPlantId = String(plantId || plants[0]?.id || '')
+
+  useEffect(() => {
+    if (!modal || !defaultPlantId) return
+    if (modal === 'project' && !projForm.plantId) {
+      setProjForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'eval' && !evalForm.plantId) {
+      setEvalForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'rectify' && !rectifyForm.plantId) {
+      setRectifyForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    } else if (modal === 'payment' && !payForm.plantId) {
+      setPayForm(f => (f.plantId ? f : { ...f, plantId: defaultPlantId }))
+    }
+  }, [modal, defaultPlantId, projForm.plantId, evalForm.plantId, rectifyForm.plantId, payForm.plantId])
   const refresh = () => setTick(n => n + 1)
   const closeModal = () => {
     setModal('')

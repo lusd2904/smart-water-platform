@@ -48,7 +48,7 @@ func PolishDemoData(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		for i, p := range plants {
 			pidTag := fmt.Sprintf("P%d", p.ID)
-			uidBase := uint(9850 + i*20)
+			uidBase := uint(10000) + p.ID*20
 
 			// 1. 正常取水水源地 + 合规巡查
 			srcNormalCode := fmt.Sprintf("RS-SRC-%s-01", pidTag)

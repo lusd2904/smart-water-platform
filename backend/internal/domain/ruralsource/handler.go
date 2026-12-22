@@ -259,8 +259,8 @@ type createPatrolInput struct {
 	SourceID     uint       `json:"sourceId"`
 	PatrolNo     string     `json:"patrolNo"`
 	FenceIntact  bool       `json:"fenceIntact"`
-	TurbidityNtu float64    `json:"turbidityNtu"`
-	Nh3nMgL      float64    `json:"nh3nMgL"`
+	TurbidityNtu *float64   `json:"turbidityNtu"`
+	Nh3nMgL      *float64   `json:"nh3nMgL"`
 	Remark       string     `json:"remark"`
 	PatrolledAt  *time.Time `json:"patrolledAt"`
 }
@@ -289,14 +289,22 @@ func (h *Handler) createPatrol(c *gin.Context) {
 		fail(c, invalid("无法识别当前巡查人员身份"))
 		return
 	}
+	if in.TurbidityNtu == nil {
+		fail(c, invalid("原水浊度不能为空"))
+		return
+	}
+	if in.Nh3nMgL == nil {
+		fail(c, invalid("原水氨氮浓度不能为空"))
+		return
+	}
 	now := time.Now().UTC()
 	row := SourcePatrol{
 		PlantID:         in.PlantID,
 		SourceID:        in.SourceID,
 		PatrolNo:        in.PatrolNo,
 		FenceIntact:     in.FenceIntact,
-		TurbidityNtu:    in.TurbidityNtu,
-		Nh3nMgL:         in.Nh3nMgL,
+		TurbidityNtu:    *in.TurbidityNtu,
+		Nh3nMgL:         *in.Nh3nMgL,
 		Remark:          in.Remark,
 		PatrolledAt:     in.PatrolledAt,
 		Inspector:       name,

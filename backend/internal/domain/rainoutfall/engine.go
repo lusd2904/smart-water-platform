@@ -22,7 +22,11 @@ func (e requestError) Error() string { return e.message }
 func invalid(s string) error         { return requestError{code: 400, message: s} }
 func forbidden(s string) error       { return requestError{code: 403, message: s} }
 
-const clockSkew = time.Minute
+const (
+	clockSkew           = time.Minute
+	MaxConcentrationMgL = 1e6
+	MaxBlockCostYuan    = 1e11
+)
 
 var writeMu sync.Mutex
 
@@ -43,7 +47,10 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(id, other uint, name, otherName string) bool {
-	if id > 0 && other > 0 && id == other {
+	if id == 0 || other == 0 {
+		return true
+	}
+	if id == other {
 		return true
 	}
 	a, b := strings.TrimSpace(name), strings.TrimSpace(otherName)
@@ -98,24 +105,36 @@ func isLockedOutfallStatus(status string) bool {
 	return status == StatusOutfallRed || status == StatusOutfallBlocking
 }
 
-func roundPositive(label string, v float64) (float64, error) {
+func roundPositive(label string, v, maxVal float64) (float64, error) {
 	if !isFinite(v) || v <= 0 {
 		return 0, invalid(label + "必须大于 0")
 	}
+	if v > maxVal {
+		return 0, invalid(label + "超出合理业务上限")
+	}
 	r := httputil.Round2(v)
-	if r <= 0 {
+	if !isFinite(r) || r <= 0 {
 		return 0, invalid(label + "保留两位小数后必须大于 0")
+	}
+	if r > maxVal {
+		return 0, invalid(label + "超出合理业务上限")
 	}
 	return r, nil
 }
 
-func roundNonNegative(label string, v float64) (float64, error) {
+func roundNonNegative(label string, v, maxVal float64) (float64, error) {
 	if !isFinite(v) || v < 0 {
 		return 0, invalid(label + "不能小于 0")
 	}
+	if v > maxVal {
+		return 0, invalid(label + "超出合理业务上限")
+	}
 	r := httputil.Round2(v)
-	if r < 0 {
+	if !isFinite(r) || r < 0 {
 		return 0, invalid(label + "不能小于 0")
+	}
+	if r > maxVal {
+		return 0, invalid(label + "超出合理业务上限")
 	}
 	return r, nil
 }
@@ -139,10 +158,10 @@ func CreateOutfall(db *gorm.DB, row *RiverOutfall) error {
 	if !validOutfallType(row.OutfallType) {
 		return invalid("排口类型必须为雨水排口、合流溢流口或尾水排放口")
 	}
-	if row.MaxCodMgL, err = roundPositive("COD限值", row.MaxCodMgL); err != nil {
+	if row.MaxCodMgL, err = roundPositive("COD限值", row.MaxCodMgL, MaxConcentrationMgL); err != nil {
 		return err
 	}
-	if row.MaxNh3nMgL, err = roundPositive("氨氮限值", row.MaxNh3nMgL); err != nil {
+	if row.MaxNh3nMgL, err = roundPositive("氨氮限值", row.MaxNh3nMgL, MaxConcentrationMgL); err != nil {
 		return err
 	}
 	if row.Creator, err = requireText("建档人", row.Creator, 64); err != nil {
@@ -183,10 +202,10 @@ func CreatePatrol(db *gorm.DB, row *OutfallPatrol, now time.Time) error {
 	if !validWeather(row.Weather) {
 		return invalid("天气条件必须为晴天或雨天")
 	}
-	if row.CodMgL, err = roundNonNegative("实测COD浓度", row.CodMgL); err != nil {
+	if row.CodMgL, err = roundNonNegative("实测COD浓度", row.CodMgL, MaxConcentrationMgL); err != nil {
 		return err
 	}
-	if row.Nh3nMgL, err = roundNonNegative("实测氨氮浓度", row.Nh3nMgL); err != nil {
+	if row.Nh3nMgL, err = roundNonNegative("实测氨氮浓度", row.Nh3nMgL, MaxConcentrationMgL); err != nil {
 		return err
 	}
 	if row.Inspector, err = requireText("巡测人", row.Inspector, 64); err != nil {
@@ -275,7 +294,7 @@ func CreateBlock(db *gorm.DB, row *OutfallBlockOrder) error {
 	if !validBlockMethod(row.BlockMethod) {
 		return invalid("封堵方式必须为砌墙封堵、气囊封堵、错接改管或截流井改造")
 	}
-	if row.CostYuan, err = roundNonNegative("封堵处置费用", row.CostYuan); err != nil {
+	if row.CostYuan, err = roundNonNegative("封堵处置费用", row.CostYuan, MaxBlockCostYuan); err != nil {
 		return err
 	}
 	if row.Creator, err = requireText("工单派发人", row.Creator, 64); err != nil {
@@ -330,8 +349,11 @@ func VerifyBlock(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifie
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	verifier = strings.TrimSpace(verifier)
-	if verifierID == 0 || verifier == "" {
+	verifier, err := requireText("封堵验收人", verifier, 64)
+	if err != nil {
+		return nil, err
+	}
+	if verifierID == 0 {
 		return nil, invalid("无法识别当前封堵验收人")
 	}
 	if now.IsZero() {
@@ -342,15 +364,15 @@ func VerifyBlock(db *gorm.DB, id uint, plantIDs []uint, verifier string, verifie
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
-	var result OutfallBlockOrder
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var ref OutfallBlockOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&OutfallBlockOrder{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "outfall_id").
-			First(&ref, id).Error; err != nil {
-			return err
-		}
+	var ref OutfallBlockOrder
+	if err := httputil.ApplyPlantScope(db.Model(&OutfallBlockOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "outfall_id").
+		First(&ref, id).Error; err != nil {
+		return nil, err
+	}
 
+	var result OutfallBlockOrder
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var outfall RiverOutfall
 		if err := httputil.ApplyPlantScope(tx.Model(&RiverOutfall{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -468,8 +490,11 @@ func ApproveClear(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	approver, err := requireText("销号审批人", approver, 64)
+	if err != nil {
+		return nil, err
+	}
+	if approverID == 0 {
 		return nil, invalid("无法识别当前销号审批人")
 	}
 	if now.IsZero() {
@@ -480,15 +505,15 @@ func ApproveClear(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
-	var result OutfallClearReq
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var ref OutfallClearReq
-		if err := httputil.ApplyPlantScope(tx.Model(&OutfallClearReq{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "outfall_id").
-			First(&ref, id).Error; err != nil {
-			return err
-		}
+	var ref OutfallClearReq
+	if err := httputil.ApplyPlantScope(db.Model(&OutfallClearReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "outfall_id").
+		First(&ref, id).Error; err != nil {
+		return nil, err
+	}
 
+	var result OutfallClearReq
+	err = db.Transaction(func(tx *gorm.DB) error {
 		// 1. 锁 RiverOutfall
 		var outfall RiverOutfall
 		if err := httputil.ApplyPlantScope(tx.Model(&RiverOutfall{}), "plant_id", plantIDs).
@@ -574,6 +599,7 @@ func ApproveClear(db *gorm.DB, id uint, plantIDs []uint, approver string, approv
 			} else {
 				var rp OutfallPatrol
 				if err := httputil.ApplyPlantScope(tx.Model(&OutfallPatrol{}), "plant_id", []uint{outfall.PlantID}).
+					Clauses(clause.Locking{Strength: "UPDATE"}).
 					First(&rp, "id = ? AND plant_id = ? AND outfall_id = ?", retestID, outfall.PlantID, outfall.ID).Error; err != nil {
 					return err
 				}
@@ -654,8 +680,11 @@ func RejectClear(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	if len(plantIDs) == 0 {
 		return nil, forbidden("无权访问该厂站数据")
 	}
-	approver = strings.TrimSpace(approver)
-	if approverID == 0 || approver == "" {
+	approver, err := requireText("销号驳回人", approver, 64)
+	if err != nil {
+		return nil, err
+	}
+	if approverID == 0 {
 		return nil, invalid("无法识别当前销号驳回人")
 	}
 	if now.IsZero() {
@@ -666,15 +695,15 @@ func RejectClear(db *gorm.DB, id uint, plantIDs []uint, approver string, approve
 	writeMu.Lock()
 	defer writeMu.Unlock()
 
-	var result OutfallClearReq
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var ref OutfallClearReq
-		if err := httputil.ApplyPlantScope(tx.Model(&OutfallClearReq{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "outfall_id").
-			First(&ref, id).Error; err != nil {
-			return err
-		}
+	var ref OutfallClearReq
+	if err := httputil.ApplyPlantScope(db.Model(&OutfallClearReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "outfall_id").
+		First(&ref, id).Error; err != nil {
+		return nil, err
+	}
 
+	var result OutfallClearReq
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var outfall RiverOutfall
 		if err := httputil.ApplyPlantScope(tx.Model(&RiverOutfall{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).

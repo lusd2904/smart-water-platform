@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -43,6 +44,12 @@ const (
 	// 原水快检异常红线阈值。
 	MaxTurbidityNtu = 10.0
 	MaxNh3nMgL      = 0.5
+
+	// 业务数值合理上限（防极大有限值导致聚合溢出）。
+	MaxDesignM3Day       = 1e8
+	MaxSupplyM3Day       = 1e8
+	MaxTurbidityNtuLimit = 1e5
+	MaxNh3nMgLLimit      = 1e5
 )
 
 type requestError struct {
@@ -93,11 +100,21 @@ func isFuture(t *time.Time, now time.Time) bool {
 }
 
 func sameActor(idA, idB uint, nameA, nameB string) bool {
-	if idA > 0 && idB > 0 && idA == idB {
+	if idA == 0 || idB == 0 {
+		return true
+	}
+	if idA == idB {
 		return true
 	}
 	a, b := strings.TrimSpace(nameA), strings.TrimSpace(nameB)
 	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
+func checkMaxRune(label, v string, maxLen int) error {
+	if utf8.RuneCountInString(v) > maxLen {
+		return invalid(label + "长度超出限制")
+	}
+	return nil
 }
 
 func isDuplicateErr(err error) bool {
@@ -140,8 +157,14 @@ func CreateSource(db *gorm.DB, row *RuralSource, plantIDs []uint) error {
 	if row.SourceCode == "" {
 		return invalid("水源地编码不能为空")
 	}
+	if err := checkMaxRune("水源地编码", row.SourceCode, 64); err != nil {
+		return err
+	}
 	if row.SourceName == "" {
 		row.SourceName = row.SourceCode
+	}
+	if err := checkMaxRune("水源地名称", row.SourceName, 128); err != nil {
+		return err
 	}
 	if !validSourceType(row.SourceType) {
 		return invalid("水源类型无效，仅支持山溪引水、深井地下水或小水库水源")
@@ -149,15 +172,27 @@ func CreateSource(db *gorm.DB, row *RuralSource, plantIDs []uint) error {
 	if row.BackupSourceName == "" {
 		return invalid("备用水源名称不能为空")
 	}
+	if err := checkMaxRune("备用水源名称", row.BackupSourceName, 128); err != nil {
+		return err
+	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前建档人员身份")
+	}
+	if err := checkMaxRune("建档人员姓名", row.Creator, 64); err != nil {
+		return err
 	}
 	if !isFinite(row.DesignM3Day) || row.DesignM3Day <= 0 {
 		return invalid("设计日取水量必须大于 0")
 	}
+	if row.DesignM3Day > MaxDesignM3Day {
+		return invalid("设计日取水量超出合理业务上限")
+	}
 	row.DesignM3Day = httputil.Round2(row.DesignM3Day)
-	if row.DesignM3Day <= 0 {
+	if !isFinite(row.DesignM3Day) || row.DesignM3Day <= 0 {
 		return invalid("设计日取水量经两位小数舍入后必须大于 0")
+	}
+	if row.DesignM3Day > MaxDesignM3Day {
+		return invalid("设计日取水量超出合理业务上限")
 	}
 
 	row.ID = 0
@@ -197,19 +232,37 @@ func CreatePatrol(db *gorm.DB, row *SourcePatrol, plantIDs []uint, now time.Time
 	if row.PatrolNo == "" {
 		return invalid("巡查单号不能为空")
 	}
+	if err := checkMaxRune("巡查单号", row.PatrolNo, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("巡查说明", row.Remark, 255); err != nil {
+		return err
+	}
 	if row.InspectorUserID == 0 || row.Inspector == "" {
 		return invalid("无法识别当前巡查人员身份")
+	}
+	if err := checkMaxRune("巡查人员姓名", row.Inspector, 64); err != nil {
+		return err
 	}
 	if !isFinite(row.TurbidityNtu) || row.TurbidityNtu < 0 {
 		return invalid("原水浊度必须为非负有限数值")
 	}
+	if row.TurbidityNtu > MaxTurbidityNtuLimit {
+		return invalid("原水浊度超出合理业务上限")
+	}
 	if !isFinite(row.Nh3nMgL) || row.Nh3nMgL < 0 {
 		return invalid("原水氨氮浓度必须为非负有限数值")
 	}
+	if row.Nh3nMgL > MaxNh3nMgLLimit {
+		return invalid("原水氨氮浓度超出合理业务上限")
+	}
 	row.TurbidityNtu = httputil.Round2(row.TurbidityNtu)
 	row.Nh3nMgL = httputil.Round2(row.Nh3nMgL)
-	if row.TurbidityNtu < 0 || row.Nh3nMgL < 0 {
+	if !isFinite(row.TurbidityNtu) || row.TurbidityNtu < 0 || !isFinite(row.Nh3nMgL) || row.Nh3nMgL < 0 {
 		return invalid("原水浊度与氨氮浓度不得为负数")
+	}
+	if row.TurbidityNtu > MaxTurbidityNtuLimit || row.Nh3nMgL > MaxNh3nMgLLimit {
+		return invalid("原水浊度或氨氮浓度超出合理业务上限")
 	}
 
 	nowUTC := normalizeNow(now)
@@ -291,18 +344,33 @@ func CreateSwitchOrder(db *gorm.DB, row *BackupSwitchOrder, plantIDs []uint) err
 	if row.SwitchNo == "" {
 		return invalid("切备保供令编号不能为空")
 	}
+	if err := checkMaxRune("切备保供令编号", row.SwitchNo, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("保供方案说明", row.Remark, 255); err != nil {
+		return err
+	}
 	if !validBackupMode(row.BackupMode) {
 		return invalid("备源保供方式无效，仅支持启用备井、邻村管网互联或应急运水车")
 	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前切备申请人身份")
 	}
+	if err := checkMaxRune("切备申请人姓名", row.Creator, 64); err != nil {
+		return err
+	}
 	if !isFinite(row.SupplyM3Day) || row.SupplyM3Day <= 0 {
 		return invalid("应急保供日水量必须大于 0")
 	}
+	if row.SupplyM3Day > MaxSupplyM3Day {
+		return invalid("应急保供日水量超出合理业务上限")
+	}
 	row.SupplyM3Day = httputil.Round2(row.SupplyM3Day)
-	if row.SupplyM3Day <= 0 {
+	if !isFinite(row.SupplyM3Day) || row.SupplyM3Day <= 0 {
 		return invalid("应急保供日水量经两位小数舍入后必须大于 0")
+	}
+	if row.SupplyM3Day > MaxSupplyM3Day {
+		return invalid("应急保供日水量超出合理业务上限")
 	}
 
 	row.ID = 0
@@ -329,6 +397,7 @@ func CreateSwitchOrder(db *gorm.DB, row *BackupSwitchOrder, plantIDs []uint) err
 		}
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND source_id = ? AND status = ?", row.PlantID, row.SourceID, StatusSwitchPending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -359,20 +428,24 @@ func ApproveSwitchOrder(db *gorm.DB, id uint, plantIDs []uint, approver string, 
 	if approverUserID == 0 || approver == "" {
 		return nil, invalid("无法识别当前有效审批人身份")
 	}
+	if err := checkMaxRune("审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	ts := normalizeNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外定位 source_id/plant_id，确保事务首条 SQL 为父表 FOR UPDATE 当前读，避免 REPEATABLE READ 固化陈旧快照。
+	var peek BackupSwitchOrder
+	if err := httputil.ApplyPlantScope(db.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "source_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BackupSwitchOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁读取 source_id/plant_id，确保随后严格按 RuralSource -> BackupSwitchOrder 顺序加行锁。
-		var peek BackupSwitchOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "source_id").
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var source RuralSource
 		if err := httputil.ApplyPlantScope(tx.Model(&RuralSource{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -446,20 +519,27 @@ func RejectSwitchOrder(db *gorm.DB, id uint, plantIDs []uint, actor string, acto
 	if actorUserID == 0 || actor == "" {
 		return nil, invalid("无法识别当前有效操作人身份")
 	}
+	if err := checkMaxRune("操作人姓名", actor, 64); err != nil {
+		return nil, err
+	}
 	reason = strings.TrimSpace(reason)
+	if err := checkMaxRune("驳回原因", reason, 255); err != nil {
+		return nil, err
+	}
 	ts := normalizeNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek BackupSwitchOrder
+	if err := httputil.ApplyPlantScope(db.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "source_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BackupSwitchOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek BackupSwitchOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "source_id").
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var source RuralSource
 		if err := httputil.ApplyPlantScope(tx.Model(&RuralSource{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -526,20 +606,27 @@ func FinishSwitchOrder(db *gorm.DB, id uint, plantIDs []uint, actor string, acto
 	if actorUserID == 0 || actor == "" {
 		return nil, invalid("无法识别当前有效操作人身份")
 	}
+	if err := checkMaxRune("操作人姓名", actor, 64); err != nil {
+		return nil, err
+	}
 	remark = strings.TrimSpace(remark)
+	if err := checkMaxRune("归档备注", remark, 255); err != nil {
+		return nil, err
+	}
 	ts := normalizeNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek BackupSwitchOrder
+	if err := httputil.ApplyPlantScope(db.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "source_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated BackupSwitchOrder
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek BackupSwitchOrder
-		if err := httputil.ApplyPlantScope(tx.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "source_id").
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		var source RuralSource
 		if err := httputil.ApplyPlantScope(tx.Model(&RuralSource{}), "plant_id", plantIDs).
 			Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -583,6 +670,7 @@ func FinishSwitchOrder(db *gorm.DB, id uint, plantIDs []uint, actor string, acto
 		if source.Status == StatusSourceBackup {
 			var remainActive int64
 			if err := httputil.ApplyPlantScope(tx.Model(&BackupSwitchOrder{}), "plant_id", plantIDs).
+				Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("plant_id = ? AND source_id = ? AND status = ?", source.PlantID, source.ID, StatusSwitchActive).
 				Count(&remainActive).Error; err != nil {
 				return err
@@ -631,8 +719,17 @@ func CreateResumeReq(db *gorm.DB, row *SourceResumeReq, plantIDs []uint) error {
 	if row.ReqNo == "" {
 		return invalid("恢复取水申请单号不能为空")
 	}
+	if err := checkMaxRune("恢复取水申请单号", row.ReqNo, 64); err != nil {
+		return err
+	}
+	if err := checkMaxRune("复取申请说明", row.Remark, 255); err != nil {
+		return err
+	}
 	if row.CreatorUserID == 0 || row.Creator == "" {
 		return invalid("无法识别当前复取申请人身份")
+	}
+	if err := checkMaxRune("复取申请人姓名", row.Creator, 64); err != nil {
+		return err
 	}
 
 	row.ID = 0
@@ -672,6 +769,7 @@ func CreateResumeReq(db *gorm.DB, row *SourceResumeReq, plantIDs []uint) error {
 
 		var pendingCnt int64
 		if err := httputil.ApplyPlantScope(tx.Model(&SourceResumeReq{}), "plant_id", plantIDs).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("plant_id = ? AND source_id = ? AND status = ?", row.PlantID, row.SourceID, StatusResumePending).
 			Count(&pendingCnt).Error; err != nil {
 			return err
@@ -707,20 +805,24 @@ func ApproveResumeReq(db *gorm.DB, id uint, plantIDs []uint, approver string, ap
 	if approverUserID == 0 || approver == "" {
 		return nil, invalid("无法识别当前有效审批人身份")
 	}
+	if err := checkMaxRune("审批人姓名", approver, 64); err != nil {
+		return nil, err
+	}
 	ts := normalizeNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	// 事务外定位 source_id/plant_id，确保事务首条 SQL 为父表 FOR UPDATE 当前读。
+	var peek SourceResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&SourceResumeReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "source_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated SourceResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// 先无锁定位 source_id/plant_id，确保后续严格遵循统一锁序。
-		var peek SourceResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&SourceResumeReq{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "source_id").
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 1. 锁 RuralSource
 		var source RuralSource
 		if err := httputil.ApplyPlantScope(tx.Model(&RuralSource{}), "plant_id", plantIDs).
@@ -871,20 +973,27 @@ func RejectResumeReq(db *gorm.DB, id uint, plantIDs []uint, actor string, actorU
 	if actorUserID == 0 || actor == "" {
 		return nil, invalid("无法识别当前有效操作人身份")
 	}
+	if err := checkMaxRune("操作人姓名", actor, 64); err != nil {
+		return nil, err
+	}
 	reason = strings.TrimSpace(reason)
+	if err := checkMaxRune("驳回原因", reason, 255); err != nil {
+		return nil, err
+	}
 	ts := normalizeNow(now)
 
 	writeMu.Lock()
 	defer writeMu.Unlock()
+
+	var peek SourceResumeReq
+	if err := httputil.ApplyPlantScope(db.Model(&SourceResumeReq{}), "plant_id", plantIDs).
+		Select("id", "plant_id", "source_id").
+		First(&peek, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+
 	var updated SourceResumeReq
 	err := db.Transaction(func(tx *gorm.DB) error {
-		var peek SourceResumeReq
-		if err := httputil.ApplyPlantScope(tx.Model(&SourceResumeReq{}), "plant_id", plantIDs).
-			Select("id", "plant_id", "source_id").
-			First(&peek, "id = ?", id).Error; err != nil {
-			return err
-		}
-
 		// 统一锁序：RuralSource -> SourceResumeReq
 		var source RuralSource
 		if err := httputil.ApplyPlantScope(tx.Model(&RuralSource{}), "plant_id", plantIDs).
